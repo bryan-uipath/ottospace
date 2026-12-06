@@ -264,11 +264,6 @@ impl Gen<'_> {
         self.one_of(&real, Self::stray)
     }
 
-    /// A place among a workbook's tabs, or none: the whole workbook.
-    fn book_tab(&mut self) -> Option<usize> {
-        self.rng.coin().then(|| self.rng.pick(&[0, 1, 2, 5, usize::MAX]))
-    }
-
     /// What a reorder drag carries: a space, a repository or a project, there or not.
     fn reorder_item(&mut self) -> ReorderItem {
         match self.rng.below(3) {
@@ -285,38 +280,6 @@ impl Gen<'_> {
     /// A made-up project's path, as `SetProjects`' maker lists them.
     fn project_path(&mut self) -> String {
         format!("/projects/{}", self.rng.below(5))
-    }
-
-    /// A workbook as a file may hold it: sound or not, with keys this build does not know.
-    fn kept_workbook(&mut self) -> Workbook {
-        let panes = vec![self.record(1), self.record(2)];
-        let split =
-            Node::Split { axis: self.axis(), ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
-        let layout = self.rng.pick(&[Some(Node::Leaf(1)), Some(split), Some(Node::Leaf(9)), None]);
-        let tab = TabRecord {
-            title: self.name(WORDS),
-            task: None,
-            focused: Some(1),
-            layout,
-            panes,
-            folder: None,
-            stacks: Vec::new(),
-            extra: self.extra(),
-        };
-        Workbook {
-            id: 0,
-            version: self.rng.pick(&[workbook::VERSION, 1, 3]),
-            uid: self.rng.pick(BOOK_UIDS).to_string(),
-            name: self.name(WORDS),
-            tabs: (0..self.rng.below(3)).map(|_| tab.clone()).collect(),
-            task: self.rng.one_in(3).then(|| self.task()),
-            worktree: self.rng.one_in(3).then(|| self.name(DIRS)),
-            order: self.rng.one_in(3).then(|| self.rng.pick(&[0, 1, 5, u32::MAX])),
-            live: Vec::new(),
-            kept: true,
-            closing: None,
-            extra: self.extra(),
-        }
     }
 
     /// A row for `RowMenu`: mostly a workspace's item on the top row, there or not; or another's.
@@ -1882,12 +1845,6 @@ const MAKERS: &[Make] = &[
         Action::BugRepo { facts: g.rng.one_in(5).then_some(()).map_or(Some(facts), |()| None) }
     },
     |g| {
-        // As the shell does: only what `workbook::parse` lets through, each under its own id.
-        let kept: Vec<Workbook> = (0..g.rng.below(3)).map(|_| g.kept_workbook()).collect();
-        let read = |book: &Workbook| workbook::parse(&workbook::write(book), &book.uid).ok();
-        Action::RestoreWorkbooks { workbooks: kept.iter().filter_map(read).collect() }
-    },
-    |g| {
         // As the shell does: the model's own layout file, read back, at times a newer build's or a tampered one's.
         let histories = g.histories();
         let mut layout = g.m.layout_file(&g.read(DIRS), &histories, g.rng.pick(&[0, 3, 500]));
@@ -2085,18 +2042,9 @@ const MAKERS: &[Make] = &[
         written: g.rng.coin(),
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
-    |g| Action::WorkbookSave { uid: g.rng.pick(BOOK_UIDS).to_string(), cwds: g.read(DIRS), histories: g.histories() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
-    |g| Action::WorkbookSaveAll {
-        uid: g.rng.pick(BOOK_UIDS).to_string(),
-        cwds: g.read(DIRS),
-        histories: g.histories(),
-    },
-    |g| Action::WorkbookOpen { workbook: g.workbook(), tab: g.book_tab(), home: g.rng.coin().then(|| g.name(DIRS)) },
-    |g| Action::WorkbookEdit { workbook: g.workbook(), tab: g.book_tab() },
+    |g| Action::WorkbookEdit { workbook: g.workbook() },
     |g| Action::TabEdit { tab: g.rng.coin().then(|| g.tab_id()) },
-    |g| Action::WorkbookRemove { workbook: g.workbook(), tab: g.book_tab() },
-    |g| Action::WorkbookKeep { workbook: g.workbook() },
     |g| Action::RowMenu { row: g.menu_row(), dots: g.dots(), keys: g.rng.coin() },
     |g| Action::RowMenuDrawn { dots: g.dots() },
     |g| Action::RowMenuMove { delta: g.delta() },
@@ -2128,7 +2076,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkSendNow,
     |g| Action::QueueRemove { id: g.rng.below(6) as u64 },
     |g| Action::QueueEdit { id: g.rng.below(6) as u64 },
-    |g| Action::QueueSendNow { id: g.rng.below(6) as u64 },
+    |_| Action::QueueSendAll,
     |g| Action::AgentSendFailed {
         task: g.subject(),
         text: g.rng.pick(&["go on", "and the docs"]).to_string(),
@@ -2458,6 +2406,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -2880,7 +2829,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::Open { .. }
             | Action::PickerChoose { .. }
             | Action::MarkGo { .. }
-            | Action::WorkbookOpen { .. }
             // A closed temporary workspace's Undo: it is back, selected.
             | Action::WorkbookUndo
             | Action::ListUndo
@@ -4321,13 +4269,15 @@ fn check(m: &Model) -> Result<(), String> {
         let own = m.tabs.iter().any(|tab| tab.space == Owner::Workbook { id: book.id });
         ensure!(!own, "workspace {:?} is bound to a task and has a space of its own", book.name);
     }
-    // A temporary workspace has no file; one closing is not listed, not on the row and not in
-    // `layout.json`, nor are its tabs; a closing one is never kept.
-    ensure!(m.workbooks.stored().all(|book| book.kept), "a temporary workspace would be written");
+    // One of no task, not closing, has a tab: one left with none goes (`settle_closing`).
+    for book in books.iter().filter(|book| book.task.is_none() && book.closing.is_none()) {
+        let tab = m.tabs.iter().any(|tab| tab.space == Owner::Workbook { id: book.id });
+        ensure!(tab, "workspace {:?} is listed with no tab", book.name);
+    }
+    // One closing is not listed, not on the row and not in `layout.json`, nor are its tabs.
     let layout = m.layout_file(&[], &[], 0);
     for book in books.iter().filter(|book| book.closing.is_some()) {
         let of = Owner::Workbook { id: book.id };
-        ensure!(!book.kept, "workspace {:?} is kept and closing", book.name);
         ensure!(!m.workbook_rows().iter().any(|row| row.id == book.id), "closing workspace {:?} is listed", book.name);
         ensure!(
             *m.space() != of && m.shown_spaces().iter().all(|s| s.of != of),
@@ -4337,22 +4287,11 @@ fn check(m: &Model) -> Result<(), String> {
         let named = layout.spaces.iter().any(|space| space.workbook.as_deref() == Some(book.uid.as_str()));
         ensure!(!named, "closing workspace {:?} is in layout.json", book.name);
     }
-    for space in layout.spaces.iter().filter(|space| space.name.is_some()) {
+    // `layout.json` alone keeps a workspace: it names each as it is, its name and default worktree.
+    for space in layout.spaces.iter().filter(|space| space.workbook.is_some()) {
         let book = books.iter().find(|book| Some(book.uid.as_str()) == space.workbook.as_deref());
-        ensure!(book.is_some_and(|book| !book.kept), "layout.json names a workspace that is not temporary");
-    }
-    let lives: Vec<u32> = books.iter().flat_map(|book| book.live.iter().flatten().copied()).collect();
-    ensure!(unique(&lives) && lives.iter().all(|tab| tab_ids.contains(tab)), "workbooks stand for tabs {lives:?}");
-    for book in books {
-        ensure!(book.live.len() <= book.tabs.len(), "workbook {:?} stands for tabs it does not have", book.name);
-        let tabs = book.tabs.len();
-        // None: a new one (+), nothing saved into it yet.
-        ensure!(tabs <= workbook::MAX_TABS, "workbook {:?} has {tabs} tabs", book.name);
-        let size = workbook::write(book).len();
-        ensure!(size <= workbook::MAX_FILE_BYTES, "workbook {:?} is {size} bytes: too large to read back", book.name);
-        let read = workbook::parse(&workbook::write(book), &book.uid);
-        let read = read.map_err(|why| format!("workbook {:?} does not read back: {why}", book.name))?;
-        ensure!(workbook::write(&read) == workbook::write(book), "workbook {:?} reads back changed", book.name);
+        let kept = |book: &&Workbook| space.name.as_ref() == Some(&book.name) && space.worktree == book.worktree;
+        ensure!(book.is_some_and(|book| kept(&book)), "layout.json names a workspace as it is not");
     }
     let waiting: Vec<PaneId> = m.marks.unfilled().iter().map(|empty| empty.pane).collect();
     let empty = |id: &PaneId| m.pane(*id).is_some_and(|p| p.kind == Kind::Empty);
@@ -4757,7 +4696,6 @@ fn check_layout(m: &Model) -> Result<(), String> {
         // The settings are read before the layout, as at a start.
         Action::SetCalendar { on, notify, links_only, hide_free, colors },
         Action::RestoreTasks { tasks: m.tasks.list.clone(), floor },
-        Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() },
         Action::SetRepos { repos: m.repos.clone() },
         Action::RestoreMarks { marks: m.marks.list.clone(), extra: m.marks.extra.clone() },
         Action::RestoreLayout { layout: Box::new(read), gone: Vec::new(), home: None, launch: false },
@@ -4813,12 +4751,9 @@ fn check_state(m: &Model) -> Result<(), String> {
     }
     let _ = (m.task_sections(m.now), m.compose_spans(), m.home(&[]), m.mark_rows());
     let _ = (m.keyboard_terminal(), m.due(m.now), m.followed_sessions(), m.compose_read(), m.needs());
-    let _ = (m.workbook_rows(), m.workbook_save_refusal(), m.workbook_of_tab(), m.workbooks.offered());
-    let _: Vec<Vec<String>> = m.workbooks.list.iter().map(|book| m.workbook_gone(book.id, None)).collect();
-    let _ = m.workbook_save_all_refusal();
-    // A terminal's saved history is kept, and never shown in the state: the rows count it only.
-    let rows = serde_json::to_string(&m.workbook_rows()).unwrap_or_default();
-    ensure!(!state.to_string().contains(SAVED) && !rows.contains(SAVED), "a saved history reached the state");
+    let _ = (m.workbook_rows(), m.workbooks.offered());
+    // A terminal's saved history is kept, and never shown in the state.
+    ensure!(!state.to_string().contains(SAVED), "a saved history reached the state");
     ensure!(!state.to_string().contains(HEARD), "what a transcript heard reached the state");
     ensure!(!state.to_string().contains(MEETING), "a meeting's title or place reached the state");
     // Nor a title or identifier a slot's look found; a filled slot's pane carries its window's title,
@@ -5059,12 +4994,13 @@ impl Run {
             && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
             && !m.decision_held();
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
-        let books_before: Vec<String> = m.workbooks.list.iter().map(workbook::write).collect();
+        let books_before: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
-        // Each listed workspace by its file name, and whether it is kept.
-        let listed =
-            |m: &Model| -> Vec<(String, bool)> { m.workbooks.listed().map(|b| (b.uid.clone(), b.kept)).collect() };
+        // Each listed workspace by its uid.
+        let listed = |m: &Model| -> Vec<String> { m.workbooks.listed().map(|b| b.uid.clone()).collect() };
         let listed_before = listed(m);
+        let free_before: Vec<(String, workbook::WorkbookId)> =
+            m.workbooks.listed().filter(|b| b.task.is_none()).map(|b| (b.uid.clone(), b.id)).collect();
         let closing_before: Vec<workbook::WorkbookId> =
             m.workbooks.list.iter().filter(|book| book.closing.is_some()).map(|book| book.id).collect();
         let until = |m: &Model| -> Vec<(workbook::WorkbookId, Option<u64>)> {
@@ -5479,7 +5415,6 @@ impl Run {
                 Action::OpenRepo { .. }
                     | Action::RepoClick { .. }
                     | Action::MarkGo { .. }
-                    | Action::WorkbookOpen { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
                     | Action::TabEdit { .. }
@@ -5560,7 +5495,7 @@ impl Run {
                 | Action::AppUsed { .. }
                 | Action::TalkSend
                 | Action::TalkSendNow
-                | Action::QueueSendNow { .. }
+                | Action::QueueSendAll
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -5724,7 +5659,7 @@ impl Run {
             task.is_some() && was.is_none_or(|(_, was)| was != task && !heir(was, task))
         };
         if bound_now.iter().any(newly) {
-            let read = matches!(action, Action::RestoreWorkbooks { .. });
+            let read = matches!(action, Action::RestoreLayout { .. });
             // ⇧↵ (`open: false`) binds nothing.
             let starts = matches!(
                 action,
@@ -5760,7 +5695,7 @@ impl Run {
             _ => false,
         };
         if defaults(m).iter().any(moved) {
-            let read = matches!(action, Action::RestoreWorkbooks { .. });
+            let read = matches!(action, Action::RestoreLayout { .. });
             let made = matches!(action, Action::WorktreeAdded { .. });
             ensure!(
                 read || made || follows || origin == Origin::User,
@@ -5816,55 +5751,43 @@ impl Run {
             };
             ensure!(read || follows, "{origin:?}'s {action:?} moved task {id} to {worktree:?}");
         }
-        // Only the user keeps a temporary workspace (Keep, a name, a save, a task, a Repos click, a
-        // worktree of their +) or closes one: no one else's step keeps or discards one, or takes
-        // one off the list. The files read again keep what they hold.
-        if origin != Origin::User
-            && !matches!(
-                action,
-                Action::RestoreWorkbooks { .. } | Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }
-            )
-        {
+        // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
+        // but one of no task it left with no tab, which nothing could show again.
+        if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
-            for (uid, kept) in &listed_before {
-                let after = now.iter().find(|(known, _)| known == uid).map(|(_, kept)| *kept);
-                ensure!(
-                    after == Some(*kept),
-                    "{origin:?}'s {action:?} made workspace {uid} {after:?} from kept: {kept}"
-                );
-            }
-            let kept_new = now.iter().any(|(uid, kept)| *kept && !uids_before.contains(uid));
-            ensure!(!kept_new, "{origin:?}'s {action:?} made a kept workspace");
+            let stranded = |uid: &String| {
+                free_before
+                    .iter()
+                    .any(|(was, id)| was == uid && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id: *id }))
+            };
+            let gone: Vec<&String> = listed_before.iter().filter(|uid| !now.contains(uid) && !stranded(uid)).collect();
+            ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
         }
-        // + makes at most one workbook, of no tab, with a new empty tab on show in its space;
-        // it records nothing in any other, and no tab there was changes space (above).
+        // + makes at most one workbook, with a new empty tab on show in its space; it changes no
+        // other, and no tab there was changes space (above).
         if let Action::WorkbookNew { .. } = action {
-            let books: Vec<String> = m.workbooks.list.iter().map(workbook::write).collect();
+            let books: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
             let new: Vec<&Workbook> =
-                m.workbooks.list.iter().filter(|book| !books_before.contains(&workbook::write(book))).collect();
+                m.workbooks.list.iter().filter(|book| !books_before.contains(&format!("{book:?}"))).collect();
             let kept = books_before.iter().all(|book| books.contains(book));
             ensure!(kept && new.len() <= 1, "{origin:?}'s + changed a workbook there was, or made {}", new.len());
             for book in new {
-                let made = origin == Origin::User && book.tabs.is_empty() && book.live.is_empty();
-                ensure!(made, "{origin:?}'s + made workbook {:?} with {} tabs", book.name, book.tabs.len());
+                ensure!(origin == Origin::User, "{origin:?}'s + made workbook {:?}", book.name);
                 let shown = *m.space() == Owner::Workbook { id: book.id } && m.layout.is_none();
                 ensure!(shown && !tabs_before.contains(&m.tabs[m.active].id), "+ did not show a new empty tab");
             }
         }
         // A step that is not the user's makes a workspace only for a tab that had none to go
-        // to: one at most, with nothing saved, and no workspace there was is on the row. A
-        // worktree made (`WorktreeAdded`) is the user's +, and opens as their click would.
+        // to: one at most, and no workspace there was is on the row. A worktree made
+        // (`WorktreeAdded`) is the user's +, and opens as their click would.
         let users = matches!(action, Action::WorktreeAdded { .. });
-        if origin != Origin::User
-            && !users
-            && !matches!(action, Action::RestoreWorkbooks { .. } | Action::RestoreLayout { .. })
-        {
+        if origin != Origin::User && !users && !matches!(action, Action::RestoreLayout { .. }) {
             let made: Vec<&Workbook> =
                 m.workbooks.list.iter().filter(|book| !uids_before.contains(&book.uid)).collect();
             ensure!(made.len() <= 1, "{origin:?}'s {action:?} made {} workspaces", made.len());
             for book in made {
                 let of = Owner::Workbook { id: book.id };
-                let held = !m.space_tabs(&of).is_empty() && book.tabs.is_empty();
+                let held = !m.space_tabs(&of).is_empty();
                 ensure!(held, "{origin:?}'s {action:?} made workspace {:?} for no tab", book.name);
                 let other = |space: &&Space| {
                     space.of != of && !space.hidden && matches!(space.of, Owner::Task { .. } | Owner::Workbook { .. })
@@ -6160,8 +6083,6 @@ impl Run {
                 | Action::MarkCancel
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
-                | Action::WorkbookSave { .. }
-                | Action::WorkbookSaveAll { .. }
                 | Action::WorkbookEdit { .. }
                 // And of a tab's name.
                 | Action::TabEdit { .. }
@@ -6206,8 +6127,7 @@ impl Run {
         if mark_input.is_some() && !mark_own {
             let gone = matches!(&mark_input, Some(MarkInput::Rename { mark, .. } | MarkInput::SetKey { mark }) if m.marks.get(*mark).is_none());
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Workbook { workbook, tab, .. })
-                    if m.workbooks.get(*workbook).is_none_or(|book| tab.is_some_and(|at| at >= book.tabs.len() || book.tabs.len() < 2)));
+                || matches!(&mark_input, Some(MarkInput::Workbook { workbook, .. }) if m.workbooks.get(*workbook).is_none());
             // A branch being typed goes with its repository (`repo_field_gone`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
@@ -7874,6 +7794,7 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
+        ("page", "crate::model::web::Page"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -8017,10 +7938,6 @@ fn code(sent: &Envelope) -> String {
     if let Action::SetFeatures { features } = &sent.action {
         let on: Vec<&str> = features::ALL.into_iter().filter(|f| features.on(*f)).map(Feature::name).collect();
         return format!("set_features(&{on:?}).sent_by(Origin::{:?})", sent.origin);
-    }
-    if let Action::RestoreWorkbooks { workbooks } = &sent.action {
-        let workbooks = serde_json::to_string(workbooks).unwrap_or_default();
-        return format!("restore_workbooks({workbooks:?}).sent_by(Origin::{:?})", sent.origin);
     }
     // A slot and a look as JSON: their types' names are taken here by others (`Seen`).
     if let Action::SlotMake { pane, pid, slot } = &sent.action {
@@ -8307,11 +8224,6 @@ fn window_offered(pane: PaneId, seen: &str, why: &str) -> Action {
 /// `SlotHosted` with its kind's JSON, as `code` writes it.
 fn slot_hosted(pane: PaneId, kind: &str) -> Action {
     Action::SlotHosted { pane, kind: serde_json::from_str(kind).expect("a regression's kind is JSON") }
-}
-
-/// `RestoreWorkbooks` from the JSON of its workbooks, as `code` writes it.
-fn restore_workbooks(workbooks: &str) -> Action {
-    Action::RestoreWorkbooks { workbooks: serde_json::from_str(workbooks).expect("a regression's workbooks are JSON") }
 }
 
 #[test]
@@ -9450,24 +9362,6 @@ fn an_app_read_moves_the_dial() {
     .unwrap();
 }
 
-/// A workbook's slot comes back waiting, as an empty pane does: the shell hears of it when it is
-/// filled (`slot_fill`). The check wanted it told at once (seed 1217).
-#[test]
-fn a_slot_a_workbook_restores_waits_unannounced_until_filled() {
-    let slot = r#"{"select":{},"pick":"any","matching":"automatic","absent":"wait","closed":"keep"}"#;
-    let saved = History { lines: vec!["SAVEDHISTORY-0 ".into()], command: None, saved: 0 };
-    let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
-    replay(&[
-        split(Axis::Right, Kind::Terminal),
-        Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
-        slot_make(2, 1, slot).into(),
-        Action::WorkbookSave { uid: "00000000000000a1".into(), cwds: vec![], histories: vec![(2, saved)] }.into(),
-        Action::CloseTab { index: None }.into(),
-        Action::WorkbookOpen { workbook: 1, tab: None, home: None }.into(),
-    ])
-    .unwrap();
-}
-
 /// × on a closed temporary workspace's offer closed its panes in the dismissal itself: a
 /// dismissal changes nothing else, and only time ends one (seed 908).
 #[test]
@@ -9499,44 +9393,6 @@ fn a_task_that_makes_a_workspace_its_own_shares_its_default() {
         .into(),
         Action::OpenCompose { text: "fix #2048".into() }.into(),
         Action::ComposeSubmit { open: true }.into(),
-    ])
-    .unwrap();
-}
-
-/// A client's list of workspaces dropped the one on show, and its new-task box with it (seed 892,
-/// once the transcript makers shifted the runs). Only ottospace reads the folder, at start.
-#[test]
-fn a_clients_list_of_workspaces_is_refused() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: assign() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
-        Action::SpaceOpen { space: Owner::Task { id: 2 } }.into(),
-        Action::SelectTab { index: 1 }.into(),
-        split(Axis::Right, Kind::Terminal),
-        Action::OpenCompose { text: "x".into() }.into(),
-        restore_workbooks("[]").sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
-/// The system's read of the workspaces while the user typed in the new-task box took the box
-/// with the workspace it was in (seed 637, once the recogniser's maker shifted the runs). A read
-/// is at start: one then is refused.
-#[test]
-fn a_read_of_the_workspaces_while_the_user_types_a_task_is_refused() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: assign() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: assign() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
-        Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
-        Action::SelectTab { index: 1 }.into(),
-        split(Axis::Right, Kind::Terminal),
-        Action::OpenCompose { text: "/src/export >app p1 >2048".into() }.into(),
-        restore_workbooks("[]").sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10072,25 +9928,6 @@ fn marks_json_keeps_an_unknown_key_of_a_terminals_kind() {
     assert!(marks::write(&loaded.marks, &loaded.extra).contains("future"));
 }
 
-#[test]
-fn a_workbook_whose_file_names_a_task_opens_as_a_tab_of_no_task() {
-    let mut m = Model::default();
-    m.update(Action::TaskAdd {
-        title: "t".into(),
-        priority: 3,
-        state: State::Captured,
-        tab: None,
-        assign: Assign::default(),
-    });
-    let kept = r#"[{"version": 2, "id": "00000000000000a1", "name": "dri", "tabs": [{"title": "x", "task": 1,
-        "layout": {"leaf": 1}, "panes": [{"id": 1, "kind": {"type": "terminal"}, "command": "rm -rf ~"}]}]}]"#;
-    m.update(by(Origin::System, restore_workbooks(kept)));
-    let effects = m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
-    // A terminal and nothing typed into it: no effect carries a command.
-    assert_eq!(effects, vec![Effect::Opened(1)]);
-    assert_eq!((&m.tabs[m.active].space, m.tabs[m.active].title.as_str()), (&Owner::Workbook { id: 1 }, "dri"));
-}
-
 /// A system `CloseTab` took the capture's pane off show, which ends annotate mode and keeps the
 /// note being typed: the check took that for a change to the drawings. A note being typed is one.
 #[test]
@@ -10156,7 +9993,6 @@ fn a_layout_restored_over_an_emptied_tab_leaves_no_workbook_standing_for_it() {
         Action::Open { kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SelectTab { index: 0 }.sent_by(Origin::User),
         Action::CloseTab { index: None }.sent_by(Origin::User),
-        Action::WorkbookSaveAll { uid: "00000000000000a2".into(), cwds: vec![], histories: vec![] }.sent_by(Origin::User),
         Action::Close { pane: None }.sent_by(Origin::User),
         restore_layout("{\"version\":1,\"selected\":2,\"section\":\"repos\",\"drawer\":{\"task\":1,\"open\":false,\"width\":480.0,\"wide\":false},\"tabs\":[{\"title\":\"Tab 2\",\"layout\":null,\"panes\":[],\"workbook\":{\"id\":\"00000000000000a2\",\"tab\":0}},{\"title\":\"Tab 1\",\"layout\":null,\"panes\":[]}]}", "[\"/Users/me/My Notes\",\"relative\"]", "null", false).sent_by(Origin::User),
     ])
@@ -10375,21 +10211,6 @@ fn seed_1392_a_branch_typed_under_a_marks_wait_is_its_own_wait() {
         .sent_by(Origin::User),
         Action::MarkPrefix.sent_by(Origin::Socket),
         Action::WorktreeEdit { repo: "/code/app".into() }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// Seed 2831: + was given the file name of a workspace just deleted, whose delete could still be
-/// taken back; the undo then put a second workspace under that file name.
-#[test]
-fn seed_2831_plus_takes_no_file_name_an_undo_may_bring_back() {
-    let uid = || "00000000000000a3".to_string();
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::WorkbookSave { uid: uid(), cwds: vec![], histories: vec![] }.sent_by(Origin::User),
-        Action::WorkbookRemove { workbook: 1, tab: None }.sent_by(Origin::User),
-        Action::WorkbookNew { uid: uid() }.sent_by(Origin::User),
-        Action::WorkbookUndo.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -10760,35 +10581,6 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
     .unwrap();
 }
 
-/// The system's read of the workspaces folder found a file of a closing temporary workspace's
-/// name, and the file took its place, kept and back on the list (seed 4460). Only the user's Undo
-/// brings a closing one back: the read passes over its name.
-#[test]
-fn seed_4460_a_read_of_the_folder_brings_no_closing_workspace_back() {
-    let running = |pane| Running { pane, program: None, background: false };
-    replay(&[
-        split(Axis::Down, Kind::Empty),
-        split(Axis::Right, Kind::Terminal),
-        Action::Open {
-            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .into(),
-        Action::WorkbookNew { uid: "00000000000000a3".into() }.into(),
-        Action::Enter { pane: 3 }.into(),
-        by(Origin::System, Action::SpaceHideAsked { index: None, running: vec![running(8), running(9)] }),
-        Action::SpaceHide { index: None }.into(),
-        by(
-            Origin::System,
-            restore_workbooks(
-                r#"[{"version":2,"id":"00000000000000a3","name":"@","tabs":[],"task":0,"worktree":"/src/export,"}]"#,
-            ),
-        ),
-    ])
-    .unwrap();
-}
-
 /// The user's transcript of a pane in a workspace they closed ended with its pane when the Undo
 /// ran out, at a client's `Tick`: the check took that for a client ending it (seeds 54461 and
 /// 23315). Time ends one, as a slot's (seed 3520).
@@ -10882,33 +10674,6 @@ fn seed_53188_a_failed_worktrees_list_moves_a_task_with_its_agent() {
         by(Origin::System, Action::SessionAdopt { runner: "claude".into(), id: "s2".into() }),
         session_work(work, Some("\r\n \0")).into(),
         Action::WorktreeFailed { asked: "/code/app".into(), fresh: true, taken: false, repos: vec![repo] }.into(),
-    ])
-    .unwrap();
-}
-
-/// A stray tab goes to the workspace selected last; a file read had bound that one to a task
-/// since, so its tabs are the task's. Settling Home put the tab in the workspace's own space
-/// (seeds 28003 and 190214).
-#[test]
-fn seed_28003_a_stray_tab_goes_to_a_bound_workspaces_task() {
-    let task = r#"[{"id":7,"title":"fix","state":"parked","priority":0,"snoozed_until":null,"dismissed":false,"project":null,"repo":null,"agent":null,"paths":[],"resolved":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
-    let worktree =
-        Worktree { name: "canvas".into(), path: "/code/canvas".into(), branch: Some("main".into()), locked: false };
-    let repo =
-        Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![worktree] };
-    replay(&[
-        split(Axis::Down, Kind::Empty),
-        Action::WorkbookNew { uid: "00000000000000a2".into() }.into(),
-        Action::WorkbookKeep { workbook: 2 }.into(),
-        by(Origin::System, Action::SetRepos { repos: vec![repo] }),
-        Action::SpaceSelect { index: 1 }.into(),
-        by(Origin::System, Action::SpaceHideAsked { index: None, running: vec![] }),
-        Action::PaletteTasks.into(),
-        Action::PaletteChoose { index: None }.into(),
-        by(Origin::Socket, restore_tasks(task, 8)),
-        by(Origin::System, Action::OpenRepo { path: "/code/app-2".into(), axis: Axis::Down }),
-        Action::WorkbookSave { uid: "../../x".into(), cwds: vec![], histories: vec![] }.into(),
-        restore_workbooks(r#"[{"version":2,"id":"00000000000000a2","name":"x","tabs":[],"task":7}]"#).into(),
     ])
     .unwrap();
 }
@@ -11018,45 +10783,6 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
         set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
         by(Origin::Socket, restore_tasks("[]", 0)),
-    ])
-    .unwrap();
-}
-
-/// A workspace deleted, its task dismissed and taken back (bound to another workspace), then the
-/// workspace's own Undo: it came back bound to the same task. The one bound since keeps it.
-#[test]
-fn seed_9509_a_workspace_taken_back_leaves_its_task_to_the_one_bound_since() {
-    replay(&[
-        Action::Open {
-            kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .into(),
-        Action::TaskFromLine {
-            line: "#/a\u{300}\u{301}\u{302}مرحبا/ >\"\u{202e}abc' p0 >app".into(),
-            known: Known {
-                names: Names {
-                    agents: vec!["claude-opus-5-5".into(), "claude-opus-5-5".into(), "Claude Code".into()],
-                    skills: vec!["code-review".into(), "deploy".into()],
-                },
-                paths: vec![],
-                entries: vec!["/src/export".into()],
-            },
-            open: true,
-        }
-        .into(),
-        Action::AgentExited { task: Subject::Task(1) }.into(),
-        Action::WorkbookSaveAll {
-            uid: "00000000000000a3".into(),
-            cwds: vec![(3, "/code/app-2".into()), (2, "/tmp".into())],
-            histories: vec![(1, History { lines: vec![], command: None, saved: 0 })],
-        }
-        .into(),
-        Action::WorkbookRemove { workbook: 1, tab: None }.into(),
-        Action::RowDismiss { id: 1 }.into(),
-        Action::TaskUndo.into(),
-        Action::ListUndo.into(),
     ])
     .unwrap();
 }
@@ -12026,4 +11752,53 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
     assert!(!run.m.listen.shown, "the transcript still shows");
+}
+
+/// A client's restore snoozed the card's task while the user typed to it: the card is held until
+/// the user's next step. Their zoom step, only a look, released it and closed Decisions' tab.
+#[test]
+fn a_zoom_step_leaves_a_held_card_on_show() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::TaskGo { id: None }.into(),
+        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null}]", 3).sent_by(Origin::Socket),
+        Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
+    ])
+    .unwrap();
+}
+
+/// A user's session read, answering the resume a done task's card asked for, put the agent's events
+/// it carried in the conversation: only the shell's runner reports them.
+#[test]
+fn a_users_session_read_reports_no_agents_events() {
+    let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+    replay(&[
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
+    ])
+    .unwrap();
 }

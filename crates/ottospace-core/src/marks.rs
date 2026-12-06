@@ -201,13 +201,8 @@ pub enum MarkInput {
     Rename { mark: MarkId, text: crate::edit::Field },
     /// A mark waits for its letter.
     SetKey { mark: MarkId },
-    /// A workbook's name is being typed, as a mark's is. `tab`: the title of that tab of it.
-    Workbook {
-        workbook: WorkbookId,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        tab: Option<usize>,
-        text: crate::edit::Field,
-    },
+    /// A workbook's name is being typed, as a mark's is.
+    Workbook { workbook: WorkbookId, text: crate::edit::Field },
     /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
     Tab { tab: u32, text: crate::edit::Field },
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
@@ -937,13 +932,14 @@ impl Model {
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
             // A Decisions card ends with its run, a review list is read again from Repos, a web page
-            // (for now) ends with the app, its DevTools with its page, a conversation comes back with
+            // (for now) ends with the app, its DevTools with its page, a page of ours with the app, a conversation comes back with
             // the drawer's (`settle_talk_pane`): nothing to keep.
             Kind::Empty
             | Kind::Decision
             | Kind::Review { .. }
             | Kind::Web { .. }
             | Kind::WebTools { .. }
+            | Kind::Page { .. }
             | Kind::Conversation { .. } => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
@@ -1447,9 +1443,9 @@ impl Model {
                 self.marks.rename(mark, &text);
                 self.mark_input = None;
             }
-            Some(MarkInput::Workbook { workbook, tab, text, .. }) => {
-                let (workbook, tab, text) = (*workbook, *tab, text.text().to_string());
-                self.workbook_rename(workbook, tab, &text);
+            Some(MarkInput::Workbook { workbook, text }) => {
+                let (workbook, text) = (*workbook, text.text().to_string());
+                self.workbook_rename(workbook, &text);
                 self.mark_input = None;
             }
             Some(MarkInput::Tab { tab, text }) => {

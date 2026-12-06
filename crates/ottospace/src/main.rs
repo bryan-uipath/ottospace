@@ -768,10 +768,10 @@ pub(crate) fn rail_id(label: &str) -> String {
 /// Rail sections in order, with their icon and label.
 const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
-    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
 ];
@@ -961,9 +961,6 @@ actions!(ottospace, [OpenDecisions]);
 actions!(ottospace, [QuickNote]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
-// Save the tab on show as a workbook, add it to one, or save all the tabs as one; keep the
-// selected temporary workspace.
-actions!(ottospace, [SaveWorkbook, SaveAllWorkbook, KeepWorkbook]);
 // The repository of the focused pane's folder, to the Repos list.
 actions!(ottospace, [AddToRepos]);
 // The next start is empty: the layout is not kept this run.
@@ -1051,7 +1048,6 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new("cmd-shift-w", CloseTab, None),
-        KeyBinding::new("cmd-shift-s", SaveWorkbook, None),
         // Terminal selection. ⌘C never sends ^C: that is ⌃C.
         KeyBinding::new("cmd-c", CopySelection, None),
         KeyBinding::new("cmd-v", PasteText, None),
@@ -1310,15 +1306,13 @@ struct Workspace {
     stored: Vec<Task>,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
-    /// The workbooks' files as last read and written.
-    kept_workbooks: workbook::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
     /// A key closed a row's menu: held on, it is not for what was under the menu.
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
-    /// closed temporary workspace's panes, its Undo run out.
+    /// closed workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
@@ -1433,6 +1427,8 @@ struct Workspace {
     link_opens: u32,
     /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
     report_opens: u32,
+    /// Each page's file as a `file:` URL (`web::local_url`), checked once: a report is written once.
+    page_urls: RefCell<HashMap<ottospace_core::model::web::Page, Option<String>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     folder_picks: u32,
@@ -2199,6 +2195,7 @@ impl Workspace {
             pr_opens: 0,
             link_opens: 0,
             report_opens: 0,
+            page_urls: RefCell::default(),
             cloner: clone::Cloner::new(),
             folder_picks: 0,
             filing: Vec::new(),
@@ -2231,7 +2228,6 @@ impl Workspace {
             unsaved: None,
             stored: Vec::new(),
             kept_marks: marks::Kept::default(),
-            kept_workbooks: workbook::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
             held_effects: Vec::new(),
@@ -2294,9 +2290,8 @@ impl Workspace {
         this.offer_installed(cx);
         this.stored = this.kept_tasks(); // what was read needs no writing back
         this.restore_key_use();
-        this.restore_workbooks();
         this.restore_marks(cx);
-        // After the tasks, workbooks and marks it names; the windows a run left were given back already.
+        // After the tasks and marks it names; the windows a run left were given back already.
         if !this.restore_layout(window, cx) && hosting {
             // Repos is the way in while there are no panes: most work starts in a repository.
             this.model.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::System));
@@ -2477,7 +2472,6 @@ impl Workspace {
         self.dispatched_at = self.renders;
         self.store_tasks();
         self.store_marks();
-        self.store_workbooks();
         self.layout_changed();
         // New marks need looking for; what was found is believed a while, so this is cheap.
         self.check_marks(cx);
@@ -2761,6 +2755,9 @@ impl Workspace {
                             reuse: true,
                             at: None,
                         }),
+                        // A build that draws pages: in a pane of ours, as the user asked.
+                        (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
+                            .push(Action::PageOpen { page: ottospace_core::model::web::Page::Report { task: *task } }),
                         (Some(_), ottospace_core::routines::Report::Html)
                             if std::env::var_os("OTTOSPACE_E2E").is_some() =>
                         {
@@ -5245,12 +5242,10 @@ impl Workspace {
             "marks": self.marks_json(),
             // The name of the mark just taken off, while the Marks section offers to put it back.
             "mark_removed": self.mark_offered(),
-            // The workbooks by name: `name`, `panes` (each `kind`: `terminal`, `app` with the
-            // `app`'s name, or `empty`), `summary`, `open` with its first open `tab`, and `tabs`
-            // (each `title`, `panes`, `summary`, `open`, `tab`). No directory.
+            // The workbooks by name: `id`, `name`, `open` (on the top row) and `task` (bound to). No directory.
             "workbooks": self.workbooks_json(),
             "workbooks_closing": self.closing_json(),
-            // What the toast offers to take back (`deleted`, `updated`, `closed`), or null.
+            // What the toast offers to take back (`closed`), or null.
             "workbook_offer": self.model.workbooks.offered(),
             // A row's open menu (its …), or null: `workbook` (whose item on the top row), `selected`
             // (the item the keys are on), `items` (each `item`, `label`, `key` and `rect`).
@@ -7235,8 +7230,13 @@ impl Workspace {
         // Cells as wide as the rail, as tall as the list's header. The open section's cell has the
         // list's background, an accent bar at its left edge and no border on its right: it reads as
         // joined to the list.
-        let open = self.model.sidebar;
         let sections = self.model.sections();
+        // Calendar only while a calendar feed is set. The tools go to the foot (`Section::tool`).
+        let (mut top, mut tools) = (Vec::new(), Vec::new());
+        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
+            let cell = self.rail_section_cell(i, *section, icon, label, cx);
+            if section.tool() { tools.push(cell) } else { top.push(cell) }
+        }
         div()
             .id("rail")
             .w(px(RAIL))
@@ -7254,32 +7254,34 @@ impl Workspace {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    // Calendar only while a calendar feed is set.
-                    .children(SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate().map(
-                        |(i, (section, icon, label))| {
-                            let (section, label) = (*section, *label);
-                            let active = open == Some(section);
-                            let accent = active.then_some(theme::PRIMARY);
-                            let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
-                            ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
-                                .child(svg().path(*icon).size(px(20.)).text_color(rgb(if active {
-                                    theme::TEXT
-                                } else {
-                                    theme::MUTED
-                                })))
-                                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
-                                .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
-                                .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
-                                .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
-                                .child(self.controls.mark(rail_id(label)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
-                                }))
-                        },
-                    ))
+                    .children(top)
                     .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
             )
-            .children(self.rail_tools(cx))
+            .child(self.rail_tools(tools, cx))
+    }
+
+    /// A section's cell of the left rail: the open one raised, with an accent bar.
+    fn rail_section_cell(
+        &self,
+        i: usize,
+        section: Section,
+        icon: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.model.sidebar == Some(section);
+        let accent = active.then_some(theme::PRIMARY);
+        let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
+        ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
+            .child(svg().path(icon).size(px(20.)).text_color(rgb(if active { theme::TEXT } else { theme::MUTED })))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+            .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+            .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .child(self.controls.mark(rail_id(label)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
+            }))
     }
 
     /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
@@ -7589,6 +7591,22 @@ impl Workspace {
         self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
+    /// Page `page`'s file as a `file:` URL, checked as the report's ▤ checks it, once a page.
+    fn page_url(&self, page: &ottospace_core::model::web::Page) -> Option<String> {
+        if let Some(found) = self.page_urls.borrow().get(page) {
+            return found.clone();
+        }
+        let ottospace_core::model::web::Page::Report { task } = page;
+        let run = self.model.tasks.get(*task);
+        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
+        let url = path.map(|path| web::local_url(&path));
+        // Only a file found is kept: one written later is found then.
+        if url.is_some() {
+            self.page_urls.borrow_mut().insert(page.clone(), url.clone());
+        }
+        url
+    }
+
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
     /// for an empty pane, `Slot · Zoom` for a slot that waits.
     fn pane_title(&self, pane: &Pane) -> String {
@@ -7612,6 +7630,7 @@ impl Workspace {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
             Kind::WebTools { .. } => "DevTools".into(),
+            Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),
         }
     }
@@ -8762,6 +8781,13 @@ impl Workspace {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
+        } else if let Kind::Page { page } = &pane.kind {
+            match self.page_url(page) {
+                Some(url) => self.web_body(id, &url, cx),
+                None => {
+                    div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
+                }
+            }
         } else if let Kind::Conversation { subject } = &pane.kind {
             // The one shown is drawn here; another kept behind waits to be shown.
             let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
@@ -9119,17 +9145,20 @@ impl Workspace {
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
             let small = of == Owner::Home || (compact && !on);
-            // A temporary workspace's name is muted and italic (selected or not); its tip says it closes without saving.
-            let temporary = !self.model.space_kept(&of);
+            // A workspace's × closes it, Undo offered; another space's hides it.
+            let closes = matches!(of, Owner::Workbook { .. });
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
             let reopens = on && header && self.model.agent_chip().is_some();
-            let tip: SharedString = match () {
-                _ if temporary => format!("{title} · {}", workbook::TEMPORARY_TIP),
-                _ if reopens => format!("{title}\nOpen the conversation (⌘⇧R)"),
-                _ => title.clone(),
+            let tip: SharedString = if reopens {
+                format!(
+                    "{title}
+Open the conversation (⌘⇧R)"
+                )
+            } else {
+                title.clone()
             }
             .into();
             let colour = self.space_colour(&of);
@@ -9188,7 +9217,6 @@ impl Workspace {
                             .items_center()
                             .justify_center()
                             .text_xs()
-                            .when(temporary, |d| d.italic())
                             .child(letters[place].clone())
                             .when(activity != repo_dots::Activity::Idle, |d| {
                                 d.child(dot.absolute().top(px(-6.)).right(px(-6.)))
@@ -9217,9 +9245,8 @@ impl Workspace {
                     .child("×")
                     .child(self.controls.mark(format!("space-hide:{place}")))
                     .tooltip(move |_, cx| {
-                        // A temporary workspace's × discards it, Undo aside.
-                        let tip = if temporary {
-                            "Close (⌘⌃W): not kept, Undo on the toast"
+                        let tip = if closes {
+                            "Close (⌘⌃W): Undo on the toast"
                         } else {
                             "Hide (⌘⌃W): nothing in it stops"
                         };
@@ -9230,9 +9257,9 @@ impl Workspace {
                         this.hide_space(Some(place), window, cx);
                     }))
             });
-            // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
+            // A workspace's …: its menu, Rename (`MenuOf::Space`).
             let dots = match &of {
-                Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
+                Owner::Workbook { id } if !small && (on || share >= NARROW_SPACE) => {
                     let (id, control) = (*id, format!("space-menu:{id}"));
                     let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Space(id));
                     Some(
@@ -9271,7 +9298,7 @@ impl Workspace {
             };
             let renaming = book.is_some_and(|id| {
                 matches!(&self.model.mark_input,
-                    Some(MarkInput::Workbook { workbook, tab: None, .. }) if *workbook == id)
+                    Some(MarkInput::Workbook { workbook, .. }) if *workbook == id)
             });
             let dragged = reorder::DraggedItem { item: ReorderItem::Space { of: of.clone() }, place };
             let bar = bar.filter(|(at, _)| *at == place).map(|(_, after)| reorder::bar(&self.controls, true, after));
@@ -9330,8 +9357,7 @@ impl Workspace {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
                     None => {
                         let name = cut_text(title);
-                        let name = if header { name.flex_initial().min_w_0() } else { name.flex_1() };
-                        if temporary { name.text_color(rgb(theme::MUTED)).italic() } else { name }
+                        if header { name.flex_initial().min_w_0() } else { name.flex_1() }
                     }
                 }))
                 .children(on.then(|| context.take()).flatten())
@@ -9351,7 +9377,7 @@ impl Workspace {
                     ),
                 )
                 .children(bar)
-                // A workspace's right click: its menu at the pointer (Rename, Keep while temporary).
+                // A workspace's right click: its menu at the pointer (Rename).
                 .when_some(book, |d, id| {
                     d.on_mouse_down(
                         MouseButton::Right,
@@ -9669,13 +9695,6 @@ impl Workspace {
                             .mark_of(MarkOf::Tab(Some(id)))
                             .map(|_| div().text_color(rgb(theme::MARK)).child("◆")),
                     )
-                    // A tab of a workbook: its icon, and the workbook's name on hover.
-                    .when_some(self.workbook_of(id), |d, book| {
-                        let icon = svg().path("icons/workbook.svg").size(px(12.)).flex_none();
-                        d.child(icon.text_color(rgb(theme::MUTED))).tooltip(move |_, cx| {
-                            AnyView::from(cx.new(|_| Tooltip(format!("Workspace: {book}").into())))
-                        })
-                    })
                     .child(match renaming {
                         true => div()
                             .flex()
@@ -10115,6 +10134,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
+        Kind::Page { .. } => "Page".into(),
         Kind::Conversation { .. } => "Conversation".into(),
     }
 }
@@ -10575,12 +10595,8 @@ impl Workspace {
                 }
             }))
             // ⌘↵ is the new-task box's "start" while it has the keyboard; in a conversation, its Done;
-            // while its turn runs with a message written, "send now".
+            // "send now" while there is one to send (`talk_sends`).
             .on_action(cx.listener(|this, _: &TalkGo, window, cx| {
-                let writing = this
-                    .model
-                    .shown_chat()
-                    .is_some_and(|chat| chat.transcript.turn.is_some() && !chat.draft.text().trim().is_empty());
                 // ⌘↵ in Go to's files: the file below (its binding comes before the palette's keys).
                 let files =
                     this.model.palette.as_ref().is_some_and(|p| p.view() == ottospace_core::commands::View::Files);
@@ -10588,7 +10604,7 @@ impl Workspace {
                     this.dispatch(Action::GoToSplit, this.input, window, cx);
                 } else if this.model.bug.is_some() {
                     this.bug_send(window, cx);
-                } else if writing && this.model.talk_typing() {
+                } else if this.model.talk_sends() && this.model.talk_typing() {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
@@ -10628,9 +10644,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
             .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
-            .on_action(cx.listener(|this, _: &SaveWorkbook, window, cx| this.save_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveAllWorkbook, window, cx| this.save_all_workbook(window, cx)))
-            .on_action(cx.listener(|this, _: &KeepWorkbook, window, cx| this.keep_workspace(window, cx)))
             .on_action(cx.listener(|this, _: &AddToRepos, window, cx| this.add_focused_folder(window, cx)))
             .on_action(cx.listener(|this, _: &StartFresh, window, cx| {
                 drop(this.dispatch(Action::StartFresh, this.input, window, cx))
@@ -10828,7 +10841,16 @@ impl Render for Workspace {
             Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
-        self.web.sync(webs.collect(), tools.collect());
+        let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Page { page } => Some((p.id, page.clone())),
+                _ => None,
+            })
+            .collect();
+        let local =
+            pages.iter().map(|(id, page)| (*id, self.page_url(page), shown.contains(id), keyboard == Some(*id)));
+        let local = local.collect();
+        self.web.sync(webs.collect(), tools.collect(), local);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

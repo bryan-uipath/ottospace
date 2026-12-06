@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Made-up report</title>
+<style>
+body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}
+h1{font-size:20px;margin:0 0 6px}.lvl{display:inline-block;padding:2px 8px;border-radius:10px;background:#7a2a2a;color:#ffd7d7;font-size:12px}
+table{border-collapse:collapse;margin-top:16px}td,th{border-bottom:1px solid #333;padding:6px 14px;text-align:left}
+a{color:#7ab7ff}.blocked{margin-top:18px;color:#999;font-size:13px}
+</style></head><body>
+<h1>Made-up CI: main red since 09:00</h1><span class="lvl">critical</span>
+<table><tr><th>Run</th><th>Result</th><th>Failed test</th></tr>
+<tr><td>#101</td><td>failed</td><td>made_up_layout_test</td></tr>
+<tr><td>#102</td><td>failed</td><td>made_up_layout_test</td></tr>
+<tr><td>#103</td><td>failed</td><td>made_up_layout_test</td></tr></table>
+<p><a href="https://example.com/made-up-run/103">Open run #103</a> (opens in your browser)</p>
+<p class="blocked" id="net">Network: checking…</p>
+<img src="https://example.com/made-up-pixel.png" onerror="document.getElementById('net').textContent='Network: blocked (an image from example.com did not load)'" onload="document.getElementById('net').textContent='Network: an image LOADED (not blocked)'">
+</body></html>

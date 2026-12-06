@@ -41,6 +41,7 @@ impl Model {
                 Kind::Decision => "decision",
                 Kind::Web { .. } => "web",
                 Kind::WebTools { .. } => "web_tools",
+                Kind::Page { .. } => "page",
                 Kind::Conversation { .. } => "conversation",
             };
             Some(word.to_string())
@@ -232,6 +233,18 @@ mod tests {
         assert_eq!(m.mode(), Mode::App);
         let effects = m.update(start());
         assert_eq!((effects, m.mode()), (vec![Effect::Parked(2)], Mode::Annotate));
+    }
+
+    #[test]
+    fn send_opens_no_new_task_box() {
+        let mut m = model();
+        let features = crate::features::Features::all();
+        m.update(Action::SetFeatures { features });
+        m.update(start());
+        m.update(Action::BugWhole);
+        m.update(Action::FieldEdit { edit: Edit::Insert("the box stays".into()) });
+        m.update(send());
+        assert_eq!(m.compose_line(), None, "its conversation fills its new workspace");
     }
 
     #[test]

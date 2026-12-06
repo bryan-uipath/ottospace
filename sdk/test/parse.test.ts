@@ -200,9 +200,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     capture: { key: null, bar: null, picture: null, encoded: [], pending: 0, dir: null },
     bug: { icon: false, report: null, blanked: null, pixels: null, controls: null },
     spaces: [
-      { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
-      { of: { kind: "workbook", id: 1 }, hidden: false, selected: true, tabs: [0], tasks: [], front: null, worktree: "/code/app", glyph: { kind: "app", name: "Notes" }, indicator: "working", kept: true },
-      { of: { kind: "task", id: 1 }, hidden: true, selected: false, tabs: [1], tasks: [1], front: 1, worktree: null, glyph: { kind: "tasks" }, indicator: "needs_you", kept: true },
+      { of: { kind: "home" }, hidden: false, selected: false, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle" },
+      { of: { kind: "workbook", id: 1 }, hidden: false, selected: true, tabs: [0], tasks: [], front: null, worktree: "/code/app", glyph: { kind: "app", name: "Notes" }, indicator: "working" },
+      { of: { kind: "task", id: 1 }, hidden: true, selected: false, tabs: [1], tasks: [1], front: 1, worktree: null, glyph: { kind: "tasks" }, indicator: "needs_you" },
     ],
     badges: { "1": "FL" },
     status_bar: {
@@ -393,6 +393,17 @@ test("a web pane parses: never a URL", () => {
   const parsed = snapshot({ ...reply, state: { ...state, features: ["routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
   assert.deepEqual(parsed.state.features, ["routines"]);
+});
+
+test("a conversation pane parses: whose it is", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const panes = [
+    { id: 1, kind: { type: "conversation", subject: 3 } },
+    { id: 2, kind: { type: "conversation", subject: { runner: "claude", id: "made-up" } } },
+  ];
+  const parsed = snapshot({ ...reply, state: { ...state, panes } });
+  assert.deepEqual(parsed.state.panes.map((p) => p.kind), panes.map((p) => p.kind));
 });
 
 test("task_names parses as a flag, and a task's name as its row's words", () => {

@@ -1372,59 +1372,6 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
 
 #[test]
 #[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
-fn a_workbook_hosts_its_apps_window_again_beside_its_terminal() {
-    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-workbook", "CANARY_SOCKET", &[]);
-    wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
-        "otto-workbook",
-        "OTTOSPACE_SOCKET",
-        &[
-            ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
-            ("OTTOSPACE_SHELL", "/bin/sh"),
-        ],
-    );
-    let state = || otto.call(json!({"cmd": "state"}));
-    let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
-    let kinds = |state: &Value| -> Vec<String> {
-        let panes = state["state"]["panes"].as_array().cloned().unwrap_or_default();
-        panes.iter().filter_map(|pane| pane["kind"]["type"].as_str().map(str::to_string)).collect()
-    };
-
-    // The app's window beside a terminal, saved by the user's key under the tab's name. The
-    // workspace made for the app alone shows the app on the top row; with the terminal, its name.
-    let alone = otto.call(json!({"cmd": "open_app", "name": CANARY}));
-    assert_eq!(alone["spaces"][1]["glyph"], json!({"kind": "app", "name": CANARY}), "{}", alone["spaces"]);
-    let beside = otto.call(json!({"cmd": "split"}));
-    assert_eq!(beside["spaces"][1]["glyph"], json!({"kind": "name"}));
-    let saved = user_key("cmd-shift-s");
-    let book = &saved["workbooks"][0];
-    // Kinds and the app; a terminal's kept history (`lines`, `· history`) depends on what its shell printed.
-    let saved_panes: Vec<(&Value, &Value)> =
-        book["panes"].as_array().unwrap().iter().map(|p| (&p["kind"], &p["app"])).collect();
-    assert_eq!(saved_panes, [(&json!("app"), &json!(CANARY)), (&json!("terminal"), &Value::Null)], "{book}");
-    let summary = book["summary"].as_str().unwrap_or_default();
-    assert!(summary.starts_with(&format!("1 terminal · {CANARY}")) && book["open"] == json!(true), "{book}");
-
-    // Its tab closes: the window goes back to the app. Go-to (⌘P) opens it again: the same
-    // split, the app's window in its pane (no title is kept to find it by) and a new shell.
-    let closed = otto.call(json!({"cmd": "close_tab", "index": 0}));
-    assert_eq!((kinds(&closed), closed["hosted"].as_object().map(|h| h.len())), (vec![], Some(0)));
-    for keys in ["cmd-p", "w o r k", "enter"] {
-        user_key(keys);
-    }
-    let built =
-        wait_for("the window in the workbook's pane", || Some(state()).filter(|s| kinds(s) == ["app", "terminal"]));
-    assert_eq!(built["hosted"].as_object().map(|h| h.len()), Some(1), "{}", built["state"]["panes"]);
-    assert_eq!(built["state"]["panes"][0]["kind"]["title"], "Canary 1");
-    // The save's note may still show: information now, no longer an error.
-    let note = built["notice"].as_str().unwrap_or("Saved ");
-    assert!(built["workbooks"][0]["open"] == json!(true) && note.starts_with("Saved "), "{}", built["notice"]);
-}
-
-#[test]
-#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
 fn a_restored_layout_hosts_its_running_apps_window_again_beside_its_terminal() {
     let home = support::temp(&format!("otto-apps-layout-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("make the folder");

@@ -98,7 +98,7 @@ impl Model {
     }
 
     /// The drop: the item carried takes its place. A workspace's space makes the workspaces' order
-    /// the user's from then on, kept in each file (`Workbook::order`); a repository's, in the settings.
+    /// the user's from then on (`Workbook::order`); a repository's, in the settings.
     pub(crate) fn reorder_drop(&mut self, effects: &mut Vec<Effect>) {
         let Some(Reorder { item, to }) = self.reorder.take() else { return };
         match item {
@@ -196,7 +196,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::{Action, Origin};
-    use crate::workbook::Workbook;
 
     #[test]
     fn move_among_skips_what_is_not_shown() {
@@ -217,20 +216,14 @@ mod tests {
 
     const UIDS: [&str; 4] = ["000000000000000a", "000000000000000b", "000000000000000c", "000000000000000d"];
 
-    /// A model with kept workbooks named `names`, read from files as at start, each open on the top row.
+    /// A model with workbooks named `names`, each open on the top row.
     fn books(names: &[&str]) -> Model {
         let mut m = Model::default();
-        let workbooks = names.iter().zip(UIDS).map(|(name, uid)| file(uid, name, None)).collect();
-        m.update(Action::RestoreWorkbooks { workbooks }.sent_by(Origin::System));
-        for id in m.workbooks.list.iter().map(|book| book.id).collect::<Vec<_>>() {
-            m.update(Action::SpaceOpen { space: Owner::Workbook { id } });
+        for (name, uid) in names.iter().zip(UIDS) {
+            m.update(Action::WorkbookNew { uid: uid.into() });
+            m.workbook_rename(m.workbooks.list.iter().map(|book| book.id).max().unwrap_or_default(), name);
         }
         m
-    }
-
-    fn file(uid: &str, name: &str, order: Option<u32>) -> Workbook {
-        let text = serde_json::json!({ "version": 2, "id": uid, "name": name, "tabs": [], "order": order });
-        crate::workbook::parse(&text.to_string(), uid).expect("reads")
     }
 
     fn names(m: &Model) -> Vec<String> {
@@ -255,7 +248,7 @@ mod tests {
         drag(&mut m, "Zoom", 0);
         assert_eq!(names(&m), ["Zoom", "Arima", "Slack"]);
         // A rename no longer sorts, and + puts the new one at the end.
-        m.workbook_rename(id(&m, "Zoom"), None, "Zed");
+        m.workbook_rename(id(&m, "Zoom"), "Zed");
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         assert_eq!(names(&m), ["Zed", "Arima", "Slack", "Workspace 2"]);
     }
@@ -268,7 +261,7 @@ mod tests {
         assert_eq!(m.reorder(), Some(&Reorder { item, to: 1 }));
         m.update(Action::ReorderCancel);
         assert_eq!((names(&m), m.reorder()), (vec!["Arima".into(), "Slack".into(), "Zoom".into()], None));
-        // A closing temporary one is not on the row: places count the spaces shown only.
+        // A closing one is not on the row: places count the spaces shown only.
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         let temp = id(&m, "Workspace 2");
         let index = row(&m).iter().position(|of| *of == Owner::Workbook { id: temp });
@@ -276,29 +269,6 @@ mod tests {
         drag(&mut m, "Arima", 2);
         assert_eq!(names(&m), ["Slack", "Zoom", "Arima"]);
         assert!(m.workbooks.closing(temp));
-    }
-
-    #[test]
-    fn the_order_comes_back_from_the_files_after_a_restart() {
-        let mut m = books(&["Arima", "Slack", "Zoom"]);
-        drag(&mut m, "Zoom", 0);
-        let files: Vec<(String, String)> =
-            m.workbooks.stored().map(|book| (book.uid.clone(), crate::workbook::write(book))).collect();
-        // Read back in any order, as a folder lists them; one an older build wrote, with none, goes last.
-        let mut read: Vec<Workbook> =
-            files.iter().rev().map(|(uid, text)| crate::workbook::parse(text, uid).expect("reads")).collect();
-        read.insert(0, file(UIDS[3], "Alpha", None));
-        let mut again = Model::default();
-        again.update(Action::RestoreWorkbooks { workbooks: read }.sent_by(Origin::System));
-        assert_eq!(names(&again), ["Zoom", "Arima", "Slack", "Alpha"]);
-    }
-
-    #[test]
-    fn an_older_files_workspace_read_between_placed_ones_takes_none_of_their_places() {
-        let read = vec![file(UIDS[0], "A", Some(0)), file(UIDS[1], "Legacy", None), file(UIDS[2], "B", Some(1))];
-        let mut m = Model::default();
-        m.update(Action::RestoreWorkbooks { workbooks: read }.sent_by(Origin::System));
-        assert_eq!(names(&m), ["A", "B", "Legacy"]);
     }
 
     #[test]
@@ -370,12 +340,11 @@ mod tests {
         assert_eq!((listed(&m).last(), row(&m)), (Some(&first), after));
     }
 
-    /// Home, three kept workspaces a, b, c (listed so), and task 1's space at the row's end.
+    /// Home, three workspaces a, b, c (listed so), and task 1's space at the row's end.
     fn three_and_a_task() -> (Model, [Owner; 4]) {
         let mut m = Model::default();
         for uid in ["00000000000000e1", "00000000000000e2", "00000000000000e3"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
-            m.update(Action::WorkbookKeep { workbook: m.workbooks.list.last().map_or(0, |book| book.id) });
         }
         let (state, assign) = (crate::tasks::State::Running, Default::default());
         m.update(Action::TaskAdd { title: "fix".into(), priority: 1, state, tab: None, assign });
@@ -426,24 +395,21 @@ mod tests {
     fn a_tasks_tab_keeps_its_place_as_the_workspaces_around_it_close_come_back_and_move() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
         carry(&mut m, &t, 2);
-        let hide = |m: &mut Model, of: &Owner| {
-            let index = row(m).iter().position(|shown| shown == of);
-            m.update(Action::SpaceHide { index });
-        };
-        // a closed: the task's tab is second; a back: where it was, before it.
+        // a hidden: the task's tab is second; a back: where it was, before it.
         hide(&mut m, &a);
         assert_eq!(row(&m), [Owner::Home, t.clone(), b.clone(), c.clone()]);
         m.update(Action::SpaceOpen { space: a.clone() });
         assert_eq!(row(&m), [Owner::Home, a.clone(), t.clone(), b.clone(), c.clone()]);
-        // a removed: the ones after it move up one.
-        let Owner::Workbook { id } = a else { panic!("a workspace's space") };
-        m.update(Action::WorkbookRemove { workbook: id, tab: None });
+        // a closed: the ones after it move up one.
+        let index = row(&m).iter().position(|shown| *shown == a);
+        m.update(Action::SpaceHide { index });
         assert_eq!(row(&m), [Owner::Home, t, b, c]);
     }
 
+    /// A client's ×: hidden, still listed (the user's closes it).
     fn hide(m: &mut Model, of: &Owner) {
         let index = row(m).iter().position(|shown| shown == of);
-        m.update(Action::SpaceHide { index });
+        m.update(Action::SpaceHide { index }.sent_by(Origin::Socket));
     }
 
     /// The whole row, hidden spaces too.
@@ -518,7 +484,6 @@ mod tests {
         let file = m.layout_file(&[], &[], 0);
         let mut again = Model::default();
         again.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        again.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let layout = Box::new(file);
         again.update(
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: true }.sent_by(Origin::System),
@@ -531,7 +496,6 @@ mod tests {
         let mut m = Model::default();
         for uid in ["00000000000000e1", "00000000000000e2"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
-            m.update(Action::WorkbookKeep { workbook: m.workbooks.list.last().map_or(0, |book| book.id) });
         }
         let last = row(&m)[2].clone();
         m.update(Action::ReorderOver { item: ReorderItem::Space { of: last }, to: 1 });
@@ -540,7 +504,6 @@ mod tests {
         let before = names(&m);
         let file = m.layout_file(&[], &[], 0);
         let mut again = Model::default();
-        again.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let layout = Box::new(file);
         again.update(
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: true }.sent_by(Origin::System),
