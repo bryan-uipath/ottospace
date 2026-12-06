@@ -809,6 +809,12 @@ impl Model {
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
         let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
+        // Tabs in panes: Decisions opens on its card alone; a card's conversation open beside it stays (the next card's).
+        let beside = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+        let open = match self.features.on(Feature::PaneTabs) && *self.space() == Owner::Decisions {
+            true => self.with_stacked(self.leaves_of(self.active)).iter().any(beside),
+            false => open,
+        };
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();

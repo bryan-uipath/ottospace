@@ -556,6 +556,23 @@ mod tests {
         assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
     }
 
+    /// Tabs in panes: no drawer, so a client's box, the editor's and the fresh start's are centred.
+    #[test]
+    fn with_tabs_in_panes_every_box_is_centred() {
+        let features = crate::features::Features::all().with(crate::features::Feature::PlaceBox, false);
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: features.clone() });
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.compose_centred());
+        m.update(Action::EditorOpen);
+        assert!(m.edits_compose() && m.compose_centred());
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features });
+        assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert!(m.compose_centred());
+    }
+
     /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.
     #[test]
     fn a_clients_draft_opens_the_drawer_with_its_box() {

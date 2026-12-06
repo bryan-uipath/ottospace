@@ -1734,7 +1734,7 @@ task): a workspace of one pane, a card, for each question a task's agent waits o
 waiting longest. Its place on the top row reads "Decisions · 2 of 5" over a thin bar. On the card: 1–9 pick, ↑↓ move, space picks, ↵ sends (the agent
 resumes), S skips it (shown next time), L puts its task off for an
 hour (snoozed), Esc closes. Other… is typed in the drawer. ⌘L talks the card over in the drawer,
-on its task; the right rail shows it. Panes you add close when you answer, skip or put off the
+on its task; the right rail shows it (with `pane_tabs`: its conversation a pane beside the card). Panes you add close when you answer, skip or put off the
 card. A card answered elsewhere leaves; after the last, Decisions closes and the tab you came from is back. Never kept.
 Only you open, answer, skip or close it. Design: [attention/decisions.md](ai/attention/decisions.md).
 

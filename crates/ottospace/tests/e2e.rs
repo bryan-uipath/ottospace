@@ -13585,10 +13585,10 @@ fn start_two_asking(otto: &Otto) {
     otto.wait_for("the second question card", |o| asks(o, "2").then_some(()));
 }
 
-fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
+fn decisions_setup(name: &str, extra: &[(&str, &str)]) -> (Otto, PathBuf, PathBuf) {
     let questions = json!([{"question": "Which colour?", "header": "Colour", "multiSelect": false,
         "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]);
-    let (root, record, env) = native_setup(name, &ask_fixtures(questions), &[]);
+    let (root, record, env) = native_setup(name, &ask_fixtures(questions), extra);
     let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
@@ -13608,7 +13608,7 @@ fn decisions(o: &Otto) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_answers_card_by_card_and_closes_after_the_last() {
-    let (otto, record, root) = decisions_setup("decisions");
+    let (otto, record, root) = decisions_setup("decisions", &[]);
     let from = otto.call(json!({"cmd": "state"}))["state"]["active"].clone();
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
@@ -13642,6 +13642,33 @@ fn decisions_answers_card_by_card_and_closes_after_the_last() {
     let list = j["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
     let needs = list.iter().find(|t| t["id"] == *task).map(|t| t["state"].clone());
     assert!(j["state"]["decisions"].is_null() && needs == Some(json!("needs_you")), "{}", j["state"]["talk"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Tabs in panes (`pane_tabs`): Decisions opens on its card alone; ⌘L splits the card's
+/// conversation beside the card, both on show, no drawer.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_decisions_talks_the_card_over_beside_it() {
+    let (otto, _, root) = decisions_setup("decisions-panes", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.user_key("cmd-j");
+    otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
+    let kinds = |r: &Value| -> Vec<String> {
+        let leaves = r["state"]["layout"].to_string();
+        let panes = r["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let shown = |p: &&Value| leaves.contains(&p["id"].to_string());
+        panes.iter().filter(shown).map(|p| p["kind"]["type"].as_str().unwrap_or("").to_string()).collect()
+    };
+    let open = otto.drawn();
+    assert_eq!(kinds(&open), ["decision"], "the card alone: {}", open["state"]["panes"]);
+    let talked = otto.user_key("cmd-l");
+    let mut shown = kinds(&talked);
+    shown.sort();
+    assert_eq!(shown, ["conversation", "decision"], "beside it: {}", talked["state"]["layout"]);
+    let drawn = otto.drawn();
+    assert!(drawn["overlays"]["drawer"].is_null(), "no drawer: {}", drawn["overlays"]);
+    assert!(decisions(&otto).is_object(), "Decisions stays");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -13684,7 +13711,7 @@ fn decisions_put_this_weeks_focus_first() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_skip_and_later_send_nothing() {
-    let (otto, record, root) = decisions_setup("decisions-skip");
+    let (otto, record, root) = decisions_setup("decisions-skip", &[]);
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
     otto.user_key("s");
@@ -13710,7 +13737,7 @@ fn decisions_skip_and_later_send_nothing() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_refuses_a_client() {
-    let (otto, record, root) = decisions_setup("decisions-client");
+    let (otto, record, root) = decisions_setup("decisions-client", &[]);
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-j"}));
     assert!(reply["state"]["decisions"].is_null(), "{reply}");
     assert_eq!(reply["notice"], "only the user opens, answers, skips, puts off or closes Decisions");
