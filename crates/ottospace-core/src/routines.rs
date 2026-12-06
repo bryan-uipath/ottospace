@@ -1145,6 +1145,17 @@ mod tests {
         let third = run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
         assert_eq!(state(&m, third).map(|s| s.0), Some(State::Done));
         assert_eq!(state(&m, first), Some((State::NeedsYou, false, 1)));
+        // A dip, then the level the user saw again: it stays the highest, nothing brought back.
+        m.tasks.dismiss(first);
+        run(&mut m, r#"{"level":"critical","incident_key":"main-red"}"#);
+        run(&mut m, r#"{"level":"immediate","incident_key":"main-red","evidence":["e"]}"#);
+        assert_eq!(state(&m, first), Some((State::NeedsYou, true, 1)));
+        let level = |m: &Model| m.tasks.get(first).and_then(|t| t.verdict.as_ref().map(|v| v.level));
+        assert_eq!(level(&m), Some(Level::Immediate));
+        // Its own later turn (a reply to the user) that wrote none: the verdict, its key, stay.
+        let again = Action::RoutineVerdict { task: first, text: None, report: None };
+        m.update(again.sent_by(Origin::System));
+        assert_eq!(level(&m), Some(Level::Immediate));
         // Another key, or none, stands apart.
         let other = run(&mut m, r#"{"level":"critical","incident_key":"flaky"}"#);
         let keyless = run(&mut m, r#"{"level":"critical"}"#);

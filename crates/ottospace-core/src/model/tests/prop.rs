@@ -6710,8 +6710,13 @@ impl Run {
                         }
                         _ => false,
                     };
+                    let normal = |text: &Option<String>| {
+                        text.as_deref()
+                            .and_then(crate::routines::Verdict::read)
+                            .is_some_and(|v| v.level == crate::routines::Level::Normal)
+                    };
                     let done = origin == Origin::System
-                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task || cleared(*t));
+                        && matches!(&action, Action::RoutineVerdict { task: t, text, .. } if Subject::Task(*t) == *task || (normal(text) && cleared(*t)));
                     ensure!(
                         (user || done) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"

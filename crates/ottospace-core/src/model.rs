@@ -10872,33 +10872,40 @@ impl Model {
         if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
             return;
         }
-        let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
+        self.tasks.set_report(id, report);
+        // A later turn that wrote none (a reply to the user) says nothing new: its verdict stays.
+        if text.is_none() && self.tasks.get(id).is_some_and(|t| t.verdict.is_some()) {
+            return;
+        }
+        let mut verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
         let (level, normal) = (verdict.level, verdict.level == Level::Normal);
         let earlier = self.open_incident(id, &verdict.incident_key);
         self.tasks.set_verdict(id, verdict.clone());
-        self.tasks.set_report(id, report);
-        match earlier {
-            // `normal` on the key clears it: not while the user's turn runs in it.
-            Some((prev, _)) if normal => {
-                if !self.works(&Subject::Task(prev)) {
+        if normal {
+            // `normal` on the key clears it: not a run the user is at work in.
+            for (prev, _) in earlier {
+                if !self.run_at_work(prev) {
                     self.verdict_done(prev, effects);
                 }
             }
-            // One open task a key: the earlier one says it, put away as the user left it unless
-            // higher; this run is done.
-            Some((prev, before)) => {
-                if level.rank() > before.rank() {
-                    self.bring_back(prev);
-                }
-                self.tasks.set_verdict(prev, verdict);
-                self.verdict_done(id, effects);
-                return;
+            self.verdict_done(id, effects);
+        } else if let Some(&(prev, before)) = earlier.first() {
+            // One open task a key, the first: it says the highest level since, put away as the
+            // user left it unless higher; this run is done.
+            match level.rank().cmp(&before.rank()) {
+                std::cmp::Ordering::Greater => self.bring_back(prev),
+                std::cmp::Ordering::Less => verdict.level = before,
+                std::cmp::Ordering::Equal => {}
             }
-            None => {}
-        }
-        if normal {
+            self.tasks.set_verdict(prev, verdict);
             self.verdict_done(id, effects);
         }
+    }
+
+    /// Run `id`'s agent runs, or a start or resume of it is on its way.
+    fn run_at_work(&self, id: TaskId) -> bool {
+        let run = Subject::Task(id);
+        self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
     }
 
     /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
@@ -10911,16 +10918,20 @@ impl Model {
         }
     }
 
-    /// The latest open run of run `id`'s routine on incident `key` (none: no key), with its level.
-    fn open_incident(&self, id: TaskId, key: &str) -> Option<(TaskId, crate::routines::Level)> {
-        let routine = self.tasks.get(id)?.routine.clone().filter(|_| !key.is_empty())?;
+    /// The open runs of run `id`'s routine on incident `key` (none: no key), oldest first, with
+    /// their levels.
+    fn open_incident(&self, id: TaskId, key: &str) -> Vec<(TaskId, crate::routines::Level)> {
+        let routine = self.tasks.get(id).and_then(|t| t.routine.clone()).filter(|_| !key.is_empty());
+        let Some(routine) = routine else { return Vec::new() };
         let same = |t: &&Task| {
             // Put away (dismissed, snoozed, held), still open.
             let open = !matches!(t.state, State::Done | State::Cleaned);
             t.id != id && open && routine_of(t, &routine)
         };
         let keyed = |t: &Task| Some((t.id, t.verdict.as_ref().filter(|v| v.incident_key == key)?.level));
-        self.tasks.list.iter().filter(same).filter_map(keyed).max_by_key(|(id, _)| *id)
+        let mut runs: Vec<_> = self.tasks.list.iter().filter(same).filter_map(keyed).collect();
+        runs.sort_unstable_by_key(|(id, _)| *id);
+        runs
     }
 
     /// `routines.json` as the model holds it.
@@ -11011,10 +11022,7 @@ impl Model {
     /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.
     /// Its row offers ■ then, ▶ otherwise.
     pub fn routine_stoppable(&self, name: &str) -> bool {
-        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
-            let run = Subject::Task(task.id);
-            self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&task.id)
-        })
+        self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| self.run_at_work(task.id))
     }
 
     /// The routine `name`'s latest run: its newest task.
