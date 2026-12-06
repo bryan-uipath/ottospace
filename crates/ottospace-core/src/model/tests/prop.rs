@@ -8377,6 +8377,27 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A conversation's pane reopened it after Esc folded the drawer, but not the drawer's state: the
+/// next step, even a refused one, opened it.
+#[test]
+fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
+    replay(&[
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 200,
+            state: State::Cleaned,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OverlayDismiss.sent_by(Origin::User),
+        Action::TalkModel { model: "claude-haiku-5-5".into() }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
 /// then filled it, still listed as waiting.
 #[test]
