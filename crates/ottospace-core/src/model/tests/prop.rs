@@ -2076,7 +2076,7 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkSendNow,
     |g| Action::QueueRemove { id: g.rng.below(6) as u64 },
     |g| Action::QueueEdit { id: g.rng.below(6) as u64 },
-    |g| Action::QueueSendNow { id: g.rng.below(6) as u64 },
+    |_| Action::QueueSendAll,
     |g| Action::AgentSendFailed {
         task: g.subject(),
         text: g.rng.pick(&["go on", "and the docs"]).to_string(),
@@ -5495,7 +5495,7 @@ impl Run {
                 | Action::AppUsed { .. }
                 | Action::TalkSend
                 | Action::TalkSendNow
-                | Action::QueueSendNow { .. }
+                | Action::QueueSendAll
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
