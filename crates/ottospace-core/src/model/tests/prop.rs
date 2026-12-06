@@ -8541,6 +8541,18 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
     .unwrap();
 }
 
+/// A client closed the pane of the chat the user typed in: it took the keys from the chat.
+#[test]
+fn seed_237_a_client_leaves_the_chats_pane_open() {
+    replay(&[
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::Close { pane: Some(2) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
 /// from the chat typed in.
 #[test]
