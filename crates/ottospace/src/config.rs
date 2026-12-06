@@ -183,6 +183,13 @@ pub fn routines_dir() -> Option<PathBuf> {
     routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
 }
 
+/// A routine run's folder, `<home>/runs/<routines::run_folder>`, as an absolute path: its agent
+/// writes its verdict and report there. None with no home.
+pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {
+    let home = get().home.as_ref()?;
+    std::path::absolute(home.join("runs").join(ottospace_core::routines::run_folder(task))).ok()
+}
+
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
 /// until it starts again.
 fn routines_locked(home: &Path) -> bool {

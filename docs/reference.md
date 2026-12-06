@@ -1809,8 +1809,8 @@ for permissions (a prompt makes its task need you), unless its routine is armed,
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
 the run since it started and nobody edited it (skills, images, its words). ottobot's
-`$OTTO_REPORT`, `$OTTO_VERDICT`, `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says
-what it would have written. The row says `running` or `needs you` while its latest run does. While
+`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says what it would have written (the
+verdict and report files are, below). The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
@@ -1838,6 +1838,15 @@ kept in `routines.json` over a restart. **Resume** fires from the next scheduled
 passed while paused is not made up, also after a restart. While a run's agent runs, ■ replaces
 ▶ and stops it, as its conversation's Stop does; the task stays. Only you pause, resume or
 stop: a client's click does none of them.
+**Verdicts.** A run's agent gets ottobot's `$OTTO_VERDICT`, `$OTTO_REPORT` and `$OTTO_REPORT_MD`,
+files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts). When its turn
+ends (in the terminal view: when its agent exits), ottospace reads the verdict once (64 KB at most,
+never through a link) and removes the file, so a later turn says its own: `normal` makes the run
+done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
+`immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
+the level while the run needs you, and its hover starts with the last verdict's level and headline,
+as plain text. Only ottospace reads a verdict: a client's is refused. Reports are written, not yet
+opened by ottospace (`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set).
 The run is a task like any other, in Tasks. ottospace reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden

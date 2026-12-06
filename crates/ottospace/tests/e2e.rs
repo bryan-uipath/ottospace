@@ -23580,6 +23580,90 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_verdict_says_whether_its_run_needs_the_user() {
+    // A made-up routine whose stand-in agent writes a made-up verdict to `$OTTO_VERDICT` and ends
+    // its turn: `normal` is done, out of the inbox; `critical` needs the user, at P2.
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let root = support::temp(&format!("ottospace-e2e-routine-verdict-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up outcome."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), [init, said, done.to_string()].join("\n") + "\n").unwrap();
+    let verdict = root.join("verdict.json");
+    std::fs::write(&verdict, r#"{"level":"normal","headline":"made-up all green"}"#).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-verdict", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("FAKE_VERDICT", verdict.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-verdict", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let run_now = |n: usize| {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+        // The same rect twice: the sidebar sliding in moves what it holds.
+        let last = std::cell::Cell::new(None);
+        let play = otto.wait_for("▶ at rest", |o| {
+            let now = o.control_opt("routine-run:0")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(play);
+        otto.wait_for("the run's verdict read", |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let row = state["routines_bar"]["rows"][0].clone();
+            let tasks = state["state"]["tasks"]["list"].as_array()?.len();
+            (tasks == n && !row["run"]["level"].is_null()).then_some(row)
+        })
+    };
+
+    // `normal`: done, its agent stopped; the verdict file is the run's own, in its folder.
+    let row = run_now(1);
+    assert_eq!((&row["run"]["state"], &row["run"]["level"]), (&json!("done"), &json!("normal")), "{row}");
+    let given = std::fs::read_to_string(record.join("otto_verdict")).unwrap_or_default();
+    let runs = home.join("runs").canonicalize().unwrap();
+    let given = Path::new(given.trim()).to_path_buf();
+    let folder = given.parent().and_then(|dir| dir.canonicalize().ok());
+    assert!(folder.is_some_and(|dir| dir.starts_with(&runs)), "{given:?}");
+    // Read once: a later turn's end reads its own, never this one's.
+    assert!(!given.exists(), "{given:?} kept");
+    let task = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    assert_eq!(task["verdict"]["headline"], "made-up all green", "{task}");
+    otto.wait_for("its agent stopped", |o| {
+        o.call(json!({"cmd": "state"}))["state"]["agents"].as_array()?.is_empty().then_some(())
+    });
+
+    // `critical`: the next run needs the user, at P2.
+    std::fs::write(&verdict, r#"{"level":"critical","summary":"Made-up red. Since 9:00."}"#).unwrap();
+    let row = run_now(2);
+    assert_eq!((&row["run"]["state"], &row["run"]["level"]), (&json!("needs_you"), &json!("critical")), "{row}");
+    let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let task = list.as_array().and_then(|l| l.iter().find(|t| t["id"] == row["run"]["task"]).cloned());
+    let task = task.unwrap_or_default();
+    assert_eq!((&task["priority"], &task["verdict"]["headline"]), (&json!(2), &json!("Made-up red")), "{task}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.

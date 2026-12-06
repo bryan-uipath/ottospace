@@ -879,6 +879,13 @@ impl Gen<'_> {
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
+            verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
+                level: {
+                    use crate::routines::Level as L;
+                    self.rng.pick(&[L::Normal, L::Critical, L::Immediate, L::Unassessed])
+                },
+                ..crate::routines::Verdict::unassessed()
+            }),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
             } else {
@@ -2456,6 +2463,17 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
+    |g| {
+        let text = g.rng.pick(&[
+            None,
+            Some(r#"{"level":"normal","headline":"all green"}"#),
+            Some(r#"{"severity":"critical","summary":"Red. Again."}"#),
+            Some(r#"{"level":"immediate","evidence":["5xx 9% vs 0.1%"]}"#),
+            Some(r#"{"level":"later"}"#),
+            Some("not json"),
+        ]);
+        Action::RoutineVerdict { task: g.task(), text: text.map(String::from) }
+    },
     |g| {
         let placed = (0..g.rng.below(4)).map(|_| g.project_path()).collect();
         let used = (0..g.rng.below(3)).map(|_| (g.project_path(), g.time())).collect();
@@ -6660,7 +6678,13 @@ impl Run {
                     );
                 }
                 Effect::StopAgent { task } => {
-                    ensure!(user && m.agent_runs(task), "{origin:?} stops the agent of {task:?}, or none runs");
+                    // Or a run's own `normal` verdict, read by ottospace: it is done.
+                    let done = origin == Origin::System
+                        && matches!(&action, Action::RoutineVerdict { task: t, .. } if Subject::Task(*t) == *task);
+                    ensure!(
+                        (user || done) && m.agent_runs(task),
+                        "{origin:?} stops the agent of {task:?}, or none runs"
+                    );
                 }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
@@ -6741,6 +6765,11 @@ impl Run {
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
                     ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
+                }
+                // A verdict is read for a routine run whose turn just ended, needing the user.
+                Effect::RoutineVerdictRead { task } => {
+                    let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
+                    ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {

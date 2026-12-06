@@ -306,6 +306,17 @@ impl Model {
         self.set_aside(id, effects);
     }
 
+    /// A routine run whose verdict is `normal`: done, its agent stopped, off the rail, with no
+    /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
+    /// away, its space would move the drawer on (`follow_space`) under the user.
+    pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.tasks.set_state(id, State::Done);
+        if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
+            self.set_aside(id, effects);
+        }
+    }
+
     /// Done would close the task's workspace: the one made for it (with its own worktree,
     /// `Task::made`, or one git still makes), no other task there not done.
     fn done_closes(&self, id: TaskId) -> bool {

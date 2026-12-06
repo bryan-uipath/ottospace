@@ -568,6 +568,21 @@ export interface Task {
   colour?: number;
   /** The routine it is a run of, by name. Absent: no routine's. */
   routine?: string;
+  /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
+  verdict?: Verdict;
+}
+
+/** How much a routine run's outcome needs the user; `unassessed`: no valid verdict. */
+export type VerdictLevel = "normal" | "critical" | "immediate" | "unassessed";
+
+/** A routine run's verdict, as its agent wrote `$OTTO_VERDICT` (ottobot's format). Empty fields are absent. */
+export interface Verdict {
+  level: VerdictLevel;
+  incident_key?: string;
+  headline?: string;
+  summary?: string;
+  evidence?: string[];
+  action?: string;
 }
 
 /** A bug report's mark: a box (0..1 of the picture, from its top left) or the whole app (`rect` null), and the user's comment. */
@@ -1021,7 +1036,7 @@ export interface RoutineRow {
   /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
   missed: boolean;
   /** Its latest run's task, or null: none yet. */
-  run: { task: number; state: TaskState } | null;
+  run: { task: number; state: TaskState; level: VerdictLevel | null } | null;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }

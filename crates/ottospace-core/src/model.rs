@@ -2515,6 +2515,12 @@ pub enum Action {
     /// `routines.json` is not what ottospace last wrote: something else wrote it (a run's agent
     /// may, to arm a file of its own). The arms in memory are written back. The shell's alone.
     RoutineArmsChanged,
+    /// Routine run `task`'s turn ended (`Effect::RoutineVerdictRead`): its `$OTTO_VERDICT` file's
+    /// text (none: no file, or too large). The core reads it (`Model::routine_verdict`). The shell's alone.
+    RoutineVerdict {
+        task: TaskId,
+        text: Option<String>,
+    },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
@@ -3432,6 +3438,7 @@ impl Action {
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
+            | Action::RoutineVerdict { .. }
             | Action::RestoreProjects { .. }
             | Action::SetCalendar { .. }
             | Action::CalendarRead { .. }
@@ -3640,7 +3647,8 @@ impl Action {
             | Action::RoutineOpen { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
-            | Action::RoutineStop { .. } => Some(Feature::Routines),
+            | Action::RoutineStop { .. }
+            | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -4396,6 +4404,11 @@ pub enum Effect {
     /// Write the hidden sessions to their file (`terminal_tasks`): the whole list, replacing it.
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
+    },
+    /// Routine run `task`'s turn ended: read its `$OTTO_VERDICT` file (`routines::run_folder`), at
+    /// most `routines::MAX_VERDICT` bytes, opened plain, and answer `RoutineVerdict`.
+    RoutineVerdictRead {
+        task: TaskId,
     },
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
@@ -6014,7 +6027,9 @@ impl Model {
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-            Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+            Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
@@ -6700,6 +6715,7 @@ impl Model {
         let ticked = matches!(sent.action, Action::Tick { .. });
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.repo_unhold();
@@ -9253,6 +9269,9 @@ impl Model {
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
                 }
             }
+            // The shell's read alone: a key or click of the user's is none.
+            Action::RoutineVerdict { .. } if self.by_user => {}
+            Action::RoutineVerdict { task, text } => self.routine_verdict(task, text.as_deref(), effects),
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
             Action::RoutineOpen { name } => {
@@ -10762,6 +10781,46 @@ impl Model {
         self.talk_to(Subject::Task(id), true, effects);
     }
 
+    /// A routine run whose turn just ended (running before this step, needing the user now): its
+    /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
+    /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
+    /// permission prompt: its verdict is read when it exits.
+    fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::Routines) {
+            return;
+        }
+        let ran = |id: TaskId| before.contains(&(id, State::Running));
+        let ended = |id: TaskId| {
+            let run = Subject::Task(id);
+            let idle = |chat: &chat::Chat| {
+                let t = &chat.transcript;
+                t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+            };
+            !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
+        };
+        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
+        let reads: Vec<Effect> =
+            runs.filter(|t| ended(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
+        effects.extend(reads);
+    }
+
+    /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
+    /// out of the inbox; `critical` or `immediate`, it needs the user at P2 or P1; none valid, it
+    /// needs the user, unassessed. Only while it still needs the user and was not put away.
+    fn routine_verdict(&mut self, id: TaskId, text: Option<&str>, effects: &mut Vec<Effect>) {
+        use crate::routines::{Level, Verdict};
+        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
+        if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
+            return;
+        }
+        let verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
+        let normal = verdict.level == Level::Normal;
+        self.tasks.set_verdict(id, verdict);
+        if normal {
+            self.verdict_done(id, effects);
+        }
+    }
+
     /// `routines.json` as the model holds it.
     fn save_routines(&self) -> Effect {
         Effect::SaveRoutineArms { kept: self.routines.kept() }
@@ -10863,7 +10922,11 @@ impl Model {
 
     /// The routine `name`'s latest run, as its row says it.
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
-        self.routine_last(name).map(|task| crate::routines::Run { task: task.id, state: task.state })
+        let run = |task: &Task| {
+            let level = task.verdict.as_ref().map(|verdict| verdict.level);
+            crate::routines::Run { task: task.id, state: task.state, level }
+        };
+        self.routine_last(name).map(run)
     }
 
     /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
@@ -13570,6 +13633,7 @@ mod tests {
         Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
         Action::RoutineArmsChanged,
+        Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
         Action::CalendarRead { .. },
         Action::CallSeen { .. },
@@ -14077,6 +14141,7 @@ mod tests {
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::RoutineArmsChanged,
+            Action::RoutineVerdict { task: 1, text: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
@@ -14873,7 +14938,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(crate::routines::SHELLS_ALONE)
                     }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -23218,7 +23285,9 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged if origin == Origin::Socket => {
+                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(crate::routines::SHELLS_ALONE)
                     }
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),

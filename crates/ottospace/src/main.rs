@@ -2730,6 +2730,10 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::RoutineVerdictRead { task } => {
+                    let text = self.model.tasks.get(*task).and_then(routines::read_verdict);
+                    agents.push(Action::RoutineVerdict { task: *task, text });
+                }
                 Effect::SaveRoutineArms { kept } => {
                     if let Err(err) = self.routines.save(kept) {
                         self.error = Some(format!("routines.json: {err}"));
