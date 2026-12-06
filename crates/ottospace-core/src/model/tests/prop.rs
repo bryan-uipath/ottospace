@@ -8523,6 +8523,28 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
     .unwrap();
 }
 
+/// Pane tabs turned on while a capture was annotated: the conversation's pane was stacked over the
+/// picture's pane, hiding it.
+#[test]
+fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
 /// from the chat typed in.
 #[test]
