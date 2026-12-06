@@ -8377,6 +8377,37 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Restored tasks dropped an adopted session's task: its pane went empty, but the box missed the
+/// arrival, so the next step, a refused one too, took it in (`place_seen`).
+#[test]
+fn seed_265_a_gone_tasks_pane_emptied_is_seen_by_the_place_box() {
+    let found = Found {
+        runner: "codex".into(),
+        id: "s1".into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: None,
+        last_activity: None,
+        len: None,
+        active: true,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found], day: 0 }.sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        Action::SessionAdopt { runner: "codex".into(), id: "s1".into() }.sent_by(Origin::User),
+        restore_tasks("[]", 0).sent_by(Origin::User),
+        Action::ReorderCancel.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// A conversation's pane stacked over a terminal in visual mode left visual mode on the pane behind it.
 #[test]
 fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
