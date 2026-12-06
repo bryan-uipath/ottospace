@@ -6400,7 +6400,7 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // Only the shell's runner reports events (System); a client never does.
-            // Only the shell's runner reports an agent's events (a user's is dropped in `chat_act`).
+            // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -9152,6 +9152,9 @@ impl Model {
                     self.chat_restart(subject, effects);
                 }
             }
+            // Only the shell's runner reports an agent's events: a user's read that carries some is none
+            // (as a client's is refused).
+            Action::SessionRead { past, .. } if self.by_user && !past.is_empty() => {}
             Action::SessionRead { runner, id, found, past } => {
                 let found = found.and_then(|found| sessions::kept(vec![found]).pop());
                 let found = found.filter(|found| (&found.runner, &found.id) == (&runner, &id));
@@ -21601,6 +21604,29 @@ mod tests {
         m.update(Action::ComposeSubmit { open: true });
         let talk = m.talk.as_ref().and_then(|talk| talk.task.task());
         assert_eq!((m.tab_task(), talk, m.compose.as_ref().map(Field::text)), (Some(2), Some(2), None));
+    }
+
+    /// A done task's card asks its session read; a user's read carrying an agent's events answers
+    /// nothing (only the shell's runner reports them), the shell's goes on with them on show.
+    #[test]
+    fn a_users_session_read_reports_no_agents_events() {
+        const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130004";
+        let task = format!(
+            "[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{UUID}\",\"state\":null}}}}]"
+        );
+        let mut m = Model::default();
+        m.update(
+            Action::RestoreTasks { tasks: serde_json::from_str(&task).unwrap(), floor: 1 }.sent_by(Origin::System),
+        );
+        let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: true };
+        assert!(m.update(Action::TaskCard { id: 1, ticket: None }).contains(&read));
+        let past = vec![crate::transcript::Event::TurnStarted];
+        let answer = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past };
+        let chats = m.chats.clone();
+        assert_eq!(m.update(answer.clone()), []);
+        assert_eq!(m.chats, chats, "the user's read put events in the conversation");
+        assert_ne!(m.update(answer.sent_by(Origin::System)), []);
+        assert_ne!(m.chats, chats);
     }
 
     #[test]
