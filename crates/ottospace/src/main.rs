@@ -6623,7 +6623,7 @@ impl Workspace {
         if self.model.rail_focus == Some(RailFocus::More)
             && matches!(pressed, Some(ListKey::Open { .. } | ListKey::Side(1)))
         {
-            return self.open_row_menu(MenuOf::RailTools, true, window, cx);
+            return self.open_rail_more(window, cx);
         }
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
@@ -7246,13 +7246,17 @@ impl Workspace {
         let sections = self.model.sections();
         // Calendar only while a calendar feed is set. The tools go to the foot (`Section::tool`).
         let (mut top, mut tools) = (Vec::new(), Vec::new());
-        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
-            let cell = self.rail_section_cell(i, *section, icon, label, cx);
-            if section.tool() { tools.push(cell) } else { top.push(cell) }
-        }
         // A short window: the tools fold into one … (`rail_folded`).
-        if self.model.rail_folded() {
-            tools = vec![self.rail_more_cell(cx)];
+        let folded = self.model.rail_folded();
+        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
+            match section.tool() {
+                false => top.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true if !folded => tools.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true => {}
+            }
+        }
+        if folded {
+            tools.push(self.rail_more_cell(cx));
         }
         // The rail's height in cells under its divider, for the core's fold.
         let cells = self.rail_cells.clone();
@@ -7293,8 +7297,23 @@ impl Workspace {
         ui::rail_cell("rail-more", ui::Side::Left, active.then_some(theme::PRIMARY), state)
             .child(div().text_lg().text_color(rgb(colour)).child("…"))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("More".into()))))
+            // What the folded cells would say: a meeting near, a tool that needs you.
+            .children(self.model.sections().contains(&Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+            .children(
+                self.model
+                    .sections()
+                    .into_iter()
+                    .any(|s| s.tool() && self.model.section_marked(s))
+                    .then(|| self.needs_you_dot()),
+            )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
+    }
+
+    /// The …'s menu by a key, the keys on its first tool. The opening key held does not take it.
+    fn open_rail_more(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.open_row_menu(MenuOf::RailTools, true, window, cx);
+        self.row_menu_spent = self.model.row_menu().is_some();
     }
 
     /// Tells the core the left rail's room as last laid out: a resize may fold or unfold its tools.
@@ -10821,6 +10840,10 @@ impl Workspace {
                 this.dispatch(Action::FocusDir { dir: Dir::Left }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
+                // On the left rail's …: its menu, as → in list mode.
+                if this.model.rail_focus == Some(RailFocus::More) && this.input == Origin::User {
+                    return this.open_rail_more(window, cx);
+                }
                 this.dispatch(Action::FocusDir { dir: Dir::Right }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusUp, window, cx| {

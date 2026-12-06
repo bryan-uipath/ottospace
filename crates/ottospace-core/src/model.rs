@@ -661,6 +661,32 @@ impl Section {
         }
     }
 
+    /// Its name in the state: `skills`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Repos => "repos",
+            Section::Projects => "projects",
+            Section::Tasks => "tasks",
+            Section::Routines => "routines",
+            Section::Skills => "skills",
+            Section::Calendar => "calendar",
+            Section::Marks => "marks",
+        }
+    }
+
+    /// Its words, as its cell's tooltip: `Skills`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Repos => "Repos",
+            Section::Projects => "Projects",
+            Section::Tasks => "Tasks",
+            Section::Routines => "Routines",
+            Section::Skills => "Skills",
+            Section::Calendar => "Calendar",
+            Section::Marks => "Marks",
+        }
+    }
+
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
         matches!(self, Section::Skills | Section::Calendar | Section::Marks)

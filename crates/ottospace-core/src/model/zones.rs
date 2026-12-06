@@ -217,7 +217,7 @@ impl Model {
     }
 
     /// A section's list, with the keyboard on the row it was on when it was left, else its first.
-    fn open_section(&mut self, section: Section, effects: &mut Vec<Effect>) {
+    pub(crate) fn open_section(&mut self, section: Section, effects: &mut Vec<Effect>) {
         self.leave(effects);
         (self.rail_focus, self.sidebar) = (None, Some(section));
         let kept = self.list_kept.0.filter(|(of, _)| *of == section).map(|(_, row)| row);
@@ -486,6 +486,15 @@ mod tests {
         m.update(Action::RowMenuMove { delta: 1 }.sent_by(Origin::User));
         m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
         assert_eq!((m.sidebar, m.row_menu().is_none()), (Some(Section::Calendar), true));
+        // ↵ on one, as ↵ on its cell: its list with the keys, and never closed by it.
+        for _ in 0..2 {
+            m.update(open.clone().sent_by(Origin::User));
+            m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
+            assert_eq!((m.sidebar, m.focus_target()), (Some(Section::Skills), Target::List(0)));
+        }
+        // ← from its list: on the …, the section still open (the sidebar not pinned).
+        assert_eq!((user(&mut m, Dir::Left), m.sidebar), (Target::RailMore, Some(Section::Skills)));
+        m.update(Action::LeaveList.sent_by(Origin::User));
         // Unfolded under it, the open menu closes.
         m.update(open.sent_by(Origin::User));
         m.update(Action::RailRoom { cells: 9 });

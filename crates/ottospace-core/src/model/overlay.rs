@@ -147,7 +147,7 @@ impl Model {
 
     /// Pinned, it stays open: only the keyboard leaves it.
     fn close_overlay_sidebar(&mut self) {
-        let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_));
+        let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore);
         if !self.sidebar_pinned {
             self.sidebar = None;
         }
@@ -201,7 +201,7 @@ impl Model {
         if before.origin != Origin::User {
             return;
         }
-        let left = |target: Target| matches!(target, Target::List(_) | Target::Rail(_));
+        let left = |target: Target| matches!(target, Target::List(_) | Target::Rail(_) | Target::RailMore);
         let right = |target: Target| matches!(target, Target::Drawer | Target::Inspector | Target::DrawerRail(_));
         let target = self.focus_target();
         let own =

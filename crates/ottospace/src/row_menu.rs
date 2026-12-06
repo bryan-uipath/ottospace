@@ -122,7 +122,8 @@ impl Workspace {
     /// (a name cannot be typed in visual mode): the menu closes and the status bar says why.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let stood = self.model.row_menu_action(index);
-        let why = stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits(&stood)));
+        let why =
+            stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits_for(&stood, self.input)));
         match why.filter(|_| self.input == Origin::User) {
             Some(why) => {
                 self.dispatch(Action::RowMenuClose, self.input, window, cx);

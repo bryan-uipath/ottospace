@@ -108,9 +108,7 @@ impl Item {
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
-            Item::Tool(Section::Skills) => "skills",
-            Item::Tool(Section::Calendar) => "calendar",
-            Item::Tool(_) => "marks",
+            Item::Tool(section) => section.name(),
         }
     }
 
@@ -144,9 +142,7 @@ impl Item {
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
-            Item::Tool(Section::Skills) => "Skills",
-            Item::Tool(Section::Calendar) => "Calendar",
-            Item::Tool(_) => "Marks",
+            Item::Tool(section) => section.label(),
         }
     }
 }
@@ -469,6 +465,8 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
+            Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),
             action @ Action::ToggleSection { .. } => self.act(action, effects),
             // The shell opens the dialog with its look; the core only closed the menu.
             Action::SlotDialogOpen { .. } => {}

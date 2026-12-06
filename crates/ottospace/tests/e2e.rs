@@ -11127,7 +11127,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
 
 /// A short window folds the left rail's tools (Skills and Marks here) into one …: Repos and Tasks
 /// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
-/// section; the keys stop on the … once, ↵ lists them, Esc closes. At CI's size nothing folds.
+/// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
@@ -11171,11 +11171,12 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
     assert_eq!(focus("down"), json!({"rail": "repos"}));
     assert_eq!(focus("up"), json!("rail_more"));
-    // ↵ lists the tools, the keys on the first; Esc closes the list, the keyboard the pane's.
-    let listed = otto.user_key("enter");
+    // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.
+    let listed = otto.user_key("cmd-alt-right");
     assert_eq!((listed["row_menu"]["rail_tools"].as_bool(), &listed["row_menu"]["selected"]), (Some(true), &json!(0)));
-    let back = otto.user_key("escape");
-    assert_eq!((&back["row_menu"], &back["focus"]), (&Value::Null, &json!({"pane": 1})), "{}", back["focus"]);
+    let opened = otto.user_key("enter");
+    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 0})), "{}", opened["focus"]);
+    assert_eq!(opened["state"]["sidebar"], "skills");
     drop(otto);
 
     // At CI's size the tools are drawn whole.
