@@ -101,7 +101,8 @@ impl Workspace {
         let late = flying.left.elapsed() > WAIT;
         match (into, drawn) {
             (Some(_), Some(_)) if flying.since.is_none() && !late => flying.since = Some(Instant::now()),
-            // Closed mid-way, drawn late (a grow then would pop up mid-air), or Reduce Motion: it ends.
+            // Drawn late (a grow then would pop up after the box is gone), Reduce Motion, or closed
+            // mid-way: it ends.
             (Some(_), _) if flying.since.is_none() && (late || calm) => {
                 self.fly.now = None;
                 return None;
