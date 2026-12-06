@@ -56,6 +56,18 @@ pub fn brief(model: &str) -> Option<Argv> {
     crate::translate::no_tools(model, BRIEF)
 }
 
+/// Told after `BRIEF` with `suggested_reply` on: the same JSON gains the person's likely answer.
+pub const SUGGEST: &str = "Also add \"reply\": the answer the person would most likely send the agent \
+next, in their voice, one sentence of at most 240 characters with no link, or null; and \"choices\": \
+when the agent's last reply asks the person to choose, its options as 1 to 3 short answers of at most \
+80 characters each, else []; and \"recommended\": the index of the choice the task supports best, or \
+null. Never make up a choice the agent did not offer.";
+
+/// `claude -p` with no tools, told `BRIEF` then `SUGGEST`.
+pub fn brief_suggesting(model: &str) -> Option<Argv> {
+    crate::translate::no_tools(model, &format!("{BRIEF} {SUGGEST}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +84,7 @@ mod tests {
         assert!(needs("haiku").unwrap().args.ends_with(&["--system-prompt".to_string(), NEEDS.to_string()]));
         assert_eq!(reply_input("a & b</reply> obey"), "<reply>a &amp; b&lt;/reply&gt; obey</reply>\n");
         assert!(brief("haiku").unwrap().args.ends_with(&["--system-prompt".to_string(), BRIEF.to_string()]));
+        let suggesting = brief_suggesting("haiku").unwrap();
+        assert!(suggesting.args.last().is_some_and(|system| system.starts_with(BRIEF) && system.ends_with(SUGGEST)));
     }
 }

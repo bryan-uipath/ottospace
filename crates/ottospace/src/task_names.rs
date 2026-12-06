@@ -64,9 +64,13 @@ impl Workspace {
                 summarize_env,
                 Box::new(move |answer| Action::TaskNeeds { id, item, answer }),
             ),
-            Effect::SummarizeTask { id, item, input } => (
+            Effect::SummarizeTask { id, item, input, suggest } => (
                 input,
-                ottospace_agents::summarize::brief,
+                if suggest {
+                    ottospace_agents::summarize::brief_suggesting
+                } else {
+                    ottospace_agents::summarize::brief
+                },
                 "OTTOSPACE_TASK_SUMMARY",
                 Box::new(move |answer| Action::TaskSummarized { id, item, answer }),
             ),

@@ -15,6 +15,7 @@ import type {
   AgentDial,
   ChatSelection,
   ChatSummary,
+  ChatSuggestion,
   ChatWorking,
   AgentLine,
   Btw,
@@ -1576,6 +1577,12 @@ function chatSummary(value: unknown, at: string): ChatSummary {
     artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
     open: bool(o.open, `${at}.open`),
     links: num(o.links, `${at}.links`),
+    suggestion: orNull((value: unknown, at: string): ChatSuggestion => {
+      const s = fields(value, at);
+      const kind = oneOf(["reply", "choices"] as const, "a suggestion's kind")(s.kind, `${at}.kind`);
+      if (kind === "reply") return { kind };
+      return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
+    })(o.suggestion, `${at}.suggestion`),
   };
 }
 

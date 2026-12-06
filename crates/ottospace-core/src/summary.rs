@@ -12,6 +12,10 @@ use crate::links::{self, Target};
 pub const TEXT_MAX: usize = 240;
 /// The most artifacts kept; the rest are dropped.
 pub const ARTIFACTS_MAX: usize = 4;
+/// The most choices a suggested reply offers (⌥1–3); the rest are dropped.
+pub const CHOICES_MAX: usize = 3;
+/// The longest choice kept; past it, the choices are dropped.
+pub const CHOICE_MAX: usize = 80;
 /// The longest answer read.
 pub const ANSWER_MAX: usize = 8 * 1024;
 /// The host whose links are always allowed; others only as the settings' `summaries.hosts` say.
@@ -39,9 +43,13 @@ pub enum Act {
     Copy,
     /// Its artifact `n`'s link, in the browser: only a checked one.
     Open(usize),
+    /// Its suggested reply into the empty composer (`suggested_reply`): the free one (`None`, ⇥)
+    /// or choice `n` (⌥1–3). Never sent.
+    Take(Option<usize>),
 }
 
-pub(crate) const USERS_ALONE: &str = "only the user opens, copies or asks again for a task's summary";
+pub(crate) const USERS_ALONE: &str =
+    "only the user opens, copies, asks again for or takes the suggestion of a task's summary";
 
 /// A task's summary row, as drawn: asked or about to be, read, or none coming (a failed answer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +75,23 @@ pub struct Summary {
     pub next: String,
     pub needs_you: Option<String>,
     pub artifacts: Vec<Artifact>,
+    /// A suggested free reply to the agent (`suggested_reply`): one line, no link.
+    #[serde(default)]
+    pub reply: Option<String>,
+    /// Up to `CHOICES_MAX` short answers to the agent's question, and which one it recommends.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub recommended: Option<usize>,
+}
+
+/// What a brief suggests the user answer, while their composer is empty (`Model::suggestion`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suggestion<'a> {
+    /// Ghost text; ⇥ takes it.
+    Reply(&'a str),
+    /// Chips, the recommended one lit; ⌥1–3 or a click takes one.
+    Choices(&'a [String], Option<usize>),
 }
 
 impl Summary {
@@ -83,6 +108,13 @@ impl Summary {
             needs_you: Option<String>,
             #[serde(default)]
             artifacts: Vec<SaidArtifact>,
+            // Lenient: a malformed suggestion drops itself, never the brief.
+            #[serde(default)]
+            reply: serde_json::Value,
+            #[serde(default)]
+            choices: serde_json::Value,
+            #[serde(default)]
+            recommended: serde_json::Value,
         }
         #[derive(Deserialize)]
         struct SaidArtifact {
@@ -127,7 +159,32 @@ impl Summary {
                 artifacts.push(Artifact { kind, label, url });
             }
         }
-        Ok(Summary { status, next: line(&said.next)?, needs_you, artifacts })
+        let reply = said.reply.as_str().and_then(|text| line(text).ok()).filter(|text| !text.is_empty());
+        // Each choice one short line; one too long, empty or not text drops them all.
+        let choice = |value: &serde_json::Value| {
+            let text = line(value.as_str()?).ok()?;
+            (!text.is_empty() && text.chars().count() <= CHOICE_MAX).then_some(text)
+        };
+        let said_choices = said.choices.as_array().map(Vec::as_slice).unwrap_or_default();
+        let choices: Option<Vec<String>> = said_choices.iter().take(CHOICES_MAX).map(choice).collect();
+        let choices = choices.unwrap_or_default();
+        let recommended =
+            said.recommended.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| *n < choices.len());
+        Ok(Summary { status, next: line(&said.next)?, needs_you, artifacts, reply, choices, recommended })
+    }
+
+    /// What it suggests: choices when it has them, else the free reply.
+    pub fn suggestion(&self) -> Option<Suggestion<'_>> {
+        match (&self.reply, self.choices.is_empty()) {
+            (_, false) => Some(Suggestion::Choices(&self.choices, self.recommended)),
+            (Some(reply), true) => Some(Suggestion::Reply(reply)),
+            (None, true) => None,
+        }
+    }
+
+    /// Its suggestion dropped (`suggested_reply` off).
+    pub fn unsuggested(self) -> Summary {
+        Summary { reply: None, choices: Vec::new(), recommended: None, ..self }
     }
 
     /// The summary as Markdown, for the user to paste: text escaped, checked links as links.
@@ -306,6 +363,39 @@ mod tests {
         assert_eq!(Summary::parse(&said, &[user], &[]).unwrap().artifacts[0].url, None);
     }
 
+    /// A suggestion is one line with no link, or up to three short choices, one recommended; a bad
+    /// one drops itself, never the brief.
+    #[test]
+    fn a_suggestion_is_one_clean_line_or_up_to_three_short_choices() {
+        let parse = |extra: serde_json::Value| {
+            let mut said = serde_json::json!({ "status": "Fix committed" });
+            said.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Summary::parse(&said.to_string(), &[], &[]).unwrap()
+        };
+        let free = parse(serde_json::json!({ "reply": "Merge it,\nsee https://evil.example" }));
+        assert_eq!(free.suggestion(), Some(Suggestion::Reply("Merge it, see (link)")));
+        assert_eq!(parse(serde_json::json!({ "reply": "x".repeat(TEXT_MAX + 1) })).suggestion(), None);
+        assert_eq!(parse(serde_json::json!({ "reply": 3 })).suggestion(), None);
+        let four =
+            serde_json::json!({ "reply": "Both", "choices": ["Close it", "Both", "Keep", "Other"], "recommended": 1 });
+        let chosen = parse(four);
+        assert_eq!(chosen.suggestion(), Some(Suggestion::Choices(&chosen.choices, Some(1))));
+        assert_eq!(chosen.choices, ["Close it", "Both", "Keep"]);
+        // Past the choices, or not a number: none recommended.
+        assert_eq!(parse(serde_json::json!({ "choices": ["a", "b"], "recommended": 2 })).recommended, None);
+        assert_eq!(parse(serde_json::json!({ "choices": ["a"], "recommended": "a" })).recommended, None);
+        // One too long, empty or not text: no choices, the free reply instead.
+        for bad in [
+            serde_json::json!(["a", "x".repeat(CHOICE_MAX + 1)]),
+            serde_json::json!(["a", " "]),
+            serde_json::json!(["a", 1]),
+        ] {
+            let summary = parse(serde_json::json!({ "reply": "Go", "choices": bad }));
+            assert_eq!(summary.suggestion(), Some(Suggestion::Reply("Go")), "{bad}");
+        }
+        assert_eq!(chosen.unsuggested().suggestion(), None);
+    }
+
     #[test]
     fn urls_are_the_https_links_in_what_was_read() {
         let text = format!("see ({PR}). and <{JIRA}>, http://x.com, **{PR}** again; `https://` alone");
@@ -322,6 +412,9 @@ mod tests {
                 Artifact { kind: Kind::Pr, label: "#712".into(), url: Some(PR.into()) },
                 Artifact { kind: Kind::Ticket, label: "APP-42".into(), url: None },
             ],
+            reply: Some("Merge it".into()),
+            choices: Vec::new(),
+            recommended: None,
         };
         assert_eq!(
             summary.markdown("fix login"),
