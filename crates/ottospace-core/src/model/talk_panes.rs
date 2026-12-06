@@ -38,6 +38,7 @@ impl Model {
             }
             if talk.keys && self.focused != Some(id) {
                 self.reveal(id, effects);
+                self.leave_visual(effects);
                 self.focused = Some(id);
             }
             return false;
@@ -72,6 +73,8 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
+        // It takes the focus: visual mode on the terminal it covers or leaves ends (seed 42).
+        self.leave_visual(effects);
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
         true

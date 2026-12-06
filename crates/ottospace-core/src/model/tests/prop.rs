@@ -11540,3 +11540,37 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
     ])
     .unwrap();
 }
+
+/// Decisions turned off leaves its space: the open conversation gets a pane over the terminal in
+/// visual mode and takes the focus, so visual mode ends (`settle_talk_pane`).
+#[test]
+fn seed_42_a_conversations_new_pane_ends_visual_mode() {
+    replay(&[
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::ToggleVisual.sent_by(Origin::User),
+        set_features(&[
+            "slots",
+            "agent_mode",
+            "zoom_out",
+            "city_live_layer",
+            "city_kinds",
+            "web_panes",
+            "routines",
+            "place_box",
+            "ax_mode",
+            "pane_tabs",
+            "skills",
+        ])
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
