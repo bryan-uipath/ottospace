@@ -11219,7 +11219,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
-/// A short window folds the left rail's tools (Skills and Marks here) into one …: Repos and Tasks
+/// A short window folds the left rail's tools (Skills, Marks, the transcript here) into one …: Repos and Tasks
 /// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
 /// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
@@ -11228,7 +11228,15 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     // Skills shows while a home is named for it: the shots' made-up one.
     let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/skills/user");
     let skills = ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap());
-    let otto = Otto::launch_with("rail-more", &[SKILLS, skills, ("OTTOSPACE_E2E_WINDOW", "1024x240")]);
+    // Tabs in panes, a transcript to be had: its cell folds too.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/drawer-rail-many/fixture.jsonl");
+    let env = [
+        ("OTTOSPACE_FEATURES", "skills,pane_tabs"),
+        skills,
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1024x240"),
+    ];
+    let otto = Otto::launch_with("rail-more", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
@@ -11244,7 +11252,27 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     user_click(at(more, 0.5, 0.5));
     let menu = otto.drawn()["row_menu"].clone();
     let names: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
-    assert_eq!((menu["rail_tools"].as_bool(), names), (Some(true), vec!["skills", "marks"]), "{menu}");
+    assert_eq!((menu["rail_tools"].as_bool(), names), (Some(true), vec!["skills", "marks", "transcript"]), "{menu}");
+    // The transcript's line does its cell's click: shown over the panes, again hidden.
+    for shown in [true, false] {
+        let menu = otto.drawn()["row_menu"].clone();
+        let menu = if menu.is_null() {
+            user_click(at(more, 0.5, 0.5));
+            otto.drawn()["row_menu"].clone()
+        } else {
+            menu
+        };
+        user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+        let state = otto.drawn();
+        assert_eq!(
+            (&state["drawer"]["transcript_left"], &state["row_menu"]),
+            (&json!(shown), &Value::Null),
+            "{}",
+            state["drawer"]
+        );
+    }
+    user_click(at(more, 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
     let marks = rect(&menu["items"][1]["rect"]);
     assert!(marks[0] >= more[0] + more[2] && marks[1] + marks[3] <= more[1] + more[3] + 1., "{marks:?} by {more:?}");
     // Marks opens its section, and the list is gone.
@@ -11274,9 +11302,12 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     drop(otto);
 
     // At CI's size the tools are drawn whole.
-    let otto = Otto::launch_with("rail-whole", &[SKILLS, skills, ("OTTOSPACE_E2E_WINDOW", "1024x674")]);
+    let mut env = env;
+    env[3] = ("OTTOSPACE_E2E_WINDOW", "1024x674");
+    let otto = Otto::launch_with("rail-whole", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.wait_for("the tools drawn", |o| o.control_opt("rail:skills"));
+    assert!(otto.control_opt("rail:transcript").is_some());
     assert!(otto.control_opt("rail:more").is_none());
 }
 

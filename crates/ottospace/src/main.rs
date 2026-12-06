@@ -7298,13 +7298,15 @@ impl Workspace {
     /// The left rail's …, its tools folded: a click or its label opens their menu. Raised while
     /// one of them is open.
     fn rail_more_cell(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.model.sidebar.is_some_and(Section::tool);
+        let active = self.model.sidebar.is_some_and(Section::tool) || self.model.transcript_left();
+        let recording = self.model.listen.on.as_ref().is_some_and(|on| on.status == ottospace_core::listen::Status::On);
         let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::More));
         let colour = if active { theme::TEXT } else { theme::MUTED };
         ui::rail_cell("rail-more", ui::Side::Left, active.then_some(theme::PRIMARY), state)
             .child(div().text_lg().text_color(rgb(colour)).child("…"))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("More".into()))))
-            // What the folded cells would say: a meeting near, a tool that needs you.
+            // What the folded cells would say: a meeting near, a tool that needs you, a recording.
+            .when(recording && self.model.rail_transcript(), |d| d.child(drawer_rail::recording_dot()))
             .children(self.model.sections().contains(&Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children(
                 self.model

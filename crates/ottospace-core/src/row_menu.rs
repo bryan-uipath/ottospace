@@ -69,6 +69,8 @@ pub enum Item {
     Model(u8),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
+    /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
+    TranscriptShow,
 }
 
 impl Serialize for Item {
@@ -109,6 +111,7 @@ impl Item {
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
             Item::Tool(section) => section.name(),
+            Item::TranscriptShow => "transcript",
         }
     }
 
@@ -143,6 +146,7 @@ impl Item {
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
             Item::Tool(section) => section.label(),
+            Item::TranscriptShow => "Transcript",
         }
     }
 }
@@ -243,7 +247,10 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
-            MenuOf::RailTools => return self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool).collect(),
+            MenuOf::RailTools => {
+                let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
+                return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
+            }
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -388,6 +395,7 @@ impl Model {
             }
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
+            (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
             }
@@ -459,7 +467,9 @@ impl Model {
             Action::TabEdit { tab } => self.tab_edit(tab),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
-            action @ (Action::ListenPause { .. } | Action::ListenResume { .. }) => self.listen_act(action, effects),
+            action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
+                self.listen_act(action, effects)
+            }
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),

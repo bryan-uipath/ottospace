@@ -262,13 +262,17 @@ impl Model {
         };
     }
 
-    /// The left rail's tools fold into one … while, all drawn, they would leave its sections fewer
-    /// than `TOP_CELLS` cells: a short window. e.g. 3 tools in 4 cells' room fold. One tool alone
-    /// stays (the … would save nothing), and so does the transcript's cell: it shows a recording.
+    /// The left rail's foot, its tools and the transcript (`rail_transcript`), folds into one …
+    /// while, all drawn, it would leave the sections fewer than `TOP_CELLS` cells: a short window.
+    /// e.g. 4 cells in 5 cells' room fold. One cell alone stays: the … would save nothing.
     pub fn rail_folded(&self) -> bool {
-        let tools = self.sections().iter().filter(|s| s.tool()).count();
-        let transcript = usize::from(self.tools_left() && self.listen_item());
-        tools > 1 && self.rail_room.is_some_and(|room| room < tools + transcript + TOP_CELLS)
+        let foot = self.sections().iter().filter(|s| s.tool()).count() + usize::from(self.rail_transcript());
+        foot > 1 && self.rail_room.is_some_and(|room| room < foot + TOP_CELLS)
+    }
+
+    /// The transcript's cell is in the left rail's foot: with tabs in panes, while one can be had.
+    pub fn rail_transcript(&self) -> bool {
+        self.tools_left() && self.listen_item()
     }
 
     /// The left rail's room in cells, as last laid out.
@@ -423,6 +427,10 @@ mod tests {
         m.skills.on = false;
         m.calendar.on = false;
         assert!(!m.rail_folded());
+        // With the transcript's cell it is two: they fold together.
+        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        m.listen.available = true;
+        assert!(m.rail_folded());
     }
 
     #[test]
@@ -495,6 +503,19 @@ mod tests {
         // ← from its list: on the …, the section still open (the sidebar not pinned).
         assert_eq!((user(&mut m, Dir::Left), m.sidebar), (Target::RailMore, Some(Section::Skills)));
         m.update(Action::LeaveList.sent_by(Origin::User));
+        // With tabs in panes the transcript folds too, last, as drawn; its pick does its cell's
+        // click: shown over the panes, again hidden.
+        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        m.listen.available = true;
+        m.update(open.clone().sent_by(Origin::User));
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items.last(), Some(&Item::TranscriptShow), "{items:?}");
+        m.update(Action::RowMenuClose.sent_by(Origin::User));
+        for shown in [true, false] {
+            m.update(open.clone().sent_by(Origin::User));
+            m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
+            assert_eq!((m.transcript_left(), m.row_menu().is_none()), (shown, true));
+        }
         // Unfolded under it, the open menu closes.
         m.update(open.sent_by(Origin::User));
         m.update(Action::RailRoom { cells: 9 });
