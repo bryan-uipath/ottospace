@@ -6825,7 +6825,8 @@ impl Model {
         }
         self.sidebar_last = self.sidebar.or(self.sidebar_last);
         self.settle_zone();
-        // Visual mode is the focused terminal's: focus moved under it by the way (a flag turned on, a workspace followed), it ends (seed 68).
+        // Visual mode is the focused terminal's: focus moved under it (a flag on, a workspace followed), it ends
+        // (seed 68).
         if self.visual.is_some() && self.visual != self.focused {
             self.leave_visual(&mut effects);
         }
