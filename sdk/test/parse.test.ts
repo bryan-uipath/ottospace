@@ -403,6 +403,17 @@ test("an inspector pane parses: the pane it reads", () => {
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
 });
 
+test("a conversation pane parses: whose it is", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const panes = [
+    { id: 1, kind: { type: "conversation", subject: 3 } },
+    { id: 2, kind: { type: "conversation", subject: { runner: "claude", id: "made-up" } } },
+  ];
+  const parsed = snapshot({ ...reply, state: { ...state, panes } });
+  assert.deepEqual(parsed.state.panes.map((p) => p.kind), panes.map((p) => p.kind));
+});
+
 test("task_names parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;

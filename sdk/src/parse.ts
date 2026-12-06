@@ -567,6 +567,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   if (o.type === "inspector") return { type: "inspector", of: num(o.of, `${at}.of`) };
+  if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
