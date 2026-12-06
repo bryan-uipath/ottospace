@@ -515,7 +515,7 @@ Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as 
 or a click outside closes it. A command that nothing matches keeps the box open.
 
 Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
-flags](#features): each row its name, its id (`code_city`) and key, a flask for an Experimental
+flags](#features): each row its name, its id (`routines`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
 the id filters it. ↵ or a click turns the flag the other way, writes it to `settings.json` and
 applies at once. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
@@ -533,8 +533,8 @@ moves the tab on show to the end of that space's tabs.
 
 The Developer group, also the Developer menu: Accessibility Overlay (⌘⌃A), [Accessibility
 Inspector](#accessibility-inspector), Copy State as JSON
-(the reply of `{"cmd":"state"}`, to the clipboard), Spin the City and Time Its Frames (with
-`code_city` on: the city on show turns once round, a step a frame, as a steady drag; a toast and
+(the reply of `{"cmd":"state"}`, to the clipboard), Spin the City and Time Its Frames (the
+city on show turns once round, a step a frame, as a steady drag; a toast and
 the event log then give each frame's time, numbers only; Esc stops it; it runs under Reduce Motion
 too, as you asked for it), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
 new pane beside the focused one, never your shell, each timed from the key to the frame that
@@ -1326,15 +1326,15 @@ says so.
   any folder outside the checkout read.
 - A row's right click: **Open**, **Open below**, **Reveal in Finder** (your click only), **Copy
   path**; on a folder **Open terminal here**.
-- With the `review` flag, **D** on a changed file (`M` or `A`), or **Open diff** in its right
+- **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
   each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
   the file's kind; the unchanged lines between hunks folded (`⋯ 40 unchanged lines · @@ -12 +14`).
   `]c` and `[c` go to the next and previous hunk; the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
-  lists; at most 10,000 rows. D on an unchanged file is a letter, as without the flag. ↵ on it
+  lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
-- With the `review` flag, **Review changes** on a Repos row's right click (or **Review Changes**
+- **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
   the default branch (`origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`): `git diff
@@ -1347,7 +1347,7 @@ says so.
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
-- With `review` and `code_city`, a city of a checkout lights its change from that base: added
+- A city of a checkout lights its change from that base: added
   files green, modified (and renamed) blue, every other building dimmed to glass; a closed
   folder glows in the strongest kind under it (added over modified). A review list's cursor puts
   a beam on its file in the city on its tab. A click on a lit building opens its diff, through
@@ -1689,7 +1689,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `opacity` | How opaque terminals', file explorers' and file viewers' backgrounds are over their tab's city (`city_behind`): 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers' and file viewers' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; a toast asks to remove it | |
 
@@ -1711,13 +1711,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 
 | Feature | Stage | Default | What it is |
 | --- | --- | --- | --- |
-| `code_city` | Experimental | off | Code city: An empty tab or pane draws its folder (a task's checkout, a workspace's default, a repository's tab) as a 3D city, its files where they were last time |
-| `city_live_layer` | Experimental | off | Code city on a live layer: The code city drawn straight to a layer of its own under the window's content, a new picture each display refresh (with code_city) |
-| `review` | Experimental | off | Review a change: A changed file's diff in the viewer (D in the explorer, ]c and [c between hunks); Review on a Repos row: a checkout's change from its base, in reading order (]f and [f between files); with code_city, a checkout's city lights its change by kind |
-| `city_behind` | Experimental | off | Code city behind panes: A tab's city drawn behind its panes, seen through terminals, explorers and file viewers at opacity (with code_city) |
-| `city_wall_names` | Experimental | off | Names drawn in the city: The code city's top folders named on the wall of their plinth that faces the camera, deeper folders and files on labels over them, drawn with the city (with code_city) |
-| `city_kinds` | Experimental | off | Roofs by kind of file: A code city building's roof in its file's kind: code, test, docs, config or data; its walls keep its folder's colour (with code_city) |
-| `city_goto` | Experimental | off | Go-to lights the city: While Go to lists a checkout's files, its city on show lights the best matches, the highlighted one brighter, and is not dimmed (with code_city) |
 | `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
@@ -1727,8 +1720,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 
-- `code_city` off: every empty place draws the lattice, and no file list is read. On, see
-  [Code city](#code-city) (design: [code-city/plan.md](ai/code-city/plan.md)).
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
   empty. On, see [Routines](#routines) (design: [routines.md](ai/routines.md)).
@@ -1873,7 +1864,7 @@ skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a fo
 
 ### Code city
 
-With `code_city` on, an empty place (see [Empty places](#empty-places)) draws the city of its
+An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a
 repository's tab, opened from Repos or `open_repo`, keeps its checkout after its last pane
 closes), its space's (a task's checkout, a workspace's default worktree). Only a checkout listed
@@ -1896,7 +1887,7 @@ nearest folder's with a named colour (`city_folder_colors`, over built-in ones: 
 name alone; a file in the root is grey. So `crates/a/tests/x.rs` is a test's colour, and adding
 a file or a folder changes no other building's colour. A lit building keeps its task's colour.
 
-- With `city_wall_names` on, the city's renderer names it, not GPUI: the top two folder tiers on
+- The city's renderer names it: the top two folder tiers on
   the wall of their plinth that faces the camera, in capitals, held readable far out; deeper
   folders and files on labels over their boxes, a size a tier (a file's smaller than a folder's),
   the largest first and none over another, on a pill. A wall's name is hidden by a building in
@@ -1913,7 +1904,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   ottospace ends without a quit, its guardian (or the next start) turns off what it left on
   (`~/.ottospace/ax_mode.json`). `state.ax_mode.apps`: each app with a reason, its `by`
   (`checking`, `already`, `ottospace`), `filled` and `reasons`. Design: [pick-and-app-profiles.md](ai/pick-and-app-profiles.md).
-- With `city_kinds` on, a building's roof is capped in its file's kind: code slate, test pink,
+- A building's roof is capped in its file's kind: code slate, test pink,
   docs green, config cyan, data lavender (by path and extension: `tests/`, `*_test.*`, `*.md`,
   `*.toml`, `*.json`, `*.rs`…; a file none names has no cap). Its walls keep its folder's colour;
   a lit building keeps its task's. A hovered file's label leads with its kind's swatch and name
@@ -1928,8 +1919,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   them are both lit.
 - Each agent at work in the checkout floats over its city as an icon: a task's badge (its letters
   in its colour), or a session's runner glyph for a `claude` or `codex` you started in a terminal.
-  It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos, with
-  `code_city` on), and only while the agent works: a task's turn runs, or its session is active
+  It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and only while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
   it working in that checkout; elsewhere every task whose checkout it is. Everywhere, every
   session at work there that no task has. A task whose agent
@@ -1965,11 +1955,13 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   as the camera nears (past about 3 px), at once under Reduce Motion. Turning the camera changes
   none; nothing moves on the plan.
 - It takes no click and no key, and nothing in it moves: a still picture, made again when the
-  files, the lit files or the tab's size change. Districts and files are named as a map is:
-  each name centred on its plinth (a folder's, in capitals, once the plinth on screen is wider
-  than the name) or on a file's top; a thing from 40 points to 45% of the view on screen, the
-  largest first, at most 50, none over another or behind the tab's hints. Coming nearer names
-  deeper folders, then files. No path or name is in the socket's state or the logs.
+  files, the lit files or the tab's size change. No path or name is in the socket's state or the logs.
+- It is drawn straight to a layer of its own under the window's content, a new picture each
+  display refresh; an empty pane over its tab's city behind paints it as an image.
+- With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
+  explorers and file viewers.
+- While Go to lists a checkout's files, its city on show lights the best matches, the
+  highlighted one brighter, and is not dimmed.
 - Pointing at a building shows a beam: a thin line straight up from its top to a dot, with the
   file's path beside the dot (cut in the middle if long); at a district, its folder's. A lit
   building has a steady, thinner beam in its task's colour. Over the hints, the hints win, and
@@ -2208,9 +2200,9 @@ first brainstorm:
 - [zoom-meeting.md](ai/1-initial-brainstorm/zoom-meeting.md): Zoom meeting layout and participants.
 - [zoom-ax.md](ai/1-initial-brainstorm/zoom-ax.md): what a Zoom meeting exposes through accessibility, measured.
 - [accessibility.md](ai/1-initial-brainstorm/accessibility.md): reading app accessibility trees, toward sneak mode and agent actions.
-- [code-city/plan.md](ai/code-city/plan.md): the atlas, a map where a thing keeps its place, and the code city on it. Built: the layout, and the city behind a task's empty tab, behind `code_city` (see [Code city](#code-city)).
-- [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built, behind `city_wall_names`.
-- [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built, behind `city_kinds`.
+- [code-city/plan.md](ai/code-city/plan.md): the atlas, a map where a thing keeps its place, and the code city on it. Built: the layout, and the city behind a task's empty tab (see [Code city](#code-city)).
+- [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
+- [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.

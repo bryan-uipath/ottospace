@@ -12,7 +12,6 @@
 
 use serde::Serialize;
 
-use crate::features::Feature;
 use crate::layout::Rect;
 use crate::links::Target;
 use crate::list::ListRow;
@@ -229,7 +228,7 @@ impl Model {
                 let mut items = Vec::new();
                 items.extend(self.linked_worktree(path).map(|_| Item::DeleteWorktree));
                 items.push(Item::ExplorerHere);
-                items.extend(self.features.on(Feature::Review).then_some(Item::Review));
+                items.push(Item::Review);
                 return items;
             }
             // A folder; a file; a link (shown, never read through).
@@ -239,7 +238,7 @@ impl Model {
                     Some(row) if row.link => &[Item::CopyPath],
                     Some(row) if row.dir => &[Item::TerminalHere, Item::Reveal, Item::CopyPath],
                     // A changed file (`review`): its diff too.
-                    Some(row) if self.features.on(Feature::Review) && crate::explorer::diffable(&row) => {
+                    Some(row) if crate::explorer::diffable(&row) => {
                         &[Item::Open, Item::OpenDiff, Item::OpenBelow, Item::Reveal, Item::CopyPath]
                     }
                     Some(_) => &[Item::Open, Item::OpenBelow, Item::Reveal, Item::CopyPath],

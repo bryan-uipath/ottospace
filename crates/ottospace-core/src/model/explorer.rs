@@ -95,7 +95,6 @@ impl Model {
     /// to its parent), `o` ↵ opens the file or turns the folder, `/` finds a name (`n` `N` again).
     pub(super) fn explorer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_explorer() else { return };
-        let review = self.features.on(crate::features::Feature::Review);
         let Some(explorer) = self.explorers.get_mut(&id) else { return };
         let rows = explorer.rows();
         let at = explorer.selected_at(&rows);
@@ -165,7 +164,7 @@ impl Model {
                 "/" => return explorer.find = Some((String::new(), explorer.selected.clone())),
                 "n" | "N" if !explorer.found.is_empty() => next(&rows, at, &explorer.found, key == "n").and_then(go),
                 // D on a changed file: its diff beside (`review`).
-                "D" if review && row.as_ref().is_some_and(crate::explorer::diffable) => {
+                "D" if row.as_ref().is_some_and(crate::explorer::diffable) => {
                     let (Some(row), Some(Kind::Explorer { root })) = (row, self.pane(id).map(|p| p.kind.clone()))
                     else {
                         return;
@@ -390,8 +389,8 @@ mod tests {
         other.update(Action::ExplorerOpen { root: Some("/etc".into()), axis: Axis::Right });
         assert!(other.panes.is_empty(), "a folder Repos does not list");
     }
-    /// D on a changed file (`review`): its diff in the viewer beside, which takes the keyboard;
-    /// on an unchanged one it does nothing, as without the flag. The row's menu offers it.
+    /// D on a changed file: its diff in the viewer beside, which takes the keyboard;
+    /// on an unchanged one it does nothing. The row's menu offers it.
     #[test]
     fn d_on_a_changed_file_opens_its_diff_and_elsewhere_does_nothing() {
         let (mut m, id) = opened();
@@ -410,14 +409,6 @@ mod tests {
         let panes = m.panes.len();
         key(&mut m, "D");
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)));
-        // Off: nothing on a changed file too.
-        let (mut off, pane) = opened();
-        off.update(Action::SetFeatures { features: crate::features::Features::default() });
-        let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        off.update(Action::ExplorerMarks { pane, marks, lines: vec![] }.sent_by(Origin::System));
-        key(&mut off, "down");
-        key(&mut off, "D");
-        assert_eq!(off.panes.len(), 2);
     }
 
     #[test]

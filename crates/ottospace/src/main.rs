@@ -5053,7 +5053,7 @@ impl Workspace {
                 "new_windows_open": self.new_window_asks[0],
                 "new_windows_tell": self.new_window_asks[1],
                 "new_windows_menu_item": self.new_window_asks[2],
-                // File lists the code city read (`code_city`): none with the flag off, none at rest.
+                // File lists the code city read: none at rest.
                 "city_reads": self.city_reads(),
                 // Frames the hovered beam's fade in the code city asked for: none under Reduce Motion.
                 "city_beam_frames": self.city_beam_frames(),

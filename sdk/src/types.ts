@@ -189,13 +189,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "code_city"
-  | "city_live_layer"
-  | "review"
-  | "city_behind"
-  | "city_wall_names"
-  | "city_kinds"
-  | "city_goto"
   | "ax_mode"
   | "comment_anywhere"
   | "task_names"
@@ -304,7 +297,7 @@ export type PaneKind =
   | { type: "file"; path: string }
   /** A checkout's tree (`File Explorer`): its shape is `state.explorers`. */
   | { type: "explorer"; root: string }
-  /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
+  /** A checkout's change from its base, as a list: its shape is `state.reviews`. */
   | { type: "review"; root: string }
   /** The Decisions workspace's card. What it shows: `state.decisions`. */
   | { type: "decision" }
@@ -2128,7 +2121,7 @@ export interface Home {
 /** Where a city is: the empty tab on show, or an empty pane. */
 export type CityOn = "tab" | { pane: number };
 
-/** The code city of the first empty place on show that draws one (`code_city`): a picture
+/** The code city of the first empty place on show that draws one: a picture
  * rendered on the GPU. Counts and rectangles, no name. */
 export interface CityDrawn {
   on: CityOn;
@@ -2168,7 +2161,7 @@ export interface CityDrawn {
   lower: number | null;
   /** How many `city_folder_colors` the picture's colours had: null with none. */
   folder_colors: number | null;
-  /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
+  /** How many buildings drawn each kind's roof cap: null before a picture. */
   kinds: CityKinds | null;
   /** The changes layer (`review`): null with none. */
   changes: CityChanges | null;
