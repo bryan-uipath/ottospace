@@ -114,14 +114,15 @@ pub(crate) fn shell_run(
     Ok((script, argv, path))
 }
 
-/// What a resume adds: a task's `run_args` (its server, or with none its guidance again), nothing
-/// for a session that is no task's.
+/// What a resume adds: a task's `run_args` (its server, or with none its guidance again, and its
+/// saved agent's `instructions` again), nothing for a session that is no task's.
 pub(crate) fn resumed(
     task: bool,
+    instructions: Option<&str>,
     runner: ottospace_core::runner::RunnerId,
     server: Option<&agents::McpServer>,
 ) -> Vec<String> {
-    if task { agents::run_args(runner, server) } else { Vec::new() }
+    if task { agents::run_args(runner, server, instructions) } else { Vec::new() }
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
@@ -197,7 +198,12 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
-                        resumed(task.is_some(), *runner, server.as_ref()),
+                        resumed(
+                            task.is_some(),
+                            task.and_then(|id| self.model.task_instructions(id)),
+                            *runner,
+                            server.as_ref(),
+                        ),
                     )
                     .ok_or("no command for this session")?,
                     None,

@@ -492,7 +492,8 @@ impl Workspace {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
-                let mut added = agents::run_args(launch.runner, server.as_ref());
+                let told = launch.instructions.as_deref();
+                let mut added = agents::run_args(launch.runner, server.as_ref(), told);
                 added.extend(launch.mode_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -502,7 +503,8 @@ impl Workspace {
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(subject.task(), dir)?;
                 }
-                let added = crate::talk::resumed(subject.task().is_some(), *runner, server.as_ref());
+                let told = subject.task().and_then(|id| self.model.task_instructions(id));
+                let added = crate::talk::resumed(subject.task().is_some(), told, *runner, server.as_ref());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };

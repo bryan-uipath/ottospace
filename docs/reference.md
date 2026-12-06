@@ -186,7 +186,7 @@ last is the line again. In the agent's list ⌥↵ makes the highlighted runner 
 (written to `default_agent`). A typed tag fills its picker and wins over its choice. The row under
 the field wraps between pickers; a name past 220 points is cut with …. Where a repository's workspace offers it, "this checkout" /
 "new worktree" (⌥⌘N) sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
-"↵ start in this workspace" when the task joins the workspace you are in; "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
+"↵ start in this workspace" when the task joins the workspace you are in; "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent whose file names no runner. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
 
@@ -319,7 +319,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    section closed that one session is read first. One at work in another terminal, or held
    open by another Claude Code, is not: the drawer says so. An agent you just stopped there is
    not another terminal's: it is gone on with at once. Going on with a session, the task runs.
-   A saved agent cannot be started yet: the drawer says so too.
+   A saved agent whose file names no runner starts nothing: the drawer says so too.
 4. **The drawer.** Its header: the task's badge and title (hover it for the model, the
    permission mode, how long the agent has run and its folder), the folder itself only when it
    is not the task's repository; Brief (when it has captures); "Stop the Agent" (the palette or the menu) ends the agent;
@@ -693,7 +693,7 @@ read out of the line; the rest is the title.
 | `>repo` | The repository the task works in | The Repos list (repositories and worktrees) |
 | `@agent` | Who works it: a runner (`@claude`, `@codex`: its default model), a runner and a model (`@claude-opus-5-5`, `@codex-gpt-6-astra`), or a saved agent | `claude`, its models, `codex`, its models, then each `~/.ottospace/agents/<name>.md` if that folder exists |
 | `/path` | A path the task is about: a word that starts with `/`, `~/` (or is `~`), `./` or `../`. It stays in the title. A folder taken from the dropdown is where the agent runs | The directories, then the files, of the folder typed |
-| `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: any |
+| `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: its file's runner's; one that names none, any |
 | `^reference` | Something open that the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), each [mark](#marks), and the installed apps that are not running. Two of one name: the later one is `name-2` |
 | `p1` to `p9` | The priority. 1 is most urgent; 3 when none is given | |
 
@@ -744,6 +744,23 @@ review the export PR >canvas-app @codex $code-review /src/export
   `-`, `_`) is a runner and a model, kept as typed. So a saved agent whose file is named as a
   runner, or `claude-…` or `codex-…`, is not offered: the name means the runner or its model.
   Name saved agents otherwise.
+- **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
+  `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
+  alone, `codex` or `codex-gpt-6-astra` names the runner too; read as a routine's: `claude/opus`, an
+  alias, runs Claude's default model; a link is read as its file), its
+  body the agent's instructions. `@bob` starts that runner and model, told those instructions:
+  Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
+  (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
+  skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read
+  when the app starts and again every 2 seconds: an edit counts from the next start. Made-up example:
+
+  ```markdown
+  ---
+  runner: codex
+  model: gpt-6-astra
+  ---
+  You are Bob. Review before you change anything.
+  ```
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A
@@ -1803,9 +1820,11 @@ reason on hover.
 
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
-Its agent is `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
+Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
+`model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A run asks
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A saved
+agent's `model:` reads the same way. A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed

@@ -2475,6 +2475,10 @@ pub enum Action {
         dir: Option<String>,
         listed: Vec<crate::skills::Skill>,
     },
+    /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
+    SetSavedAgents {
+        saved: Vec<agents::Saved>,
+    },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
     RoutineRun {
@@ -3421,6 +3425,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetSkills { .. }
+            | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -4057,6 +4062,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetSkills { .. }
+            | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -5249,6 +5255,10 @@ pub struct Model {
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
     pub(crate) models: agents::Models,
+    /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
+    /// state: its instructions are the user's.
+    #[serde(skip)]
+    pub(crate) saved_agents: Vec<agents::Saved>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -5572,6 +5582,7 @@ impl Default for Model {
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
+            saved_agents: Vec::new(),
             agent_commands: Default::default(),
             account_switch: Default::default(),
             default_agent: None,
@@ -6716,6 +6727,7 @@ impl Model {
         if self.settle_talk_pane(&mut effects) {
             self.settle_place_box(origin, &mut effects);
         }
+        self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
@@ -9214,6 +9226,7 @@ impl Model {
                     self.section_gone(Section::Skills);
                 }
             }
+            Action::SetSavedAgents { saved } => self.saved_agents = saved,
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
@@ -9475,7 +9488,13 @@ impl Model {
                     }
                     None => {
                         let default = self.default_agent();
-                        let launch = agents::launch(task.agent.as_deref(), default, &self.models, task.title.clone());
+                        let launch = agents::launch(
+                            task.agent.as_deref(),
+                            default,
+                            &self.models,
+                            &self.saved_agents,
+                            task.title.clone(),
+                        );
                         // Its `$skill` tags, asked for in its first message.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
                         // The box's images go with the first message of a new session, never a resumed one.
@@ -9549,7 +9568,9 @@ impl Model {
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 if let (Some(agent), None) = (&task.agent, &task.session) {
-                    return Some(format!("@{agent} is a saved agent: starting one is not built yet"));
+                    return Some(format!(
+                        "@{agent} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                    ));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
@@ -9686,6 +9707,28 @@ impl Model {
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
     pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
+    }
+
+    /// What `name` names: a runner, a runner and a model, or a saved agent's (`agents::resolve`).
+    pub(crate) fn agent(&self, name: &str) -> agents::Agent {
+        agents::resolve(name, &self.models, &self.saved_agents)
+    }
+
+    /// The instructions of task `id`'s saved agent, given again when its session goes on.
+    pub fn task_instructions(&self, id: TaskId) -> Option<&str> {
+        let agent = self.tasks.get(id)?.agent.as_deref()?;
+        agents::instructions(agent, &self.models, &self.saved_agents)
+    }
+
+    /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
+    /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
+    pub(crate) fn agent_kind(&self, name: &str) -> String {
+        let kind = agents::kind(name);
+        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        let Some(saved) = saved.filter(|_| agents::read(name, &self.models).runner.is_none()) else { return kind };
+        let runner = saved.runner.map_or("no runner", |runner| runner.name());
+        let model = saved.model.as_deref().map(|model| format!(" {model}")).unwrap_or_default();
+        format!("{kind} · {runner}{model}")
     }
 
     /// The session a conversation is of: a session's own, or its task's.
@@ -10297,8 +10340,8 @@ impl Model {
         let default = self.default_agent();
         let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
         // The quick note box's ↵ files it: nothing starts.
-        let starts =
-            self.quick.is_none() && agents::launch(Some(&agent), default, &self.models, String::new()).is_some();
+        let starts = self.quick.is_none()
+            && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
         if let Some(folder) = self.compose_folder() {
             return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
         }
@@ -10424,7 +10467,7 @@ impl Model {
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
                 let agents = self.known.names.agents.iter();
-                agents.map(|name| of("agent", name, crate::agents::kind(name))).collect()
+                agents.map(|name| of("agent", name, self.agent_kind(name))).collect()
             }
             '$' => {
                 let skills = self.known.names.loaded(self.compose_runner()).skills;
@@ -13557,6 +13600,7 @@ mod tests {
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
         Action::SetSkills { .. },
+        Action::SetSavedAgents { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
@@ -14065,6 +14109,7 @@ mod tests {
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
+            Action::SetSavedAgents { saved: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineOpen { name: "ci".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
@@ -21223,6 +21268,7 @@ mod tests {
                 body: None,
                 images: Vec::new(),
                 bypass: false,
+                instructions: None,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -21293,7 +21339,22 @@ mod tests {
             (m.talk.clone(), m.mode()),
             (Some(Talk { task: Subject::Task(3), open: true, keys: false }), Mode::Normal)
         );
-        assert!(m.talk_note().is_some_and(|note| note.starts_with("@ana is a saved agent")));
+        assert!(m.talk_note().is_some_and(|note| note.starts_with("@ana names no runner")));
+        // Its file read: its runner and model start, told its instructions.
+        let ana = agents::Saved::new("ana".into(), Some("codex"), Some("gpt-6-astra"), "Be Ana.");
+        system(&mut m, Action::SetSavedAgents { saved: vec![ana] });
+        let told = agents::Start::New(agents::Launch {
+            runner: RunnerId::Codex,
+            model: Some("gpt-6-astra".into()),
+            title: "ask".into(),
+            skills: Vec::new(),
+            body: None,
+            images: Vec::new(),
+            bypass: false,
+            instructions: Some("Be Ana.".into()),
+        });
+        assert_eq!(started(&mut m, Action::TaskTalk { id: 3 }), [asked(3, told, None)]);
+        system(&mut m, Action::AgentExited { task: Subject::Task(3) });
         // The settings name the default agent.
         let codex = Action::SetAgents {
             claude: Vec::new(),
@@ -21571,6 +21632,7 @@ mod tests {
             body: None,
             images: Vec::new(),
             bypass: false,
+            instructions: None,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {
