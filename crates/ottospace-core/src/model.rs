@@ -2397,6 +2397,11 @@ pub enum Action {
     WorktreeDelete {
         path: String,
     },
+    /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
+    WorktreeLock {
+        path: String,
+        lock: bool,
+    },
     /// ⌘⇧R: collapse the drawer into its rail, or open it again (the conversation, else the transcript).
     TalkToggle,
     /// The user's click outside the side overlays and their rails: each closes.
@@ -3250,6 +3255,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -3899,6 +3905,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoFold { .. }
@@ -4426,6 +4433,13 @@ pub enum Effect {
         repo: String,
         path: String,
         force: Option<String>,
+    },
+    /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
+    /// worktree at `path`, of the repository at `repo`; then the list read again.
+    LockWorktree {
+        repo: String,
+        path: String,
+        lock: bool,
     },
     /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
     Seal {
@@ -6263,6 +6277,7 @@ impl Model {
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } => Some(repos::DELETE_USERS),
+            Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(Confirm::destroys) => {
                 Some(repos::DELETE_USERS)
             }
@@ -7268,6 +7283,7 @@ impl Model {
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
+            Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -13607,6 +13623,7 @@ mod tests {
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
+        Action::WorktreeLock { .. },
         Action::LocalDay { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
@@ -14114,6 +14131,7 @@ mod tests {
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
+            Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
             Action::TalkToggle,
             Action::OverlayDismiss,
@@ -15018,6 +15036,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -17183,6 +17202,7 @@ mod tests {
             name: name.into(),
             path: path.into(),
             branch: Some(name.into()),
+            locked: false,
         };
         repos[0].worktrees.push(listed("swift-robin", &path));
         let made = |path: &str, repos: &[Repo]| Action::WorktreeAdded {
@@ -17346,7 +17366,12 @@ mod tests {
     fn a_subagents_worktree_and_a_runner_that_never_moves_move_no_task() {
         let mut repos = branched();
         let sub = "/code/app/.claude/worktrees/agent-a1b2";
-        repos[0].worktrees.push(repos::Worktree { name: "agent-a1b2".into(), path: sub.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "agent-a1b2".into(),
+            path: sub.into(),
+            branch: None,
+            locked: false,
+        });
         let mut m = one_task_in_app("claude");
         m.update(Action::SetRepos { repos: repos.clone() });
         let effects = agent_in(&mut m, "claude", &format!("{sub}/src"));
@@ -17379,7 +17404,12 @@ mod tests {
         assert!(m.update(Action::Tick { now: 1_000 + MOVE_RETRY_MS }).contains(&Effect::ReadRepos));
         // Listed now: the task works there.
         let mut repos = branched();
-        repos[0].worktrees.push(repos::Worktree { name: "fix-zoom".into(), path: fresh.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix-zoom".into(),
+            path: fresh.into(),
+            branch: None,
+            locked: false,
+        });
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         assert_eq!(m.task_worktree(1), Some(fresh));
         assert!(!m.update(Action::Tick { now: 1_000 + 2 * MOVE_RETRY_MS }).contains(&Effect::ReadRepos));
@@ -17393,7 +17423,12 @@ mod tests {
         assert_eq!(m.task_worktree(1), Some(fresh));
         // Listed later, by a read for another reason (the user's +): it still follows.
         let mut repos = branched();
-        repos[0].worktrees.push(repos::Worktree { name: "app-9".into(), path: "/code/app-9".into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "app-9".into(),
+            path: "/code/app-9".into(),
+            branch: None,
+            locked: false,
+        });
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         assert_eq!(m.task_worktree(1), Some("/code/app-9"));
     }
@@ -20751,7 +20786,12 @@ mod tests {
     #[test]
     fn a_folder_is_placed_by_its_listed_repository_and_worktree() {
         let mut m = Model::default();
-        let tree = repos::Worktree { name: "app-wt".into(), path: "/tmp/wt/app-wt".into(), branch: Some("fix".into()) };
+        let tree = repos::Worktree {
+            name: "app-wt".into(),
+            path: "/tmp/wt/app-wt".into(),
+            branch: Some("fix".into()),
+            locked: false,
+        };
         let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![tree] };
         m.update(Action::SetRepos { repos: vec![repo] });
         let at = |dir: &str| {
@@ -21920,7 +21960,8 @@ mod tests {
     }
 
     fn listed() -> Vec<Repo> {
-        let worktree = repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let worktree =
+            repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
         vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] }]
     }
 
@@ -22017,7 +22058,12 @@ mod tests {
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and a terminal there in a workspace named for it.
         let mut repos = listed();
-        repos[0].worktrees.push(repos::Worktree { name: "fix-zoom".into(), path: path.into(), branch: None });
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix-zoom".into(),
+            path: path.into(),
+            branch: None,
+            locked: false,
+        });
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: path.into(),
@@ -23403,6 +23449,7 @@ mod tests {
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

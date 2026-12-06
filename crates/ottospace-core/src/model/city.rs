@@ -885,7 +885,7 @@ mod tests {
     /// Two listed checkouts, `/code/app` (with a worktree `/code/app-fix`) and `/code/web`.
     fn listed() -> Model {
         let mut m = Model::default();
-        let fix = Worktree { name: "app-fix".into(), path: "/code/app-fix".into(), branch: None };
+        let fix = Worktree { name: "app-fix".into(), path: "/code/app-fix".into(), branch: None, locked: false };
         let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![fix] };
         let web = Repo { name: "web".into(), path: "/code/web".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![app, web] });

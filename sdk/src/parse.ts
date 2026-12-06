@@ -1850,7 +1850,7 @@ function inboxRow(value: unknown, at: string): InboxRow {
   return { ...task(value, at), group: group(fields(value, at).group, `${at}.group`) };
 }
 
-function worktree(value: unknown, at: string): Worktree {
+function checkout(value: unknown, at: string): Omit<Worktree, "locked"> {
   const o = fields(value, at);
   return {
     name: str(o.name, `${at}.name`),
@@ -1859,8 +1859,12 @@ function worktree(value: unknown, at: string): Worktree {
   };
 }
 
+function worktree(value: unknown, at: string): Worktree {
+  return { ...checkout(value, at), locked: bool(fields(value, at).locked, `${at}.locked`) };
+}
+
 function repo(value: unknown, at: string): Repo {
-  return { ...worktree(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
+  return { ...checkout(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
 }
 
 function repoDirs(value: unknown, at: string): RepoDirs {
@@ -2258,7 +2262,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
+      "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model",

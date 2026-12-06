@@ -2157,7 +2157,8 @@ mod tests {
         m.update(Action::ListDismiss);
         assert_eq!((names(&m), m.list), (vec!["a!", "c"], Some(0)));
         // On a row that is no mark, ⇧J only moves the selection.
-        let worktree = crate::repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let worktree =
+            crate::repos::Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
         let app = crate::repos::Repo {
             name: "app".into(),
             path: "/code/app".into(),

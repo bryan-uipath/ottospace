@@ -1365,6 +1365,8 @@ struct Workspace {
     drawn_decision: std::cell::Cell<Option<(ottospace_core::model::decisions::On, u32)>>,
     /// Done's removals of a task's own worktree, off the main thread.
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
+    /// The user's locks and unlocks of a worktree, off the main thread: why one failed.
+    locks: (Sender<Result<(), String>>, Receiver<Result<(), String>>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
     told: Option<(String, Instant)>,
     /// Jobs waiting for the summarizer (`task_names`: names, needs lines), and whether a call runs.
@@ -2155,6 +2157,7 @@ impl Workspace {
             tags_repo: None,
             worktrees: std::sync::mpsc::channel(),
             removals: std::sync::mpsc::channel(),
+            locks: std::sync::mpsc::channel(),
             told_day: 0,
             drawn_decision: std::cell::Cell::new(None),
             told: None,
@@ -2377,6 +2380,12 @@ impl Workspace {
         // Opening the Repos section reads the list again: repositories come and go on disk.
         let opens_repos = self.model.sidebar != Some(Section::Repos);
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
+            self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        }
+        // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
+        let checkout =
+            matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
+        if checkout || matches!(action, Action::WorktreeDelete { .. }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a
@@ -2755,6 +2764,9 @@ impl Workspace {
                         force.clone(),
                         self.removals.0.clone(),
                     );
+                }
+                Effect::LockWorktree { repo, path, lock } => {
+                    worktree::start_lock(repo.clone(), path.clone(), *lock, self.locks.0.clone())
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
                 Effect::Seal { task } => self.seal_start(*task),
@@ -7386,6 +7398,13 @@ impl Workspace {
 
     /// Worktrees git made, or did not: the list is read again; a made one opens, a failure is said.
     fn take_worktrees(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A lock or unlock done: the list read again; a failure said.
+        let locked: Vec<Result<(), String>> = self.locks.1.try_iter().collect();
+        for said in locked {
+            self.error = said.err().or(self.error.take());
+            self.dispatch(Action::SetRepos { repos: repos::scan() }, Origin::System, window, cx);
+            cx.notify();
+        }
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
         for worktree::Removed { task, path, kept, changes } in removed {
             self.dispatch(Action::WorktreeRemoved { task, path, kept, changes }, Origin::System, window, cx);
