@@ -2,7 +2,7 @@
 //! (`docs/ai/pane-tabs.md`, "The model"). The drawer's state stays the one shown conversation:
 //! "open" is "it has its pane".
 
-use super::{Axis, Effect, Kind, Model, Owner, Pane, PaneId};
+use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::agents::Start;
 use crate::features::Feature;
 use crate::talk::{Subject, Talk};
@@ -44,7 +44,8 @@ impl Model {
             }
             return;
         }
-        if !talk.open {
+        // While a picture is annotated its pane keeps the show and the focus: the pane comes after (seed 50).
+        if !talk.open || self.annotated().is_some() {
             return;
         }
         let kind = Kind::Conversation { subject: talk.task.clone() };
@@ -71,12 +72,20 @@ impl Model {
                 self.next_id += 1;
                 let id = self.next_id;
                 self.panes.push(Pane { id, kind, cwd: None, fit: None, owned: false });
-                self.stack_onto(at, id);
+                // A live window stays on show: the conversation waits behind it.
+                match self.live == Some(at) {
+                    true => self.stack_behind(at, id),
+                    false => self.stack_onto(at, id),
+                }
                 id
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        self.focus_talk_pane(id, effects);
+        // A live window keeps the focus (e.g. Back to app ending an annotation).
+        match self.live {
+            Some(live) => self.focused = Some(live),
+            None => self.focus_talk_pane(id, effects),
+        }
         // Its agent's first start, this step, or once its new worktree is made: a new task, which the
         // shell grows into its pane.
         let started =
@@ -100,6 +109,21 @@ impl Model {
         let Kind::Conversation { subject } = kind else { return };
         if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == *subject) {
             (talk.open, talk.keys) = (false, false);
+        }
+    }
+
+    /// Whether `action` closes the shown conversation's pane: a pane close or a tab close.
+    pub(super) fn closes_talk_pane(&self, action: &Action) -> bool {
+        if !matches!(action, Action::Close { .. } | Action::CloseTab { .. }) {
+            return false;
+        }
+        let Some(id) = self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task)) else { return false };
+        match action {
+            Action::Close { pane } => pane.or(self.focused) == Some(id),
+            Action::CloseTab { index } => {
+                self.tab_panes().get(index.unwrap_or(self.active)).is_some_and(|panes| panes.contains(&id))
+            }
+            _ => false,
         }
     }
 

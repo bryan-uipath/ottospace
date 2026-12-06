@@ -578,6 +578,12 @@ Design note: `docs/ai/attention/plan.md`.
   label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
   lander sent back, is its author's to validate and merge, as above: the author removes the label
   first.
+- **Dependabot's pull requests** are the lander's too, with no xreview, evidence or smoke run: it
+  merges one once its checks are green and what Linux CI does not build is built. A GitHub Action:
+  its checks alone. A crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked`
+  and `cargo test -p ottospace --bins` on it merged with `main`, said in a comment. `cef`: only with
+  `scripts/web-bundle`'s archive name and SHA-1 moved to that CEF version; Dependabot's alone waits
+  for a person. It never pushes to Dependabot's branch.
 - The lander also removes merged worktrees: a branch whose pull request merged at the worktree's
   head, clean, not locked, not in use by a process or a live session; `git worktree remove` and
   `git branch -d`, never forced.

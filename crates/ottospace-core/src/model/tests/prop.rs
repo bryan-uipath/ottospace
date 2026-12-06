@@ -3663,8 +3663,12 @@ fn check(m: &Model) -> Result<(), String> {
         let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
         let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
         ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
-        // And the conversation open has its pane in the tab on show.
-        let open = m.talk.as_ref().filter(|talk| talk.open && !matches!(m.space(), Owner::Home | Owner::Decisions));
+        // And the conversation open has its pane in the tab on show, once no picture is annotated.
+        let annotating = m.annotated().is_some();
+        let open = m
+            .talk
+            .as_ref()
+            .filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
         ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     }
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
@@ -8370,6 +8374,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Tabs in panes turned on stacked the open conversation's new pane over the picture being
+/// annotated: annotate mode stayed on, its picture hidden.
+#[test]
+fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
+    replay(&[
+        // After the restore, tabs in panes is off.
+        restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
+            .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A conversation's pane reopened it after an outside click folded the drawer, but not the drawer's state: the
 /// next step, even a refused one, opened it.
 #[test]
@@ -8512,6 +8531,102 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
             "skills",
         ])
         .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pane tabs turned on while a capture was annotated: the conversation's pane was stacked over the
+/// picture's pane, hiding it. Now the pane waits for the annotation's end.
+#[test]
+fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
+    let capture = || Action::CaptureStart {
+        pane: None,
+        draft: "d1".into(),
+        word: "k3f9a2c41b7d".into(),
+        facts: vec![],
+        images: true,
+    };
+    let steps = [
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        capture().sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        capture().sent_by(Origin::User),
+        Action::AnnotateLeave { title: false }.sent_by(Origin::User),
+    ];
+    replay(&steps).unwrap();
+
+    let mut m = Model::default();
+    for sent in &steps[..5] {
+        m.update(sent.clone());
+    }
+    // The annotated pane stays focused and on show, and the capture key takes it again.
+    let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+    assert_eq!((m.focused, shown), (Some(1), vec![1]));
+    let effects = m.update(steps[5].clone());
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Snapshot { pane: 1, .. })), "{effects:?}");
+    // Annotation over, the conversation has its pane.
+    m.update(steps[6].clone());
+    assert!(m.talk_pane(&Subject::Task(1)).is_some());
+}
+
+/// Back to app ended an annotation the chat's pane waited for: the pane was stacked over the app
+/// and parked it, or filled the empty pane beside it and took the focus from the live app.
+#[test]
+fn seed_50_back_to_app_keeps_the_app_live() {
+    for beside in [false, true] {
+        let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
+        let mut steps = vec![
+            Action::TaskAdd {
+                title: "b".into(),
+                priority: 1,
+                state: State::Triaged,
+                tab: None,
+                assign: Assign::default(),
+            }
+            .sent_by(Origin::User),
+            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        ];
+        if beside {
+            steps.push(Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User));
+        }
+        steps.extend([
+            Action::Enter { pane: 1 }.sent_by(Origin::User),
+            Action::CaptureStart {
+                pane: None,
+                draft: "d1".into(),
+                word: "k3f9a2c41b7d".into(),
+                facts: vec![],
+                images: true,
+            }
+            .sent_by(Origin::User),
+            set_features(&["pane_tabs"]).sent_by(Origin::User),
+            Action::CaptureBack.sent_by(Origin::User),
+        ]);
+        replay(&steps).unwrap();
+
+        let mut m = Model::default();
+        for sent in &steps {
+            m.update(sent.clone());
+        }
+        let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        assert!(shown.contains(&1), "beside {beside}: {shown:?}");
+        assert_eq!((m.live, m.focused), (Some(1), Some(1)), "beside {beside}");
+        assert!(m.talk_pane(&Subject::Task(1)).is_some(), "beside {beside}");
+    }
+}
+
+/// A client closed the pane of the chat the user typed in: it took the keys from the chat.
+#[test]
+fn seed_237_a_client_leaves_the_chats_pane_open() {
+    replay(&[
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::Close { pane: Some(2) }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }

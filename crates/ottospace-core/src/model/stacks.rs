@@ -217,7 +217,7 @@ impl Model {
     }
 
     /// Keeps `id` behind `at`, which stays on show: the last of its stack's tabs.
-    fn stack_behind(&mut self, at: PaneId, id: PaneId) {
+    pub(super) fn stack_behind(&mut self, at: PaneId, id: PaneId) {
         match self.stacks.iter_mut().find(|stack| stack.shown == at) {
             Some(stack) => stack.tabs.push(id),
             None => self.stacks.push(Stack { tabs: vec![at, id], shown: at }),
