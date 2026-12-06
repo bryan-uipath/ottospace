@@ -151,7 +151,7 @@ pub struct WorkspaceView {
     pub tabs: Vec<TabView>,
     /// The app and web panes of every other workspace: every task may read them too.
     pub elsewhere: Vec<PaneView>,
-    /// The `agent_mode` flag: off, no app pane is read whatever its grant.
+    /// Deprecated: always true. Agent mode was a flag; kept so older readers still parse the reply.
     pub agent_mode: bool,
 }
 

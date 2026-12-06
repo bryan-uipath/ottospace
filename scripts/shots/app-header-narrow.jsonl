@@ -1,0 +1,15 @@
+# A narrow app pane's header at CI's window (1024 wide): the robot keeps its glyph, ⋯ and × stay in the
+# pane. A test run hosts no window: `app_fixture` makes an app pane with none. Pane 1 is halved twice,
+# then made narrower, about as narrow as CI's fit test's (164 pt).
+{"env":{"OTTOSPACE_E2E_WINDOW":"1024x674"}}
+{"cmd":"app_fixture","name":"Calendar","user":true}
+{"cmd":"split","axis":"right","kind":"empty"}
+{"cmd":"focus","pane":1}
+{"cmd":"split","axis":"right","kind":"empty"}
+{"cmd":"focus","pane":1}
+{"cmd":"resize","dir":"left"}
+{"cmd":"resize","dir":"left"}
+{"cmd":"resize","dir":"left"}
+{"settle":500}
+{"print":"frames"}
+{"shot":"narrow"}

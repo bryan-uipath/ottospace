@@ -6,7 +6,6 @@ use serde::Serialize;
 
 use super::canvas::{self, Camera, CanvasStep};
 use super::{Effect, Kind, Model, Owner, PaneId, spaces::HOME_TAB};
-use crate::features::Feature;
 use crate::layout::{Dir, Rect};
 
 /// Why a client's zoom is refused: the overview covers the user's work and takes the keyboard.
@@ -191,7 +190,7 @@ impl Model {
         }
     }
 
-    /// After every step: it closes with its flag, when no tile or the tab it came from is left,
+    /// After every step: it closes when no tile or the tab it came from is left,
     /// or once an app is live. A tile gone: the selection
     /// goes back to where it opened.
     pub(super) fn settle_zoom(&mut self) {
@@ -204,12 +203,11 @@ impl Model {
             return;
         }
         let tabs = self.zoom_tabs();
-        let on = self.features.on(Feature::ZoomOut);
         // A tile added or gone: the camera stays inside the new bounds.
         let (tiles, spots) = (self.zoom_tiles(), self.zoom_spots());
         let Some(zoom) = self.zoom.as_mut() else { return };
         zoom.camera = zoom.camera.clamped(&tiles);
-        if !on || !tabs.contains(&zoom.from) || self.live.is_some() {
+        if !tabs.contains(&zoom.from) || self.live.is_some() {
             self.zoom = None;
             return;
         }
@@ -229,7 +227,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::Axis;
-    use crate::features::Features;
     use crate::model::{Action, Origin};
 
     fn app(window: u32) -> Kind {
@@ -381,22 +378,6 @@ mod tests {
         assert_eq!(m.zoom.as_ref().map(|z| (z.from, z.selected)), Some((ids[1], ids[1])));
         m.update(Action::CloseTab { index: at(&m, ids[1]) }.sent_by(Origin::Socket));
         assert!(m.zoom.is_none(), "the tab it came from is gone");
-    }
-
-    #[test]
-    fn off_it_does_nothing_and_turning_it_off_closes_it() {
-        let mut m = tabs(2);
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::ZoomOut, false) }.sent_by(Origin::System),
-        );
-        m.update(Action::ZoomOut);
-        assert!(m.zoom.is_none());
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
-        m.update(Action::ZoomOut);
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::ZoomOut, false) }.sent_by(Origin::System),
-        );
-        assert!(m.zoom.is_none());
     }
 
     #[test]

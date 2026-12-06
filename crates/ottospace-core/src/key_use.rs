@@ -368,7 +368,6 @@ impl Group {
                 ("S H X U", "Task: snooze, hold, dismiss, undo"),
                 ("R M ⇧J ⇧K", "Mark: rename, letter, move"),
                 ("A space", "Workspace: add tab, list tabs"),
-                ("P /", "Apps: pin, filter"),
                 ("← → T", "Calendar: day back, on, today"),
                 ("← → A", "Repos: fold, unfold, new worktree"),
             ],
@@ -813,25 +812,6 @@ mod tests {
         assert!(m.keys_known_open);
         m.update(Action::KeysKnown);
         assert!(!m.keys_known_open);
-    }
-
-    /// A key of a feature that is off is not counted.
-    #[test]
-    fn a_key_of_a_feature_that_is_off_is_not_counted() {
-        use crate::features::{Feature, Features};
-        use crate::model::{Action, Model, Origin};
-        let mut m = Model::default();
-        let on = |m: &mut Model, on: bool| {
-            let features = Features::default().with(Feature::ZoomOut, on);
-            m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        };
-        on(&mut m, false);
-        assert!(!m.binding_on(Binding::ZoomOut));
-        m.update(Action::KeyUsed { binding: Binding::ZoomOut, at: T0 });
-        assert!(m.key_use.is_empty() && m.binding_on(Binding::Copy));
-        on(&mut m, true);
-        m.update(Action::KeyUsed { binding: Binding::ZoomOut, at: T0 });
-        assert_eq!(m.key_use.score(Binding::ZoomOut, T0), 1.0);
     }
 
     /// Tabs in panes retire the workspace keys: not counted, listed or in the palette.

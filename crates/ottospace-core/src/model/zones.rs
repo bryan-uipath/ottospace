@@ -11,14 +11,13 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them. Calendar only while a feed is
 /// set: `Model::sections`.
-pub const SECTIONS: [Section; 9] = [
+pub const SECTIONS: [Section; 8] = [
     Section::Repos,
     Section::Skills,
     Section::Projects,
     Section::Tasks,
     Section::Routines,
     Section::Calendar,
-    Section::Apps,
     Section::Workbook,
     Section::Marks,
 ];
@@ -72,6 +71,12 @@ impl Model {
             Some(RailFocus::Right(item)) => Target::DrawerRail(item),
             None if self.list.is_some() => Target::List(self.list.unwrap_or_default()),
             None if self.inspector.as_ref().is_some_and(|inspector| inspector.filtering) => Target::Inspector,
+            // A conversation in its pane (`pane_tabs`) is that pane's: its neighbours lie by the layout.
+            None if let Some(id) =
+                self.talk.as_ref().filter(|talk| talk.keys).and_then(|talk| self.talk_pane(&talk.task)) =>
+            {
+                Target::Pane(id)
+            }
             None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.drawer_compose() => Target::Drawer,
             None => self.focused.map_or(Target::Nothing, Target::Pane),
         }
@@ -79,10 +84,6 @@ impl Model {
 
     /// A user's move that crosses zones, or one over a rail. True: it was handled here.
     pub(super) fn zones(&mut self, action: &Action, effects: &mut Vec<Effect>) -> bool {
-        // The Apps filter is a text field: its keys are its own.
-        if self.app_lists.filtering {
-            return false;
-        }
         match (action, self.rail_focus) {
             (Action::FocusDir { dir }, Some(RailFocus::Left(section))) => match dir {
                 Dir::Up | Dir::Down => self.rail_move(if *dir == Dir::Up { -1 } else { 1 }),
@@ -103,7 +104,7 @@ impl Model {
             (Action::LeaveList, Some(RailFocus::Right(_))) => self.back_to_pane(Dir::Right, effects),
             // Other list keys (Tab, s, h, x) do nothing on a rail.
             (Action::ListSection { .. } | Action::ListSnooze { .. } | Action::ListHold, Some(_)) => {}
-            (Action::ListDismiss | Action::ListUndo | Action::ListPin | Action::ListReorder { .. }, Some(_)) => {}
+            (Action::ListDismiss | Action::ListUndo | Action::ListReorder { .. }, Some(_)) => {}
             (Action::FocusDir { dir: Dir::Left }, None) if self.list.is_some() => {
                 self.list = None;
                 self.rail_focus = self.sidebar.map(RailFocus::Left);
@@ -265,11 +266,11 @@ mod tests {
         // No section open: the rail, on its first cell. ↓ moves; → opens that section's list.
         assert_eq!((user(&mut m, Dir::Left), m.mode()), (Target::Rail(Section::Repos), Mode::List));
         m.update(Action::ListMove { delta: 2 }.sent_by(Origin::User));
-        assert_eq!(m.focus_target(), Target::Rail(Section::Apps));
+        assert_eq!(m.focus_target(), Target::Rail(Section::Workbook));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
-        assert_eq!(m.sidebar, Some(Section::Apps));
+        assert_eq!(m.sidebar, Some(Section::Workbook));
         // ← goes back to the rail; → the list again; → once more the pane it came from.
-        assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Apps));
+        assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Workbook));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
         assert_eq!(user(&mut m, Dir::Right), Target::Pane(1));
         // The keys left the sidebar for the pane: it closed, and left of the panes is the rail again.

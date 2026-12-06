@@ -567,9 +567,10 @@ fn a_canary_window_is_hosted_entered_left_and_restored() {
     let (first, second) = (wait_for("pane 1", || pane(1)), wait_for("pane 2", || pane(2)));
     assert!(first[0] + first[2] <= second[0] + 2.0, "pane 2 is to the right: {first:?} {second:?}");
 
-    // Closing that window in the app closes its pane.
+    // Closing that window in the app leaves its pane, the user's: a slot waiting for it.
     canary.call(json!({"cmd": "close_window", "index": 1}));
-    wait_for("the pane to close", || (state()["tab_panes"] == json!([[1]])).then_some(()));
+    wait_for("pane 2 to wait", || (state()["state"]["slots"]["2"]["status"] == "away").then_some(()));
+    assert_eq!(state()["tab_panes"], json!([[1, 2]]));
 
     // Quit: the window goes back where it was.
     otto.call(json!({"cmd": "quit"}));
@@ -2825,7 +2826,6 @@ fn a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off() {
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
             ("OTTOSPACE_REPOS", &repo_s),
-            ("OTTOSPACE_FEATURES", "agent_mode"),
             ("OTTOSPACE_AGENTS_DIR", &bin_s),
             ("FAKE_DIR", &record_s),
             ("FAKE_FIXTURES", &record_s),
@@ -3154,7 +3154,7 @@ fn new_window_hosts_an_owned_window_that_closes_with_its_pane_and_asks_if_unsave
 fn a_window_picked_into_its_apps_slot_fills_it_and_the_apps_quit_leaves_it_waiting() {
     let mut canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-slot", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = otto_for(&canary, "otto-slot", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = otto_for(&canary, "otto-slot", &[]);
     let state = || otto.call(json!({"cmd": "state"}));
     let slot = || state()["state"]["slots"]["1"]["status"].clone();
     host_and_park(&otto);
@@ -3191,7 +3191,7 @@ fn a_window_picked_into_its_apps_slot_fills_it_and_the_apps_quit_leaves_it_waiti
 fn swap_moves_a_hosted_window_to_another_slot_of_its_app() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-swap", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = otto_for(&canary, "otto-swap", &[("OTTOSPACE_FEATURES", "slots")]);
+    let otto = otto_for(&canary, "otto-swap", &[]);
     let state = || otto.call(json!({"cmd": "state"}));
     let spot = host_and_park(&otto);
     otto.call(json!({"cmd": "slot_make", "pane": 1, "slot": {"select": {}}}));
@@ -3227,7 +3227,7 @@ fn swap_moves_a_hosted_window_to_another_slot_of_its_app() {
 fn zooming_out_parks_the_live_window_and_going_back_makes_it_live_again() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let env = [("OTTOSPACE_FEATURES", "zoom_out"), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let env = [("OTTOSPACE_REDUCE_MOTION", "1")];
     let otto = otto_for(&canary, "zoom", &env);
     let state = || otto.call(json!({"cmd": "state"}));
     otto.call(json!({"cmd": "open_app", "name": CANARY}));

@@ -87,8 +87,8 @@ struct Follow {
 }
 
 pub struct Poller {
-    /// A round, and with `session_waits` on the runners in terminal panes, to read their sessions.
-    ask: Sender<(Ask, Option<Vec<PaneProc>>)>,
+    /// A round, and the runners in terminal panes, to read their sessions.
+    ask: Sender<(Ask, Vec<PaneProc>)>,
     found: Receiver<Read>,
     /// The last round asked for was for the open section.
     open: bool,
@@ -107,7 +107,7 @@ impl Poller {
     /// by itself): then nothing is ever read.
     pub fn start() -> Option<Self> {
         let dirs = config::session_dirs()?;
-        let (ask, asked) = channel::<(Ask, Option<Vec<PaneProc>>)>();
+        let (ask, asked) = channel::<(Ask, Vec<PaneProc>)>();
         let (send, found) = channel();
         let (reads, slow_reads) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let (count, slow_count) = (reads.clone(), slow_reads.clone());
@@ -158,9 +158,7 @@ impl Poller {
                     }
                 };
                 // Before what was seen: a task whose session waits is not taken for one at rest.
-                if let Some(panes) = panes
-                    && send.send(Read::InPanes(in_panes(&runners, &panes))).is_err()
-                {
+                if send.send(Read::InPanes(in_panes(&runners, &panes))).is_err() {
                     break;
                 }
                 if send.send(read).is_err() {
@@ -187,16 +185,14 @@ impl Poller {
 
     /// Asks for a round if it is time. With the Tasks section open: every session, at once when
     /// the section opens, then every `EVERY_MS`. With it closed: only the files of the sessions
-    /// tasks still follow, at once when it closes, then every `SLOW_MS`; and nothing at all
-    /// when there are none. `adopted` says which those are: asked only when a slow round is due.
-    /// `waiting`: every round, open or closed, also reads the sessions of the runners `panes` finds.
-    #[allow(clippy::too_many_arguments)] // reason: each is the window's; a struct would be built only here
+    /// tasks still follow, at once when it closes, then every `SLOW_MS`. `adopted` says which
+    /// those are: asked only when a slow round is due. Every round, open or closed, also reads
+    /// the sessions of the runners `panes` finds.
     pub fn ask(
         &mut self,
         open: bool,
         adopted: impl FnOnce() -> Vec<Key>,
         work: Vec<WorkKey>,
-        waiting: bool,
         panes: impl FnOnce() -> Vec<PaneProc>,
         now: u64,
         day: u64,
@@ -208,12 +204,7 @@ impl Poller {
         let due = self.asked.is_none_or(|at| now.saturating_sub(at) >= every);
         if due && !self.waiting && !self.stopped {
             let ask = if open { Ask::All(now, work, day) } else { Ask::Adopted(now, adopted(), work, day) };
-            // No task follows a session: nothing to look at until the next slow round is due.
-            if matches!(&ask, Ask::Adopted(_, keys, work, _) if keys.is_empty() && work.is_empty() && !waiting) {
-                self.asked = Some(now);
-                return;
-            }
-            match self.ask.send((ask, waiting.then(panes))) {
+            match self.ask.send((ask, panes())) {
                 Ok(()) => (self.waiting, self.asked) = (true, Some(now)),
                 Err(_) => self.stopped = true,
             }

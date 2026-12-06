@@ -9,6 +9,9 @@ use crate::notice::Kind;
 /// still shows in a terminal (`Model::talk_view`).
 pub const DEFAULT_VIEW: crate::transcript::View = crate::transcript::View::Native;
 
+/// Why a client's change to the user's settings is refused.
+pub const USERS_ALONE: &str = "settings are the user's to change";
+
 /// An entry of `repos`: `"~/code/app"`, or `{ "path": "~/code/app", "pinned": true }`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged, expecting = "a path, or { \"path\": \"~/code/app\", \"pinned\": true }")]
@@ -89,7 +92,7 @@ pub struct Settings {
     /// beside the settings file (`~/.ottospace/transcripts`).
     #[serde(default)]
     pub transcripts_dir: Option<String>,
-    /// The folder of projects the Projects section lists (`projects` flag): each folder in it, or
+    /// The folder of projects the Projects section lists: each folder in it, or
     /// lone `.md` file, is one. Only read, never written. None (the default): nothing is read.
     #[serde(default)]
     pub projects_dir: Option<String>,
@@ -100,16 +103,6 @@ pub struct Settings {
     /// See `rules`. They come before the rules that ship with ottospace.
     #[serde(default)]
     pub windows: Vec<crate::rules::Rule>,
-    /// The pinned apps: listed first when they are not running, by name (`"Slack"`) or by the
-    /// path of the bundle. Choosing one starts it. A pin in the Apps section writes this list.
-    #[serde(default)]
-    pub apps: Vec<String>,
-    /// Apps of the Dock not to suggest, written as `apps` is.
-    #[serde(default)]
-    pub apps_hidden: Vec<String>,
-    /// Suggest the Dock's apps that are not running. Default: true.
-    #[serde(default)]
-    pub suggest_dock_apps: Option<bool>,
     /// The wheel or trackpad over an app pane you are not in brings its window up for the scroll,
     /// until the pointer leaves or the wheel is quiet (`app_wheel`). Default: true. False: the
     /// wheel there does nothing.
@@ -153,7 +146,7 @@ pub struct Settings {
     #[serde(default)]
     pub summarize: Option<Summarize>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
-    /// `see` or `off`. The robot in a pane's header changes one pane (`agent_mode` flag).
+    /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
@@ -553,6 +546,7 @@ impl Settings {
         // Each key by itself, through the same checks as a whole file. The position in the
         // message is in the one-key copy, not the user's file: leave it out.
         let mut wrong = Vec::new();
+        keys.retain(|key, _| !ORPHANED.contains(&key.as_str()));
         // A model that is not a name goes by itself: the runner's other models stay.
         let runners = keys.get_mut("agent_models").and_then(serde_json::Value::as_object_mut);
         for list in runners.into_iter().flat_map(|runners| runners.values_mut()).filter_map(|list| list.as_array_mut())
@@ -580,7 +574,8 @@ impl Settings {
             flags.retain(|name, on| {
                 let why = crate::features::wrong(name, on);
                 let gone = crate::features::RETIRED.contains(&name.as_str());
-                wrong.extend(why.as_ref().filter(|_| !gone).map(|why| format!("features: {why}")));
+                let orphaned = crate::features::ORPHANED.contains(&name.as_str());
+                wrong.extend(why.as_ref().filter(|_| !gone && !orphaned).map(|why| format!("features: {why}")));
                 why.is_none()
             });
         }
@@ -647,11 +642,14 @@ const RETIRED_PASTE: &str = "settings.json: paste_confirm is retired (⌘V never
 /// The longest problem the status bar shows, in characters.
 const MAX_PROBLEM: usize = 240;
 
+/// Keys of removed features: read and ignored, never said. A settings editor may flag them one day.
+/// e.g. `apps`, the Apps section's pins.
+pub const ORPHANED: &[&str] = &["apps", "apps_hidden", "suggest_dock_apps"];
+
 impl Watch {
     /// Takes the file's text as it is now. `Some`: the settings to apply, the file has no
     /// problem. `None`: something is wrong, and the last good settings stay.
-    /// `written`: the app has just written the file itself, so its lists there (`repos`, `apps`,
-    /// `apps_hidden`) are the ones it holds.
+    /// `written`: the app has just written the file itself, so its `repos` is the one it holds.
     pub fn read(&mut self, text: &str, written: bool) -> Option<Settings> {
         let (settings, problems) = problems(text);
         self.flags_retired = retired_flags(text, crate::features::RETIRED);
@@ -663,8 +661,6 @@ impl Watch {
         }
         if written {
             started.repos.clone_from(&settings.repos);
-            started.apps.clone_from(&settings.apps);
-            started.apps_hidden.clone_from(&settings.apps_hidden);
         }
         self.restart = restart_keys(started, &settings);
         self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
@@ -794,7 +790,7 @@ impl Dictation {
 fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
     let Settings {
         terminal,
-        // Kept by the app (the Repos and Apps sections write them): `started` follows its own writes.
+        // Kept by the app (the Repos section writes it): `started` follows its own writes.
         repos,
         tasks,
         // Read each time they are used.
@@ -804,9 +800,6 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         transcripts_dir: _,
         projects_dir: _,
         repos_prs: _,
-        apps,
-        apps_hidden,
-        suggest_dock_apps,
         wheel_to_apps: _,
         sessions,
         session_dirs,
@@ -859,10 +852,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
     let changed = [
         ("terminal", *terminal != started.terminal),
         ("repos", *repos != started.repos),
-        ("apps", *apps != started.apps),
-        ("apps_hidden", *apps_hidden != started.apps_hidden),
         ("tasks", *tasks != started.tasks),
-        ("suggest_dock_apps", *suggest_dock_apps != started.suggest_dock_apps),
         ("sessions", *sessions != started.sessions),
         ("session_dirs", *session_dirs != started.session_dirs),
         ("agent_models", *agent_models != started.agent_models),
@@ -899,56 +889,6 @@ pub fn closed_apps(wanted: &[Installed], running_bundles: &[String]) -> Vec<Inst
         }
     }
     closed
-}
-
-/// One entry added to, or taken off, a list of the settings file: `apps` or `apps_hidden`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ListChange {
-    pub key: &'static str,
-    /// False: take it off.
-    pub add: bool,
-    pub text: String,
-}
-
-/// The settings file's text after `changes`, for a pin made in the Apps section. Each is made
-/// to the list as the file has it NOW, which may not be the one read at start: the user may
-/// have edited it since, or another ottospace. Only the lists changed are touched: every
-/// other key, known or not, and the file's own spacing stay as they are. An entry is added
-/// once; an empty list with no key gets none.
-/// `Err`: the file is not a JSON object, or a list to change is not a list of names. It must
-/// then be left alone: nothing in it is dropped for not being understood.
-pub fn with_changes(text: &str, changes: &[ListChange]) -> Result<String, String> {
-    let keys = object(text)?;
-    let mut new = text.to_string();
-    for key in ["apps", "apps_hidden"] {
-        let mine: Vec<&ListChange> = changes.iter().filter(|change| change.key == key).collect();
-        if mine.is_empty() {
-            continue;
-        }
-        let names = |list: &Vec<serde_json::Value>| list.iter().map(|item| item.as_str().map(str::to_string)).collect();
-        let before: Vec<String> = match keys.get(key) {
-            None => Vec::new(),
-            Some(value) => value
-                .as_array()
-                .and_then(names)
-                .ok_or_else(|| format!("`{key}` is not a list of names: [\"Slack\", \"Notes\"]"))?,
-        };
-        let mut list = before.clone();
-        for change in mine {
-            list.retain(|text| *text != change.text);
-            if change.add {
-                list.push(change.text.clone());
-            }
-        }
-        // An entry that was there stays where it was.
-        let kept = before.iter().filter(|text| list.contains(text));
-        let added = list.iter().filter(|text| !before.contains(text));
-        let list: Vec<String> = kept.chain(added).cloned().collect();
-        if list != before {
-            new = with_list(&new, key, &list)?;
-        }
-    }
-    Ok(new)
 }
 
 /// The settings file's text with `repos` as `dirs`, in their order: an entry as the settings
@@ -1052,17 +992,6 @@ fn object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, Stri
         Ok(_) => Err("the file must be a JSON object: { ... }".into()),
         Err(err) => Err(format!("not valid JSON: {err}")),
     }
-}
-
-/// As `with_changes`, with both lists given whole.
-#[cfg(test)]
-fn with_apps(text: &str, apps: &[String], hidden: &[String]) -> Result<String, String> {
-    let with_apps = with_list(text, "apps", apps)?;
-    with_list(&with_apps, "apps_hidden", hidden)
-}
-
-fn with_list(text: &str, key: &str, list: &[String]) -> Result<String, String> {
-    with_items(text, key, &list.iter().map(|item| serde_json::Value::from(item.as_str())).collect::<Vec<_>>())
 }
 
 /// `text` with its top-level `key` the list `list`, one item after another on one line.
@@ -1347,9 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn apps_named_in_the_settings_are_listed_while_they_do_not_run() {
-        let settings = Settings::parse(r#"{"apps": ["Visual Studio Code", "Slack"]}"#).unwrap();
-        assert_eq!(settings.apps, ["Visual Studio Code", "Slack"]);
+    fn installed_apps_are_listed_while_they_do_not_run() {
         let app = |name: &str| Installed { name: name.into(), path: format!("/Applications/{name}.app") };
         // Code runs (under the process name "Code"); Slack was named twice.
         let wanted = [app("Visual Studio Code"), app("Slack"), app("Notes"), app("Slack")];
@@ -1360,14 +1287,10 @@ mod tests {
 
     #[test]
     fn one_wrong_key_does_not_undo_the_others() {
-        let text =
-            r#"{ "tasks": "~/notes/tasks", "terminl": {"font": "Monaco"}, "repos": "~/code", "apps": ["Slack"] }"#;
+        let text = r#"{ "tasks": "~/notes/tasks", "terminl": {"font": "Monaco"}, "repos": "~/code", "opacity": 0.9 }"#;
         let (settings, wrong) = Settings::read(text);
-        // The tasks folder and the apps stand; each wrong key is named at the start of its line.
-        assert_eq!(
-            (settings.tasks.as_deref(), settings.apps.as_slice()),
-            (Some("~/notes/tasks"), &["Slack".to_string()][..])
-        );
+        // The tasks folder and the opacity stand; each wrong key is named at the start of its line.
+        assert_eq!((settings.tasks.as_deref(), settings.opacity), (Some("~/notes/tasks"), Some(0.9)));
         assert_eq!((settings.repos, settings.terminal), (vec![], Terminal::default()));
         assert_eq!(wrong.len(), 2, "{wrong:?}");
         assert!(
@@ -1381,7 +1304,7 @@ mod tests {
         assert!(Settings::read(r#"{"tasks": "~"}"#).1[0].starts_with("tasks: "));
         // Every key the struct has survives a read: none is dropped for want of a mention here.
         let whole =
-            r#"{"terminal": {"font": "Monaco", "font_size": 15}, "repos": ["~/a"], "tasks": "t", "apps": ["Slack"]}"#;
+            r#"{"terminal": {"font": "Monaco", "font_size": 15}, "repos": ["~/a"], "tasks": "t", "opacity": 0.9}"#;
         assert_eq!(Settings::read(whole), (Settings::parse(whole).unwrap(), Vec::new()));
         // Nothing written, a mark some editors add, a file that is no object, a file that is not JSON.
         assert_eq!(Settings::read("\u{feff}{}"), (Settings::default(), Vec::new()));
@@ -1520,119 +1443,71 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_rewrites_two_keys_and_leaves_the_rest_of_the_file_as_it_is() {
-        let list = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
-        let cases: [(&str, &str, &[&str], &[&str], &str); 9] = [
-            ("no file yet", "", &["Slack"], &[], "{\n  \"apps\": [\"Slack\"]\n}\n"),
-            ("nothing to say, nothing written", "", &[], &[], ""),
-            (
-                "an empty object",
-                "{}",
-                &["Slack"],
-                &["Notes"],
-                "{\n  \"apps\": [\"Slack\"],\n  \"apps_hidden\": [\"Notes\"]\n}",
-            ),
+    fn a_list_rewrites_its_key_and_leaves_the_rest_of_the_file_as_it_is() {
+        let cases: [(&str, &str, &[&str], &str); 9] = [
+            ("no file yet", "", &["~/a"], "{\n  \"repos\": [\"~/a\"]\n}\n"),
+            ("an empty object", "{}", &["~/a", "~/b"], "{\n  \"repos\": [\"~/a\", \"~/b\"]\n}"),
             (
                 "a value is replaced where it is; other keys, an unknown one and the spacing stay",
-                "{\n    \"terminal\": { \"font\": \"Monaco\" },\n    \"apps\":   [\"Old\",\n      \"Older\"],\n    \"colour\": \"teal\"\n}\n",
-                &["Slack", "Lumen \"2\""],
-                &[],
-                "{\n    \"terminal\": { \"font\": \"Monaco\" },\n    \"apps\":   [\"Slack\", \"Lumen \\\"2\\\"\"],\n    \"colour\": \"teal\"\n}\n",
+                "{\n    \"terminal\": { \"font\": \"Monaco\" },\n    \"repos\":   [\"Old\",\n      \"Older\"],\n    \"colour\": \"teal\"\n}\n",
+                &["~/a", "~/\"2\""],
+                "{\n    \"terminal\": { \"font\": \"Monaco\" },\n    \"repos\":   [\"~/a\", \"~/\\\"2\\\"\"],\n    \"colour\": \"teal\"\n}\n",
             ),
             (
                 "a new key goes after the last, indented as it is",
-                "{\n\t\"repos\": [\"~/code\"],\n\t\"sessions\": false\n}\n",
-                &["Slack"],
-                &["Notes"],
-                "{\n\t\"repos\": [\"~/code\"],\n\t\"sessions\": false,\n\t\"apps\": [\"Slack\"],\n\t\"apps_hidden\": [\"Notes\"]\n}\n",
+                "{\n\t\"tasks\": \"t\",\n\t\"sessions\": false\n}\n",
+                &["~/a"],
+                "{\n\t\"tasks\": \"t\",\n\t\"sessions\": false,\n\t\"repos\": [\"~/a\"]\n}\n",
             ),
             (
                 "a file on one line stays on one line",
                 "{ \"tasks\": \"t\", \"x\": {\"a}\": \"}\\\"\"} }",
-                &["Slack"],
-                &[],
-                "{ \"tasks\": \"t\", \"x\": {\"a}\": \"}\\\"\"}, \"apps\": [\"Slack\"] }",
+                &["~/a"],
+                "{ \"tasks\": \"t\", \"x\": {\"a}\": \"}\\\"\"}, \"repos\": [\"~/a\"] }",
             ),
-            (
-                "a list emptied keeps its key",
-                "{\"apps\":[\"Slack\"],\"apps_hidden\":[\"Notes\"]}",
-                &[],
-                &[],
-                "{\"apps\":[],\"apps_hidden\":[]}",
-            ),
+            ("a list emptied keeps its key", "{\"repos\":[\"~/a\"]}", &[], "{\"repos\":[]}"),
             (
                 "of a key written twice, the one that counts is changed",
-                "{\"apps\": [\"A\"], \"apps\": [\"B\"]}",
-                &["C"],
-                &[],
-                "{\"apps\": [\"A\"], \"apps\": [\"C\"]}",
+                "{\"repos\": [\"~/a\"], \"repos\": [\"~/b\"]}",
+                &["~/c"],
+                "{\"repos\": [\"~/a\"], \"repos\": [\"~/c\"]}",
             ),
             (
                 "the mark some editors start a file with stays",
                 "\u{feff}{}",
-                &["Slack"],
-                &[],
-                "\u{feff}{\n  \"apps\": [\"Slack\"]\n}",
+                &["~/a"],
+                "\u{feff}{\n  \"repos\": [\"~/a\"]\n}",
+            ),
+            (
+                "Windows line ends are kept in the line that is added",
+                "{\r\n  \"tasks\": \"t\"\r\n}\r\n",
+                &["~/a"],
+                "{\r\n  \"tasks\": \"t\",\r\n  \"repos\": [\"~/a\"]\r\n}\r\n",
             ),
         ];
-        for (what, text, apps, hidden, wanted) in cases {
-            let new = with_apps(text, &list(apps), &list(hidden)).unwrap();
+        let items = |list: &[&str]| list.iter().map(|item| serde_json::Value::from(*item)).collect::<Vec<_>>();
+        for (what, text, repos, wanted) in cases {
+            let new = with_items(text, "repos", &items(repos)).unwrap();
             assert_eq!(new, wanted, "{what}");
-            // What was written reads back as the lists, and every other key as before.
+            // What was written reads back as the list, and every other key as before.
             let (before, after) = (Settings::read(text).0, Settings::read(&new).0);
-            assert_eq!((&after.apps, &after.apps_hidden), (&list(apps), &list(hidden)), "{what}");
-            assert_eq!(
-                Settings { apps: Vec::new(), apps_hidden: Vec::new(), ..after },
-                Settings { apps: Vec::new(), apps_hidden: Vec::new(), ..before },
-                "{what}"
-            );
+            assert_eq!(after.repos.iter().map(RepoEntry::path).collect::<Vec<_>>(), repos, "{what}");
+            assert_eq!(Settings { repos: Vec::new(), ..after }, Settings { repos: Vec::new(), ..before }, "{what}");
         }
         // A file that cannot be read as an object is not rewritten.
-        assert!(with_apps("{ not json", &list(&["Slack"]), &[]).unwrap_err().starts_with("not valid JSON"));
-        assert!(with_apps("[1]", &list(&["Slack"]), &[]).unwrap_err().contains("JSON object"));
-        assert!(with_apps("{\"apps\": [\"A\"],}", &[], &[]).is_err());
+        assert!(with_items("{ not json", "repos", &items(&["~/a"])).unwrap_err().starts_with("not valid JSON"));
+        assert!(with_items("[1]", "repos", &items(&["~/a"])).unwrap_err().contains("JSON object"));
+        assert!(with_items("{\"repos\": [\"A\"],}", "repos", &[]).is_err());
     }
 
     #[test]
-    fn a_pin_changes_the_list_the_file_has_now_and_drops_nothing_of_it() {
-        let change = |spec: &str| {
-            let (key, text) = spec[1..].split_once(':').unwrap();
-            let key = if key == "apps" { "apps" } else { "apps_hidden" };
-            ListChange { key, add: spec.starts_with('+'), text: text.into() }
-        };
-        let after =
-            |text: &str, specs: &[&str]| with_changes(text, &specs.iter().map(|s| change(s)).collect::<Vec<_>>());
-        let ok = |text: &str, specs: &[&str]| after(text, specs).unwrap();
-        // One entry is added to what the file holds, whatever was read at start: a line added
-        // by hand since, or by another ottospace, stays. An entry is there once.
-        assert_eq!(ok(r#"{"apps": ["Slack", "Notes"]}"#, &["+apps:Zed"]), r#"{"apps": ["Slack", "Notes", "Zed"]}"#);
-        assert_eq!(ok(r#"{"apps": ["Zed", "Notes"]}"#, &["+apps:Zed"]), r#"{"apps": ["Zed", "Notes"]}"#);
-        assert_eq!(ok(r#"{"apps": ["Foo"]}"#, &["+apps:Foo", "+apps:Foo"]), r#"{"apps": ["Foo"]}"#);
-        // One is taken off; taking off what is not there changes nothing, byte for byte.
-        assert_eq!(ok(r#"{"apps": ["Slack", "Zed", "Notes"]}"#, &["-apps:Zed"]), r#"{"apps": ["Slack", "Notes"]}"#);
-        assert_eq!(ok("{ \"apps\" : [ \"Slack\" ] }", &["-apps:Zed"]), "{ \"apps\" : [ \"Slack\" ] }");
-        // A pin of a hidden app: on one list, off the other. The list not named is not touched,
-        // even one this could not read.
-        let both = ok(r#"{"apps_hidden": ["Notes", "Music"], "apps": []}"#, &["-hidden:Notes", "+apps:Notes"]);
-        assert_eq!(both, r#"{"apps_hidden": ["Music"], "apps": ["Notes"]}"#);
-        assert_eq!(
-            ok(r#"{"apps": ["A"], "apps_hidden": 7}"#, &["+apps:B"]),
-            r#"{"apps": ["A", "B"], "apps_hidden": 7}"#
-        );
-        // A list that is not a list of names is not written over: the entries it has that
-        // were not understood would be lost.
-        for text in [r#"{"apps": ["Slack", "Notes", 3]}"#, r#"{"apps": "Slack"}"#, r#"{"apps": null}"#] {
-            assert!(after(text, &["+apps:Zed"]).unwrap_err().contains("`apps` is not a list of names"), "{text}");
-        }
-        assert!(after("{ not json", &["+apps:Zed"]).is_err() && after("[1]", &["+apps:Zed"]).is_err());
-        // No file yet, or an empty one: the key is added; taking off from nothing adds none.
-        assert_eq!(ok("", &["+apps:Zed"]), "{\n  \"apps\": [\"Zed\"]\n}\n");
-        assert_eq!(ok("", &["-apps:Zed"]), "");
-        // Windows line ends are kept in the line that is added.
-        assert_eq!(
-            ok("{\r\n  \"tasks\": \"t\"\r\n}\r\n", &["+apps:Zed"]),
-            "{\r\n  \"tasks\": \"t\",\r\n  \"apps\": [\"Zed\"]\r\n}\r\n"
-        );
+    fn keys_and_flags_of_removed_features_are_ignored_unsaid() {
+        let text =
+            r#"{"apps": ["Slack"], "apps_hidden": 7, "suggest_dock_apps": false, "features": {"apps_section": true}}"#;
+        assert_eq!(Settings::read(text), (Settings::default(), Vec::new()));
+        let mut watch = Watch::default();
+        assert_eq!(watch.read(text, false), Some(Settings::default()));
+        assert_eq!(watch.line(), None);
     }
 
     #[test]
@@ -1650,7 +1525,7 @@ mod tests {
         let written = r#"{"repos": [{"path":"/src/app","pinned":true}, "~/work"]}"#;
         assert_eq!(with_repos(r#"{"repos": ["~/old"]}"#, &dirs).unwrap(), written);
         // Other keys stay; a file with none gets the key; an empty list is written as such.
-        assert_eq!(with_repos(r#"{"apps": []}"#, &dirs[1..]).unwrap(), r#"{"apps": [], "repos": ["~/work"]}"#);
+        assert_eq!(with_repos(r#"{"tasks": "t"}"#, &dirs[1..]).unwrap(), r#"{"tasks": "t", "repos": ["~/work"]}"#);
         assert_eq!(with_repos(r#"{"repos": ["/a"]}"#, &[]).unwrap(), r#"{"repos": []}"#);
         // A `repos` that is not a list of entries is the user's to fix: never written over.
         assert!(with_repos(r#"{"repos": "~/code"}"#, &dirs).unwrap_err().starts_with("`repos` is not a list"));
@@ -1667,10 +1542,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_setting_and_the_hidden_apps_are_read() {
-        let settings = Settings::parse(r#"{"apps_hidden": ["Music"], "suggest_dock_apps": false}"#).unwrap();
-        assert_eq!((settings.apps_hidden, settings.suggest_dock_apps), (vec!["Music".to_string()], Some(false)));
-        assert_eq!(Settings::default().suggest_dock_apps, None);
+    fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
     }
 
@@ -1688,35 +1560,26 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are slots, agent_mode, decisions, code_city, session_waits, projects, terminal_tasks, zoom_out, decision_sources, city_live_layer, review, city_behind, city_wall_names, city_kinds, web_panes, city_goto, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
+                "features: \"tabs\" is not a feature: the features are code_city, city_live_layer, review, city_behind, city_wall_names, city_kinds, city_goto, routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("slots, agent_mode"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("code_city, city_live_layer"));
         assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"routines": true, "slots": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::Slots, false)
-            .with(crate::features::Feature::AgentMode, false)
-            .with(crate::features::Feature::Decisions, false)
             .with(crate::features::Feature::CodeCity, false)
-            .with(crate::features::Feature::SessionWaits, false)
-            .with(crate::features::Feature::Projects, false)
-            .with(crate::features::Feature::TerminalTasks, false)
-            .with(crate::features::Feature::ZoomOut, false)
-            .with(crate::features::Feature::DecisionSources, false)
             .with(crate::features::Feature::CityLiveLayer, false)
             .with(crate::features::Feature::Review, false)
             .with(crate::features::Feature::CityBehind, false)
             .with(crate::features::Feature::CityWallNames, false)
             .with(crate::features::Feature::CityKinds, false)
-            .with(crate::features::Feature::WebPanes, false)
             .with(crate::features::Feature::CityGoto, false)
             .with(crate::features::Feature::TaskNames, false)
             .with(crate::features::Feature::PaneTabs, false)
@@ -1795,13 +1658,13 @@ mod tests {
         assert!(watch.read(live, false).is_some());
         assert_eq!(watch.line(), None);
         // A list the app keeps: by hand, at the next start; as the app wrote it, nothing to say.
-        let pinned = r#"{"terminal": {"font_size": 14}, "apps": ["Slack"]}"#;
+        let pinned = r#"{"terminal": {"font_size": 14}, "repos": ["~/a"]}"#;
         assert!(watch.read(pinned, false).is_some());
-        assert_eq!(watch.line().as_deref(), Some("settings.json: restart to apply apps"));
+        assert_eq!(watch.line().as_deref(), Some("settings.json: restart to apply repos"));
         assert!(watch.read(pinned, true).is_some());
         assert_eq!(watch.line(), None);
         let later =
-            r#"{"terminal": {"font_size": 16}, "tasks": "~/t", "apps": ["Slack"], "calendar_workday": "08:00-16:00"}"#;
+            r#"{"terminal": {"font_size": 16}, "tasks": "~/t", "repos": ["~/a"], "calendar_workday": "08:00-16:00"}"#;
         assert!(watch.read(later, false).is_some());
         let restart = "settings.json: restart to apply terminal, tasks, calendar_workday";
         assert_eq!(
@@ -1813,7 +1676,7 @@ mod tests {
         assert_eq!(watch.read("{", false), None);
         assert!(watch.line().unwrap().starts_with("settings.json:1:1 EOF"), "{:?}", watch.line());
         assert_eq!(watch.kind(), Kind::SettingsProblem);
-        assert!(watch.read(r#"{"terminal": {"font_size": 14}, "apps": ["Slack"]}"#, false).is_some());
+        assert!(watch.read(r#"{"terminal": {"font_size": 14}, "repos": ["~/a"]}"#, false).is_some());
         assert_eq!(watch.line(), None);
     }
 

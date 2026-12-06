@@ -10,13 +10,11 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
 
 /// The menu bar. A feature that is off has no item.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
-    let web = features.on(ottospace_core::features::Feature::WebPanes);
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
         item("Pause or Resume Transcribing", listen::PauseTranscribing),
     ];
-    let agents = features.on(ottospace_core::features::Feature::AgentMode);
     let agent = [
         MenuItem::separator(),
         item("Agent Mode…", agent_mode::AgentMenuKey),
@@ -25,9 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let decisions = features.on(ottospace_core::features::Feature::Decisions);
-    let sources = features.on(ottospace_core::features::Feature::DecisionSources);
-    let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
     let city = features.on(ottospace_core::features::Feature::CodeCity);
     let review = features.on(ottospace_core::features::Feature::Review);
     let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
@@ -106,9 +101,13 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .chain(mark_tab)
             .chain(transcribe)
             .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
-            .chain(agent.into_iter().filter(|_| agents))
-            .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
-            .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))
+            .chain(agent)
+            .chain([
+                MenuItem::separator(),
+                item("Next Tab", NextTab),
+                item("Previous Tab", PrevTab),
+                item("Zoom Out or In", zoom::ZoomToggle),
+            ])
             .chain([MenuItem::separator(), item("Go to Home", GoHome)])
             // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
             .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
@@ -129,11 +128,13 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("New Pane Below…", PickPaneDown),
             ]
             .into_iter()
-            .chain(web.then(|| item("New Web Page", crate::commands::NewWebPage)))
-            .chain(web.then(|| item("New Web Page Below", crate::commands::NewWebPageBelow)))
-            .chain(web.then(|| item("Inspect Page", crate::commands::WebTools)))
-            .chain(web.then(|| item("Inspect Page Below", crate::commands::WebToolsBelow)))
-            .chain([item("Mark Pane", MarkPane)])
+            .chain([
+                item("New Web Page", crate::commands::NewWebPage),
+                item("New Web Page Below", crate::commands::NewWebPageBelow),
+                item("Inspect Page", crate::commands::WebTools),
+                item("Inspect Page Below", crate::commands::WebToolsBelow),
+                item("Mark Pane", MarkPane),
+            ])
             .chain([
                 MenuItem::separator(),
                 item("Focus Left", FocusLeft),
@@ -161,10 +162,12 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "Tasks".into(),
             items: [item("New Task", NewTask), item("Next Task", NextTask)]
                 .into_iter()
-                .chain([item("Quick Note", QuickNote)])
-                .chain(decisions.then(|| item("Decisions", OpenDecisions)))
-                .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
-                .chain([item("Capture the Pane", CapturePane)])
+                .chain([
+                    item("Quick Note", QuickNote),
+                    item("Decisions", OpenDecisions),
+                    item("This Week's Focus…", crate::week_focus::WeekFocus),
+                    item("Capture the Pane", CapturePane),
+                ])
                 .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
                     MenuItem::separator(),
