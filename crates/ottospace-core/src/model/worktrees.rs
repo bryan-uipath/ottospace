@@ -228,7 +228,8 @@ impl Model {
     /// the workspace's), not in a folder of its own, and there is a folder for worktrees.
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone()?;
-        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() {
+        // A routine's line is written in the routines folder: no worktree (`routine_draft`).
+        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() || self.compose_routine {
             return None;
         }
         let draft = self.compose_draft()?;

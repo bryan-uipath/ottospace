@@ -364,7 +364,8 @@ fn workbook_tabs(reply: &Value) -> usize {
 }
 
 /// Tabs in panes (`pane_tabs`): a task's own space closes with its last pane, by the user's ⌘W
-/// alone; a client's close leaves it on show, empty, and a workspace of no task stays.
+/// alone, once its task is settled (held here); a client's close, or the user's while the task is
+/// pending, leaves it on show, empty, and a workspace of no task stays.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close() {
@@ -380,7 +381,11 @@ fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close
     assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "a client's close: {reply}");
     otto.call(json!({"cmd": "split"}));
     let reply = otto.user_key("cmd-w");
-    assert!(!has(&reply, &task), "the user's ⌘W: {reply}");
+    assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "the user's ⌘W, pending: {reply}");
+    otto.call(json!({"cmd": "task_hold", "id": 1}));
+    otto.call(json!({"cmd": "split"}));
+    let reply = otto.user_key("cmd-w");
+    assert!(!has(&reply, &task), "the user's ⌘W, held: {reply}");
     assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1), "{reply}");
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["layout"].is_null() && has(&reply, &json!({"kind": "workbook", "id": 1})), "{reply}");
@@ -410,6 +415,60 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
     let reply = otto.user_key("cmd-w");
     assert!(reply["state"]["panes"].as_array().is_some_and(|p| p.iter().all(|p| p["kind"]["type"] != "conversation")));
     assert_eq!(reply["state"]["talk"]["open"], false, "{}", reply["state"]["talk"]);
+    // Its last pane closed too, the task pending: the workspace stays, offering it (task 183).
+    let reply = otto.user_key("cmd-w");
+    let task = json!({"kind": "task", "id": 1});
+    let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+    assert!(reply["state"]["layout"].is_null() && kept, "{reply}");
+    let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+    otto.user_click(at(offer, 0.5, 0.5));
+    otto.wait_for("the conversation back in a pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        panes.iter().any(|p| p["kind"]["type"] == "conversation").then_some(())
+    });
+    assert!(otto.control_opt("home:conversation").is_none(), "offered no more");
+}
+
+/// Tabs in panes (`pane_tabs`), task 183: ⌘W on a pending task's only conversation keeps its
+/// workspace, empty, offering it in New task's place (⌘⇧R): a click puts it back in a pane. The box at the
+/// empty place's foot (`place_box`) or not; no agent chip beside the header.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_a_closed_conversation_is_offered_again() {
+    for (name, features) in [("reopen", "pane_tabs"), ("reopen-box", "pane_tabs,place_box")] {
+        let otto = Otto::launch_with(name, &[("OTTOSPACE_FEATURES", features)]);
+        otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+        otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+        otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+        let conversation = |o: &Otto| {
+            let r = o.drawn();
+            let panes = r["state"]["panes"].as_array()?.clone();
+            let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].clone();
+            (r["state"]["focused"] == pane).then_some(())
+        };
+        otto.wait_for("the conversation in its pane", conversation);
+        // Its arrival's box put away: ⌘W is the conversation's.
+        if features.contains("place_box") {
+            otto.user_key("escape");
+        }
+        let reply = otto.user_key("cmd-w");
+        let task = json!({"kind": "task", "id": 1});
+        let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+        assert!(reply["state"]["layout"].is_null() && kept, "{name}: {reply}");
+        if features.contains("place_box") {
+            // The box opened at its foot: ⌘⇧R is the conversation's, not the box's fold.
+            otto.user_key("cmd-shift-r");
+            otto.wait_for("the conversation back by ⌘⇧R", conversation);
+            otto.user_key("cmd-w");
+            // The box put aside, for the overlays at rest.
+            otto.user_key("escape");
+        }
+        let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+        assert!(otto.control_opt("agent-chip").is_none(), "{name}: the header is the chip");
+        otto.user_click(at(offer, 0.5, 0.5));
+        otto.wait_for("the conversation back in a pane", conversation);
+    }
 }
 
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
@@ -7539,6 +7598,41 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let text = brief["materials"][0]["captured"].to_string();
     assert!(text.contains("made-up message two") && !text.contains("made-up message one"), "{text}");
     assert!(brief.to_string().contains(fence));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Comment mode over an Electron app's window (Slack's), with `ax_mode`: its tree is one web area
+/// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
+/// read again once it fills, and a message is outlined; the mode ends and it goes off.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() {
+    let home = user_folder("comment-electron", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere,ax_mode")];
+    let otto = Otto::launch_with("comment-electron", &env);
+    let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
+    // Before the write: the window and one web area, as Slack shows it.
+    let thin = json!({"role": "AXWindow", "frame": frame, "children": [
+        {"role": "AXGroup", "frame": {"x": 100, "y": 100, "w": 800, "h": 600}}]});
+    let message = |y: f64| json!({"role": "AXGroup", "frame": {"x": 100, "y": y, "w": 800, "h": 60}});
+    let full = json!({"role": "AXWindow", "frame": frame, "children": [
+        {"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400}, "children": [message(140.0), message(200.0)]}]});
+    let window = json!({"id": 4243, "frame": frame, "app": "Made-up Chat", "tree": thin, "filled": full});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.call(json!({"cmd": "comment_input", "input": {"at": [150, 210]}}));
+    let outline = otto.wait_for("a message outlined from the filled tree", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let outline = state["state"]["comment"]["outline"].clone();
+        (outline["frame"]["y"] == 200.0).then_some(state)
+    });
+    // Its mode is on, but which app the pointer went over is not in the state.
+    assert_eq!(outline["state"]["ax_mode"]["apps"], json!([]));
+    assert_eq!(outline["counts"]["ax_mode_ons"].as_u64(), Some(1));
+    assert_eq!(outline["state"]["comment"]["building"], false, "built: read again");
+    let ended = otto.call(json!({"cmd": "comment_input", "input": {"key": "escape"}}));
+    assert_eq!((ended["counts"]["ax_mode_ons"].as_u64(), ended["counts"]["ax_mode_offs"].as_u64()), (Some(1), Some(1)));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -23329,6 +23423,70 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
     assert!(otto.control_opt("routine-run:0").is_none());
     let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().unwrap().len();
     assert_eq!(tasks, 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it() {
+    // No routines yet: one row, + New routine. Its click opens the box as a routine's line; ↵ files a
+    // task the agents crate's stand-in `claude` runs in the routines folder, told how to write one.
+    let root = support::temp(&format!("ottospace-e2e-routine-new-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-new", &settings.to_string());
+    // No routines folder yet: the + makes it, a first routine's.
+    let dir = home.join("routines");
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-new", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let row = otto.wait_for("+ New routine at rest", |o| {
+        let now = o.control_opt("routines-empty:add")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.control("bar:add");
+    // A client's click opens nothing.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": row[0], "y": row[1]}));
+    }
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_null());
+    otto.user_click(row);
+    otto.wait_for("the box, a routine's", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["compose"] == "" && state["compose_routine"] == true).then_some(())
+    });
+    otto.user_key("c h e c k space c i space d a i l y");
+    otto.user_key("cmd-enter");
+    let task = otto.wait_for("the draft filed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let task = state["state"]["tasks"]["list"].as_array()?.first()?.clone();
+        (state["compose_routine"] == false && task["routine_draft"] == true).then_some(task)
+    });
+    let routines = dir.canonicalize().unwrap();
+    let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
+    assert_eq!(folder.as_deref(), Some(routines.as_path()), "{task}");
+    let argv = otto.wait_for("its agent started", |_| {
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("ottospace routine"))
+    });
+    assert!(argv.contains("never arm or run it") && argv.contains("not one of: none yet."), "{argv}");
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains("Task: check ci daily"), "{stdin}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

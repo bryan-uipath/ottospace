@@ -1,5 +1,5 @@
-# Comment anywhere (flag `comment_anywhere`): 💬 at the status bar's right end; the user's click
-# starts the mode (💬 lit); a click takes the block under the pointer as the new-task box's pill.
+# Comment anywhere (flag `comment_anywhere`): the comment button at the status bar's right end; the user's click
+# starts the mode (the button lit); a click takes the block under the pointer as the new-task box's pill.
 # A test run opens no overlay and reads no window: `comment_fixture` stands for a made-up mail
 # window, `comment_input` for the user's pointer and click.
 {"env":{"OTTOSPACE_FEATURES":"comment_anywhere"}}

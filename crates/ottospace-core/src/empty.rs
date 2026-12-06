@@ -32,6 +32,8 @@ pub enum Hint {
     Explorer,
     /// ⌘N: a new task, in the workspace on show.
     NewTask,
+    /// ⌘⇧R: the workspace's conversation, closed, back in a pane (`Model::reopens_conversation`).
+    Conversation,
 }
 
 impl Hint {
@@ -42,6 +44,7 @@ impl Hint {
             Hint::Terminal => Command::SplitRight,
             Hint::Explorer => Command::FileExplorer,
             Hint::NewTask => Command::NewTask,
+            Hint::Conversation => Command::DrawerToggle,
         }
     }
 
@@ -52,6 +55,7 @@ impl Hint {
             Hint::Terminal => "Terminal",
             Hint::Explorer => "File explorer",
             Hint::NewTask => "New task",
+            Hint::Conversation => "Reopen conversation",
         }
     }
 
@@ -62,6 +66,7 @@ impl Hint {
             Hint::Terminal => "terminal",
             Hint::Explorer => "explorer",
             Hint::NewTask => "new_task",
+            Hint::Conversation => "conversation",
         }
     }
 }

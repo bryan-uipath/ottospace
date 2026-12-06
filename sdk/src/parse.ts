@@ -802,6 +802,7 @@ function task(value: unknown, at: string): Task {
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
+    ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -2473,7 +2474,11 @@ function comment(value: unknown, at: string): Comment {
     const l = fields(value, at);
     return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
   };
-  return { outline: orNull(outline)(o.outline, `${at}.outline`), reading: bool(o.reading, `${at}.reading`) };
+  return {
+    outline: orNull(outline)(o.outline, `${at}.outline`),
+    reading: bool(o.reading, `${at}.reading`),
+    building: bool(o.building, `${at}.building`),
+  };
 }
 
 function axMode(value: unknown, at: string): AxMode {
@@ -2482,8 +2487,8 @@ function axMode(value: unknown, at: string): AxMode {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {
@@ -3069,6 +3074,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_host: orNull(composeHost)(o.compose_host, "compose_host"),
     compose_centred: bool(o.compose_centred, "compose_centred"),
     compose_placed: bool(o.compose_placed, "compose_placed"),
+    compose_routine: bool(o.compose_routine, "compose_routine"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),

@@ -66,6 +66,7 @@ Slices, each behind the `routines` flag, each shippable:
 | 4b-2. Incident keys, a higher level back | Built | |
 | 4b-3a. Five open runs listed, the rest folded | Built | |
 | 4b-3b. HTML reports in a page pane | Built | |
+| 4c. New routine: + opens the box as a routine's line; an agent writes the file | Built | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -219,6 +220,16 @@ Known gaps, none blocking:
 | Opened | ▤ on an HTML report, in a build whose Chromium runs (`Pages::running`): `Effect::OpenReport` answered with `Action::PageOpen` (the user's alone), which opens it beside the focused pane, or focuses the pane showing it (`Model::page_pane`; ▤ again does the same). Without Chromium: the browser, as 4b-1 |
 | Shut | The shell resolves the run's `report.html` as ▤ checks it (`routines::report_path`), kept once found, to a `file:` URL (`web::local_url`). Its page loads that URL and `data:` alone (`web::local_allows`, every request on Chromium's IO thread): no other file, no request through Chromium's loader. Not shut: a script's WebSocket, WebRTC (STUN) and a `preconnect` go around the request handlers (seen with a probe); a context's network preferences would shut them, but `set_preference` fails in cef 158's binding. A link the user clicks, or a new window the user's click opens, opens in the browser; a script's opens nothing. Its context is in memory: no logins, nothing written. JavaScript on |
 | Header | `report · <routine>` (`Model::page_title`), never an address |
+
+**Slice 4c: a new routine.** Bryan (2026-12-06): the empty state is a +; a form like the new-task
+box says the trigger, skill or task; an agent writes the skill, given extra context.
+
+| Rule | As built |
+|---|---|
+| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, `routines` flag, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
+| Filed | ↵ files a task with `routine_draft`, in the routines folder unless its line names a repository or folder; no worktree |
+| Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md`, a name not taken, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
+| Safe | Nothing fires until the user's ○: arming is the user's alone (3a) |
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).

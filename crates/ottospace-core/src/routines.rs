@@ -334,6 +334,43 @@ pub fn read_due(open: bool, opened: bool, armed: bool, last: Option<u64>, now: u
 
 /// Why a client's Run now, open or arming is refused.
 pub const USERS_ALONE: &str = "only the user runs a routine";
+
+/// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
+/// the file to write in `dir`, past the names `taken`, the skills the user named for it, and that
+/// only the user arms it. e.g. `weekdays 9am: check CI on main, open an issue if red`.
+pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> String {
+    let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+    let skills = match skills {
+        [] => String::new(),
+        named => {
+            format!(" The user named skills for the routine: {}; its body tells the run to use them.", named.join(", "))
+        }
+    };
+    format!(
+        "Your task is to write a new ottospace routine from the user's request. A routine is a Markdown \
+         file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
+         Write exactly one new file, {dir}/<name>.md, <name> lowercase words joined by hyphens, not one of: \
+         {taken}. Check that no file has that path first: never overwrite one. Write nothing else: never edit another routine, routines.json or settings, and never \
+         arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
+         Its frontmatter, YAML between --- lines:\n\
+         - name: <name>\n\
+         - description: one line, what it watches for and why\n\
+         - trigger: with cron: \"m h dom mon dow\", five fields, local time (\"30 7 * * 1-5\": weekdays at \
+         07:30). ottospace fires only cron triggers.\n\
+         - model: only if the user named one, as runner/model (claude/claude-opus-5-5, \
+         codex/gpt-6.2-astra@high); else leave it out for the default agent.\n\
+         - permission_mode: bypassPermissions only if the user asked that its runs never ask; else leave \
+         it out (a run asks for permission and waits).\n\n\
+         Its body is what the run's agent follows alone, with no one to ask: what to check, where \
+         (absolute paths, repositories, commands), what counts as normal, critical (a human should act \
+         soon) and immediate (harm is ongoing), and what its report shows. ottospace tells each run how \
+         to write its verdict and report: do not repeat that.{skills}\n\n\
+         If the schedule or what to check is unclear, ask the user one question with your recommendation \
+         before writing. Once written, read the file back, then reply with its path, its schedule in \
+         plain words, and that the user arms it with the circle on its row in Routines, or runs it once \
+         with its play button."
+    )
+}
 /// The task filed when `routines.json` was written by something other than ottospace.
 pub const CHANGED: &str = "routines.json was changed outside ottospace";
 pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace/routines.json, the list of \
@@ -1115,6 +1152,68 @@ mod tests {
         assert_eq!(m.focused, viewer);
         // Only the user asks.
         assert_eq!(m.refusal(&ask, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn the_users_plus_files_a_routines_draft_whose_agent_is_told_how_to_write_it() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::{agents, talk::Subject};
+        let mut m = Model::default();
+        // No routines folder known: no box.
+        m.update(Action::RoutineNew);
+        assert!(m.compose.is_none());
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.clone().sent_by(Origin::System));
+        // Only the user's.
+        assert_eq!(m.refusal(&Action::RoutineNew, Origin::Socket), Some(USERS_ALONE));
+        // Behind an open box it waits, as ⌘N does.
+        m.update(Action::OpenCompose { text: "a task".into() });
+        assert!(m.waits(&Action::RoutineNew).is_some());
+        m.update(Action::CloseCompose);
+        // An empty box, its line a routine's.
+        m.update(Action::RoutineNew);
+        assert_eq!((m.compose.as_ref().map(|f| f.text()), m.compose_routine), (Some(""), true));
+        let line = crate::edit::Edit::Insert("weekdays 9am check CI on main".into());
+        m.update(Action::FieldEdit { edit: line });
+        // It says where it goes: the routines folder, not the workspace's checkout.
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir), Some("/r".into()));
+        // Put aside and opened again, it is still a routine's.
+        m.update(Action::TalkToggle);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(
+            (m.compose.as_ref().map(|f| f.text()), m.compose_routine),
+            (Some("weekdays 9am check CI on main"), true)
+        );
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().cloned();
+        assert_eq!(task.as_ref().map(|t| (t.routine_draft, t.dir().cloned())), Some((true, Some("/r".into()))));
+        assert!(!m.compose_routine);
+        // Its agent starts in the routines folder, told the file, the names taken and who arms it.
+        let started = effects.iter().find_map(|e| match e {
+            Effect::StartAgent { task: Subject::Task(_), start: agents::Start::New(launch), cwd, .. } => {
+                Some((launch.instructions.clone().unwrap_or_default(), cwd.clone()))
+            }
+            _ => None,
+        });
+        let (told, cwd) = started.unwrap_or_default();
+        assert_eq!(cwd.as_deref(), Some("/r"));
+        for said in ["/r/<name>.md", "not one of: ci.", "never arm or run it"] {
+            assert!(told.contains(said), "{said}: {told}");
+        }
+        // A resume is told the same (`task_instructions`).
+        let id = task.map(|t| t.id).unwrap_or_default();
+        assert!(m.task_instructions(id).is_some_and(|told| told.contains("never arm or run it")));
+        // With no routines folder here, its agent starts nothing: untold, it would do the task.
+        m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
+        assert!(m.agent_dir(&Subject::Task(id)).is_none() && m.task_instructions(id).is_none());
+        m.update(set.sent_by(Origin::System));
+        // The next box is a task's again.
+        m.update(Action::OpenCompose { text: "plain".into() });
+        assert!(!m.compose_routine);
+        // Skills named are the routine's, said in its instructions.
+        assert!(authoring("/r", &[], &["gh-triage".into()]).contains("skills for the routine: gh-triage"));
+        assert!(authoring("/r", &["ci".into(), "ci-check".into()], &[]).contains("not one of: ci, ci-check."));
+        assert!(authoring("/r", &[], &[]).contains("not one of: none yet."));
     }
 
     #[test]
