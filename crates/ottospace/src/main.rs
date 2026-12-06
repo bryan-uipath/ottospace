@@ -7456,7 +7456,8 @@ impl Workspace {
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
         let listed = self.model.sidebar == Some(Section::Repos);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
-        let chat = talk.and_then(|subject| self.chat_checkout(&subject));
+        // Tabs in panes: else the header's checkout (`header_where`), its mark.
+        let chat = talk.and_then(|subject| self.chat_checkout(&subject)).or_else(|| self.header_checkout());
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
         let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
@@ -9081,6 +9082,9 @@ impl Workspace {
         // The one name typed in an item on the top row, drawn once.
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { top: true, .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
+        // As the header: where its work is, repository › worktree, and that checkout's pull request.
+        let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
+        let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -9221,6 +9225,13 @@ impl Workspace {
                 }
                 _ => None,
             };
+            // The header's … goes to the row's right (`tail`), by its + and split buttons.
+            let dots = if on && header {
+                tail.borrow_mut().extend(dots.map(IntoElement::into_any_element));
+                None
+            } else {
+                dots
+            };
             let to = of.clone();
             // A workspace's name typed in its item (its right click's Rename).
             let book = match of {
@@ -9247,7 +9258,9 @@ impl Workspace {
                 .h_full()
                 // Each its share of the row; the selected keeps its name (`selected_width`).
                 // Its name typed: room for it, as the selected's.
-                .when(of != Owner::Home, |d| d.w(px(if on || renaming { selected_width } else { share })))
+                .when(of != Owner::Home && !(on && header), |d| {
+                    d.w(px(if on || renaming { selected_width } else { share }))
+                })
                 // Its title may be cut: whole on hover.
                 .tooltip({
                     let tip = tip.clone();
@@ -9256,6 +9269,8 @@ impl Workspace {
                 .flex_none()
                 // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
                 .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
+                // The header's title gives way first.
+                .when(on && header, |d| d.flex_shrink().min_w_0())
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
@@ -9283,10 +9298,12 @@ impl Workspace {
                 .children((!small || renaming).then(|| match if renaming { field.take() } else { None } {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
                     None => {
-                        let name = cut_text(title).flex_1();
+                        let name = cut_text(title);
+                        let name = if header { name.flex_initial().min_w_0() } else { name.flex_1() };
                         if temporary { name.text_color(rgb(theme::MUTED)).italic() } else { name }
                     }
                 }))
+                .children(on.then(|| context.take()).flatten())
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9429,7 +9446,13 @@ impl Workspace {
                         }
                     })),
             )
+            // Blank title bar the window is moved by, then the header's pull request and menu.
+            .when(header, |d| d.child(div().flex_1().h_full()))
+            .children(pr.take())
+            .children(tail.take())
             .children(more)
+            // The header's own controls, then the row's: a rule between.
+            .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
             .child(new_space)
             .children(chip)
             .child(self.render_top_buttons(cx));
@@ -9447,6 +9470,35 @@ impl Workspace {
             .detach();
         }
         row
+    }
+
+    /// The checkout the header (`pane_tabs`) shows: a task's, its conversation's (`chat_checkout`);
+    /// a workspace's, its worktree. None with the flag off or outside a listed checkout.
+    fn header_checkout(&self) -> Option<String> {
+        match self.model.space() {
+            _ if !self.on(Feature::PaneTabs) => None,
+            Owner::Task { id } => self.chat_checkout(&ottospace_core::talk::Subject::Task(*id)),
+            other => self.model.space_worktree(other).map(String::from),
+        }
+    }
+
+    /// The header's context (`pane_tabs`): after the title, its checkout, repository › worktree,
+    /// quiet, whole on hover; and, for the right, its pull request.
+    fn header_where(&self, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
+        let Some(checkout) = self.header_checkout() else { return (None, None) };
+        let checkout = checkout.as_str();
+        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+        let place = self.model.where_at(checkout, home.as_deref());
+        let tip: SharedString = place.full.clone().into();
+        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
+        let mut names = [place.repo, place.worktree].into_iter().flatten();
+        let Some(first) = names.next() else { return (None, None) };
+        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
+        let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
+        let place = place.pl_3().text_xs().text_color(rgb(theme::MUTED)).children(parts);
+        let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
+        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
+        (Some(place.into_any_element()), pr)
     }
 
     /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
