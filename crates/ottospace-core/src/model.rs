@@ -654,6 +654,8 @@ pub enum Section {
     Routines,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
     Skills,
+    /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
+    Changes,
 }
 
 impl Section {
@@ -662,13 +664,14 @@ impl Section {
         match self {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
+            Section::Changes => Some(Feature::Changes),
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks)
+        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes)
     }
 }
 
@@ -1890,6 +1893,15 @@ pub enum Action {
     ReviewClick {
         pane: PaneId,
         row: usize,
+    },
+    /// Row `row` of the Changes section (`changes::Model::changes_files`), clicked: its diff beside.
+    ChangesOpen {
+        row: usize,
+    },
+    /// The shell read the uncommitted files of checkout `root` (none: git could not). The shell's alone.
+    SetChanges {
+        root: String,
+        locals: Option<Vec<crate::changes::Local>>,
     },
     /// A key in the focused explorer.
     ExplorerKey {
@@ -3528,8 +3540,10 @@ impl Action {
             | Action::ExplorerIgnored { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ChangesOpen { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3627,6 +3641,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
+            Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -3682,8 +3697,10 @@ impl Action {
             | Action::CityDiff { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ChangesOpen { .. }
             | Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -4852,6 +4869,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod canvas;
+mod changes;
 pub mod chat;
 pub mod city;
 mod clone;
@@ -5362,6 +5380,9 @@ pub struct Model {
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
+    /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
+    #[serde(skip)]
+    pub changes_bar: crate::changes::Changes,
     /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
@@ -5652,6 +5673,7 @@ impl Default for Model {
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
             skills: crate::skills::Skills::default(),
+            changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
@@ -5899,6 +5921,7 @@ impl Model {
                 Some(explorer::SHELLS_ALONE)
             }
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+            Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
                 Some(viewer::SHELLS_ALONE)
@@ -6586,9 +6609,13 @@ impl Model {
     /// opening, as a conversation opened puts it (`follow_space`). `None`: the rest waits, as
     /// keys for panes do; and all of it under the key reference.
     fn beside_box(&self, action: &Action) -> Option<bool> {
-        // The box with its ✎ captures is not put aside: they would be lost with it.
-        if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) || self.capture.is_some() {
+        if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) {
             return None;
+        }
+        // The box with its ✎ captures is not put aside: they would be lost with it. The bar may
+        // still change beside it (seed 43).
+        if self.capture.is_some() {
+            return matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar).then_some(false);
         }
         // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
         if self.compose_placed() && self.place_box_gives_way(action) {
@@ -7707,6 +7734,9 @@ impl Model {
                 self.leave(effects);
                 self.sidebar = (self.sidebar != Some(section)).then_some(section);
                 self.list = self.list.map(|_| self.first_row());
+                if self.sidebar == Some(Section::Changes) {
+                    self.changes_opened();
+                }
             }
             // The user's ⌘N where they are, the box pinned elsewhere: it comes here, line and all.
             Action::OpenCompose { .. } if self.by_user && self.compose_elsewhere() => self.compose_here(),
@@ -8190,6 +8220,12 @@ impl Model {
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
                         self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                    }
+                }
+                // ↵ on a changed file opens it as a click does.
+                Some(ListRow::Change(..)) => {
+                    if let Some(row) = self.list {
+                        self.changes_open(row, effects);
                     }
                 }
                 Some(ListRow::RoutineFile(_)) | None => {}
@@ -8729,7 +8765,10 @@ impl Model {
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
-                if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
+                if matches!(
+                    self.sidebar,
+                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+                ) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
@@ -8799,6 +8838,8 @@ impl Model {
             Action::ReviewListed { root, asked, base, files, cut } => self.review_listed(root, asked, base, files, cut),
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
+            Action::ChangesOpen { row } => self.changes_open(row, effects),
+            Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
@@ -12355,6 +12396,9 @@ impl Model {
                 self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
+            Some(Section::Changes) => {
+                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+            }
             None => Vec::new(),
         }
     }
@@ -13852,6 +13896,8 @@ mod tests {
         Action::ReviewListed { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
+        Action::ChangesOpen { .. },
+        Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::UnfilledOpen { .. },
@@ -14349,6 +14395,8 @@ mod tests {
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
+            Action::ChangesOpen { row: 0 },
+            Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::UnfilledOpen { pane: 1 },
@@ -15267,6 +15315,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -18149,8 +18198,8 @@ mod tests {
     fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Marks, with no rows yet
-        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Marks), vec![]));
+        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
+        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Changes), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.
@@ -23743,6 +23792,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

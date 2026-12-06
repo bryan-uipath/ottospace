@@ -636,6 +636,7 @@ impl Model {
         // What was of the card goes with it, as at the end of a step: this may come after it.
         let panes = &self.panes;
         self.inspector = self.inspector.take().filter(|i| panes.iter().any(|p| p.id == i.pane));
+        self.settle_inspector_pane(effects);
         self.settle_offers();
         self.settle_slots(effects);
         self.prune_unfilled();

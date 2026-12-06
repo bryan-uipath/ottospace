@@ -2028,6 +2028,27 @@ const MAKERS: &[Make] = &[
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
+    |g| {
+        use crate::changes::{Area, Local};
+        use crate::review::Status;
+        // The section's checkout, or another; plain paths and ones that are not.
+        let root = match g.m.changes_root() {
+            Some(root) if g.rng.coin() => root.to_string(),
+            _ => g.name(DIRS),
+        };
+        let paths = ["src/main.rs", "notes.md", "../x", "a\nb", ""];
+        let areas = [Area::Staged, Area::Unstaged, Area::Untracked, Area::Branch];
+        let statuses = [Status::Added, Status::Modified, Status::Removed, Status::Renamed];
+        let files = (0..g.rng.below(5))
+            .map(|_| Local {
+                path: paths[g.rng.below(paths.len())].to_string(),
+                area: areas[g.rng.below(areas.len())],
+                status: statuses[g.rng.below(statuses.len())],
+            })
+            .collect();
+        Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
+    },
     |g| Action::SettingsRead {
         text: g
             .rng
@@ -3334,6 +3355,15 @@ fn check(m: &Model) -> Result<(), String> {
     check_focus(m)?;
     check_filed(m)?;
     check_zoom(m)?;
+    // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
+    if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
+        let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);
+        ensure!(files.len() <= crate::changes::MAX_LOCAL, "{} local changes", files.len());
+        ensure!(
+            files.iter().all(|f| plain(&f.path) && f.area != crate::changes::Area::Branch),
+            "a local change {files:?}"
+        );
+    }
     // A program's ask, and the "always" the user gave, last only while their pane does; an ask
     // past the cap holds no text.
     for pane in m.copy_asks.keys().chain(&m.copy_always) {
@@ -7856,6 +7886,8 @@ fn code(sent: &Envelope) -> String {
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
+        ("locals", "crate::changes"),
+        ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
         ("runner", "Group"),
         ("scope", "Scope"),
@@ -11979,6 +12011,111 @@ fn a_users_session_read_reports_no_agents_events() {
         restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
         Action::TaskCard { id: 1, ticket: None }.into(),
         Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
+    ])
+    .unwrap();
+}
+
+/// Seed 27: a Decisions card ended by a step's late settle took its inspector, but left the
+/// inspector's pane (tabs in panes).
+#[test]
+fn seed_27_a_cards_end_closes_its_inspectors_pane() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 1, app: "".into() }.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        restore_tasks("[]", 4294967295).sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Seed 43: a capture's box, kept open across a workspace switch, held the user's click on a
+/// rail icon back: the bar changes beside it, the captures stay.
+#[test]
+fn seed_43_a_rail_click_beside_a_captures_box_opens_the_section() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: Some(1),
+        }
+        .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: Some(3),
+            draft: "u1".into(),
+            word: "w0rdw0rdw0rd".into(),
+            facts: vec![],
+            images: false,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceSelect { index: 0 }.sent_by(Origin::System),
+        Action::ToggleSection { section: Section::Marks }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 1977: a window gone, reported of a pane that is no app's (its id now a task's
+/// conversation), closed that pane and took the keys from the chat.
+#[test]
+fn seed_1977_a_window_gone_closes_no_conversation() {
+    let gone = crate::slot::Seen {
+        pid: 2,
+        window: 12,
+        title: "SLOTSEEN general".into(),
+        identifier: None,
+        subrole: "AXDialog".into(),
+        frame: Frame { x: 2000.0, y: 0.0, w: 400.0, h: 300.0 },
+        sheet: false,
+    };
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        Action::TaskFromLine { line: "fix".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::WindowGone { pane: 2, app_running: true, at: 60000, was: Some(gone) }.sent_by(Origin::System),
     ])
     .unwrap();
 }

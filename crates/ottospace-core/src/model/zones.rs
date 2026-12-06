@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 8] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -19,6 +19,7 @@ pub const SECTIONS: [Section; 7] = [
     Section::Skills,
     Section::Calendar,
     Section::Marks,
+    Section::Changes,
 ];
 
 /// A rail when it has the keyboard, in list mode as the section list does: a section's cell, or
