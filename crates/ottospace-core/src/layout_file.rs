@@ -19,6 +19,8 @@ pub const VERSION: u32 = 1;
 pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// The most tabs kept.
 pub const MAX_TABS: usize = 256;
+/// The most spaces kept, Home's too: written and read.
+pub const MAX_SPACES: usize = MAX_TABS + 1;
 /// The most marks one tab names.
 const MAX_LINKS: usize = 64;
 /// The most folded repositories kept.
@@ -303,7 +305,7 @@ impl Layout {
         if self.tabs.len() > MAX_TABS {
             return Some("it has too many tabs");
         }
-        if self.spaces.len() > MAX_TABS + 1 {
+        if self.spaces.len() > MAX_SPACES {
             return Some("it has too many spaces");
         }
         if self.repos_folded.len() > MAX_FOLDED || !self.repos_folded.iter().all(|p| folded_path(p)) {
@@ -391,10 +393,19 @@ impl Model {
             Some((space.of.clone(), space.last, saved))
         };
         let mut spaces: Vec<(Owner, Option<u32>, SavedSpace)> = self.spaces.iter().filter_map(kept).collect();
+        // At most what the reader takes, else it reads none: hidden ones go first, from the row's
+        // end, with their tabs; never Home or the one on show.
+        let mut dropped: Vec<Owner> = Vec::new();
+        while spaces.len() > MAX_SPACES {
+            let spare = |(of, ..): &(Owner, Option<u32>, SavedSpace)| *of != Owner::Home && of != self.space();
+            let hidden = spaces.iter().rposition(|space| spare(space) && space.2.hidden);
+            let Some(at) = hidden.or_else(|| spaces.iter().rposition(spare)) else { break };
+            dropped.push(spaces.remove(at).0);
+        }
         let (mut records, mut links, mut selected) = (Vec::new(), Vec::new(), None);
         // Home's own tab is not kept: it is always there.
         // Nor Decisions: it ends with the run.
-        let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions;
+        let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
         let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
         let shown = self.tabs[self.active].id;
         for (index, tab) in tabs.take(MAX_TABS) {
@@ -1174,6 +1185,26 @@ mod tests {
         let mut fresh = Model::default();
         fresh.update(restore(file).sent_by(Origin::System));
         assert_eq!(fresh.workbooks.list.iter().map(|b| b.worktree.clone()).collect::<Vec<_>>(), [None]);
+    }
+
+    /// More workspaces than the reader takes (#786): the file still reads back. Hidden ones go
+    /// first, with their tabs; every one shown stays.
+    #[test]
+    fn too_many_workspaces_write_a_file_that_reads_back_hidden_ones_left_out_first() {
+        let mut m = Model::default();
+        for at in 0..300 {
+            m.update(Action::WorkbookNew { uid: format!("{at:016x}") });
+            if at < 50 {
+                m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+                // Not the user's: theirs closes it.
+                m.update(Action::SpaceHide { index: None }.sent_by(Origin::System));
+            }
+        }
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).expect("reads back");
+        let hidden = file.spaces.iter().filter(|space| space.hidden).count();
+        assert_eq!((file.spaces.len(), hidden), (MAX_SPACES, MAX_SPACES - 251));
+        // A tab of a space left out is left out too: it would land in another.
+        assert!(file.tabs.iter().all(|saved| saved.space.is_some()));
     }
 
     /// A workspace bound to a task is kept with the task's space: back after a restart, bound,

@@ -4366,6 +4366,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // One closing is not listed, not on the row and not in `layout.json`, nor are its tabs.
     let layout = m.layout_file(&[], &[], 0);
+    // What is written reads back (#786).
+    ensure!(layout.unsound().is_none(), "layout.json is unsound: {:?}", layout.unsound());
     for book in books.iter().filter(|book| book.closing.is_some()) {
         let of = Owner::Workbook { id: book.id };
         ensure!(!m.workbook_rows().iter().any(|row| row.id == book.id), "closing workspace {:?} is listed", book.name);
