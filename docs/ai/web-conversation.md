@@ -107,8 +107,12 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
   (`Sent::shown`).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
-  a key's echo, page p50 23 ms, p95 27 ms; native p50 4 ms, p95 7 ms (native is timed to its render,
-  the page to the first GPUI frame after Chromium painted the push: one extra frame). Scrolling 400
+  a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
+  21–23 / 26–28, native 1–5 / 7–8). Native is timed to its render, the page to the first GPUI frame
+  after Chromium painted the push. The gap is the OSR hand-off the latency study measures
+  (`docs/ai/web-conversation-perf.md`, #809): Chromium's idle begin-frame, paint to app, the next GPUI
+  frame; the core, bridge and DOM take 1–2 ms. Its fix (the app drives Chromium's begin-frames, the
+  push sent at once, not in `render`) is the next step before the flag defaults on. Scrolling 400
   kept replies with code: p50 16.7 ms, p95 16.8 ms (60 Hz) at rest; p95 33 ms under a load average of 30 (one missed refresh).
 
 ## Acceptance criteria, before the flag is on by default
