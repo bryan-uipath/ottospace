@@ -438,6 +438,18 @@ each held by code named here:
   text reply), the line ran as a turn of its own after the `result` (`init`, reply, `result`). No
   `priority` needed. The wire (`claude.rs`) counts what runs: a `result` clears it, a turn's first
   output sets it, so an interrupt reaches whichever turn runs.
+- **Stop while a steer waits (#525).** Probe 2026-12-07 (2.1.337, same flags, `--model haiku`,
+  a temp folder): an interrupt with a steered line not yet run ends the turn (`result`
+  `error_during_execution`, `aborted_tools` mid-`sleep`, `aborted_streaming` mid-reply), then the
+  CLI runs the line as a turn of its own (`init`, reply, `result`): mid-`sleep` it ran the
+  `sleep` again. An interrupt written just after a `result`, before the steer's turn says
+  anything, stops that turn. A line written there (`send_queued`'s moment) got a turn of its
+  own, not folded (one run). So the wire holds a stop asked while a steer waits, during the turn
+  (race 3) or after its `result` (race 1), and sends it as the steer's turn starts, unless a
+  message was sent after the stop. Logged (`event_log`, ids only): `steer_stop_carried` (`race`
+  1 or 3) when a held stop is sent; `steer_queue_early` (race 2) when a message is written after
+  a steered turn's `result` before another turn starts: the moment a fold could happen, also
+  after a steer that folded in.
 - **A session no task owns** keeps no queue: while its turn runs ↵ sends into the turn; where
   it cannot (a card waits, the agent stops) the words stay in the box.
 - **Switch.** Chat → Terminal is refused while a turn runs or a card waits; Terminal → Chat at

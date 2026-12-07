@@ -19,7 +19,7 @@ use gpui::{
     Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
-use ottospace_agents::{Answer, Event as Said, Input, Process, Ticket};
+use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
@@ -651,6 +651,11 @@ impl Workspace {
                     }
                     Said::SideFailed { id } => {
                         sides.push(Action::BtwFailed { task, id });
+                        continue;
+                    }
+                    Said::Race(race) => {
+                        let (name, fields) = race_fields(&task, race);
+                        crate::event_log::event(name, fields);
                         continue;
                     }
                     _ => {}
@@ -3448,8 +3453,22 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Unknown { kind } if kind == "system.hook_started" => Event::Hook,
         Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => return None,
         Said::Unknown { kind } => Event::Unknown { kind },
-        Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } => return None,
+        Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
     })
+}
+
+/// A steering race's log line (#525): its name, the race's number in the issue and whose it was.
+fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Value) {
+    let (name, n) = match race {
+        Race::StopCarried { between: true } => ("steer_stop_carried", 1),
+        Race::StopCarried { between: false } => ("steer_stop_carried", 3),
+        Race::QueueEarly => ("steer_queue_early", 2),
+    };
+    let whose = match subject {
+        Subject::Task(id) => serde_json::json!({ "race": n, "task": id }),
+        Subject::Session { runner, id } => serde_json::json!({ "race": n, "runner": runner, "session": id }),
+    };
+    (name, whose)
 }
 
 /// The file of a pasted image in `dir`, checked again here: its name is one component ottospace
@@ -3842,6 +3861,25 @@ const TABLE_CHAR: f32 = 7.6;
 
 #[cfg(test)]
 mod tests {
+
+    /// Each race of #525 is logged by its name and number, with ids alone.
+    #[test]
+    fn a_steering_race_is_logged_by_name_and_id() {
+        use super::*;
+        let task = Subject::Task(7);
+        let fields = |race| race_fields(&task, race);
+        assert_eq!(
+            fields(Race::StopCarried { between: true }),
+            ("steer_stop_carried", serde_json::json!({"race": 1, "task": 7}))
+        );
+        assert_eq!(fields(Race::StopCarried { between: false }).1["race"], 3);
+        assert_eq!(fields(Race::QueueEarly), ("steer_queue_early", serde_json::json!({"race": 2, "task": 7})));
+        let session = Subject::Session { runner: "claude".into(), id: "8f14e45f".into() };
+        assert_eq!(
+            race_fields(&session, Race::QueueEarly).1,
+            serde_json::json!({"race": 2, "runner": "claude", "session": "8f14e45f"})
+        );
+    }
 
     /// A pasted image's file is only a regular file named as ottospace names one, in the folder
     /// itself: a symlink planted there (to a file outside) is neither read nor removed through.
