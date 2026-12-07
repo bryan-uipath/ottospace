@@ -1856,7 +1856,8 @@ the default branch, from the merge base, in Review's reading order (tests by the
 files last), with `+n −m`. Each row: `A`, `M`, `D`, `R`, or `U` untracked. A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
-is. A file staged and changed again is in both, each with its own diff. An opened row is ticked and dimmed. The rail's cell
+is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
+its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the

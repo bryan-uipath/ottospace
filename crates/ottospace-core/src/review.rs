@@ -383,9 +383,11 @@ pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
 /// and what is not (the working tree from the index, `git diff`). Never a ref's name (`:`).
 pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
+/// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
+pub const CONFLICTED: &str = ":conflicted";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`.
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Base {
     pub root: String,

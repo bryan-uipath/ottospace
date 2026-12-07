@@ -82,6 +82,13 @@ pub fn head_log(checkout: &Path) -> Option<u64> {
     }
 }
 
+/// A checkout's index as last written (its time and size, mixed): staging moves it, the file not.
+pub fn index_stamp(checkout: &Path) -> Option<u64> {
+    let meta = fs::metadata(git_dir(checkout)?.join("index")).ok()?;
+    let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((at.as_nanos() as u64) ^ meta.len().rotate_left(48))
+}
+
 /// A checkout's git folder: its `.git`, or where its `.git` file points (a linked worktree's).
 fn git_dir(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir.join(".git");

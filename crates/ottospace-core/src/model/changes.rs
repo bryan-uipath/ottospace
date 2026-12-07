@@ -110,8 +110,13 @@ impl Model {
                     Locals::Read(files) => files.as_slice(),
                     _ => &[],
                 };
-                let from = locals.iter().find(|f| (f.area, &f.path) == (area, &path)).and_then(|f| f.from.clone());
-                let base = if area == Area::Staged { crate::review::STAGED } else { crate::review::UNSTAGED };
+                let local = locals.iter().find(|f| (f.area, &f.path) == (area, &path));
+                let from = local.and_then(|f| f.from.clone());
+                let base = match area {
+                    Area::Staged => crate::review::STAGED,
+                    _ if local.is_some_and(|f| f.conflict) => crate::review::CONFLICTED,
+                    _ => crate::review::UNSTAGED,
+                };
                 let base = Base { root, base: base.into(), from };
                 self.open_diff(full, anchor, Some(base), effects);
             }
@@ -143,7 +148,7 @@ mod tests {
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
         m.update(Action::ToggleSection { section: Section::Changes });
         assert_eq!(m.sidebar, Some(Section::Changes));
-        let local = |path: &str, area, status| Local { path: path.into(), area, status, from: None };
+        let local = |path: &str, area, status| Local { path: path.into(), area, status, from: None, conflict: false };
         let files = vec![
             local("src/b.rs", Area::Unstaged, Status::Modified),
             local("src/a.rs", Area::Staged, Status::Added),
@@ -229,11 +234,18 @@ mod tests {
         m.update(Action::ChangesOpen { row: 0 });
         let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
         let before = asking(&m);
-        let b = Local { path: "src/b.rs".into(), area: Area::Unstaged, status: Status::Modified, from: None };
+        let b = Local {
+            path: "src/b.rs".into(),
+            area: Area::Unstaged,
+            status: Status::Modified,
+            from: None,
+            conflict: false,
+        };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![b]) }.sent_by(Origin::System));
         assert!(m.changes_bar.read.is_empty());
         assert_ne!(asking(&m), before, "the branch's change asked again");
-        let a = Local { path: "src/a.rs".into(), area: Area::Staged, status: Status::Added, from: None };
+        let a =
+            Local { path: "src/a.rs".into(), area: Area::Staged, status: Status::Added, from: None, conflict: false };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![a]) }.sent_by(Origin::System));
         assert!(!m.changes_rows()[0].read, "back, unread");
     }
@@ -288,5 +300,17 @@ mod tests {
             m.update(Action::ChangesOpen { row }.sent_by(Origin::User));
             assert_eq!(m.sidebar, None, "row {row}");
         }
+    }
+
+    /// A conflict's row shows its diff from `HEAD`, markers and all: from the index it has none.
+    #[test]
+    fn a_conflicts_row_reads_from_head() {
+        let mut m = opened();
+        let c =
+            Local { path: "c.rs".into(), area: Area::Unstaged, status: Status::Modified, from: None, conflict: true };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![c]) }.sent_by(Origin::System));
+        m.update(Action::ChangesOpen { row: 0 });
+        let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
+        assert_eq!(view.base.map(|b| b.base), Some(crate::review::CONFLICTED.to_string()));
     }
 }

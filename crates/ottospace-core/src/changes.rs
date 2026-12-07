@@ -33,7 +33,7 @@ impl Area {
 }
 
 /// An uncommitted file: its path from the checkout's top, where, and what was done to it; a
-/// rename's old path (`from`), so its diff reads as a rename.
+/// rename's old path (`from`), so its diff reads as a rename; whether it is a merge's conflict.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Local {
     pub path: String,
@@ -41,6 +41,8 @@ pub struct Local {
     pub status: Status,
     #[serde(default)]
     pub from: Option<String>,
+    #[serde(default)]
+    pub conflict: bool,
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it. `X` is the index's
@@ -65,18 +67,25 @@ pub fn parse_status(out: &str) -> Vec<Local> {
         if path.is_empty() || !path.split('/').all(listable) {
             continue;
         }
-        let local = |area, status| Local { path: path.to_string(), area, status, from: from.clone() };
+        // The old path is the renaming side's alone (`RM`: the staged row's).
+        let local = |area, status, side: u8| Local {
+            path: path.to_string(),
+            area,
+            status,
+            from: from.clone().filter(|_| matches!(side, b'R' | b'C')),
+            conflict: false,
+        };
         if (x, y) == (b'?', b'?') {
-            files.push(local(Area::Untracked, Status::Added));
+            files.push(local(Area::Untracked, Status::Added, y));
             continue;
         }
         // A conflict (`UU`, `AA`, `DD`, or a `U` on either side) is the working tree's to settle.
         if x == b'U' || y == b'U' || (x, y) == (b'A', b'A') || (x, y) == (b'D', b'D') {
-            files.push(local(Area::Unstaged, Status::Modified));
+            files.push(Local { conflict: true, ..local(Area::Unstaged, Status::Modified, y) });
             continue;
         }
-        files.extend(letter(x).map(|status| local(Area::Staged, status)));
-        files.extend(letter(y).map(|status| local(Area::Unstaged, status)));
+        files.extend(letter(x).map(|status| local(Area::Staged, status, x)));
+        files.extend(letter(y).map(|status| local(Area::Unstaged, status, y)));
     }
     files.sort_by(|a, b| a.area.cmp(&b.area).then_with(|| natural(&a.path, &b.path)));
     files.truncate(MAX_LOCAL);
@@ -121,7 +130,7 @@ mod tests {
 
     #[test]
     fn status_splits_into_staged_unstaged_and_untracked() {
-        let out = "M  src/a.rs\0MM src/b.rs\0 D old.md\0R  new.rs\0was.rs\0?? notes/\0?? x.txt\0UU c.rs\0A  ../up\0 R y.rs\0MM.txt\0";
+        let out = "M  src/a.rs\0MM src/b.rs\0 D old.md\0RM new.rs\0was.rs\0?? notes/\0?? x.txt\0UU c.rs\0A  ../up\0 R y.rs\0MM.txt\0";
         let files = parse_status(out);
         let got: Vec<(Area, &str, Status)> = files.iter().map(|f| (f.area, f.path.as_str(), f.status)).collect();
         assert_eq!(
@@ -131,6 +140,7 @@ mod tests {
                 (Area::Staged, "src/a.rs", Status::Modified),
                 (Area::Staged, "src/b.rs", Status::Modified),
                 (Area::Unstaged, "c.rs", Status::Modified),
+                (Area::Unstaged, "new.rs", Status::Modified),
                 (Area::Unstaged, "old.md", Status::Removed),
                 (Area::Unstaged, "src/b.rs", Status::Modified),
                 (Area::Unstaged, "y.rs", Status::Renamed),
@@ -139,7 +149,12 @@ mod tests {
             ],
             "a rename's old path is no row (either side's); `..` is no plain path"
         );
-        let renamed = files.iter().find(|f| f.path == "new.rs").and_then(|f| f.from.as_deref());
-        assert_eq!(renamed, Some("was.rs"));
+        let from = |area| files.iter().find(|f| (f.area, f.path.as_str()) == (area, "new.rs")).map(|f| f.from.clone());
+        assert_eq!(from(Area::Staged), Some(Some("was.rs".into())));
+        assert_eq!(from(Area::Unstaged), Some(None), "the renaming side's alone");
+        let y = files.iter().find(|f| f.path == "y.rs").and_then(|f| f.from.as_deref());
+        assert_eq!(y, Some("MM.txt"));
+        let conflicts: Vec<&str> = files.iter().filter(|f| f.conflict).map(|f| f.path.as_str()).collect();
+        assert_eq!(conflicts, ["c.rs"]);
     }
 }
