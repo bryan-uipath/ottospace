@@ -1010,6 +1010,7 @@ written a second after a change and at quit, readable by you alone.
   started ends when ottospace quits, and comes back as above. "Live in another terminal" is said only when the file is
   written after the start, or a live process has the session.
 - A tab whose task no longer exists comes back as a tab of no task, so nothing is lost.
+- At most 256 spaces besides Home are kept (workspaces and tasks'); past that, hidden ones are left out first, with their tabs.
 - A file that cannot be read is set aside as `layout.json.bad`, and ottospace starts empty and
   says so. A file a newer build wrote is left as it is and not written over. A pane of a kind
   this build does not know comes back empty.
