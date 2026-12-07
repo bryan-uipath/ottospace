@@ -5189,9 +5189,15 @@ impl Run {
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
         // Each listed workspace by its uid.
         let listed = |m: &Model| -> Vec<String> { m.workbooks.listed().map(|b| b.uid.clone()).collect() };
-        let listed_before = listed(m);
-        let books_listed_before: Vec<(String, workbook::WorkbookId, Option<TaskId>)> =
-            m.workbooks.listed().map(|b| (b.uid.clone(), b.id, b.task)).collect();
+        // Each listed workspace: its uid, id, task, and whether it had a tab (its own or its task's).
+        let books_listed_before: Vec<(String, workbook::WorkbookId, Option<TaskId>, bool)> = (m.workbooks.listed())
+            .map(|b| {
+                let of = |space: &Owner| {
+                    *space == Owner::Workbook { id: b.id } || b.task.is_some_and(|id| *space == Owner::Task { id })
+                };
+                (b.uid.clone(), b.id, b.task, m.tabs.iter().any(|t| of(&t.space)))
+            })
+            .collect();
         let closing_before: Vec<workbook::WorkbookId> =
             m.workbooks.list.iter().filter(|book| book.closing.is_some()).map(|book| book.id).collect();
         let until = |m: &Model| -> Vec<(workbook::WorkbookId, Option<u64>)> {
@@ -5989,18 +5995,18 @@ impl Run {
             ensure!(read || follows, "{origin:?}'s {action:?} moved task {id} to {worktree:?}");
         }
         // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
-        // but one it left with no task (none before, or its task gone: seed 959) and no tab, which
-        // nothing could show again.
+        // but one it left with no task and no tab, which nothing could show again: one of no task, or
+        // one whose task the step took that had no tab before (seed 959).
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
-            let stranded = |uid: &String| {
-                books_listed_before.iter().any(|(was, id, task)| {
-                    was == uid
-                        && task.is_none_or(|task| m.tasks.live(task).is_none())
-                        && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id: *id })
-                })
+            let stranded = |id: workbook::WorkbookId, task: Option<TaskId>, had_tabs: bool| {
+                task.is_none_or(|task| m.tasks.live(task).is_none() && !had_tabs)
+                    && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id })
             };
-            let gone: Vec<&String> = listed_before.iter().filter(|uid| !now.contains(uid) && !stranded(uid)).collect();
+            let gone: Vec<&String> = (books_listed_before.iter())
+                .filter(|(uid, id, task, had_tabs)| !now.contains(uid) && !stranded(*id, *task, *had_tabs))
+                .map(|(uid, ..)| uid)
+                .collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
         }
         // + makes at most one workbook, with a new empty tab on show in its space; it changes no
@@ -10544,13 +10550,22 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
     let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Known::default(), open: true };
-    replay(&[
+    let mut run = Run::default();
+    for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
         line("first").into(),
         line("second").into(),
-        by(Origin::Socket, restore_tasks(r#"[{"id":2,"title":"second","state":"parked","priority":3}]"#, 0)),
-    ])
-    .unwrap();
+    ] {
+        run.step(sent).unwrap();
+    }
+    let uid = |m: &Model, task: TaskId| {
+        m.workbooks.bound_to(task).and_then(|id| m.workbooks.get(id)).map(|book| book.uid.clone())
+    };
+    let kept = uid(&run.m, 1);
+    run.step(by(Origin::Socket, restore_tasks(r#"[{"id":2,"title":"second","state":"parked","priority":3}]"#, 0)))
+        .unwrap();
+    // The heir keeps the workspace itself, not a new one.
+    assert!(kept.is_some() && uid(&run.m, 2) == kept, "task 2 took {:?}, not {kept:?}", uid(&run.m, 2));
 }
 
 /// Seed 356: the user's ↵ in a kept workspace of a default worktree started a task that took the
