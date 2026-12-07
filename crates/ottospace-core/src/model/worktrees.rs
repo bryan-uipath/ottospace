@@ -442,12 +442,13 @@ impl Model {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
         match self.repo_space(&path, user) {
-            // One closing whose space went with its last tab: back as its Undo brings it (#785).
-            Some((Owner::Workbook { id }, _)) if user && self.workbooks.closing(id) => {
-                self.workbook_reopen(id, effects)
-            }
             Some((Owner::Workbook { id }, _)) if !self.spaces.iter().any(|s| s.of == Owner::Workbook { id }) => {
-                self.workbook_open(id, effects)
+                // One closing whose space went with its last tab: the user's own click brings it back (#785).
+                if front && self.workbooks.closing(id) {
+                    self.workbook_reopen(id, effects)
+                } else {
+                    self.workbook_open(id, effects)
+                }
             }
             Some((of, task)) => {
                 self.open_space(of, effects);

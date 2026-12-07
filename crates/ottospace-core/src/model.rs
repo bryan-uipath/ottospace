@@ -17308,6 +17308,21 @@ mod tests {
             m.update(action.clone());
             let gone = !m.spaces.iter().any(|space| space.of == WORKSPACE);
             assert_eq!((m.workbooks.closing(1), gone), (true, true), "{action:?}");
+            // Git's answer to a + there, or a client's click, brings nothing back.
+            let made = Action::WorktreeAdded {
+                repo: "/code/app".into(),
+                path: "/code/app-2".into(),
+                asked: "/code/app-2".into(),
+                fresh: false,
+                repos: listed(),
+            };
+            m.update(made.sent_by(Origin::System));
+            m.update(click.clone().sent_by(Origin::Socket));
+            assert_eq!(
+                (m.workbooks.closing(1), m.workbooks.offered()),
+                (true, Some(crate::workbook::Change::Closed)),
+                "{action:?}"
+            );
             m.update(click.clone());
             assert_eq!(
                 (m.space(), m.workbooks.closing(1), m.workbooks.offered()),
