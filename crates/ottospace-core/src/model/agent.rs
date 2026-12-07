@@ -70,20 +70,15 @@ impl Model {
         }
     }
 
-    /// A tab mark of `pane`'s tab keeps the level the user has picked for it now. Its pane by
-    /// place, while the tab has as many as the mark and the pane there records the same app (a
-    /// swap since leaves the mark as it was).
+    /// A tab mark of `pane`'s tab keeps the level the user has picked for it now, on the record
+    /// `pane` is (`Mark::panes`, a swap since too), while it records the same app.
     fn mark_level(&mut self, pane: PaneId) {
-        let Some(at) = self.tabs.iter().position(|tab| Some(tab.id) == self.tab_of(pane)) else { return };
-        let (tab, leaves) = (self.tabs[at].id, self.tab_leaves().swap_remove(at));
-        let Some(place) = leaves.iter().position(|id| *id == pane) else { return };
+        let Some(tab) = self.tab_of(pane) else { return };
         let Some(live) = self.pane(pane).map(|open| open.kind.clone()) else { return };
         let kept = self.agent.kept(pane).and_then(|kept| serde_json::to_value(kept).ok());
-        for record in self.marks.tab_records(tab) {
-            if record.panes.len() != leaves.len() {
-                continue;
-            }
-            let Some(kept_pane) = record.panes.get_mut(place) else { continue };
+        for (panes, record) in self.marks.tab_records(tab) {
+            let Some(id) = panes.iter().find(|(_, now)| *now == pane).map(|(id, _)| *id) else { continue };
+            let Some(kept_pane) = record.panes.iter_mut().find(|recorded| recorded.id == id) else { continue };
             if matches!(kept_pane.kind, crate::marks::RecordKind::App { .. }) && kept_pane.kind.is(&live) {
                 match &kept {
                     Some(kept) => drop(kept_pane.extra.insert(agent_mode::KEY.into(), kept.clone())),
