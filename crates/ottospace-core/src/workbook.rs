@@ -322,12 +322,12 @@ impl Workbooks {
         (0..).zip(&mut self.list).for_each(|(at, book)| book.order = Some(at));
     }
 
-    /// The list in the order of `ids` (the row a restart read), the user's if not by name: the
-    /// row is laid out in the list's order (`settle_space_order`).
-    pub(crate) fn arrange(&mut self, ids: &[WorkbookId]) {
+    /// The list in the order of `ids` (the row a restart read), the user's if `ordered` or not by
+    /// name: the row is laid out in the list's order (`settle_space_order`).
+    pub(crate) fn arrange(&mut self, ids: &[WorkbookId], ordered: bool) {
         let by_name: Vec<WorkbookId> = self.list.iter().map(|book| book.id).collect();
         self.list.sort_by_key(|book| ids.iter().position(|id| *id == book.id));
-        if self.list.iter().map(|book| book.id).ne(by_name) {
+        if ordered || self.list.iter().map(|book| book.id).ne(by_name) {
             self.renumber();
         }
     }

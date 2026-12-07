@@ -195,6 +195,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout_file::Layout;
     use crate::model::{Action, Origin};
 
     #[test]
@@ -251,6 +252,28 @@ mod tests {
         m.workbook_rename(id(&m, "Zoom"), "Zed");
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         assert_eq!(names(&m), ["Zed", "Arima", "Slack", "Workspace 2"]);
+    }
+
+    /// A dragged order that happens to be by name stays the user's after a restart (#787).
+    #[test]
+    fn a_dragged_order_by_name_stays_the_users_after_a_restart() {
+        let mut m = books(&["Arima", "Slack", "Zoom"]);
+        drag(&mut m, "Zoom", 0);
+        drag(&mut m, "Zoom", 2);
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
+        let file = m.layout_file(&[], &[], 0);
+        let restarted = |ordered: bool| {
+            let layout = Box::new(Layout { ordered, ..file.clone() });
+            let mut r = Model::default();
+            r.update(
+                Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+            );
+            r.workbook_rename(id(&r, "Arima"), "Yak");
+            names(&r)
+        };
+        assert_eq!(restarted(file.ordered), ["Yak", "Slack", "Zoom"]);
+        // An older build's file says nothing: by name, it stays by name.
+        assert_eq!(restarted(false), ["Slack", "Yak", "Zoom"]);
     }
 
     #[test]

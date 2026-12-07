@@ -56,6 +56,10 @@ pub struct Layout {
     /// tab. An older build's had: read, they are a kept workspace's, "Workspace".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spaces: Vec<SavedSpace>,
+    /// The workspaces are in the user's dragged order, even one by name (`Workbook::order`).
+    /// False in an older build's file: theirs only if not by name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ordered: bool,
     /// The Repos section's repositories folded under their name, by path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos_folded: Vec<String>,
@@ -498,6 +502,7 @@ impl Model {
             sidebar_pinned: self.sidebar_pinned,
             tabs,
             spaces,
+            ordered: self.workbooks.list.iter().any(|book| book.order.is_some()),
             repos_folded,
             fill,
             cameras,
@@ -589,7 +594,7 @@ impl Model {
             }
         }
         books.sort();
-        self.workbooks.arrange(&books.into_iter().map(|(_, id)| id).collect::<Vec<_>>());
+        self.workbooks.arrange(&books.into_iter().map(|(_, id)| id).collect::<Vec<_>>(), layout.ordered);
         let mut owners: Vec<Owner> = layout.spaces.iter().map(|saved| self.owner_of(saved)).collect();
         // The first space's tabs, by place: all of it that is named, and in a file with no
         // spaces every tab of no live task.
