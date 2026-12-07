@@ -343,8 +343,7 @@ The owner, 2026-12-07: "an additional 'tool' in the bottom right like a phone/mo
 manage connectivity". One place for all of it, beside the transcript's tool, wherever that is,
 with a phone for its icon: with tabs in panes (`pane_tabs`, on by default) the left rail's foot,
 after the tools there (`Section::tool`: Skills, Calendar, Marks, Changes); with them off the
-drawer's rail at the window's right, in its foot under the divider, which is the bottom right
-(open decision 5).
+drawer's rail at the window's right, in its foot under the divider, which is the bottom right.
 
 Behind a feature flag, `remote`, off by default. **The flag only hides; it never opens.** Flags
 are in `settings.json`, which an agent can write. So turning the flag off also writes "off" in
@@ -500,6 +499,8 @@ Decided, 2026-12-07:
 - **A fake of the home network by someone with its password is accepted** (§1): the key still
   keeps them out, and "i can set a private wifi later if needed". Nothing asks the user after a
   network change.
+- **The Devices tool sits beside the transcript's tool** (§8), on whichever rail holds it: the
+  owner, on the mockup, "let's roll with it".
 - **API only for now.** The phone's browser page is dropped; an installed iOS app needs a paid
   Apple developer account, so the phone waits.
 
@@ -515,7 +516,3 @@ Open:
    device showing the command; until then words go in as said.
 4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
    Quest app cannot read its camera.
-5. **Where the Devices tool sits** (§8). Proposed: beside the transcript's tool, which is the
-   left rail's foot with tabs in panes and the right rail's foot (the bottom right the owner
-   named) without. A place of its own at the bottom right with tabs in panes would be a new
-   place: the status bar's agents are at that corner, and toasts over them.
