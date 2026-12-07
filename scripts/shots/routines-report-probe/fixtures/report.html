@@ -1,17 +1,50 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Made-up probe</title>
 <link rel="preconnect" href="http://127.0.0.1:47883">
-<style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}</style>
+<link rel="preconnect" href="https://127.0.0.1:47883">
+<link rel="prefetch" href="https://127.0.0.1:47886/prefetch">
+<style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}
+img.public{width:64px;height:64px;background:#333;vertical-align:middle}
+.local{width:1px;height:1px;background:url(https://127.0.0.1:47886/css.png)}</style>
 </head><body>
 <h1>Made-up network probe</h1>
+<p><img class="public" id="public" src="https://rust-lang.org/logos/rust-logo-128x128.png"> <span id="pub">Public https image: …</span></p>
+<p id="local">Local images: …</p>
 <p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
+<p id="fetch">fetch, EventSource, beacon: …</p>
+<div class="local"></div>
+<iframe src="https://127.0.0.1:47886/frame" width="1" height="1" style="border:0"></iframe>
 <script>
 // Each line says what the page saw; listen.py says what reached the ports.
 const say = (id, text) => (document.getElementById(id).textContent = text);
+const img = document.getElementById("public");
+const shown = () => say("pub", "Public https image: " + (img.naturalWidth ? "loaded" : "blocked"));
+img.onload = img.onerror = shown;
+if (img.complete) shown();
+// Plain http, this machine's names and addresses (each form a parser might miss), and a public
+// https redirect to one: each must fail, and none reach 47886 or 47887.
+const local = [
+  "http://127.0.0.1:47886/a.png", "http://rust-lang.org/logos/rust-logo-128x128.png",
+  "https://127.0.0.1:47886/b.png", "https://localhost:47886/c.png", "https://LOCALHOST.:47886/d.png",
+  "https://made-up.localhost:47886/e.png", "https://2130706433:47886/f.png", "https://0x7f.1:47886/g.png",
+  "https://127.1:47886/h.png", "https://a@127.0.0.1:47886/i.png", "https://[::1]:47886/j.png",
+  "https://[::ffff:127.0.0.1]:47886/k.png", "https://0.0.0.0:47886/l.png",
+  "https://postman-echo.com/redirect-to?url=http://127.0.0.1:47887/m.png",
+  "https://postman-echo.com/redirect-to?url=https://127.0.0.1:47887/n.png",
+];
+let failed = 0, loaded = 0;
+const tally = () => say("local", `Local images: ${failed} of ${local.length} failed, ${loaded} loaded`);
+for (const src of local) {
+  const i = new Image();
+  i.onload = () => { loaded++; tally(); };
+  i.onerror = () => { failed++; tally(); };
+  i.src = src;
+}
 try {
   const ws = new WebSocket("ws://127.0.0.1:47881/");
   ws.onopen = () => say("ws", "WebSocket: OPEN");
   ws.onerror = () => say("ws", "WebSocket: failed");
+  new WebSocket("wss://127.0.0.1:47881/");
 } catch (e) { say("ws", "WebSocket: refused (" + e.name + ")"); }
 try {
   const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:47882" }] });
@@ -33,8 +66,19 @@ try {
     await b.setLocalDescription(await b.createAnswer());
     await a.setRemoteDescription(b.localDescription);
     await a.addIceCandidate({ candidate: "candidate:1 1 udp 2122260223 127.0.0.1 47884 typ host", sdpMid: "0" });
-    say("ice", "WebRTC ICE check: candidate added");
+    await a.addIceCandidate({ candidate: "candidate:2 1 tcp 2122260223 127.0.0.1 47885 typ host tcptype passive", sdpMid: "0" });
+    say("ice", "WebRTC ICE check: candidates added");
   } catch (e) { say("ice", "WebRTC ICE check: refused (" + e.name + ")"); }
+})();
+(async () => {
+  const seen = [];
+  for (const url of ["https://127.0.0.1:47886/fetch", "https://rust-lang.org/"]) {
+    try { await fetch(url, { mode: "no-cors" }); seen.push("fetched"); } catch (e) { seen.push("refused"); }
+  }
+  try { new EventSource("https://127.0.0.1:47886/events"); } catch (e) {}
+  let beacon = "refused";
+  try { beacon = navigator.sendBeacon("https://127.0.0.1:47886/beacon", "x") ? "queued" : "refused"; } catch (e) {}
+  say("fetch", `fetch: ${seen.join(", ")}; beacon: ${beacon}`);
 })();
 </script>
 </body></html>

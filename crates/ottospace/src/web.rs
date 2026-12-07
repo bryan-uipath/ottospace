@@ -185,6 +185,45 @@ pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
     own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
+/// Whether a report page may load `url` as a part of it (an image, a font, a stylesheet, a script):
+/// `local_allows`, or `https:` from a public host. Never plain `http:`, nor a host of this machine
+/// or its network (`https://127.0.0.1/`, `https://router.local/`), which untrusted markup copied
+/// into a report could otherwise reach.
+// As `local_allows`.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn report_loads(allowed: &str, url: &str) -> bool {
+    local_allows(allowed, url)
+        || url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host().is_some_and(public_host))
+}
+
+/// A host outside this machine and its network: a name of two labels or more but `localhost`'s
+/// and `.local`'s, or a public address. The parser reads `2130706433` and `0x7f.1` as 127.0.0.1.
+fn public_host(host: url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            let local = [".localhost", ".local"].iter().any(|end| name.ends_with(end));
+            name.contains('.') && !local
+        }
+        url::Host::Ipv4(ip) => public_v4(ip),
+        // Global unicast (2000::/3) alone: not ::1, fc00::/7, fe80::/10, nor ::ffff:0:0/96.
+        url::Host::Ipv6(ip) => ip.to_ipv4_mapped().map_or(ip.segments()[0] & 0xe000 == 0x2000, public_v4),
+    }
+}
+
+/// Not 0/8, 10/8, 100.64/10 (CGNAT), 127/8, 169.254/16, 172.16/12, 192.168/16, nor 224/3 (multicast, reserved).
+fn public_v4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    !(a == 0
+        || a == 10
+        || a == 127
+        || a >= 224
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..32).contains(&b))
+        || (a == 192 && b == 168))
+}
+
 /// A DevTools method's result, as JSON, once the page answers; None: it failed.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
 
@@ -343,7 +382,9 @@ mod cef_pages {
 
     /// Our pages' context: WebRTC sends no UDP, and every connection (WebRTC's TCP, WebSocket, a
     /// preconnect) goes through a proxy that is not there, so it reaches nothing; loopback too
-    /// (`<-loopback>`: Chromium otherwise skips the proxy for it).
+    /// (`<-loopback>`: Chromium otherwise skips the proxy for it). But `https:` on 443, so a report's
+    /// public images load (`super::report_loads` refuses the rest); WebRTC's TCP to a port 443 then
+    /// connects too, as it asks the proxy for `https://host:port`.
     fn shut(context: &RequestContext) {
         let policy = value_create();
         let proxy = value_create();
@@ -352,7 +393,7 @@ mod cef_pages {
         policy.set_string(Some(&"disable_non_proxied_udp".into()));
         dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
         dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
-        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>;https://*:443".into()));
         proxy.set_dictionary(Some(&mut dead));
         let set = [("webrtc.ip_handling_policy", policy), ("proxy", proxy)].into_iter().all(|(name, mut value)| {
             // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
@@ -937,10 +978,12 @@ mod cef_pages {
     }
 
     wrap_resource_request_handler! {
-        struct Shut { allowed: String }
+        struct Shut { allowed: String, report: bool }
 
         impl ResourceRequestHandler {
-            // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread.
+            // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
+            // a report's also loads `https:` from public hosts (`super::report_loads`). A redirect's
+            // target comes here again.
             fn on_before_resource_load(
                 &self,
                 _browser: Option<&mut Browser>,
@@ -949,13 +992,14 @@ mod cef_pages {
                 _callback: Option<&mut Callback>,
             ) -> ReturnValue {
                 let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
-                if super::local_allows(&self.allowed, &url) { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
+                let allows = if self.report { super::report_loads } else { super::local_allows };
+                if allows(&self.allowed, &url) { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
             }
         }
     }
 
     wrap_request_handler! {
-        struct Local { allowed: String }
+        struct Local { allowed: String, report: bool }
 
         impl RequestHandler {
             // A link the user followed out of a page of ours opens in the browser; the page stays.
@@ -988,7 +1032,7 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
-                Some(Shut::new(self.allowed.clone()))
+                Some(Shut::new(self.allowed.clone(), self.report))
             }
         }
     }
@@ -1943,7 +1987,7 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter),
             Keys::new(Host),
-            local.clone().map(Local::new),
+            local.clone().map(|url| Local::new(url, !chat)),
         );
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
@@ -1984,6 +2028,77 @@ mod tests {
         assert!(local_allows(&own, "data:image/png;base64,AAAA"));
         for refused in ["https://example.com/x.png", "file:///etc/passwd", &format!("{own}?x=1"), "javascript:1"] {
             assert!(!local_allows(&own, refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_report_loads_https_from_public_hosts_alone() {
+        let own = local_url(std::path::Path::new("/r/report.html"));
+        let allowed = [
+            own.as_str(),
+            "data:image/png;base64,AAAA",
+            "https://rust-lang.org/logos/rust-logo-128x128.png",
+            "HTTPS://Example.COM./a.css",
+            "https://cdn.example.com:8443/font.woff2",
+            "https://8.8.8.8/x.png",
+            "https://172.32.0.1/x.png",
+            "https://100.128.0.1/x.png",
+            "https://[2606:4700::1111]/x.png",
+            "https://[::ffff:8.8.8.8]/x.png",
+        ];
+        for url in allowed {
+            assert!(report_loads(&own, url), "{url}");
+        }
+        let refused = [
+            "http://example.com/x.png",
+            "ws://example.com/",
+            "wss://example.com/",
+            "ftp://example.com/x",
+            "file:///etc/passwd",
+            "ottospace://local/r/other.html",
+            "javascript:alert(1)",
+            "blob:https://example.com/1",
+            "https://localhost/x.png",
+            "https://LOCALHOST./x.png",
+            "https://app.localhost/x.png",
+            "https://printer.local/x.png",
+            "https://printer.local./x.png",
+            "https://intranet/x.png",
+            "https://./x.png",
+            "https://127.0.0.1:47886/x.png",
+            "https://127.1/x.png",
+            "https://2130706433/x.png",
+            "https://0x7f.1/x.png",
+            "https://0177.0.0.1/x.png",
+            "https://127.0.0.1./x.png",
+            "https://a@127.0.0.1/x.png",
+            "https://example.com@127.0.0.1/x.png",
+            "https:\\\\127.0.0.1\\x.png",
+            "https://0.0.0.0/x.png",
+            "https://0/x.png",
+            "https://10.1.2.3/x.png",
+            "https://172.16.0.1/x.png",
+            "https://172.31.255.255/x.png",
+            "https://192.168.1.1/x.png",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://100.64.0.1/x.png",
+            "https://100.127.255.255/x.png",
+            "https://224.0.0.1/x.png",
+            "https://255.255.255.255/x.png",
+            "https://[::1]/x.png",
+            "https://[::]/x.png",
+            "https://[0:0:0:0:0:0:0:1]/x.png",
+            "https://[::ffff:127.0.0.1]/x.png",
+            "https://[::ffff:7f00:1]/x.png",
+            "https://[::ffff:192.168.0.1]/x.png",
+            "https://[fc00::1]/x.png",
+            "https://[fd12:3456::1]/x.png",
+            "https://[fe80::1]/x.png",
+            "https://[ff02::1]/x.png",
+            "not a url",
+        ];
+        for url in refused {
+            assert!(!report_loads(&own, url), "{url}");
         }
     }
 }

@@ -1813,7 +1813,7 @@ as plain text. Only ottospace reads a verdict: a client's is refused. Once a run
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
 it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
-file alone, read once: no other file, no network (no WebSocket, WebRTC or other connection), its links open in your browser. Without Chromium, HTML opens in your browser.
+file alone, read once: no other file, and of the network only images, styles and fonts over `https:` from public hosts on port 443 (never this Mac's or its network's; no WebSocket, WebRTC or other connection), its links open in your browser. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
