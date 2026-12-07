@@ -633,7 +633,7 @@ function viewer(value: unknown, at: string): Viewer {
 
 function diffComment(value: unknown, at: string): DiffComment {
   const o = fields(value, at);
-  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`), outdated: bool(o.outdated, `${at}.outdated`) };
+  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`), outdated: o.outdated === undefined ? false : bool(o.outdated, `${at}.outdated`) };
 }
 
 function commentsDiscarded(value: unknown, at: string): CommentsDiscarded {

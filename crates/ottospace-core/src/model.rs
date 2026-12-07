@@ -8968,11 +8968,12 @@ impl Model {
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
-                // Read again: its comments found again by what they quote.
-                if self.viewers.get(&pane).is_some_and(crate::viewer::Viewer::selectable)
-                    && !self.viewer_comments(pane).is_empty()
-                {
+                // Read again: its comments found again by what they quote; none left, outdated.
+                let view = self.viewers.get(&pane);
+                if view.is_some_and(crate::viewer::Viewer::selectable) && !self.viewer_comments(pane).is_empty() {
                     effects.push(Effect::CommentsAnchor { pane });
+                } else if view.is_some_and(|view| view.rows() == 0) {
+                    self.comments_emptied(pane);
                 }
             }
             Action::ViewerEdit { pane } => self.viewer_edit(pane, effects),
@@ -8995,7 +8996,7 @@ impl Model {
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
-            Action::DiffCommentsUndo => self.comments_undo(),
+            Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -11360,6 +11361,7 @@ impl Model {
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
+            || self.comments_discarded.as_ref().is_some_and(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
@@ -11385,6 +11387,7 @@ impl Model {
     /// slow step while the calendar is on. Its loop sleeps until then.
     pub fn next_due(&self) -> Option<u64> {
         let offer = self.undo_offer.as_ref().map(|offer| offer.until);
+        let comments = self.comments_discarded.as_ref().map(|gone| gone.until);
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
@@ -11393,10 +11396,22 @@ impl Model {
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine, names]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.tasks.next_due(),
+            offer,
+            comments,
+            clip,
+            self.workbooks.next_due(),
+            done,
+            window,
+            filed,
+            hold,
+            routine,
+            names,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Everything the marks need: what the shell looks for on this machine

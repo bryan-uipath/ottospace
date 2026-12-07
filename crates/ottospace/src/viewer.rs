@@ -860,12 +860,17 @@ impl Workspace {
 
     /// Viewer `id`'s rows as a comment quotes them: a file's lines, a diff's rows with their sign
     /// (`+`, `-`, ` `) or its hunk's header.
-    fn row_texts(&self, id: PaneId) -> Option<Vec<String>> {
+    fn row_texts(&self, id: PaneId, rows: Option<[u32; 2]>) -> Option<Vec<String>> {
+        let range = |n: usize| match rows {
+            Some([a, b]) => a as usize..b as usize + 1,
+            None => 0..n,
+        };
         match &self.viewers.get(&id)?.body {
-            Body::Lines(lines, ..) => Some(lines.to_vec()),
+            Body::Lines(lines, ..) => lines.get(range(lines.len())).map(<[String]>::to_vec),
             Body::Diff(patch, _) => Some(
                 patch
                     .rows
+                    .get(range(patch.rows.len()))?
                     .iter()
                     .map(|row| match row {
                         review::Row::Hunk { old, new, .. } => format!("@@ -{old} +{new}"),
@@ -904,14 +909,13 @@ impl Workspace {
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
     pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
-        let texts = self.row_texts(pane)?;
-        let quote = texts.get(rows[0] as usize..=rows[1] as usize)?.to_vec();
+        let quote = self.row_texts(pane, Some(rows))?;
         Some(Action::DiffCommentQuote { pane, rows, quote, lines: self.rows_lines(pane, rows) })
     }
 
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments' quotes are in what it read.
     pub(crate) fn comments_anchor(&self, pane: PaneId) -> Option<Action> {
-        let texts = self.row_texts(pane)?;
+        let texts = self.row_texts(pane, None)?;
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
             .map(|c| {
                 let rows = ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
@@ -1059,17 +1063,12 @@ impl Workspace {
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).
 fn tray_button(label: &'static str, primary: bool, marks: &crate::Marks, at: u8) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(("comment-tray", at as usize))
-        .flex_none()
-        .relative()
-        .px_2()
-        .rounded_sm()
-        .cursor_pointer()
-        .when(primary, |b| b.bg(rgb(theme::PRIMARY)).text_color(rgb(theme::BACKGROUND)))
-        .when(!primary, |b| b.text_color(rgb(theme::MUTED)).hover(|s| s.text_color(rgb(theme::TEXT))))
+    let kind = match primary {
+        true => crate::ui::Button::Primary(label.into()),
+        false => crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+    };
+    crate::ui::button(("comment-tray", at as usize), kind, crate::ui::State::Rest)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(label)
         .child(crate::shown_mark(marks, crate::Mark::CommentTray(at)))
 }
 

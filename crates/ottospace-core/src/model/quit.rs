@@ -37,6 +37,9 @@ pub struct Unsent {
     /// The conversation it is in: going to it opens that.
     #[serde(skip)]
     pub of: Option<Subject>,
+    /// Review comments' workspace: going to it shows it.
+    #[serde(skip)]
+    pub space: Option<super::spaces::Owner>,
 }
 
 impl Unsent {
@@ -105,7 +108,7 @@ impl Model {
     pub fn unsent(&self) -> Vec<Unsent> {
         let editing = self.editing.as_ref().map(|editing| &editing.target);
         let mut rows = Vec::new();
-        let mut row = |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of });
+        let mut row = |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None });
         for chat in &self.chats {
             let (subject, place) = (&chat.subject, self.named(&chat.subject));
             // The editor's row stands for the message it holds.
@@ -154,14 +157,14 @@ impl Model {
                 spaces.push(&comment.space);
             }
         }
-        for space in spaces {
-            let of = space.task().map(Subject::Task);
-            row(Kind::Comments, self.space_title(space), of);
-        }
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),
             None => {}
+        }
+        for space in spaces {
+            let (place, space) = (self.space_title(space), Some(space.clone()));
+            rows.push(Unsent { kind: Kind::Comments, place, of: None, space });
         }
         rows
     }
@@ -179,17 +182,20 @@ impl Model {
             Kind::Btw => Action::BtwKeys { on: true },
             _ => Action::TalkKeys { on: true },
         };
-        let open = match &go.of {
-            Some(Subject::Task(id)) => vec![Action::TaskTalk { id: *id }, keys],
-            Some(Subject::Session { runner, id }) => {
-                vec![Action::SessionOpen { runner: runner.clone(), id: id.clone() }, keys]
-            }
-            None if go.kind == Kind::Capture => vec![Action::CaptureTitle],
-            // One draft at a time: while a capture is in the bar, the box waits (⌘N is its title).
-            None if self.capture.is_some() => Vec::new(),
-            // The box, still open, has the keyboard again once the question is gone.
-            None if self.compose.is_some() => Vec::new(),
-            None => vec![Action::OpenCompose { text: String::new() }],
+        let open = match (&go.of, &go.space) {
+            (_, Some(space)) => vec![Action::SpaceOpen { space: space.clone() }],
+            (of, None) => match of {
+                Some(Subject::Task(id)) => vec![Action::TaskTalk { id: *id }, keys],
+                Some(Subject::Session { runner, id }) => {
+                    vec![Action::SessionOpen { runner: runner.clone(), id: id.clone() }, keys]
+                }
+                None if go.kind == Kind::Capture => vec![Action::CaptureTitle],
+                // One draft at a time: while a capture is in the bar, the box waits (⌘N is its title).
+                None if self.capture.is_some() => Vec::new(),
+                // The box, still open, has the keyboard again once the question is gone.
+                None if self.compose.is_some() => Vec::new(),
+                None => vec![Action::OpenCompose { text: String::new() }],
+            },
         };
         // What lies over the workspace gives way first, or the draft's place would wait under it.
         let clear =

@@ -19,6 +19,11 @@ pub const USERS_ALONE: &str = "only the user sends or discards review comments";
 /// Why a client may not say what a viewer's rows are.
 pub const SHELLS_ALONE: &str = "only ottospace reads a viewer's rows";
 
+/// Why Send waits: the new-task box holds another draft.
+pub const BOX_OPEN: &str = "the new-task box is open: start or close it, then send the comments";
+/// Why Send waits: the comments are more than the new-task box holds.
+pub const TOO_LONG: &str = "too many comments for the new-task box: delete some, then send";
+
 /// The longest comment, in characters.
 pub const MAX_COMMENT: usize = 4000;
 
@@ -89,8 +94,13 @@ pub fn anchor(quote: &[String], rows: &[String], was: [u32; 2]) -> Option<[u32; 
     if n == 0 {
         return Some(was);
     }
-    let at = |i: usize| rows.get(i..i + n).is_some_and(|run| run == quote);
+    // A row as quoted: at most a comment's length (`comment_quote`).
+    let same = |row: &String, quoted: &String| row.chars().take(MAX_COMMENT).eq(quoted.chars());
+    let at = |i: usize| rows.get(i..i + n).is_some_and(|run| run.iter().zip(quote).all(|(r, q)| same(r, q)));
     let start = was[0] as usize;
+    if at(start) {
+        return Some(was);
+    }
     let found = (0..=rows.len().saturating_sub(n)).filter(|i| at(*i)).min_by_key(|i| i.abs_diff(start));
     found.map(|i| [i as u32, (i + n - 1) as u32])
 }
@@ -107,7 +117,7 @@ fn from(base: Option<&str>) -> String {
 }
 
 /// The one message `comments` go as: each its place, its quoted rows and its words.
-pub fn message(comments: &[&DiffComment]) -> String {
+pub(crate) fn message(comments: &[&DiffComment]) -> String {
     let mut text = format!("Review comments ({}):", comments.len());
     for (n, c) in comments.iter().enumerate() {
         let lines = match c.lines {
@@ -305,11 +315,21 @@ impl Model {
         // The agent reads it by its place in the checkout.
         let file = std::path::Path::new(&path);
         let root = root.or_else(|| self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo)));
-        let rel = root.as_deref().and_then(|root| file.strip_prefix(root).ok());
-        let shown = rel.map_or_else(|| path.clone(), |rel| rel.to_string_lossy().into_owned());
+        let shown = crate::diff::shown_path(&path, root.as_deref());
         let text = text.into();
-        let outdated = false;
-        self.diff_comments.push(DiffComment { id, space, path, shown, diff, base, rows, text, quote, lines, outdated });
+        self.diff_comments.push(DiffComment {
+            id,
+            space,
+            path,
+            shown,
+            diff,
+            base,
+            rows,
+            text,
+            quote,
+            lines,
+            outdated: false,
+        });
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
@@ -336,14 +356,15 @@ impl Model {
         Vec::new()
     }
 
-    /// The conversation the workspace on show's comments go to: its task's or session's.
+    /// The conversation the workspace on show's comments go to: its session's, or its front
+    /// task's, while its agent runs. A watched or ended one takes none.
     fn comments_agent(&self) -> Option<Subject> {
         let subject = match self.space().clone() {
-            Owner::Task { id } => Subject::Task(id),
             Owner::Session { runner, id } => Subject::Session { runner, id },
-            _ => return None,
+            space => Subject::Task(self.front(&space)?),
         };
-        self.chat(&subject).is_some().then_some(subject)
+        let writable = self.chat(&subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
+        (writable && self.talk_live(&subject)).then_some(subject)
     }
 
     /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments.
@@ -374,6 +395,13 @@ impl Model {
                 let said = format!("{n} comment{} sent to {to}", if n == 1 { "" } else { "s" });
                 effects.push(Effect::Told { text: said });
             }
+            // The box holds one draft, of at most `MAX_PROMPT`: never one replaced or cut.
+            None if self.compose.is_some() => {
+                return effects.push(Effect::Notice { text: BOX_OPEN.into() });
+            }
+            None if text.chars().count() > crate::tasks::MAX_PROMPT => {
+                return effects.push(Effect::Notice { text: TOO_LONG.into() });
+            }
             None => self.open_box(text, false, effects),
         }
         self.diff_comments.retain(|c| c.space != space);
@@ -382,19 +410,43 @@ impl Model {
     /// The tray's ×: the workspace's comments gone, Undo offered for a toast's while.
     pub(super) fn comments_discard(&mut self) {
         let space = self.space().clone();
-        let (comments, kept) = std::mem::take(&mut self.diff_comments).into_iter().partition(|c| c.space == space);
+        let (mut comments, kept) =
+            std::mem::take(&mut self.diff_comments).into_iter().partition::<Vec<_>, _>(|c| c.space == space);
         self.diff_comments = kept;
-        let comments: Vec<DiffComment> = comments;
-        if !comments.is_empty() {
-            let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
-            self.comments_discarded = Some(Discarded { space, count: comments.len(), comments, until });
+        if comments.is_empty() {
+            return;
         }
+        // A second × keeps the first's in the one Undo.
+        if let Some(gone) = self.comments_discarded.take().filter(|gone| gone.space == space) {
+            comments.extend(gone.comments);
+        }
+        let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
+        self.comments_discarded = Some(Discarded { space, count: comments.len(), comments, until });
     }
 
     /// The tray's Undo: the comments discarded back in their workspace.
-    pub(super) fn comments_undo(&mut self) {
+    pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
         if let Some(gone) = self.comments_discarded.take() {
             self.diff_comments.extend(gone.comments);
+            self.comments_anchor_all(effects);
+        }
+    }
+
+    /// Each viewer with comments found again by their quotes: a read may have come meanwhile
+    /// (while discarded, or while one was written).
+    pub(crate) fn comments_anchor_all(&self, effects: &mut Vec<Effect>) {
+        for (&pane, view) in &self.viewers {
+            if view.selectable() && !self.viewer_comments(pane).is_empty() {
+                effects.push(Effect::CommentsAnchor { pane });
+            }
+        }
+    }
+
+    /// Viewer `pane` read again with no rows (a diff now empty): its comments' rows are gone.
+    pub(super) fn comments_emptied(&mut self, pane: PaneId) {
+        let ids: Vec<u32> = self.viewer_comments(pane).iter().map(|c| c.id).collect();
+        for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
+            c.outdated = true;
         }
     }
 
@@ -637,6 +689,32 @@ mod tests {
         m.update(Action::DiffCommentsSend);
         assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("boxed")), "{:?}", m.compose);
         assert!(m.diff_comments.is_empty());
+        // A box already open is never replaced; a message longer than it holds is never cut.
+        m.compose = None;
+        comment(&mut m, pane, [3, 3], "waits");
+        m.update(Action::OpenCompose { text: "a draft".into() });
+        let told = m.update(Action::DiffCommentsSend);
+        assert!(told.contains(&Effect::Notice { text: super::BOX_OPEN.into() }) && m.diff_comments.len() == 1);
+        assert!(m.compose.as_ref().is_some_and(|line| line.text() == "a draft"));
+        m.compose = None;
+        for (n, row) in (5..12).enumerate() {
+            comment(&mut m, pane, [row, row], &format!("{n}{}", "x".repeat(3990)));
+        }
+        let told = m.update(Action::DiffCommentsSend);
+        assert!(told.contains(&Effect::Notice { text: super::TOO_LONG.into() }) && m.compose.is_none());
+        assert_eq!(m.diff_comments.len(), 8);
+    }
+
+    #[test]
+    fn an_ended_agent_takes_no_comments_and_a_diff_read_empty_outdates_them() {
+        let mut m = crate::model::chat::tests::two_live();
+        let Some(id) = m.space().task() else { panic!("a task's space") };
+        m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(!m.comments_reach_agent(), "ended: the new-task box");
+        let (mut m, pane) = diff();
+        comment(&mut m, pane, [1, 1], "gone");
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read: Read::NoChange }.sent_by(Origin::System));
+        assert!(m.diff_comments.iter().all(|c| c.outdated));
     }
 
     #[test]
@@ -653,6 +731,14 @@ mod tests {
         m.update(Action::Tick { now: until });
         m.update(Action::DiffCommentsUndo);
         assert!(m.diff_comments.is_empty(), "too late");
+        // A second × adds to the first's Undo; Undo finds them again in the viewer.
+        comment(&mut m, pane, [1, 1], "a");
+        m.update(Action::DiffCommentsDiscard);
+        comment(&mut m, pane, [2, 2], "b");
+        m.update(Action::DiffCommentsDiscard);
+        assert_eq!(m.comments_discarded.as_ref().map(|gone| gone.count), Some(2));
+        assert_eq!(m.update(Action::DiffCommentsUndo), [Effect::CommentsAnchor { pane }]);
+        assert_eq!(m.diff_comments.len(), 2);
     }
 
     #[test]

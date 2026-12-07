@@ -6764,9 +6764,10 @@ impl Run {
                     let picked = m.viewers.get(pane).and_then(|view| view.selected()) == Some(*rows);
                     ensure!(writing && picked, "{action:?} asked a quote of {rows:?} in {pane}");
                 }
+                // After a read, a kept comment or Undo: a viewer that draws comments has some.
                 Effect::CommentsAnchor { pane } => {
-                    let read = matches!(action, Action::ViewerRead { pane: of, .. } if of == *pane);
-                    ensure!(read && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
+                    let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
+                    ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));

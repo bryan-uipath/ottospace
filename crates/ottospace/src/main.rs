@@ -11071,6 +11071,7 @@ impl Render for Workspace {
                     | Mark::DictateStrip
                     | Mark::StatusDictation
                     | Mark::DictateCard
+                    | Mark::CommentTray(_)
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));
