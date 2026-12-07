@@ -385,6 +385,8 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
+pub const LAST_COMMIT: &str = "HEAD~1";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
 /// `STAGED`, `UNSTAGED`, `CONFLICTED`.

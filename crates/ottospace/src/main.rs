@@ -836,6 +836,8 @@ enum Mark {
     Skill(usize),
     /// A row of the Changes section, by its place in the list.
     Change(usize),
+    /// A chip of the Changes section's stack strip, by its place.
+    StackChip(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -6708,7 +6710,10 @@ impl Workspace {
             Some(ListKey::Today) if self.model.sidebar == Some(Section::Calendar) => {
                 Action::CalendarDay { step: DayStep::Today }
             }
-            Some(ListKey::Side(_) | ListKey::Today) | None => return,
+            Some(ListKey::Base) if self.model.sidebar == Some(Section::Changes) => {
+                return self.open_row_menu(MenuOf::ChangesBase, true, window, cx);
+            }
+            Some(ListKey::Side(_) | ListKey::Today | ListKey::Base) | None => return,
         };
         self.dispatch(action, self.input, window, cx);
         if self.model.sidebar == Some(Section::Calendar) {
@@ -7575,7 +7580,7 @@ impl Workspace {
     }
 
     /// Pull requests: asked for while the Repos section is open (`prs::due`), else the open chat's
-    /// repository's (its header's mark), and what gh said, to the core. `"repos_prs": "off"`: none
+    /// repository's (its header's mark) or the open Changes section's, and what gh said, to the core. `"repos_prs": "off"`: none
     /// read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
@@ -7591,7 +7596,10 @@ impl Workspace {
         let listed = self.model.sidebar == Some(Section::Repos);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         // Tabs in panes: else the header's checkout (`header_where`), its mark.
+        // The Changes section open: its checkout's, for its pull request's stack.
+        let changes = self.model.changes_root().filter(|_| self.model.sidebar == Some(Section::Changes));
         let chat = talk.and_then(|subject| self.chat_checkout(&subject)).or_else(|| self.header_checkout());
+        let chat = changes.map(String::from).or(chat);
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
         let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());

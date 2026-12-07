@@ -271,7 +271,7 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         review::CONFLICTED => Some(&["-M", "HEAD"]),
-        name if review::ref_name(name) => Some(&["-M", "--merge-base", name, "HEAD"]),
+        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
     match (rel.filter(plain), revs) {

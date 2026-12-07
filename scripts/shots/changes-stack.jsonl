@@ -1,0 +1,35 @@
+# Changes (`changes` flag): a stacked pull request, main › #683 › #684 › #685 (checked out) › #686,
+# from a stand-in gh. Its heading's base button (`vs #684 ▾`) and the strip; `b`'s menu; the whole stack.
+{"env": {"OTTOSPACE_FEATURES": "changes", "OTTOSPACE_GH": "{ROOT}/gh"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes", "branch": "store"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn a_store_starts_at_one() {\n    assert_eq!(Store::new().next, 1);\n}\n"}
+{"commit": "repos/notes", "branch": "store-new"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n#[cfg(test)]\nmod store_test;\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 4\n"}
+{"commit": "repos/notes", "branch": "feature-store-take"}
+{"write": "repos/notes/docs/plan.md", "text": "# Plan\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1500}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"until": "changes_bar.branch", "is": "read"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "stack"}
+{"cmd": "key", "keys": "b", "as": "user"}
+{"settle": 400}
+{"shot": "picker"}
+{"cmd": "key", "keys": "down down enter", "as": "user"}
+{"settle": 1200}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "whole"}
