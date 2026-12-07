@@ -155,15 +155,18 @@ pub(crate) use cef_pages::Pages;
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
 
-/// A page of ottospace's own (`Kind::Page`): its pane, its file's `file:` URL (the only address it
-/// loads, `local_url`; None: its file is not there), on show, focused.
-pub(crate) type Local = (ottospace_core::model::PaneId, Option<String>, bool, bool);
+/// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
+/// address it loads; None: its file is not there), on show, focused.
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
 
-/// `path` as the `file:` URL Chromium writes for it: each byte but letters, digits, `-._~/`
-/// escaped (`/a b/r.html` → `file:///a%20b/r.html`), so the one it loads compares equal.
+/// Where `local_url` puts a page's file.
+const LOCAL: &str = "ottospace://local";
+
+/// `path` as the `ottospace:` URL its page loads (`cef_pages::Served`), as Chromium writes it: each
+/// byte but letters, digits, `-._~/` escaped (`/a b/r.html` → `ottospace://local/a%20b/r.html`).
 pub(crate) fn local_url(path: &std::path::Path) -> String {
     use std::os::unix::ffi::OsStrExt;
-    let mut url = String::from("file://");
+    let mut url = String::from(LOCAL);
     for &b in path.as_os_str().as_bytes() {
         match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => url.push(b as char),
@@ -282,6 +285,10 @@ mod cef_pages {
                 Some(self.pumper.clone())
             }
 
+            fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+                crate::web_scheme::register(registrar);
+            }
+
             fn on_before_command_line_processing(
                 &self,
                 _process_type: Option<&CefStringUtf16>,
@@ -314,13 +321,127 @@ mod cef_pages {
     }
 
     wrap_request_context_handler! {
-        struct Ready { host: Host }
+        struct Ready { host: Host, local: bool }
 
         impl RequestContextHandler {
             // A new profile's folder is made after its context: a page opens only then, at the
             // next draw this asks for (`sync` tries again).
-            fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
+            fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+                if self.local && let Some(context) = request_context {
+                    shut(context);
+                }
                 super::PAINTED.ring();
+            }
+        }
+    }
+
+    /// The most a page of ours reads of its file.
+    const MAX_PAGE: u64 = 16 << 20;
+
+    /// Our pages' context shut (`shut`): no page of ours opens before.
+    static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Our pages' context: WebRTC sends no UDP, and every connection (WebRTC's TCP, WebSocket, a
+    /// preconnect) goes through a proxy that is not there, so it reaches nothing; loopback too
+    /// (`<-loopback>`: Chromium otherwise skips the proxy for it).
+    fn shut(context: &RequestContext) {
+        let policy = value_create();
+        let proxy = value_create();
+        let dead = dictionary_value_create();
+        let (Some(policy), Some(proxy), Some(mut dead)) = (policy, proxy, dead) else { return };
+        policy.set_string(Some(&"disable_non_proxied_udp".into()));
+        dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
+        dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>".into()));
+        proxy.set_dictionary(Some(&mut dead));
+        let set = [("webrtc.ip_handling_policy", policy), ("proxy", proxy)].into_iter().all(|(name, mut value)| {
+            // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
+            let mut error = CefString::from(" ");
+            context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 1
+        });
+        NETWORK_SHUT.store(set, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of each page of ours open, by its URL (`super::local_url`), read once as it opens:
+    /// a file changed or swapped after is not seen.
+    static SERVED: std::sync::Mutex<Option<HashMap<String, std::sync::Arc<[u8]>>>> = std::sync::Mutex::new(None);
+
+    wrap_scheme_handler_factory! {
+        struct Served;
+
+        impl SchemeHandlerFactory {
+            // An `ottospace:` request in our pages' context, on Chromium's IO thread: a page's bytes,
+            // or nothing.
+            fn create(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _scheme_name: Option<&CefString>,
+                request: Option<&mut Request>,
+            ) -> Option<ResourceHandler> {
+                let url = request.map(|request| CefString::from(&request.url()).to_string())?;
+                let own = url.split('#').next().unwrap_or_default();
+                let bytes = SERVED.lock().ok()?.as_ref()?.get(own)?.clone();
+                Some(Report::new(bytes, Default::default()))
+            }
+        }
+    }
+
+    wrap_resource_handler! {
+        struct Report { bytes: std::sync::Arc<[u8]>, at: std::sync::Arc<std::sync::atomic::AtomicUsize> }
+
+        impl ResourceHandler {
+            fn open(
+                &self,
+                _request: Option<&mut Request>,
+                handle_request: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut Callback>,
+            ) -> ::std::os::raw::c_int {
+                if let Some(handle) = handle_request {
+                    *handle = 1;
+                }
+                1
+            }
+
+            // A page of ours connects nowhere: no WebSocket, fetch or EventSource, which pass no
+            // request handler of ours.
+            fn response_headers(
+                &self,
+                response: Option<&mut Response>,
+                response_length: Option<&mut i64>,
+                _redirect_url: Option<&mut CefString>,
+            ) {
+                if let Some(response) = response {
+                    response.set_status(200);
+                    response.set_mime_type(Some(&"text/html".into()));
+                    response.set_header_by_name(
+                        Some(&"Content-Security-Policy".into()),
+                        Some(&"connect-src 'none'".into()),
+                        1,
+                    );
+                }
+                if let Some(length) = response_length {
+                    *length = self.bytes.len() as i64;
+                }
+            }
+
+            #[allow(clippy::not_unsafe_ptr_arg_deref)]
+            fn read(
+                &self,
+                data_out: *mut u8,
+                bytes_to_read: ::std::os::raw::c_int,
+                bytes_read: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut ResourceReadCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(read) = bytes_read else { return 0 };
+                let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                let rest = &self.bytes[at.min(self.bytes.len())..];
+                let n = rest.len().min(usize::try_from(bytes_to_read).unwrap_or(0));
+                // Safety: Chromium hands `bytes_to_read` bytes at `data_out`.
+                unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), data_out, n) };
+                self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
+                *read = n as ::std::os::raw::c_int;
+                (n > 0).into()
             }
         }
     }
@@ -991,7 +1112,9 @@ mod cef_pages {
                 }
                 // A page of ours: kept while its pane is there on the same file.
                 let kept = match &page.local {
-                    Some(url) => local.iter().any(|(id, of, ..)| id == pane && of.as_ref() == Some(url)),
+                    Some(url) => local
+                        .iter()
+                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url)),
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
                 };
                 if !kept && let Some(host) = page.browser.host() {
@@ -1002,6 +1125,12 @@ mod cef_pages {
                 }
                 kept
             });
+            // A page of ours closed: its bytes go (opened again, it reads its file again).
+            if let Ok(mut served) = SERVED.lock()
+                && let Some(served) = served.as_mut()
+            {
+                served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
+            }
             for (pane, url, profile, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
@@ -1017,8 +1146,8 @@ mod cef_pages {
             for (pane, url, shown, _) in &local {
                 if !pages.contains_key(pane)
                     && *shown
-                    && let Some(url) = url
-                    && let Some(page) = open_local(url)
+                    && let Some(path) = url
+                    && let Some(page) = open_local(path)
                 {
                     pages.insert(*pane, page);
                 }
@@ -1718,19 +1847,32 @@ mod cef_pages {
             cache_path: path.to_string_lossy().as_ref().into(),
             ..Default::default()
         };
-        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
         CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
         Some(made)
     }
 
     /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
-    /// in memory: no logins, no cookies of any web page, nothing written.
-    fn open_local(url: &str) -> Option<Page> {
-        open_ours(url, false)
+    /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
+    /// (not through a symlink), and served from memory (`Served`).
+    fn open_local(path: &std::path::Path) -> Option<Page> {
+        let context = local_context()?;
+        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let url = super::local_url(path);
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
+        open_in(&url, Some(context), None, Opened::Local(url.clone()))
     }
 
-    /// `open_local`, or the conversation's page (`chat`): its console's marked lines are its messages.
+    /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
     fn open_ours(url: &str, chat: bool) -> Option<Page> {
+        let context = local_context()?;
+        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
+        open_in(url, Some(context), None, opened)
+    }
+
+    /// Our pages' context, made once; None until its network is shut (`Ready` rings then; the caller
+    /// tries again at the next draw).
+    fn local_context() -> Option<RequestContext> {
         let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
             Some(made) => made,
             None => {
@@ -1738,13 +1880,13 @@ mod cef_pages {
                     size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
                     ..Default::default()
                 };
-                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
+                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, true)))?;
+                made.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
                 LOCAL.with_borrow_mut(|local| *local = Some(Live::new(Clone::clone(&made))));
                 made
             }
         };
-        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
-        open_in(url, Some(context), None, opened)
+        NETWORK_SHUT.load(std::sync::atomic::Ordering::Relaxed).then_some(context)
     }
 
     /// What a page is opened as.
@@ -1834,8 +1976,9 @@ mod tests {
 
     #[test]
     fn a_local_page_loads_its_own_file_and_data_alone() {
-        let own = local_url(std::path::Path::new("/Users/me/My Notes/runs/3-1/report.html"));
-        assert_eq!(own, "file:///Users/me/My%20Notes/runs/3-1/report.html");
+        let path = std::path::Path::new("/Users/me/My Notes/runs/3-1/réport.html");
+        let own = local_url(path);
+        assert_eq!(own, "ottospace://local/Users/me/My%20Notes/runs/3-1/r%C3%A9port.html");
         assert!(local_allows(&own, &own));
         assert!(local_allows(&own, &format!("{own}#section")));
         assert!(local_allows(&own, "data:image/png;base64,AAAA"));

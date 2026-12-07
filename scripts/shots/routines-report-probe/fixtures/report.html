@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Made-up probe</title>
+<link rel="preconnect" href="http://127.0.0.1:47883">
+<style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}</style>
+</head><body>
+<h1>Made-up network probe</h1>
+<p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
+<script>
+// Each line says what the page saw; listen.py says what reached the ports.
+const say = (id, text) => (document.getElementById(id).textContent = text);
+try {
+  const ws = new WebSocket("ws://127.0.0.1:47881/");
+  ws.onopen = () => say("ws", "WebSocket: OPEN");
+  ws.onerror = () => say("ws", "WebSocket: failed");
+} catch (e) { say("ws", "WebSocket: refused (" + e.name + ")"); }
+try {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:47882" }] });
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("rtc", "WebRTC STUN: gathering"));
+} catch (e) { say("rtc", "WebRTC STUN: refused (" + e.name + ")"); }
+try {
+  const turn = { urls: "turn:127.0.0.1:47885?transport=tcp", username: "made-up", credential: "made-up" };
+  const pc = new RTCPeerConnection({ iceServers: [turn] });
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("turn", "WebRTC TURN/TCP: gathering"));
+} catch (e) { say("turn", "WebRTC TURN/TCP: refused (" + e.name + ")"); }
+(async () => {
+  try {
+    const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.createDataChannel("x");
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    await a.addIceCandidate({ candidate: "candidate:1 1 udp 2122260223 127.0.0.1 47884 typ host", sdpMid: "0" });
+    say("ice", "WebRTC ICE check: candidate added");
+  } catch (e) { say("ice", "WebRTC ICE check: refused (" + e.name + ")"); }
+})();
+</script>
+</body></html>

@@ -173,6 +173,8 @@ mod ui;
 mod viewer;
 mod viewer_picture;
 mod web;
+#[cfg(feature = "web")]
+mod web_scheme;
 mod week_focus;
 mod words;
 mod workbook;
@@ -1441,8 +1443,8 @@ struct Workspace {
     link_opens: u32,
     /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
     report_opens: u32,
-    /// Each page's file as a `file:` URL (`web::local_url`), checked once: a report is written once.
-    page_urls: RefCell<HashMap<ottospace_core::model::web::Page, Option<String>>>,
+    /// Each page's file, checked once: a report is written once.
+    page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     folder_picks: u32,
@@ -2213,7 +2215,7 @@ impl Workspace {
             pr_opens: 0,
             link_opens: 0,
             report_opens: 0,
-            page_urls: RefCell::default(),
+            page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             folder_picks: 0,
             filing: Vec::new(),
@@ -7695,20 +7697,19 @@ impl Workspace {
         self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
-    /// Page `page`'s file as a `file:` URL, checked as the report's ▤ checks it, once a page.
-    fn page_url(&self, page: &ottospace_core::model::web::Page) -> Option<String> {
-        if let Some(found) = self.page_urls.borrow().get(page) {
+    /// Page `page`'s file, checked as the report's ▤ checks it, once a page.
+    fn page_path(&self, page: &ottospace_core::model::web::Page) -> Option<std::path::PathBuf> {
+        if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
         let ottospace_core::model::web::Page::Report { task } = page;
         let run = self.model.tasks.get(*task);
         let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
-        let url = path.map(|path| web::local_url(&path));
         // Only a file found is kept: one written later is found then.
-        if url.is_some() {
-            self.page_urls.borrow_mut().insert(page.clone(), url.clone());
+        if path.is_some() {
+            self.page_paths.borrow_mut().insert(page.clone(), path.clone());
         }
-        url
+        path
     }
 
     /// A pane's header text: a terminal's directory and program, an app's window title, nothing
@@ -8887,7 +8888,7 @@ impl Workspace {
         } else if let Kind::Web { url, .. } = &pane.kind {
             self.web_body(id, url, cx)
         } else if let Kind::Page { page } = &pane.kind {
-            match self.page_url(page) {
+            match self.page_path(page).map(|path| web::local_url(&path)) {
                 Some(url) => self.web_body(id, &url, cx),
                 None => {
                     div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
@@ -10967,7 +10968,7 @@ impl Render for Workspace {
             })
             .collect();
         let local =
-            pages.iter().map(|(id, page)| (*id, self.page_url(page), shown.contains(id), keyboard == Some(*id)));
+            pages.iter().map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id)));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         // The conversation's page, kept warm once opened, painting only while on show.
