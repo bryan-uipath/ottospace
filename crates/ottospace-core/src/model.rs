@@ -17332,6 +17332,45 @@ mod tests {
         assert_eq!(m.workbooks.list.len(), 2);
     }
 
+    /// #785: a workspace closed by its last tab closing or moving away has no space left; the
+    /// user's Repos click on its checkout during its Undo did nothing. It brings it back.
+    #[test]
+    fn a_repos_click_brings_back_a_workspace_closed_with_its_last_tab() {
+        let click = Action::RepoClick { path: "/code/app-2".into(), axis: Right };
+        let away = Action::TabPlace { tab: None, at: TabAt::End(Owner::Workbook { id: 2 }) };
+        for action in [away, Action::CloseTab { index: None }] {
+            let mut m = Model::default();
+            m.update(Action::SetRepos { repos: listed() });
+            m.update(click.clone());
+            m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+            m.update(click.clone());
+            m.update(action.clone());
+            let gone = !m.spaces.iter().any(|space| space.of == WORKSPACE);
+            assert_eq!((m.workbooks.closing(1), gone), (true, true), "{action:?}");
+            // Git's answer to a + there, or a client's click, brings nothing back.
+            let made = Action::WorktreeAdded {
+                repo: "/code/app".into(),
+                path: "/code/app-2".into(),
+                asked: "/code/app-2".into(),
+                fresh: false,
+                repos: listed(),
+            };
+            m.update(made.sent_by(Origin::System));
+            m.update(click.clone().sent_by(Origin::Socket));
+            assert_eq!(
+                (m.workbooks.closing(1), m.workbooks.offered()),
+                (true, Some(crate::workbook::Change::Closed)),
+                "{action:?}"
+            );
+            m.update(click.clone());
+            assert_eq!(
+                (m.space(), m.workbooks.closing(1), m.workbooks.offered()),
+                (&WORKSPACE, false, None),
+                "{action:?}"
+            );
+        }
+    }
+
     /// Of several workspaces for a checkout, the one whose default it is, then the one
     /// selected last; a task's space is chosen only when no default matches.
     #[test]

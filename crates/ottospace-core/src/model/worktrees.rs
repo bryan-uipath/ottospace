@@ -443,7 +443,12 @@ impl Model {
         let front = self.by_user;
         match self.repo_space(&path, user) {
             Some((Owner::Workbook { id }, _)) if !self.spaces.iter().any(|s| s.of == Owner::Workbook { id }) => {
-                self.workbook_open(id, effects)
+                // One closing whose space went with its last tab: the user's own click brings it back (#785).
+                if front && self.workbooks.closing(id) {
+                    self.workbook_reopen(id, effects)
+                } else {
+                    self.workbook_open(id, effects)
+                }
             }
             Some((of, task)) => {
                 self.open_space(of, effects);
