@@ -14,8 +14,9 @@ each composer, one at a time (the app times each key to the frame that shows its
 instances with the flag on from the start, each timing the conversation's first show: the user's
 Start in its drawer to the first frame that draws the page (and the frames without its rows before
 it). Prints p50 / p95 per stage; --out keeps the raw trace, --json the numbers. --record films the
-window (ScreenCaptureKit, `record_start`) over the clicks and keys, and times each to the first frame
-the window server showed with a pixel changed (`shown_us`): measured, not modelled.
+window (ScreenCaptureKit, `record_start`, at most 60 frames a second) over the clicks and keys, and
+times each to the first captured frame with a pixel changed, by when the window server showed it
+(`shown_us`): measured, not modelled. Not with --busy: the working line changes every frame.
 """
 
 import argparse
@@ -341,42 +342,35 @@ def mark(trace, ev):
 
 def recorded(frames_dir):
     """The recording's frames, each `(shown_us, n)`, by when the window server showed it."""
-    rows = []
-    with open(os.path.join(frames_dir, "frames.jsonl")) as f:
-        for line in f:
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if row.get("shown_us"):
-                rows.append((row["shown_us"], row["n"]))
-    return sorted(rows)
+    return sorted((r["shown_us"], r["n"]) for r in shot.read_frames(frames_dir) if r.get("shown_us"))
 
 
-def shown_after(frames_dir, frames, at):
-    """When the first frame shown after `at` with a pixel unlike the one on show at `at` showed
-    (µs), or NaN."""
+def shown_after(frames_dir, frames, at, until):
+    """When the first frame captured after `at`, and before the next input `until`, with a pixel
+    unlike the one on show at `at` showed (µs); None: none did."""
     pixels = lambda n: open(os.path.join(frames_dir, f"{n}.bgra"), "rb").read()
     before = [n for us, n in frames if us <= at]
     if not before:
-        return float("nan")
+        return None
     was = pixels(before[-1])
-    for us, n in frames:
-        if us > at and us < at + 500e3 and pixels(n) != was:
-            return us
-    return float("nan")
+    return next((us for us, n in frames if at < us < until and pixels(n) != was), None)
 
 
 def measured(events, frames_dir, spans):
-    """Each event kind in each window `(title, ev, from, to)` to its first changed frame shown."""
+    """Each event kind in each window `(title, ev, from, to)` to its first changed frame shown,
+    searched up to the next one or the window's end. Unmatched ones are counted."""
     frames = recorded(frames_dir)
     out = {}
     for title, ev, a, b in spans:
         if not a:
             continue
         times = [e["us"] for e in events if e["ev"] == ev and a <= e["us"] < b]
-        rows = [{"→ SHOWN (measured)": (shown_after(frames_dir, frames, t) - t) / 1000} for t in times]
+        shown = [shown_after(frames_dir, frames, t, u) for t, u in zip(times, times[1:] + [b])]
+        rows = [{"→ SHOWN (measured)": (us - t) / 1000} for t, us in zip(times, shown) if us is not None]
         out[title] = table(f"{title}, filmed", rows, "events")
+        out[title]["unmatched"] = len(times) - len(rows)
+        if len(rows) < len(times):
+            print(f"  {len(times) - len(rows)} of {len(times)} with no changed frame before the next one")
     return out
 
 
@@ -388,7 +382,8 @@ def session(args, result):
     try:
         setup(inst, args)
         inst.settle(1000)
-        if args.record:
+        record = args.record and (args.clicks or args.keys)
+        if record:
             inst.ok({"cmd": "record_start", "dir": frames_dir})
             inst.wait("the recording's first frame", lambda: bool(recorded(frames_dir)), timeout=10)
         mark(trace, "x_native")
@@ -414,7 +409,9 @@ def session(args, result):
             result["keys_page"] = type_keys(inst, args.keys, args.key_gap)
             mark(trace, "x_keys_end")
             inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
-        if args.record:
+        if record:
+            # The last key's frame shown before the recording stops.
+            time.sleep(0.3)
             inst.ok({"cmd": "record_stop"})
         if args.reopens:
             mark(trace, "x_reopen")
@@ -433,7 +430,7 @@ def session(args, result):
         time.sleep(0.3)
         events = read(trace)
         result.update(analyze(events, args))
-        if args.record:
+        if record:
             w = lambda a, b: window(events, a, b)
             result["filmed"] = measured(events, frames_dir, [
                 ("Native drawer: click", "toggle", *w("x_native", "x_flag")),
@@ -447,8 +444,6 @@ def session(args, result):
     finally:
         if args.out and os.path.exists(trace):
             shutil.copy(trace, args.out)
-        if args.out and os.path.isdir(frames_dir):
-            shutil.copytree(frames_dir, f"{args.out}.frames", dirs_exist_ok=True)
         inst.close()
 
 
@@ -574,6 +569,8 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--json")
     args = ap.parse_args()
+    if args.record and args.busy:
+        ap.error("--record times the first changed frame: --busy changes every frame")
     result = {}
     if args.clicks or args.keys or args.reopens or args.idle_s:
         session(args, result)

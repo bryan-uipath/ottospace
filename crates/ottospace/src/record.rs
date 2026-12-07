@@ -58,10 +58,22 @@ fn epoch_us(mach: u64) -> f64 {
     let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
     // SAFETY: fills the struct it is given.
     unsafe { libc::mach_timebase_info(&mut base) };
-    // SAFETY: no arguments.
-    let now = unsafe { libc::mach_absolute_time() };
+    // The epoch's clock read between two host reads, the closest of a few: a pause between them
+    // would shift the frame.
+    let (now, epoch) = (0..4)
+        .map(|_| {
+            // SAFETY: no arguments.
+            let before = unsafe { libc::mach_absolute_time() };
+            let epoch = crate::chat_trace::now_us();
+            // SAFETY: no arguments.
+            let after = unsafe { libc::mach_absolute_time() };
+            (after - before, before / 2 + after / 2, epoch)
+        })
+        .min_by_key(|read| read.0)
+        .map(|(_, now, epoch)| (now, epoch))
+        .unwrap_or_default();
     let ago_ns = (now as f64 - mach as f64) * f64::from(base.numer) / f64::from(base.denom.max(1));
-    crate::chat_trace::now_us() - ago_ns / 1000.
+    epoch - ago_ns / 1000.
 }
 
 /// Starts recording window `id`, `size` points, at one pixel a point, into the folder `dir`.
