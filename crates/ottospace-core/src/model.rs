@@ -9771,9 +9771,12 @@ impl Model {
     /// `ours`, of a session by runner and id whose file last changed at `last`.
     fn ours_at(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
         // A restored task's session, not written since this run began (our agent ended with the
-        // app) or since its agent ended.
+        // app) or since its agent ended, a while ago at most (as `ended`).
         let left = self.left.0.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
-        let until = left.and_then(|(.., until)| until.map(|at| at + ENDED_GRACE_MS).or(self.left.1));
+        let until = left.and_then(|(.., until)| match until {
+            Some(at) => (self.now.saturating_sub(*at) <= ENDED_MS).then(|| at.saturating_add(ENDED_GRACE_MS)),
+            None => self.left.1,
+        });
         if self.left.1.is_some() && until.is_some_and(|until| last.is_none_or(|last| last <= until)) {
             return true;
         }
@@ -20642,8 +20645,8 @@ mod tests {
     /// One written after (another terminal took it over, the app closed) is not.
     #[test]
     fn a_task_whose_agent_was_stopped_before_the_quit_is_gone_on_with_after_a_restart() {
-        const ENDED: u64 = 8_000_000;
         const NOW: u64 = 9_000_000;
+        const ENDED: u64 = NOW - 5_000;
         let kept = format!(
             r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,"ended_at":{ENDED},
                 "session":{{"runner":"codex","id":"{IDLE}","state":"needs_you"}}}}"#
