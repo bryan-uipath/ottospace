@@ -56,7 +56,10 @@ main_keys() {
   sed -n '/<key>CFBundleIconFile</p; /UsageDescription</p' scripts/bundle.sh
 }
 
-# An Info.plist: $1 the executable, $2 1 for a helper (no Dock icon).
+# An Info.plist: $1 the executable, $2 1 for a helper.
+# LSUIElement on the app too: macOS brings a bundle without it to the front at launch, so every
+# test run of this bundle took the user's keyboard. GPUI makes the app regular after launch (Dock
+# icon, menu bar), and a hosting run comes forward by itself.
 plist() {
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,7 +72,7 @@ plist() {
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>LSUIElement</key><$([ "$2" = 1 ] && echo true || echo false)/>
+  <key>LSUIElement</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 $([ "$2" = 1 ] || main_keys)
 </dict></plist>
