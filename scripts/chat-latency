@@ -2,7 +2,7 @@
 """The conversation drawer's latency, native and as the web page (`web_conversation`), stage by
 stage: a click on a group, a key's echo in the composer, the drawer's first open and a warm reopen.
 Needs a web bundle (`scripts/web-bundle --release`); the app and the page append each stage to a
-file (`OTTOSPACE_CHAT_TRACE`). See docs/ai/web-conversation-perf.md.
+file (`OTTOSPACE_CHAT_TRACE`). See docs/ai/web-conversation.md.
 
   scripts/chat-latency --bin PATH [--clicks N] [--keys N] [--reopens N] [--first N] [--json FILE]
 

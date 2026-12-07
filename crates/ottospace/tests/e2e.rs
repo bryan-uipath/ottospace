@@ -14812,8 +14812,9 @@ fn echo_times(bin: &Path, web: bool) -> Value {
 }
 
 /// A key's echo in the page's composer is about as fast as in the native field: 43 keys, one at a
-/// time. The page costs CEF's paint and the frame that shows it; past two frames (33 ms) more at the
-/// 95th percentile than native, or 100 ms at all, typing would feel it.
+/// time. The page costs CEF's paint (~7 ms), drawn at once as native's echo is: in release its p95
+/// is 9-10 ms, native's 5-14. Past one refresh (17 ms) more than native at the 95th percentile, or
+/// 50 ms at all, the page's frames are late again (before the app drove them: p95 31 ms).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
@@ -14822,8 +14823,8 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
     let page = echo_times(&bin, true);
     eprintln!("echo ms: native {native}, page {page}");
     let p95 = |v: &Value| v["p95"].as_f64().unwrap_or(f64::MAX);
-    assert!(p95(&page) <= p95(&native) + 33., "page {page} vs native {native}");
-    assert!(p95(&page) < 100., "page {page}");
+    assert!(p95(&page) <= p95(&native) + 17., "page {page} vs native {native}");
+    assert!(p95(&page) < 50., "page {page}");
 }
 
 /// A long transcript in the page (the 400 entries kept of 600 replies, each a paragraph and code) scrolls smoothly: the
