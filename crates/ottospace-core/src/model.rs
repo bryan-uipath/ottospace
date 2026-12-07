@@ -9715,16 +9715,18 @@ impl Model {
     }
 
     /// At start no agent of ours runs. A link kept as running is the last run's word: its task is
-    /// the user's to look at, and follows its session again. What such a session's file shows
-    /// from before this run is no work of now (`ours_at`); a process that holds it still counts.
+    /// the user's to look at, and follows its session again. What any restored task's session file
+    /// shows from before this run is no work of now (`ours_at`), also one whose agent the user
+    /// stopped just before the quit; a process that holds it still counts.
     fn settle_links(&mut self) {
         let idle = |task: &&Task| !self.agent_runs(&Subject::Task(task.id));
+        let left = self.tasks.list.iter().filter(idle).filter_map(|task| task.session.as_ref());
+        let left: Vec<_> = left.map(|link| (link.runner.clone(), link.id.clone())).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
-        let links =
-            |task: &Task| Some((task.id, task.state == State::Running && !task.dismissed, task.session.clone()?));
-        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).filter_map(links).collect();
-        self.left = (links.iter().map(|(.., link)| (link.runner.clone(), link.id.clone())).collect(), None);
-        for (id, ran, _) in links {
+        let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
+        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
+        self.left = (left, None);
+        for (id, ran) in links {
             // Not a dismissed task's state: a state set would bring it back.
             if ran {
                 self.tasks.set_state(id, State::NeedsYou);
@@ -20618,6 +20620,37 @@ mod tests {
         let t = &m.chat(&task).expect("the same").transcript;
         assert!(t.live && !t.past && t.items().len() == 3, "its past stays above: {t:?}");
         assert_eq!(m.watch_target(), None);
+    }
+
+    /// The user stopped a task's agent, then quit: its link was kept as needs you. Its file, written
+    /// by our agent a moment before the next start, is no other terminal's work: it is gone on with.
+    #[test]
+    fn a_task_whose_agent_was_stopped_before_the_quit_is_gone_on_with_after_a_restart() {
+        const NOW: u64 = 9_000_000;
+        let kept = format!(
+            r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,
+                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let restored = |found: Found| {
+            let mut m = Model::default();
+            m.update(Action::SetRepos { repos: listed() });
+            m.update(Action::ToggleSection { section: Section::Tasks });
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::Tick { now: NOW });
+            m.update(Action::SetSessions { found: vec![found], day: 0 });
+            m.update(Action::TaskTalk { id: 7 });
+            m
+        };
+        let states = |m: &Model| m.tasks.get(7).map(|task| (task.state, task.session.as_ref().and_then(|l| l.state)));
+        let idle = session("claude", IDLE, "/code/app/crates/core", false, 1_000);
+        let ours = Found { repo: "/code/app".into(), active: true, last_activity: Some(NOW - 1_000), ..idle };
+        let mut m = restored(ours.clone());
+        assert_eq!((states(&m), m.talk_note()), (Some((State::NeedsYou, Some(State::NeedsYou))), None));
+        assert_eq!(m.update(Action::TalkStart), [resumed(Subject::Task(7), "claude", IDLE, "/code/app/crates/core")]);
+        // Written since: another terminal is on it.
+        let m = restored(Found { last_activity: Some(NOW + 1), ..ours });
+        assert_eq!(states(&m), Some((State::Running, Some(State::Running))));
+        assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
 
     #[test]
