@@ -4394,6 +4394,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tungstenite",
+ "url",
  "wgpu",
 ]
 
