@@ -89,19 +89,39 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
    ring. Then the acceptance criteria below, then the flag on by default.
 3. **Then:** the cards (allow/deny, questions), btw, the switcher; the lite build removed.
 
+## Slice 2 as built
+
+- **Keys stay native.** GPUI keeps the keyboard; the core's draft (`chat.draft`) is the source of
+  truth. The page draws it (text, selection, caret, marked text, in UTF-16) with its own glowing
+  block caret, and reports the caret's rect and the places ↑/↓ land (`Ask::Caret`). A press or drag
+  in the field is `Ask::Press`/`Ask::Drag` → `Edit::Click`/`Edit::Drag`. IME: an input handler
+  registered over the page's field rect; `bounds_for_range` answers with the page's caret. There
+  is no focus handoff, so no keystroke can be lost on one.
+- **The foot** (`chat_page::Foot`): the draft, placeholder, ghost suggestion, hint, chips, queue
+  (Send now only with `queue_sends`), brief readout (`Brief`: ready, pending, stale with its age,
+  failed), image chips, model chip, mic, btw, Start/Resume, the done offer and unread count. Every
+  ask about it is checked against what it shows (`ask`).
+- A waiting card (permission, question) keeps the native composer under the page; btw stays native.
+- **No blank flash:** the native drawer draws until the page drew the first push after it loaded
+  (`Sent::shown`).
+- **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
+  a key's echo, page p50 23 ms, p95 27 ms; native p50 4 ms, p95 7 ms (native is timed to its render,
+  the page to the first GPUI frame after Chromium painted the push: one extra frame). Scrolling 400
+  kept replies with code: p50 16.7 ms, p95 16.8 ms (60 Hz).
+
 ## Acceptance criteria, before the flag is on by default
 
 Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | key → painted echo, as `typing_time` measures, in the page's composer; an e2e that fails past a threshold over native's |
-| Smooth scrolling at refresh, long transcripts | frame times while scrolling 2,000 rows (virtualize if needed) |
+| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 33 ms (two frames) and < 100 ms. Done |
+| Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p95 ≤ 20 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
-| Selection and ⌘C across messages | e2e: select, copy, the clipboard stand-in |
-| IME, dictation (Right Option), image paste | e2e: marked text; `OTTOSPACE_DICTATE_FIXTURE`; `OTTOSPACE_CLIPBOARD_IMAGE` |
+| Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
+| IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`. Done. IME: no socket request types marked text; to add. Image paste: native path, page chip; e2e to add |
 | Every native key the same | the key table below, one e2e each |
-| Focus handoff loses no keystroke | e2e: keys sent across the handoff all arrive |
+| Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
 | First paint fast, no blank flash | page kept warm, state pushed before it shows; flag-on → first rows painted |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
@@ -123,29 +143,29 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-details`, `chat-card-payload` | permission card | 3 | e2e |
 | `chat-ask*` (rows, tabs, send, decline, show all) | question card | 3 | e2e |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |
-| `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2 | e2e each |
-| `talk-model`, mode and effort pickers | model, mode, effort | 2 | e2e each |
-| `queue-row`, `queue-edit`, `queue-remove` | queued messages | 2 | e2e |
-| `suggest`, `suggestion` | suggested reply, chips | 2 | e2e |
-| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2 | e2e |
+| `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:`, `talk-start` done; attach, folder, editor to add | `the_page_composer_types_queues_and_sends_now` |
+| `talk-model`, mode and effort pickers | model, mode, effort | 2: model chip done (its picker native); mode, effort to add | `chat_page::ask` unit tests; e2e to add |
+| `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
+| `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
+| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
-| `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2 | e2e with the fixture |
+| `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | stays native | as today |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
-| ↵ | send (`TalkSend`); on a card nothing | 2 | e2e |
-| ⇧↵, ⌥↵ | new line | 2 | e2e |
-| ⌘↵ | send now (`TalkSendNow`) | 2 | e2e |
-| ⇥ | take the suggestion | 2 | e2e |
-| ⌥1–3 | take a choice | 2 | e2e |
-| ↑ (empty draft) | edit the last queued | 2 | e2e |
+| ↵ | send (`TalkSend`); on a card nothing | 2, native key | `the_page_composer_types_queues_and_sends_now` |
+| ⇧↵, ⌥↵ | new line | 2, native key | `scripts/shots/chat-page-queue.jsonl` |
+| ⌘↵ | send now (`TalkSendNow`) | 2, native key | native e2e; Send now's click: `the_page_composer_types_queues_and_sends_now` |
+| ⇥ | take the suggestion | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
+| ⌥1–3 | take a choice | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
+| ↑ (empty draft) | edit the last queued | 2, core `queue_key` | `the_page_composer_types_queues_and_sends_now`; `up_on_an_empty_composer_edits_the_last_queued` |
 | esc, esc esc | leave; stop the turn | 2 | e2e |
 | ⌃G | draft in the editor (`EditorOpen`) | 2 | e2e |
-| ⌘A, ⌘C | select all, copy | 2 | e2e |
+| ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done | `the_user_selects_across_the_pages_messages_and_copies_them` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
 | ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
-| Right Option, ⇧ Right Option | dictation, as said | 2 | e2e with the fixture |
+| Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | ⌘ anything else | goes on to its binding | 2 | e2e |
 
 ## Tests
@@ -155,4 +175,6 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 - E2E: under `OTTOSPACE_E2E_WEB` with `OTTOSPACE_FEATURES=web_conversation`, the web bundle's binary
   named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
   label `pr-e2e-web` runs them on a pull request).
-- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened).
+- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened);
+  `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
+  readout with ghost text, opened, choices).
