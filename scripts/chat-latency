@@ -37,6 +37,27 @@ END = ('{"type": "user", "parent_tool_use_id": null, "message": {"content": [{"t
        '{"type": "result", "subtype": "success", "is_error": false, "result": "done", "stop_reason": "end_turn", '
        '"session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}\n')
 PERIOD_US = 1e6 / 60
+SESSION = "8f14e45f-ceea-467f-a8d3-0242ac130003"
+
+
+def long_turn(n):
+    """A made-up turn of `n` replies, each a paragraph, a list and a code block, then 3 shell calls."""
+    line = lambda kind, content: json.dumps({"type": kind, "parent_tool_use_id": None,
+                                             "message": {"content": content}, "session_id": SESSION}) + "\n"
+    out = json.dumps({"type": "system", "subtype": "init", "model": "claude-opus-5-5",
+                      "permissionMode": "default", "session_id": SESSION}) + "\n"
+    for i in range(n):
+        text = (f"Step {i}: the **made-up** change reads `config.rs` and [the docs](https://example.com/{i}).\n\n"
+                "- one point\n- another point\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n")
+        out += line("assistant", [{"type": "text", "text": text}])
+        for j in range(3):
+            tid = f"toolu_{i}_{j}"
+            out += line("assistant", [{"type": "tool_use", "id": tid, "name": "Bash",
+                                       "input": {"command": f"echo made-up {i} {j}", "description": "Echo"}}])
+            out += line("user", [{"type": "tool_result", "tool_use_id": tid, "content": "made-up output\n" * 5,
+                                  "is_error": False}])
+    return out + json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done",
+                             "stop_reason": "end_turn", "session_id": SESSION}) + "\n"
 KEYS = "the quick brown fox jumps over the lazy dog "
 
 
@@ -83,15 +104,24 @@ def to_app_clock(events):
     return (high - low) / 2000
 
 
+def off_link(events, render):
+    """A frame drawn outside the display link: forced by an injected event, or at once by a key's
+    dispatch (GPUI draws then; it is presented at the next refresh)."""
+    if render.get("forced"):
+        return True
+    return any(e["ev"] == "key" and render["us"] - 1000 <= e["us"] <= render["us"] for e in events)
+
+
 def on_screen(events, painted):
     """When a frame painted at `painted` shows: modelled, a refresh after the display link's frame
-    began; a frame an injected event forced, a refresh after the next one."""
+    began; a frame drawn outside it (`off_link`), a refresh after the next one."""
     renders = [e for e in events if e["ev"] == "render" and painted - 50e3 < e["us"] <= painted]
     if not renders:
         return float("nan")
-    if not renders[-1].get("forced"):
+    near = [e for e in events if painted - 2e6 < e["us"] <= painted]
+    if not off_link(near, renders[-1]):
         return renders[-1]["us"] + PERIOD_US
-    grid = [e["us"] for e in events if e["ev"] == "render" and e.get("forced") is False and painted - 2e6 < e["us"] <= painted]
+    grid = [e["us"] for e in near if e["ev"] == "render" and not off_link(near, e)]
     if not grid:
         return float("nan")
     k = -(-(painted - grid[-1]) // PERIOD_US)
@@ -123,6 +153,8 @@ def click_stages(events, ups, until):
         ms = lambda us: (us - t0) / 1000 if us == us else float("nan")
         toggled = get("p_toggled")
         tog = get("toggle_open")
+        pb = tog and get("push_begin", tog["us"])
+        pj = pb and get("push_json", pb["us"])
         ps = tog and get("push_sent", tog["us"])
         pc = ps and next((e for e in span if e["ev"] == "p_chat" and e["in"] >= ps["us"] - 5000), None)
         cef = pc and get("cef_paint", pc["raf"])
@@ -147,6 +179,7 @@ def click_stages(events, ups, until):
             "first page frame on screen": ms(early_screen),
             "push's paint (IOSurface)": ms(cef["us"]) if cef else float("nan"),
             "push's frame on screen": ms(push_screen),
+            "push built (view, JSON)": (pj["us"] - pb["us"]) / 1000 if pj else float("nan"),
             "CLICK → ON SCREEN": ms(early_screen if at_once else push_screen),
             "_at_once": 1.0 if at_once else 0.0,
         })
@@ -185,6 +218,18 @@ def key_stages(events, keys, until):
     return rows
 
 
+def native_key_stages(events, keys, until):
+    """Per key into the native field: to its frame painted, and on screen."""
+    rows = []
+    for n, key in enumerate(keys):
+        end = keys[n + 1]["us"] if n + 1 < len(keys) else until
+        fp = first(events, key["us"], "frame_paint", before=end)
+        if fp:
+            rows.append({"GPUI frame painted": (fp["us"] - key["us"]) / 1000,
+                         "KEY → ON SCREEN": (on_screen(events, fp["us"]) - key["us"]) / 1000})
+    return rows
+
+
 def table(title, rows, unit="clicks"):
     print(f"\n{title} ({len(rows)} {unit}), ms")
     out = {}
@@ -209,7 +254,7 @@ def group_head(inst, group):
     last = None
     for _ in range(40):
         heads = {int(k.rsplit(":", 1)[1]): v for k, v in inst.controls().items() if k.startswith("chat-group:1:")}
-        head = heads.get(group)
+        head = heads.get(group) if group >= 0 else (heads[max(heads)] if heads else None)
         if head and head == last:
             return head
         last = head
@@ -242,7 +287,9 @@ def type_keys(inst, n, gap):
 
 def setup(inst, args, start=True):
     """The task, its drawer open and its turn played: idle (ended) unless --busy."""
-    if not args.busy:
+    if args.long:
+        open(os.path.join(inst.root, "fixtures", "turn1.jsonl"), "w").write(long_turn(args.long))
+    elif not args.busy:
         fixture = os.path.join(inst.root, "fixtures", "turn1.jsonl")
         lines = [l for l in open(fixture) if "_sleep" not in l]
         open(fixture, "w").write("".join(lines) + END)
@@ -257,7 +304,8 @@ def setup(inst, args, start=True):
         return
     click(inst, *inst.control("task:1", [0.3, 0.3]))
     click(inst, *inst.control("talk:talk-start", [0.5, 0.5]))
-    inst.wait("the groups", lambda: shot.path_get(inst.state(), "drawer.native.chats.1.transcript.groups.1.calls") == 4)
+    if not args.long:
+        inst.wait("the groups", lambda: shot.path_get(inst.state(), "drawer.native.chats.1.transcript.groups.1.calls") == 4)
     if not args.busy:
         inst.wait("the turn's end", lambda: shot.path_get(inst.state(), "drawer.native.chats.1.transcript.turn") is None)
 
@@ -297,7 +345,9 @@ def session(args, result):
         if args.keys:
             click(inst, *inst.control("talk", [0.5, 0.5]))
             time.sleep(0.3)
+            mark(trace, "x_nkeys")
             result["keys_native"] = type_keys(inst, args.keys, args.key_gap)
+            mark(trace, "x_nkeys_end")
             inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
         mark(trace, "x_flag")
         flag_on(inst)
@@ -355,6 +405,10 @@ def analyze(events, args):
     result["page"] = table("Page: click", rows)
     result["page_open"] = table("Page: click, opens", [r for r in rows if r["_open"]])
     result["page_close"] = table("Page: click, closes", [r for r in rows if not r["_open"]])
+    nkeys_from, nkeys_to = window(events, "x_nkeys", "x_nkeys_end")
+    if nkeys_from:
+        keys = [e for e in events if e["ev"] == "key" and nkeys_from <= e["us"] < nkeys_to]
+        result["native_keys"] = table("Native field: key", native_key_stages(events, keys, nkeys_to), "keys")
     keys_from, keys_to = window(events, "x_keys", "x_keys_end")
     if keys_from:
         keys = [e for e in events if e["ev"] == "key" and keys_from <= e["us"] < keys_to]
@@ -414,8 +468,11 @@ def first_open(args, result):
             inst.wait("the page", lambda: shot.path_get(inst.state(), "drawer.page.ready") is True, timeout=20)
             time.sleep(1.0)
             events = read(trace)
-            ups = [e for e in events if e["ev"] == "render" and e["us"] >= at]
-            t0 = ups[0]["us"] if ups else at
+            # The conversation shows (its drawer's page made, or shown again): the app's part from there.
+            shows = [e for e in events if e["us"] >= at and (e["ev"] == "page_open" or (e["ev"] == "was_hidden" and e["hidden"] is False))]
+            if not shows:
+                continue
+            t0 = shows[0]["us"]
             # The first frame that draws the page with a paint since its first push.
             push = first(events, t0, "push_sent")
             cef = push and first(events, push["us"], "cef_paint")
@@ -423,11 +480,13 @@ def first_open(args, result):
             fp = gp and first(events, gp["us"], "frame_paint")
             blank = [e for e in events if e["ev"] == "chat_gpaint" and e["us"] >= t0 and (not gp or e["us"] < gp["us"])]
             if fp:
-                rows.append({"click's frame → page on screen": (on_screen(events, fp["us"]) - t0) / 1000,
+                rows.append({"shown → page on screen": (on_screen(events, fp["us"]) - t0) / 1000,
                              "page frames before its rows": float(len(blank)),
-                             "page made at the click": 1.0 if first(events, t0, "page_open") else 0.0})
+                             "page made then (cold)": 1.0 if shows[0]["ev"] == "page_open" else 0.0})
             print(f"  first open {n + 1}/{args.first}: {rows[-1] if rows else 'not matched'}", flush=True)
         finally:
+            if args.out and os.path.exists(trace):
+                shutil.copy(trace, f"{args.out}.first{n}")
             inst.close()
     result["first_open"] = table("First open", rows, "opens")
 
@@ -443,7 +502,8 @@ def main():
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--idle-s", type=float, default=0, help="seconds at rest on the page, counting frames")
     ap.add_argument("--busy", action="store_true", help="the turn keeps running (working line)")
-    ap.add_argument("--group", type=int, default=9, help="the group head clicked, by id")
+    ap.add_argument("--long", type=int, default=0, help="a made-up turn of N replies and 3N calls")
+    ap.add_argument("--group", type=int, default=9, help="the group head clicked, by id (-1: the last on show)")
     ap.add_argument("--env", action="append", default=[], help="K=V for the instance")
     ap.add_argument("--out")
     ap.add_argument("--json")

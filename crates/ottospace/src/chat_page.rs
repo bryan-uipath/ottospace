@@ -645,8 +645,8 @@ impl Workspace {
             }))
             .child(page)
             .child(self.controls.marks(rects.clone()))
-            .when(crate::chat_trace::on(), |body| {
-                // The frame that draws the page's newest paint (`chat_trace`).
+            .when(shown && crate::chat_trace::on(), |body| {
+                // The frame that shows the page's newest paint (`chat_trace`).
                 let seq = self.web.chat_seq();
                 let paint = move |_, _, _: &mut Window, _: &mut gpui::App| {
                     crate::chat_trace::mark("chat_gpaint", || json!({ "seq": seq }))

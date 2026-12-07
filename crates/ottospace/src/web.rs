@@ -126,7 +126,7 @@ impl Pages {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
 
-    pub(crate) fn chat_sync(&mut self, _open: bool, _shown: bool) {}
+    pub(crate) fn chat_sync(&mut self, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
 
     pub(crate) fn chat_run(&self, _script: &str) {}
 
@@ -1171,7 +1171,8 @@ mod cef_pages {
         /// The conversation's page (`chat_page`): opened once `open` (the flag on), before any
         /// conversation shows, and kept warm; hidden while not `shown`: Chromium paints nothing for it
         /// meanwhile.
-        pub(crate) fn chat_sync(&mut self, open: bool, shown: bool) {
+        /// `size`: the drawer's body, the page's place's size until it is laid out there.
+        pub(crate) fn chat_sync(&mut self, open: bool, shown: bool, size: Option<(i32, i32)>) {
             if !self.running() {
                 return;
             }
@@ -1181,13 +1182,22 @@ mod cef_pages {
                     *chat = open_ours(crate::chat_page::url(), true);
                     crate::chat_trace::mark("page_opened", || serde_json::json!({}));
                 }
-                if let Some(page) = chat.as_mut()
-                    && page.hidden == shown
-                    && let Some(host) = page.browser.host()
-                {
+                let Some(page) = chat.as_mut() else { return };
+                let mut frame = page.frame.borrow_mut();
+                let resized = match size.filter(|size| !frame.laid && frame.size != *size) {
+                    Some(size) => std::mem::replace(&mut frame.size, size) != size,
+                    None => false,
+                };
+                drop(frame);
+                if resized && let Some(host) = page.browser.host() {
+                    host.was_resized();
+                }
+                // Never hidden from Chromium (a hidden page drops its tiles and takes ~60 ms to show
+                // again): off show it is sent no begin frames, so it paints nothing (`pace`). Its
+                // first paint, warming its renderer and raster, happens off show.
+                if page.hidden == shown {
                     page.hidden = !shown;
                     crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
-                    host.was_hidden(page.hidden.into());
                     if shown {
                         begin(page);
                     }
@@ -1293,7 +1303,8 @@ mod cef_pages {
     /// A change on the conversation's `page`: a frame begins now (or once `GAP` since the last has
     /// passed), and the next few, one a refresh (`paced`).
     fn begin(page: &Page) {
-        if let Some(host) = page.browser.host() {
+        let warming = page.frame.borrow().seq == 0;
+        if let Some(host) = page.browser.host().filter(|_| !page.hidden || warming) {
             begin_on(&page.frame, &host);
         }
     }
@@ -1327,7 +1338,9 @@ mod cef_pages {
             let Some((page, host)) = chat.as_ref().and_then(|page| Some((page, page.browser.host()?))) else { return };
             let mut frame = page.frame.borrow_mut();
             let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
-            if frame.train == 0 && !waits && !(frame.moving && !page.hidden) {
+            // Off show nothing is painted, but its first paint.
+            let off = page.hidden && frame.seq > 0;
+            if off || (frame.train == 0 && !waits && !frame.moving) {
                 return;
             }
             frame.train = frame.train.saturating_sub(1);
