@@ -76,7 +76,7 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - A group's title: the first sentence of the agent's prose just before it (cut), else its first
   call's description, else "N calls" (`transcript::groups`, `transcript::lead`): native and page alike.
 - Edit diffs and local image thumbnails in the page: slice 2.
-- Call durations: core call timing, separate work.
+- Call durations: core call timing (#808); the page shows them as the native rows do (`CallRow::time`, `Group` `time`): none while a call runs and the glyphs are still.
 - Clicks carry the revision drawn; the core refuses one on an entry replaced since.
 - The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
 

@@ -142,12 +142,15 @@ impl Workspace {
         let chat = self.model.chat(subject)?;
         let look = self.drawer.looks.get(subject);
         let t = &chat.transcript;
+        let now = crate::now_ms();
         let mut hasher = std::hash::DefaultHasher::new();
         crate::talk::key(subject).hash(&mut hasher);
         for item in t.items() {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
-            (item.id, item.rev, opened).hash(&mut hasher);
+            // A running call's clock, by the second, while it ticks (`CallRow::time`).
+            let clock = item.entry.took(now).filter(|(_, running)| *running && !still).map(|(ms, _)| ms / 1000);
+            (item.id, item.rev, opened, clock).hash(&mut hasher);
         }
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {

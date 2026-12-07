@@ -102,7 +102,8 @@
     if (c.background) desc.firstChild.appendChild(el("span", "badge", "bg"));
     if (c.code) desc.appendChild(el("code", null, c.code));
     r.appendChild(desc);
-    r.appendChild(el("span", "dur", c.open ? "▾" : ""));
+    // Its time at the right, dim mono (`41s`, running `0:41`); open, a ▾ after.
+    r.appendChild(el("span", "dur", [c.time, c.open ? "▾" : null].filter(Boolean).join(" ")));
     if (!c.open) return r;
     const box = el("div");
     box.appendChild(r);
@@ -127,10 +128,12 @@
     s.dataset.control = "chat-group:" + key + ":" + g.id;
     s.appendChild(el("span", "chev", "›"));
     // No description: its count is its title, as the native drawer's.
-    s.appendChild(el("span", "what", g.title == null ? g.count + " calls" : g.title));
+    // `6 calls · 48s`, as the native head.
+    const counted = g.count + " calls" + (g.time ? " · " + g.time : "");
+    s.appendChild(el("span", "what", g.title == null ? counted : g.title));
     const meta = el("span", "meta");
     meta.appendChild(meter(g));
-    if (g.title != null) meta.appendChild(el("span", null, g.count + " calls"));
+    if (g.title != null) meta.appendChild(el("span", null, counted));
     if (g.failed) meta.appendChild(el("span", "failed", g.failed + " failed"));
     s.appendChild(meta);
     d.appendChild(s);
