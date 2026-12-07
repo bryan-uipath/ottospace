@@ -413,7 +413,9 @@ impl Workspace {
         };
         let title = title.replace('\n', " ");
         let line = self.agent_line(subject);
-        let facts: Vec<String> = line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect();
+        // Not its running time: the line shows it, and a tip that changes each second is a push each second.
+        let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
+        let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
         let tip = [vec![title.clone()], facts].concat().join("\n");
         let badge = self.mono_of(subject).unwrap_or_else(|| crate::talk::initials(&title));
         let mut controls = Vec::new();

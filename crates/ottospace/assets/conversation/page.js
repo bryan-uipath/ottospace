@@ -659,13 +659,20 @@
     tip.style.top = (at.bottom - box.top + 6) + "px";
   }
 
-  // The header's clicks: each button by its native id, as its click.
-  headBox.addEventListener("click", e => {
+  // The header's clicks: each button by its native id, as its click. By id from press to release, not
+  // `click`: a push that redraws the header between them would lose it.
+  let pressed = null;
+  headBox.addEventListener("mousedown", e => {
     const b = e.target.closest("[data-head]");
-    if (!b || b.classList.contains("off")) return;
-    e.preventDefault();
-    post({ t: "head", id: b.dataset.head });
+    pressed = b && !b.classList.contains("off") ? b.dataset.head : null;
   });
+  headBox.addEventListener("mouseup", e => {
+    const b = e.target.closest("[data-head]"), id = pressed;
+    pressed = null;
+    if (!b || b.dataset.head !== id || b.classList.contains("off")) return;
+    post({ t: "head", id });
+  });
+  headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
 
   // ---- Places in the draft ----
