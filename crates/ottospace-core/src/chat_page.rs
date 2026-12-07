@@ -55,6 +55,8 @@ pub enum Row {
         failed: usize,
         running: bool,
         open: bool,
+        /// How long it took (`Group::took`, `48s`); none while a call runs and the glyphs are still.
+        time: Option<String>,
         calls: Vec<CallRow>,
     },
     Call(CallRow),
@@ -111,6 +113,9 @@ pub struct CallRow {
     pub added: usize,
     pub removed: usize,
     pub open: bool,
+    /// How long it took, or running its clock (`transcript::call_time`); none while it runs and the
+    /// glyphs are still: a frozen clock would lie.
+    pub time: Option<String>,
     pub input: Option<String>,
     pub output: Option<String>,
     /// Open, an edit's change: each file's lines, as the native drawer's card.
@@ -207,6 +212,9 @@ pub fn view(t: &Transcript, look: &Look) -> View {
     while n < all.len() {
         if let Some(group) = groups.iter().find(|group| group.items.start == n) {
             let count = |state| group.calls.iter().filter(|call| **call == state).count();
+            // As the native head: no time while a call runs and the glyphs are still.
+            let ticks = count(Call::Running) == 0 || !look.still;
+            let time = group.took(&all, look.now).filter(|_| ticks).map(transcript::lasted);
             let calls = match group.open {
                 true => all[group.items.clone()].iter().filter_map(|item| call_row(item, look)).collect(),
                 false => Vec::new(),
@@ -220,6 +228,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
                 failed: count(Call::Failed),
                 running: count(Call::Running) > 0,
                 open: group.open,
+                time,
                 calls,
             });
             n = group.items.end;
@@ -338,6 +347,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         added: shape.as_ref().map_or(0, |shape| shape.added),
         removed: shape.as_ref().map_or(0, |shape| shape.removed),
         open,
+        time: item.entry.took(look.now).filter(|(_, running)| !running || !look.still).map(transcript::call_time),
         input,
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
@@ -953,6 +963,27 @@ mod tests {
         assert!(calls.is_empty(), "a closed group sends no rows");
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn calls_and_groups_say_how_long_they_took_and_a_still_clock_says_nothing() {
+        let mut t = Transcript::default();
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 1_000);
+        t.fold(end("a", false), 3_000);
+        t.fold(start("b", "Bash", json!({"command": "pwd"}), None), 4_000);
+        let first = t.items().next().map(|item| item.id).unwrap();
+        let opened = |id| id == first;
+        let times = |t: &Transcript, still| {
+            let look = Look { still, ..look(&opened, &|_| false) };
+            let Row::Group { time, calls, .. } = &view(t, &look).rows[0] else { panic!() };
+            (time.clone(), calls.iter().map(|call| call.time.clone()).collect::<Vec<_>>())
+        };
+        // Running: its clock, the group's time to now (61s).
+        assert_eq!(times(&t, false), (Some("1m 00s".into()), vec![Some("2s".into()), Some("0:57".into())]));
+        // Still: the ended call keeps its time, the running one and the group show none.
+        assert_eq!(times(&t, true), (None, vec![Some("2s".into()), None]));
+        t.fold(end("b", false), 9_000);
+        assert_eq!(times(&t, true), (Some("8s".into()), vec![Some("2s".into()), Some("5s".into())]));
     }
 
     #[test]

@@ -629,14 +629,17 @@ const MAX_LEAD: usize = 72;
 fn lead(prose: &str) -> Option<String> {
     // Its first paragraph, its lines joined: markdown's soft breaks are spaces.
     let mut lines = prose.lines().map(str::trim).skip_while(|line| line.is_empty());
-    // A list's next item is not a soft break: `- a` or `2. b` starts another.
-    let item = |line: &&str| {
-        let numbered = line.starts_with(|c: char| c.is_ascii_digit())
-            && line.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(['.', ')']);
-        line.starts_with(['-', '*', '+']) || numbered
+    // A block's start is not a soft break: a list item (`- a`, `2. b`; `**b**` is not one), a
+    // fence, heading, quote or table.
+    let block = |line: &&str| {
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let numbered = digits.len() < line.len() && (digits.starts_with(". ") || digits.starts_with(") "));
+        let item = ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+        let fence = line.starts_with("```") || line.starts_with("~~~");
+        item || numbered || fence || line.starts_with(['#', '>', '|'])
     };
     let first = lines.next()?;
-    let rest = lines.take_while(|line| !line.is_empty() && !item(line));
+    let rest = lines.take_while(|line| !line.is_empty() && !block(line));
     let line = std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" ");
     // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code. `_`
     // stays: it is in names (`user_id`) more than around words.
@@ -1746,6 +1749,10 @@ mod tests {
         assert_eq!(lead("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
         assert_eq!(lead("1. Run the tests\n2. Fix").as_deref(), Some("Run the tests"));
         assert_eq!(lead("```bash\nls\n```"), None);
+        // A block after it, with no blank line between, is not its words; emphasis is.
+        assert_eq!(lead("Let me check:\n```bash\nls -la\n```").as_deref(), Some("Let me check"));
+        assert_eq!(lead("Done\n## Plan").as_deref(), Some("Done"));
+        assert_eq!(lead("I'll check\n**both** paths.").as_deref(), Some("I'll check both paths"));
         // A soft break is a space; a name keeps its `_`.
         assert_eq!(lead("I'll check\n`user_id` first. Then rerun.").as_deref(), Some("I'll check user_id first"));
         assert_eq!(lead("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
