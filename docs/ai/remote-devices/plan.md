@@ -1,7 +1,7 @@
 # Remote devices: a headset on the home network (design note, 2026-12-07)
 
 Status: proposed. Nothing built. Slice 0's checks decide whether it is built as written.
-Guidelines for the app that uses it: [vr-app.md](vr-app.md).
+Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
@@ -472,9 +472,10 @@ bottom:
 
 ## Slices
 
-0. **Checks, before the listener.** What reading the Wi-Fi's name, security and gateway needs;
-   binding to an interface. On the Quest: a Noise library, reading a QR code, a microphone
-   stream. The speech shim taking pushed sound.
+0. **Checks, before the listener** ([slice-0.md](slice-0.md): each with how to run it and what
+   changes if it fails). What reading the Wi-Fi's name, security and gateway needs; binding to
+   an interface. On the Quest: a Noise library, reading a QR code, a microphone stream. The
+   speech shim taking pushed sound.
 1. **The rules.** `Origin::Remote(Grants)` in the core with its tests; `ottospace-remote`:
    messages, handshakes, pairing rules, routes. No listener.
 2. **Listen, pair, read.** The Devices tool: turning it on, trusted networks, the sealed file,
