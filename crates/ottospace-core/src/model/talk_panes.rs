@@ -96,7 +96,13 @@ impl Model {
         // keeps it unless the conversation was asked for the keys.
         match (self.live, card) {
             (Some(live), _) => self.focused = Some(live),
-            (None, Some(card)) if !talk.keys => self.focused = Some(card),
+            // The card takes the focus back: visual mode off it ends, as for the conversation's (seed 224).
+            (None, Some(card)) if !talk.keys => {
+                if self.visual != Some(card) {
+                    self.leave_visual(effects);
+                }
+                self.focused = Some(card);
+            }
             (None, _) => self.focus_talk_pane(id, effects),
         }
         // Visual mode is the focused terminal's: focus moved off it, it ends (seed 107).

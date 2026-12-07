@@ -41,12 +41,14 @@ of its own.
   (`Shapes { chat: true }`), at most 256 queued. A closed set, parsed by `chat_page::ask`:
   `ready`, `group {id}`, `row {id}`, `link {id, n, cmd}`, `controls {rects}`. Each carries its
   conversation's key and the transcript revision the page drew. Anything else, another
-  conversation's key, an id not on show, a link on a row that is not a reply's, a click on a row
-  whose content changed since that revision (a replaced file's rows, a reply whose links moved), or
-  more than 256 KB is refused and logged.
+  conversation's key, an id not on show, a link on a row that is not a reply's, a click on an entry
+  added since that revision under the same id (a watched file read anew), or more than 256 KB is
+  refused and logged. Clicks are read against the model as it is (the view is pushed first). A
+  reply's links are read from the push the page drew (the last 16 are kept): one that grew since,
+  its links renumbered or not, opens what was clicked.
 - **Revisions:** `Transcript::revision` bumps on every change to an entry's content; each entry keeps
-  its own (`Item::rev`). A watched file read anew starts its ids again, never its revisions. The
-  native parse cache and the page's pushes are keyed on them.
+  its own (`Item::rev`) and the one it was added at (`Item::born`). A watched file read anew starts
+  its ids again, never its revisions. The native parse cache and the page's pushes are keyed on them.
 - Each ask becomes what the native control does: a group or row's toggle is the drawer's look
   (`toggle_group`, `toggle_row`); a link is the native link's `open_link`, as `Origin::User`, by
   index into the shell's own targets, never a URL from the page. In slice 2 the composer's asks map
@@ -75,7 +77,7 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   call's description, else "N calls" (`transcript::groups`, `transcript::lead`): native and page alike.
 - Edit diffs and local image thumbnails in the page: slice 2.
 - Call durations: core call timing, separate work.
-- Clicks carry the revision drawn; the core refuses a stale one.
+- Clicks carry the revision drawn; the core refuses one on an entry replaced since.
 - The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
 
 ## Phasing

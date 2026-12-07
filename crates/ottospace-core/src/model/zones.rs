@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 8] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -19,14 +19,19 @@ pub const SECTIONS: [Section; 7] = [
     Section::Skills,
     Section::Calendar,
     Section::Marks,
+    Section::Changes,
 ];
 
-/// A rail when it has the keyboard, in list mode as the section list does: a section's cell, or
-/// an item of the drawer's rail.
+/// The fewest cells the left rail's scrolling sections keep before its tools fold (`rail_folded`).
+pub const TOP_CELLS: usize = 2;
+
+/// A rail when it has the keyboard, in list mode as the section list does: a section's cell, the
+/// left rail's … (its tools folded), or an item of the drawer's rail.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RailFocus {
     Left(Section),
+    More,
     Right(RailItem),
 }
 
@@ -38,6 +43,8 @@ pub enum Target {
     /// The open section's list, on this row.
     List(usize),
     Rail(Section),
+    /// The left rail's …, its tools folded.
+    RailMore,
     /// An item of the drawer's rail.
     DrawerRail(RailItem),
     /// The drawer: the agent's terminal or the new task.
@@ -67,6 +74,7 @@ impl Model {
     pub fn focus_target(&self) -> Target {
         match self.rail_focus {
             Some(RailFocus::Left(section)) => Target::Rail(section),
+            Some(RailFocus::More) => Target::RailMore,
             Some(RailFocus::Right(item)) => Target::DrawerRail(item),
             None if self.list.is_some() => Target::List(self.list.unwrap_or_default()),
             // The inspector in its pane (`pane_tabs`) is that pane's, as a conversation's below.
@@ -104,16 +112,22 @@ impl Model {
             },
             (Action::ListMove { delta }, Some(_)) => self.rail_move(*delta),
             (Action::ListChoose { .. }, Some(RailFocus::Left(section))) => self.open_section(section, effects),
+            // The …: ↑ ↓ move, ← nothing; → and ↵ open its menu, which the shell does: it knows where the … is.
+            (Action::FocusDir { dir }, Some(RailFocus::More)) => match dir {
+                Dir::Up | Dir::Down => self.rail_move(if *dir == Dir::Up { -1 } else { 1 }),
+                Dir::Left | Dir::Right => {}
+            },
+            (Action::ListChoose { .. }, Some(RailFocus::More)) => {}
             // ↵ shows the item; the keys stay on the rail.
             (Action::ListChoose { .. }, Some(RailFocus::Right(item))) => self.rail_select(item, effects),
-            (Action::LeaveList, Some(RailFocus::Left(_))) => self.back_to_pane(Dir::Left, effects),
+            (Action::LeaveList, Some(RailFocus::Left(_) | RailFocus::More)) => self.back_to_pane(Dir::Left, effects),
             (Action::LeaveList, Some(RailFocus::Right(_))) => self.back_to_pane(Dir::Right, effects),
             // Other list keys (Tab, s, h, x) do nothing on a rail.
             (Action::ListSection { .. } | Action::ListSnooze { .. } | Action::ListHold, Some(_)) => {}
             (Action::ListDismiss | Action::ListUndo | Action::ListReorder { .. }, Some(_)) => {}
             (Action::FocusDir { dir: Dir::Left }, None) if self.list.is_some() => {
                 self.list = None;
-                self.rail_focus = self.sidebar.map(RailFocus::Left);
+                self.rail_focus = self.sidebar.map(|section| self.rail_stop(section));
             }
             (Action::FocusDir { dir: Dir::Right }, None) if self.list.is_some() => {
                 self.back_to_pane(Dir::Left, effects)
@@ -187,10 +201,10 @@ impl Model {
     fn rail_move(&mut self, delta: i32) {
         let step = |at: usize, len: usize| (at as i64 + i64::from(delta)).rem_euclid(len as i64) as usize;
         self.rail_focus = match self.rail_focus {
-            Some(RailFocus::Left(section)) => {
-                let sections = self.sections();
-                let at = sections.iter().position(|s| *s == section).unwrap_or(0);
-                Some(RailFocus::Left(sections[step(at, sections.len())]))
+            Some(left @ (RailFocus::Left(_) | RailFocus::More)) => {
+                let stops = self.rail_stops();
+                let at = stops.iter().position(|stop| *stop == left).unwrap_or(0);
+                Some(stops[step(at, stops.len())])
             }
             Some(RailFocus::Right(item)) => {
                 let items = self.rail();
@@ -211,7 +225,7 @@ impl Model {
     }
 
     /// A section's list, with the keyboard on the row it was on when it was left, else its first.
-    fn open_section(&mut self, section: Section, effects: &mut Vec<Effect>) {
+    pub(crate) fn open_section(&mut self, section: Section, effects: &mut Vec<Effect>) {
         self.leave(effects);
         (self.rail_focus, self.sidebar) = (None, Some(section));
         let kept = self.list_kept.0.filter(|(of, _)| *of == section).map(|(_, row)| row);
@@ -246,6 +260,44 @@ impl Model {
         if taken || gone {
             self.rail_focus = None;
         }
+        // The rail folded or unfolded under the keys: on the … for a tool, or the first tool for it.
+        self.rail_focus = match self.rail_focus {
+            Some(RailFocus::Left(section)) => Some(self.rail_stop(section)),
+            Some(RailFocus::More) if !self.rail_folded() => {
+                self.sections().into_iter().find(|s| s.tool()).map(RailFocus::Left)
+            }
+            focus => focus,
+        };
+    }
+
+    /// The left rail's foot, its tools and the transcript (`rail_transcript`), folds into one …
+    /// while, all drawn, it would leave the sections fewer than `TOP_CELLS` cells: a short window.
+    /// e.g. 4 cells in 5 cells' room fold. One cell alone stays: the … would save nothing.
+    pub fn rail_folded(&self) -> bool {
+        let foot = self.sections().iter().filter(|s| s.tool()).count() + usize::from(self.rail_transcript());
+        foot > 1 && self.rail_room.is_some_and(|room| room < foot + TOP_CELLS)
+    }
+
+    /// The transcript's cell is in the left rail's foot: with tabs in panes, while one can be had.
+    pub fn rail_transcript(&self) -> bool {
+        self.tools_left() && self.listen_item()
+    }
+
+    /// The left rail's room in cells, as last laid out.
+    pub fn rail_room(&self) -> Option<usize> {
+        self.rail_room
+    }
+
+    /// The left rail's keyboard stops, top to bottom as drawn: its tools folded, one … for them.
+    fn rail_stops(&self) -> Vec<RailFocus> {
+        let mut stops: Vec<RailFocus> = self.sections().into_iter().map(|s| self.rail_stop(s)).collect();
+        stops.dedup();
+        stops
+    }
+
+    /// Where `section` is on the left rail for the keys: a folded tool's is the ….
+    fn rail_stop(&self, section: Section) -> RailFocus {
+        if section.tool() && self.rail_folded() { RailFocus::More } else { RailFocus::Left(section) }
     }
 }
 
@@ -353,5 +405,134 @@ mod tests {
         // Nothing lies beyond it.
         assert_eq!(user(&mut m, Dir::Right), Target::Inspector);
         assert_eq!(user(&mut m, Dir::Left), Target::Pane(2));
+    }
+
+    /// The left rail with room for `cells`, Skills, Calendar and Marks its tools, and a pane.
+    fn rail_of(cells: usize) -> Model {
+        let mut m = Model::default();
+        m.skills.on = true;
+        m.calendar.on = true;
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::RailRoom { cells });
+        m
+    }
+
+    #[test]
+    fn a_short_rail_folds_its_tools_when_its_sections_would_keep_fewer_than_two_cells() {
+        let tools = [Section::Skills, Section::Calendar, Section::Marks, Section::Changes];
+        assert!(tools.iter().all(|s| rail_of(0).sections().contains(s)), "{:?}", rail_of(0).sections());
+        // Not drawn yet: whole. Room for the four and two more: whole; one less: folded.
+        assert!(!Model::default().rail_folded());
+        assert!(!rail_of(4 + TOP_CELLS).rail_folded());
+        assert!(rail_of(4 + TOP_CELLS - 1).rail_folded());
+        // The transcript's cell (tabs in panes) asks one more.
+        let mut m = rail_of(4 + TOP_CELLS);
+        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        m.listen.available = true;
+        assert!(m.rail_folded());
+        // Marks alone never folds: the … would save nothing.
+        let mut m = rail_of(0);
+        m.skills.on = false;
+        m.calendar.on = false;
+        m.features = m.features.with(crate::features::Feature::Changes, false);
+        assert!(!m.rail_folded());
+        // With the transcript's cell it is two: they fold together.
+        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        m.listen.available = true;
+        assert!(m.rail_folded());
+    }
+
+    #[test]
+    fn folded_the_keys_go_down_the_sections_then_stop_once_on_the_more() {
+        let mut m = rail_of(3);
+        assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Repos));
+        let mut seen = vec![m.focus_target()];
+        for _ in 0..m.sections().len() {
+            seen.push(user(&mut m, Dir::Down));
+        }
+        let top = m.sections().into_iter().filter(|s| !s.tool()).map(Target::Rail);
+        let drawn: Vec<Target> = top.chain([Target::RailMore]).collect();
+        assert_eq!(seen[..drawn.len()], drawn[..], "{seen:?}");
+        // On round: back to Repos. Up from Repos: the ….
+        assert_eq!(seen[drawn.len()], Target::Rail(Section::Repos));
+        m.rail_focus = Some(RailFocus::Left(Section::Repos));
+        assert_eq!(user(&mut m, Dir::Up), Target::RailMore);
+        // ↵ and → on it are the shell's (it opens the menu where the … is drawn); ← nothing; Esc back.
+        m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::User));
+        assert_eq!((user(&mut m, Dir::Right), user(&mut m, Dir::Left)), (Target::RailMore, Target::RailMore));
+        m.update(Action::LeaveList.sent_by(Origin::User));
+        assert_eq!(m.focus_target(), Target::Pane(1));
+    }
+
+    #[test]
+    fn the_rail_folding_under_the_keys_moves_them_to_the_more_and_back() {
+        let mut m = rail_of(9);
+        m.rail_focus = Some(RailFocus::Left(Section::Calendar));
+        m.update(Action::RailRoom { cells: 3 });
+        assert_eq!(m.focus_target(), Target::RailMore);
+        m.update(Action::RailRoom { cells: 9 });
+        assert_eq!(m.focus_target(), Target::Rail(Section::Skills));
+        // A folded tool's list, left by ←: on to the ….
+        m.update(Action::RailRoom { cells: 3 });
+        m.rail_focus = None;
+        m.update(Action::ToggleSection { section: Section::Marks });
+        assert_eq!(m.focus_target(), Target::List(0));
+        assert_eq!(user(&mut m, Dir::Left), Target::RailMore);
+    }
+
+    #[test]
+    fn the_mores_menu_lists_the_folded_tools_and_one_opens_its_section() {
+        use crate::row_menu::{Item, MenuOf};
+        let open = Action::RowMenu { row: MenuOf::RailTools, dots: None, keys: true };
+        // Whole, there is no …: no menu.
+        let mut m = rail_of(9);
+        m.update(open.clone().sent_by(Origin::User));
+        assert!(m.row_menu().is_none());
+        let mut m = rail_of(3);
+        m.update(open.clone().sent_by(Origin::User));
+        let items = m.row_menu().map(|(_, items)| items);
+        assert_eq!(
+            items,
+            Some(vec![
+                Item::Tool(Section::Skills),
+                Item::Tool(Section::Calendar),
+                Item::Tool(Section::Marks),
+                Item::Tool(Section::Changes)
+            ])
+        );
+        // A client's is refused: the rail is the user's.
+        let mut client = rail_of(3);
+        client.update(open.clone().sent_by(Origin::Socket));
+        assert!(client.row_menu().is_none());
+        // ↓ ↵: Calendar opens, as its cell's click; the menu is gone.
+        m.update(Action::RowMenuMove { delta: 1 }.sent_by(Origin::User));
+        m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
+        assert_eq!((m.sidebar, m.row_menu().is_none()), (Some(Section::Calendar), true));
+        // ↵ on one, as ↵ on its cell: its list with the keys, and never closed by it.
+        for _ in 0..2 {
+            m.update(open.clone().sent_by(Origin::User));
+            m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
+            assert_eq!((m.sidebar, m.focus_target()), (Some(Section::Skills), Target::List(0)));
+        }
+        // ← from its list: on the …, the section still open (the sidebar not pinned).
+        assert_eq!((user(&mut m, Dir::Left), m.sidebar), (Target::RailMore, Some(Section::Skills)));
+        m.update(Action::LeaveList.sent_by(Origin::User));
+        // With tabs in panes the transcript folds too, last, as drawn; its pick does its cell's
+        // click: shown over the panes, again hidden.
+        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        m.listen.available = true;
+        m.update(open.clone().sent_by(Origin::User));
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items.last(), Some(&Item::TranscriptShow), "{items:?}");
+        m.update(Action::RowMenuClose.sent_by(Origin::User));
+        for shown in [true, false] {
+            m.update(open.clone().sent_by(Origin::User));
+            m.update(Action::RowMenuChoose { index: Some(4) }.sent_by(Origin::User));
+            assert_eq!((m.transcript_left(), m.row_menu().is_none()), (shown, true));
+        }
+        // Unfolded under it, the open menu closes.
+        m.update(open.sent_by(Origin::User));
+        m.update(Action::RailRoom { cells: 9 });
+        assert!(m.row_menu().is_none());
     }
 }

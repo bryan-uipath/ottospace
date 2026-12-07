@@ -181,22 +181,13 @@ impl Workspace {
                 let recording = status == Some(Status::On);
                 let colour = if status.is_some() { theme::PRIMARY } else { theme::MUTED };
                 let wave = svg().path("icons/waveform.svg").size(px(20.)).text_color(rgb(colour));
-                let dot = div()
-                    .absolute()
-                    .top(px(3.))
-                    .right(px(3.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(rgb(theme::RECORDING))
-                    .border_1()
-                    .border_color(rgb(theme::BACKGROUND));
                 let face = div()
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(wave)
-                    .when(recording, |d| d.child(dot));
+                    .when(recording, |d| d.child(recording_dot()));
                 let tip = match status {
                     None => "Transcript: not listening",
                     Some(Status::On) => "Transcript: recording",
@@ -240,7 +231,8 @@ impl Workspace {
     /// the transcript, its face as the drawer rail's was; a click shows it over the panes, again
     /// hides it (`tools_left`).
     pub(crate) fn rail_tools(&self, tools: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
-        let transcript = (self.model.tools_left() && self.model.listen_item())
+        // Folded, the transcript is in the …'s list (`rail_folded`).
+        let transcript = (self.model.rail_transcript() && !self.model.rail_folded())
             .then(|| self.rail_face(RailItem::Transcript))
             .flatten()
             .map(|(face, tip)| {
@@ -322,4 +314,18 @@ impl Workspace {
 /// A stretch of the rail with its line toward the drawer, centred: under the cells, the divider, the foot.
 fn edged() -> Div {
     div().flex_none().w_full().flex().flex_col().items_center().border_l_1().border_color(rgb(theme::BORDER))
+}
+
+/// The red dot at a cell's corner while the transcript records: the transcript's, or the left
+/// rail's … with it folded.
+pub(crate) fn recording_dot() -> Div {
+    div()
+        .absolute()
+        .top(px(3.))
+        .right(px(3.))
+        .size(px(7.))
+        .rounded_full()
+        .bg(rgb(theme::RECORDING))
+        .border_1()
+        .border_color(rgb(theme::BACKGROUND))
 }

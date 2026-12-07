@@ -640,7 +640,7 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Tasks,
@@ -654,6 +654,8 @@ pub enum Section {
     Routines,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
     Skills,
+    /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
+    Changes,
 }
 
 impl Section {
@@ -662,13 +664,42 @@ impl Section {
         match self {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
+            Section::Changes => Some(Feature::Changes),
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+        }
+    }
+
+    /// Its name in the state: `skills`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Repos => "repos",
+            Section::Projects => "projects",
+            Section::Tasks => "tasks",
+            Section::Routines => "routines",
+            Section::Skills => "skills",
+            Section::Calendar => "calendar",
+            Section::Marks => "marks",
+            Section::Changes => "changes",
+        }
+    }
+
+    /// Its words, as its cell's tooltip: `Skills`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Repos => "Repos",
+            Section::Projects => "Projects",
+            Section::Tasks => "Tasks",
+            Section::Routines => "Routines",
+            Section::Skills => "Skills",
+            Section::Calendar => "Calendar",
+            Section::Marks => "Marks",
+            Section::Changes => "Changes",
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks)
+        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes)
     }
 }
 
@@ -781,6 +812,11 @@ pub enum Action {
     /// Open a rail section in the secondary bar. The open section's own button closes the bar.
     ToggleSection {
         section: Section,
+    },
+    /// How many rail cells the left rail holds under its divider, as the shell laid it out: too
+    /// few, its tools fold into one … (`Model::rail_folded`).
+    RailRoom {
+        cells: usize,
     },
     CloseSidebar,
     /// Open the pane picker. `items` is what the shell can offer right now. With `new_tab`,
@@ -1890,6 +1926,15 @@ pub enum Action {
     ReviewClick {
         pane: PaneId,
         row: usize,
+    },
+    /// Row `row` of the Changes section (`changes::Model::changes_files`), clicked: its diff beside.
+    ChangesOpen {
+        row: usize,
+    },
+    /// The shell read the uncommitted files of checkout `root` (none: git could not). The shell's alone.
+    SetChanges {
+        root: String,
+        locals: Option<Vec<crate::changes::Local>>,
     },
     /// A key in the focused explorer.
     ExplorerKey {
@@ -3047,6 +3092,7 @@ impl Action {
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
+                | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineOpen { .. }
@@ -3394,6 +3440,7 @@ impl Action {
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
@@ -3528,8 +3575,10 @@ impl Action {
             | Action::ExplorerIgnored { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ChangesOpen { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3627,6 +3676,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
+            Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -3682,8 +3732,10 @@ impl Action {
             | Action::CityDiff { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ChangesOpen { .. }
             | Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -4037,6 +4089,7 @@ impl Action {
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -4852,6 +4905,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod canvas;
+mod changes;
 pub mod chat;
 pub mod city;
 mod clone;
@@ -4965,6 +5019,9 @@ pub struct Model {
     pub list: Option<usize>,
     /// A rail that has the keyboard (`zones`). In list mode, as the section list.
     pub rail_focus: Option<zones::RailFocus>,
+    /// The left rail's room in cells (`Action::RailRoom`); none until drawn.
+    #[serde(skip)]
+    rail_room: Option<usize>,
     /// The row a section's list was left on.
     #[serde(skip)]
     list_kept: zones::KeptRow,
@@ -5274,9 +5331,10 @@ pub struct Model {
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
     #[serde(skip)]
     ended: Vec<(String, String, u64)>,
-    /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
+    /// The sessions of the tasks read at start, each with when its agent ended (`None`: it ran at
+    /// the quit), and the first `now` after it (`settle_links`).
     #[serde(skip)]
-    left: (Vec<(String, String)>, Option<u64>),
+    left: (Vec<(String, String, Option<u64>)>, Option<u64>),
     /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
     #[serde(skip)]
     pub(crate) resume_left: Vec<crate::tasks::TaskId>,
@@ -5369,6 +5427,9 @@ pub struct Model {
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
+    /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
+    #[serde(skip)]
+    pub changes_bar: crate::changes::Changes,
     /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
@@ -5505,6 +5566,7 @@ impl Default for Model {
             compose: None,
             list: None,
             rail_focus: None,
+            rail_room: None,
             list_kept: zones::KeptRow::default(),
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
@@ -5661,6 +5723,7 @@ impl Default for Model {
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
             skills: crate::skills::Skills::default(),
+            changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
@@ -5908,6 +5971,7 @@ impl Model {
                 Some(explorer::SHELLS_ALONE)
             }
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+            Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
                 Some(viewer::SHELLS_ALONE)
@@ -6595,9 +6659,13 @@ impl Model {
     /// opening, as a conversation opened puts it (`follow_space`). `None`: the rest waits, as
     /// keys for panes do; and all of it under the key reference.
     fn beside_box(&self, action: &Action) -> Option<bool> {
-        // The box with its ✎ captures is not put aside: they would be lost with it.
-        if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) || self.capture.is_some() {
+        if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) {
             return None;
+        }
+        // The box with its ✎ captures is not put aside: they would be lost with it. The bar may
+        // still change beside it (seed 43).
+        if self.capture.is_some() {
+            return matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar).then_some(false);
         }
         // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
         if self.compose_placed() && self.place_box_gives_way(action) {
@@ -6736,6 +6804,8 @@ impl Model {
         let finished: Vec<TaskId> =
             fronts_were.into_iter().filter(|id| origin == Origin::User && !was_done(id)).collect();
         self.settle_tasks(undo && origin == Origin::User, &finished);
+        // A workspace its dismissed task let go of, with no tab left, goes too.
+        self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
@@ -6759,7 +6829,12 @@ impl Model {
         self.settle_left();
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
+        let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_talk_pane(&mut effects);
+        // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
+        if self.layout.as_ref().map(Node::leaves) != shown {
+            self.settle_slots(&mut effects);
+        }
         // Its pane may now hide the picture being annotated, which ends the markup (seed 296).
         if self.annotated().is_some() {
             self.settle_capture(&mut effects);
@@ -6807,6 +6882,11 @@ impl Model {
         }
         self.sidebar_last = self.sidebar.or(self.sidebar_last);
         self.settle_zone();
+        // Visual mode is the focused terminal's: focus moved under it (a flag on, a workspace followed), it ends
+        // (seed 68).
+        if self.visual.is_some() && self.visual != self.focused {
+            self.leave_visual(&mut effects);
+        }
         self.keep_path_rows();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
@@ -7251,7 +7331,7 @@ impl Model {
         }
     }
 
-    fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
@@ -7722,6 +7802,9 @@ impl Model {
                 self.leave(effects);
                 self.sidebar = (self.sidebar != Some(section)).then_some(section);
                 self.list = self.list.map(|_| self.first_row());
+                if self.sidebar == Some(Section::Changes) {
+                    self.changes_opened();
+                }
             }
             // The user's ⌘N where they are, the box pinned elsewhere: it comes here, line and all.
             Action::OpenCompose { .. } if self.by_user && self.compose_elsewhere() => self.compose_here(),
@@ -8206,6 +8289,12 @@ impl Model {
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
                         self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                    }
+                }
+                // ↵ on a changed file opens it as a click does.
+                Some(ListRow::Change(..)) => {
+                    if let Some(row) = self.list {
+                        self.changes_open(row, effects);
                     }
                 }
                 Some(ListRow::RoutineFile(_)) | None => {}
@@ -8745,7 +8834,10 @@ impl Model {
             Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
-                if matches!(self.sidebar, Some(Section::Projects | Section::Routines | Section::Skills)) => {}
+                if matches!(
+                    self.sidebar,
+                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+                ) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
@@ -8815,6 +8907,8 @@ impl Model {
             Action::ReviewListed { root, asked, base, files, cut } => self.review_listed(root, asked, base, files, cut),
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
+            Action::ChangesOpen { row } => self.changes_open(row, effects),
+            Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
@@ -9104,6 +9198,10 @@ impl Model {
                     let now = self.now;
                     self.ended.retain(|(r, i, at)| (r, i) != (&runner, &id) && now.saturating_sub(*at) <= ENDED_MS);
                     self.ended.push((runner, id, now));
+                    // Kept with the task: so after a restart too.
+                    if let Some(task) = subject.task() {
+                        self.tasks.ended(task, now);
+                    }
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
@@ -9240,6 +9338,7 @@ impl Model {
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
+            Action::RailRoom { cells } => self.rail_room = Some(cells),
             Action::SidebarPin => self.sidebar_pinned = !self.sidebar_pinned,
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
@@ -9725,15 +9824,25 @@ impl Model {
 
     /// At start no agent of ours runs. A link kept as running is the last run's word: its task is
     /// the user's to look at, and follows its session again. What such a session's file shows
-    /// from before this run is no work of now (`ours_at`); a process that holds it still counts.
+    /// from before this run is no work of now (`ours_at`), nor what a stopped agent's shows from
+    /// before it ended (`Task::ended_at`); a process that holds it still counts.
     fn settle_links(&mut self) {
         let idle = |task: &&Task| !self.agent_runs(&Subject::Task(task.id));
+        // Up to when its file's writes are ours: this run's start (`None`), or its agent's end.
+        let until = |task: &Task| {
+            let link = task.session.as_ref()?;
+            let until = match link.state {
+                Some(State::Running) => None,
+                _ => Some(task.ended_at?),
+            };
+            Some((link.runner.clone(), link.id.clone(), until))
+        };
+        let left: Vec<_> = self.tasks.list.iter().filter(idle).filter_map(until).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
-        let links =
-            |task: &Task| Some((task.id, task.state == State::Running && !task.dismissed, task.session.clone()?));
-        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).filter_map(links).collect();
-        self.left = (links.iter().map(|(.., link)| (link.runner.clone(), link.id.clone())).collect(), None);
-        for (id, ran, _) in links {
+        let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
+        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
+        self.left = (left, None);
+        for (id, ran) in links {
             // Not a dismissed task's state: a state set would bring it back.
             if ran {
                 self.tasks.set_state(id, State::NeedsYou);
@@ -9764,9 +9873,14 @@ impl Model {
 
     /// `ours`, of a session by runner and id whose file last changed at `last`.
     fn ours_at(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
-        // A restored task's session, not written since this run began: our agent ended with the app.
-        let before = self.left.1.is_some_and(|began| last.is_none_or(|last| last <= began));
-        if before && self.left.0.iter().any(|(r, i)| (r.as_str(), i.as_str()) == (runner, id)) {
+        // A restored task's session, not written since this run began (our agent ended with the
+        // app) or since its agent ended, a while ago at most (as `ended`).
+        let left = self.left.0.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
+        let until = left.and_then(|(.., until)| match until {
+            Some(at) => (self.now.saturating_sub(*at) <= ENDED_MS).then(|| at.saturating_add(ENDED_GRACE_MS)),
+            None => self.left.1,
+        });
+        if self.left.1.is_some() && until.is_some_and(|until| last.is_none_or(|last| last <= until)) {
             return true;
         }
         self.ended.iter().any(|(r, i, at)| {
@@ -12381,6 +12495,9 @@ impl Model {
                 self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
+            Some(Section::Changes) => {
+                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+            }
             None => Vec::new(),
         }
     }
@@ -13628,6 +13745,7 @@ mod tests {
         Action::Enter { .. },
         Action::Leave,
         Action::ToggleSection { .. },
+        Action::RailRoom { .. },
         Action::CloseSidebar,
         Action::OpenPicker { .. },
         Action::NewTab,
@@ -13878,6 +13996,8 @@ mod tests {
         Action::ReviewListed { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
+        Action::ChangesOpen { .. },
+        Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::UnfilledOpen { .. },
@@ -14114,6 +14234,7 @@ mod tests {
             Action::Enter { pane: 1 },
             Action::Leave,
             Action::ToggleSection { section: Section::Tasks },
+            Action::RailRoom { cells: 3 },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,
@@ -14375,6 +14496,8 @@ mod tests {
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
+            Action::ChangesOpen { row: 0 },
+            Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::UnfilledOpen { pane: 1 },
@@ -15293,6 +15416,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -18175,8 +18299,8 @@ mod tests {
     fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Marks, with no rows yet
-        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Marks), vec![]));
+        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
+        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Changes), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.
@@ -20627,6 +20751,49 @@ mod tests {
         let t = &m.chat(&task).expect("the same").transcript;
         assert!(t.live && !t.past && t.items().len() == 3, "its past stays above: {t:?}");
         assert_eq!(m.watch_target(), None);
+    }
+
+    /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its
+    /// agent ended. Its file's writes up to then are ours after a restart: it is gone on with.
+    /// One written after (another terminal took it over, the app closed) is not.
+    #[test]
+    fn a_task_whose_agent_was_stopped_before_the_quit_is_gone_on_with_after_a_restart() {
+        const NOW: u64 = 9_000_000;
+        const ENDED: u64 = NOW - 5_000;
+        let kept = format!(
+            r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,"ended_at":{ENDED},
+                "session":{{"runner":"codex","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let restored = |found: Found| {
+            let mut m = Model::default();
+            m.update(Action::SetRepos { repos: listed() });
+            m.update(Action::ToggleSection { section: Section::Tasks });
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::Tick { now: NOW });
+            m.update(Action::SetSessions { found: vec![found], day: 0 });
+            m.update(Action::TaskTalk { id: 7 });
+            m
+        };
+        let states = |m: &Model| m.tasks.get(7).map(|task| (task.state, task.session.as_ref().and_then(|l| l.state)));
+        let idle = session("codex", IDLE, "/code/app/crates/core", false, 1_000);
+        // Our agent's last write, a moment before it ended. A runner that records no process (Codex).
+        let ours = Found { repo: "/code/app".into(), active: true, last_activity: Some(ENDED - 1_000), ..idle };
+        let mut m = restored(ours.clone());
+        assert_eq!((states(&m), m.talk_note()), (Some((State::NeedsYou, Some(State::NeedsYou))), None));
+        assert_eq!(m.update(Action::TalkStart), [resumed(Subject::Task(7), "codex", IDLE, "/code/app/crates/core")]);
+        // That agent ends in turn: when is kept with its task.
+        let task = Subject::Task(7);
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: NOW }.sent_by(Origin::System));
+        m.update(Action::Tick { now: NOW + 5_000 });
+        m.update(Action::AgentExited { task }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(7).and_then(|task| task.ended_at), Some(NOW + 5_000));
+        // Written after it ended, before this start, or since: another terminal is on it.
+        for last in [NOW - 1_000, NOW + 1] {
+            let mut m = restored(Found { last_activity: Some(last), ..ours.clone() });
+            assert_eq!(states(&m), Some((State::Running, Some(State::Running))), "{last}");
+            assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")), "{last}");
+            assert_eq!(m.update(Action::TalkStart), [], "{last}");
+        }
     }
 
     #[test]
@@ -23794,6 +23961,7 @@ mod tests {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

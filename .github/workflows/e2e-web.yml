@@ -39,10 +39,10 @@ jobs:
       # CMake and Ninja build CEF's C++ wrapper.
       - name: CMake and Ninja
         run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
-      # build-web.yml's cache (the web bundle's dependencies): restored, never saved.
+      # macos.yml's dev build cache (build-web.yml's is a release build): restored, never saved.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: web
+          shared-key: e2e
           save-if: false
       - name: CEF cache key
         id: cef

@@ -675,10 +675,12 @@ impl Model {
     /// Its agent is gone: its transcript stops being live. Returns whether the user switched it
     /// to the other view, and it is to be gone on with there.
     pub(super) fn chat_exited(&mut self, subject: &Subject) -> bool {
+        let now = self.now;
         if let Some(chat) = self.chat_mut(subject)
             && chat.transcript.live
         {
-            chat.transcript.fold(crate::transcript::Event::Exited { code: None, signal: None, details: false }, 0);
+            // Now: its calls cut by the stop end then.
+            chat.transcript.fold(crate::transcript::Event::Exited { code: None, signal: None, details: false }, now);
         }
         // A btw is of its process: it ends with it; so does a sub-agent's view, and the list.
         if let Some(chat) = self.chat_mut(subject) {
@@ -2238,6 +2240,28 @@ pub(in crate::model) mod tests {
         gone.chat_exited(&one);
         assert!(!gone.talk_sends());
         assert!(gone.update(Action::QueueSendAll).is_empty());
+    }
+
+    /// A stopped agent's call cut mid-run ends when the stop lands, not at 0s.
+    #[test]
+    fn a_call_cut_by_a_stop_ends_at_its_stop() {
+        let mut m = two_live();
+        let one = first(&m);
+        let start = Event::ToolStart {
+            id: "a".into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: "ls".into(),
+            detail: Text::default(),
+            diff: None,
+            gist: None,
+        };
+        events(&mut m, &one, vec![Event::TurnStarted, start]);
+        m.now = 40_005;
+        m.chat_exited(&one);
+        let took = m.chat(&one).and_then(|chat| chat.transcript.items().find_map(|item| item.entry.took(0)));
+        assert_eq!(took, Some((40_000, false)));
     }
 
     /// A runner that takes a message mid-turn gets "send now" in the turn: both do (probes).

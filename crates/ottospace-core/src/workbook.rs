@@ -736,7 +736,12 @@ impl Model {
             }
             self.workbooks.list.retain(|book| book.id != id);
         }
-        // One left with no tab by another's step (a client's close_tab of its last) goes: nothing could show it again.
+        self.drop_stranded();
+    }
+
+    /// One left with no tab by another's step (a client's close_tab of its last, its task
+    /// dismissed after a system's close of its tab) goes: nothing could show it again.
+    pub(crate) fn drop_stranded(&mut self) {
         let tabs = &self.tabs;
         let stranded = |book: &Workbook| {
             book.closing.is_none()

@@ -2,10 +2,10 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb};
+use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb, svg};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
-use ottospace_core::row_menu::{MenuOf, menu_key};
+use ottospace_core::row_menu::{Item, MenuOf, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, dialog, rect, status_bar};
@@ -29,6 +29,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
         MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
+        MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
@@ -121,7 +122,8 @@ impl Workspace {
     /// (a name cannot be typed in visual mode): the menu closes and the status bar says why.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let stood = self.model.row_menu_action(index);
-        let why = stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits(&stood)));
+        let why =
+            stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits_for(&stood, self.input)));
         match why.filter(|_| self.input == Origin::User) {
             Some(why) => {
                 self.dispatch(Action::RowMenuClose, self.input, window, cx);
@@ -213,7 +215,19 @@ impl Workspace {
         let height = items.len() as f32 * ITEM + 10.;
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
+        // The left rail's …: beside it, its foot on the …'s, over the panes rather than the rail.
+        let (left, top) = match menu.row {
+            MenuOf::RailTools => (dots.x + dots.w + 4., (dots.y + dots.h - height).max(4.)),
+            _ => (left, top),
+        };
         let rows = labels.into_iter().enumerate().map(|(index, label)| {
+            // A rail tool's icon beside its name, as its cell draws it.
+            let icon = match items[index] {
+                Item::Tool(section) => crate::SECTIONS.iter().find(|(s, ..)| *s == section).map(|(_, icon, _)| *icon),
+                Item::TranscriptShow => Some("icons/waveform.svg"),
+                _ => None,
+            };
+            let icon = icon.map(|icon| svg().path(icon).flex_none().size(px(16.)).text_color(rgb(theme::MUTED)));
             // An item that does nothing now is dimmed, why in its tooltip.
             let why = self.model.row_menu_why(index);
             div()
@@ -229,6 +243,8 @@ impl Workspace {
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .when(why.is_some(), |d| d.text_color(rgb(theme::MUTED)))
+                .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
+                .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
                 .when_some(why, |d, why| {
                     d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.into()))))
@@ -250,6 +266,7 @@ impl Workspace {
             _ => None,
         };
         let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
+        let rail_tools = menu.row == MenuOf::RailTools;
         let open_tab = match menu.row {
             MenuOf::Tab(id) => Some(id),
             _ => None,
@@ -280,7 +297,7 @@ impl Workspace {
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
             "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
-            "open_tab": open_tab, "explorer": explorer,
+            "open_tab": open_tab, "explorer": explorer, "rail_tools": rail_tools,
             "selected": menu.selected, "items": items
         })
     }

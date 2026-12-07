@@ -440,6 +440,10 @@ pub struct Task {
     pub started_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
+    /// When its agent last ended: its session's writes up to then are that agent's, also after
+    /// a restart (`Model::ours_at`); a later one is another terminal's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
     /// What its agent's sessions did, one entry a session, the newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub work: Vec<crate::progress::Work>,
@@ -874,6 +878,7 @@ impl Tasks {
             name: None,
             started_at: None,
             finished_at: None,
+            ended_at: None,
             made: None,
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
@@ -1051,6 +1056,13 @@ impl Tasks {
     pub fn started(&mut self, id: TaskId, at: Option<u64>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id && t.started_at.is_none()) {
             task.started_at = at;
+        }
+    }
+
+    /// Task `id`'s agent ended at `at` (0: no clock yet, not known).
+    pub fn ended(&mut self, id: TaskId, at: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.ended_at = Some(at).filter(|at| *at > 0);
         }
     }
 
@@ -1409,6 +1421,7 @@ mod tests {
             name: None,
             started_at: None,
             finished_at: None,
+            ended_at: None,
             made: None,
             work: Vec::new(),
             colour: None,

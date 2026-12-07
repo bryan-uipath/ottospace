@@ -26,8 +26,9 @@ pub struct View {
     pub foot: Option<Foot>,
 }
 
-/// One row of the stream. `id`: its entry's number (a group's: its first entry's); `rev`, on a
-/// row the user may click, its entry's revision (`Item::rev`).
+/// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
+/// row the user may click, the revision its entry was added at (`Item::born`): a click on a
+/// replaced one is refused.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
@@ -39,7 +40,7 @@ pub enum Row {
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
         id: u64,
-        rev: u64,
+        born: u64,
         text: String,
         streaming: bool,
     },
@@ -47,7 +48,7 @@ pub enum Row {
     /// states as the meter counts them, its rows while open.
     Group {
         id: u64,
-        rev: u64,
+        born: u64,
         title: Option<String>,
         count: usize,
         done: usize,
@@ -95,7 +96,7 @@ pub enum Icon {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CallRow {
     pub id: u64,
-    pub rev: u64,
+    pub born: u64,
     pub state: Call,
     pub icon: Icon,
     /// Its tool's name, for its tooltip.
@@ -212,7 +213,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
             };
             rows.push(Row::Group {
                 id: all[n].id,
-                rev: all[n].rev,
+                born: all[n].born,
                 title: group.title.clone(),
                 count: group.calls.len(),
                 done: count(Call::Done),
@@ -240,7 +241,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
     Some(match &item.entry {
         Entry::User { text } => Row::You { id, text: clean(text.text()) },
         Entry::Assistant { text, streaming } => {
-            Row::Say { id, rev: item.rev, text: text.text().to_string(), streaming: *streaming }
+            Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
         Entry::Tool { .. } => Row::Call(call_row(item, look)?),
         Entry::Note { note, text } => {
@@ -260,13 +261,13 @@ pub fn note_words(text: &str) -> String {
 }
 
 /// A call's line with no gist to say it: `Bash · ls`.
-pub fn call_line(tool: &str, label: &str) -> String {
+pub fn tool_line(tool: &str, label: &str) -> String {
     format!("{tool} · {label}")
 }
 
 /// A call denied without asking: `Denied without asking (rule): Bash · rm`.
 pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
-    format!("Denied without asking ({reason}): {}", call_line(tool, label))
+    format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
 /// The fixed words before a note's own, e.g. "Subtask done:".
@@ -314,7 +315,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
                 _ => (line, None, false),
             }
         }
-        None => (clean(&call_line(tool, label)), None, false),
+        None => (clean(&tool_line(tool, label)), None, false),
     };
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
@@ -325,7 +326,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
     });
     Some(CallRow {
         id: item.id,
-        rev: item.rev,
+        born: item.born,
         state: state.with(*task),
         icon: icon(tool, gist.as_ref(), diff.is_some()),
         tool: clean(tool),
@@ -537,15 +538,18 @@ pub enum Ask {
     /// The page loaded: it wants the whole view.
     Ready,
     /// The rest carry the revision the page drew (`View::revision`) and are refused when what they
-    /// name changed since: a replaced file's rows, a reply whose links moved.
+    /// name is another entry since (a replaced file's rows).
     /// Open or close the group whose first row is `id`, as its head's click.
     Group(u64),
     /// Open or close call row `id`, as its click.
     Row(u64),
-    /// Link `n` of reply `id`, in the order its markdown lists them (`⌘`: as the native ⌘-click).
+    /// Link `n` of reply `id` as drawn at revision `rev`, in the order its markdown listed them
+    /// then (`⌘`: as the native ⌘-click). A reply that grows keeps its links: the shell reads
+    /// them from that revision's push.
     Link {
         id: u64,
         n: usize,
+        rev: u64,
         cmd: bool,
     },
     /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
@@ -631,28 +635,29 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
     // Each clickable row by id, with its revision.
     let groups = || {
         view.rows.iter().filter_map(|row| match row {
-            Row::Group { id, rev, .. } => Some((*id, *rev)),
+            Row::Group { id, born, .. } => Some((*id, *born)),
             _ => None,
         })
     };
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
-            Row::Call(call) => vec![(call.id, call.rev)],
-            Row::Group { calls, .. } => calls.iter().map(|call| (call.id, call.rev)).collect(),
+            Row::Call(call) => vec![(call.id, call.born)],
+            Row::Group { calls, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
             _ => Vec::new(),
         })
     };
     let says = || {
         view.rows.iter().filter_map(|row| match row {
-            Row::Say { id, rev, .. } => Some((*id, *rev)),
+            Row::Say { id, born, .. } => Some((*id, *born)),
             _ => None,
         })
     };
-    // The row `id` among `rows`, unchanged since the revision the page drew.
+    // The row `id` among `rows` (each with when it was added), the entry the page drew: not one
+    // added since under its id (a watched file read anew). One that only changed is the same.
     let drawn = |rows: Vec<(u64, u64)>, id: u64| -> Result<(), String> {
         let seen = value["rev"].as_u64().ok_or("no revision")?;
         let (_, rev) = rows.into_iter().find(|(of, _)| *of == id).ok_or("not on show")?;
-        if rev > seen { Err("changed since it was drawn".into()) } else { Ok(()) }
+        if rev > seen { Err("another entry since it was drawn".into()) } else { Ok(()) }
     };
     match value["t"].as_str() {
         Some("ready") => Ok(Ask::Ready),
@@ -667,7 +672,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("link") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
-            drawn(says().collect(), id).map(|()| Ask::Link { id, n, cmd: value["cmd"] == true })
+            let rev = value["rev"].as_u64().unwrap_or_default();
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd: value["cmd"] == true })
         }
         Some("press" | "drag") => {
             let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
@@ -1013,7 +1019,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
         assert_eq!(
             asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
-            Ok(Ask::Link { id: say, n: 0, cmd: true })
+            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
         );
         // A row inside a closed group is not on show; a group's id is not a row's; a call has no links.
         assert!(asked(json!({"t": "row", "id": ids[2]})).is_err());
@@ -1138,6 +1144,11 @@ mod tests {
         let first = rev(&t);
         t.fold(Event::TextDelta { text: Text::new("lo") }, 1);
         assert!(rev(&t) > first, "a reply that grows is changed");
+        // Full (`MAX_TEXT`): a delta keeps nothing and changes nothing.
+        t.fold(Event::TextDelta { text: Text::new(&"x".repeat(transcript::MAX_TEXT)) }, 1);
+        let full = (rev(&t), t.revision());
+        t.fold(Event::TextDelta { text: Text::new("more") }, 1);
+        assert_eq!((rev(&t), t.revision()), full);
         let (grown, total) = (rev(&t), t.revision());
         t.fold(start("a", "Bash", json!({"command": "ls"}), None), 1);
         assert_eq!(t.items().next().map(|item| item.rev), Some(grown.unwrap_or(0) + 1), "settled: changed");
@@ -1150,7 +1161,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_row_changed_since_the_page_drew_it_is_refused() {
+    fn a_click_on_an_entry_replaced_since_the_page_drew_it_is_refused() {
         let mut t = transcript();
         let drawn = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
@@ -1160,19 +1171,23 @@ mod tests {
             m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(at))]));
             ask(&m.to_string(), view, "1")
         };
-        // The lone call ends after the page drew it: its click names what it no longer is.
+        // The lone call ends after the page drew it: the same entry, its click still its own.
         t.fold(end("c", false), 2);
         let now = view(&t, &look(&|_| false, &|_| false));
-        assert!(click(json!({"t": "row", "id": lone}), drawn.revision, &now).is_err());
-        assert_eq!(click(json!({"t": "row", "id": lone}), now.revision, &now), Ok(Ask::Row(lone)));
-        // Rows unchanged since still take the old revision's click; no revision, none.
+        assert_eq!(click(json!({"t": "row", "id": lone}), drawn.revision, &now), Ok(Ask::Row(lone)));
         assert_eq!(click(json!({"t": "group", "id": group}), drawn.revision, &now), Ok(Ask::Group(group)));
+        // No revision: none.
         assert!(ask(&json!({"t": "group", "id": group, "key": "1"}).to_string(), &now, "1").is_err());
-        // A reply replaced in place (a watched file read anew): its links are not the ones drawn.
+        // A watched file read anew: its ids start again, each another entry than the one drawn.
         t.fold(Event::WatchFromStart, 3);
         t.fold(Event::Text { text: Text::new("Looking.") }, 3);
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 3);
+        t.fold(start("b", "Bash", json!({"command": "pwd"}), None), 3);
         let replaced = view(&t, &look(&|_| false, &|_| false));
         assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
+        assert!(click(json!({"t": "group", "id": group}), drawn.revision, &replaced).is_err());
+        let link = click(json!({"t": "link", "id": say, "n": 0}), replaced.revision, &replaced);
+        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false }));
     }
 
     #[test]

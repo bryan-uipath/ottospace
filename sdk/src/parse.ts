@@ -183,6 +183,8 @@ import type {
   RoutinesBar,
   SkillsBar,
   SkillRow,
+  ChangesBar,
+  ChangeRow,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -324,7 +326,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills") return value;
+  if (value === "skills" || value === "changes") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -342,7 +344,7 @@ function group(value: unknown, at: string): Group {
 }
 
 function focus(value: unknown, at: string): Focus {
-  if (value === "drawer" || value === "inspector" || value === "nothing") return value;
+  if (value === "drawer" || value === "inspector" || value === "nothing" || value === "rail_more") return value;
   const o = fields(value, at);
   if (o.pane !== undefined) return { pane: num(o.pane, `${at}.pane`) };
   if (o.list !== undefined) return { list: num(o.list, `${at}.list`) };
@@ -358,6 +360,7 @@ function railItem(value: unknown, at: string): RailItem {
 }
 
 function railFocus(value: unknown, at: string): RailFocus {
+  if (value === "more") return value;
   const o = fields(value, at);
   if (o.right !== undefined) return { right: railItem(o.right, `${at}.right`) };
   return { left: section(o.left, `${at}.left`) };
@@ -804,6 +807,7 @@ function task(value: unknown, at: string): Task {
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
     ...(o.finished_at === undefined ? {} : { finished_at: num(o.finished_at, `${at}.finished_at`) }),
+    ...(o.ended_at === undefined ? {} : { ended_at: num(o.ended_at, `${at}.ended_at`) }),
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
@@ -1489,6 +1493,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
       calls: num(g.calls, `${at}.calls`),
       running: num(g.running, `${at}.running`),
       failed: num(g.failed, `${at}.failed`),
+      took_ms: orNull(num)(g.took_ms, `${at}.took_ms`),
       expanded: bool(g.expanded, `${at}.expanded`),
     };
   };
@@ -1903,6 +1908,28 @@ function skillsBar(value: unknown, at: string): SkillsBar {
   };
 }
 
+function changesBar(value: unknown, at: string): ChangesBar {
+  const o = fields(value, at);
+  const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
+  return {
+    on: bool(o.on, `${at}.on`),
+    checkout: bool(o.checkout, `${at}.checkout`),
+    pr: bool(o.pr, `${at}.pr`),
+    branch: orNull(branch)(o.branch, `${at}.branch`),
+    rows: list(changeRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function changeRow(value: unknown, at: string): ChangeRow {
+  const o = fields(value, at);
+  return {
+    area: oneOf(["staged", "unstaged", "untracked", "branch"] as const, "a change's area")(o.area, `${at}.area`),
+    status: oneOf(CHANGE_STATUSES, "a change's status")(o.status, `${at}.status`),
+    read: bool(o.read, `${at}.read`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function skillRow(value: unknown, at: string): SkillRow {
   const o = fields(value, at);
   return {
@@ -2043,7 +2070,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes") return value;
   if (value === "routines" || value === "place_box" || value === "web_conversation") return value;
   throw wrong(at, "a feature", value);
 }
@@ -2319,7 +2346,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model",
+      "terminal_here", "open_link", "copy_link", "model", "skills", "calendar", "marks", "transcript",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2338,6 +2365,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
@@ -3162,6 +3190,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
     // Null from an older build with `decision_sources` off; absent from an older one still: no focus.

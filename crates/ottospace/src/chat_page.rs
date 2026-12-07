@@ -64,8 +64,9 @@ pub(crate) struct Sent {
     /// The composer's JSON as sent (`Foot`).
     foot: String,
     view: Option<View>,
-    /// Each reply's links, in the order its page lists them.
-    links: HashMap<u64, Vec<Target>>,
+    /// Each reply's links, in the order its page lists them, as of each of the last pushes (by
+    /// revision): a click reads the ones the page drew, though the reply grew since.
+    links: std::collections::VecDeque<(u64, HashMap<u64, Vec<Target>>)>,
     /// Where the page drew its controls (`Ask::Controls`).
     rects: Vec<(String, [f32; 4])>,
     /// Each push's number: the page says which it drew (`Ask::Drew`); the last it drew, and the
@@ -316,10 +317,9 @@ impl Workspace {
         let mut hasher = std::hash::DefaultHasher::new();
         crate::talk::key(subject).hash(&mut hasher);
         for item in t.items() {
-            // Its revision: any change to its content (`Item::rev`), a replaced file's too.
-            let (rev, _, state, streaming) = item.look();
+            // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
-            (item.id, rev, state.map(|state| state as u8), streaming, opened).hash(&mut hasher);
+            (item.id, item.rev, opened).hash(&mut hasher);
         }
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
@@ -382,7 +382,11 @@ impl Workspace {
             }
         }
         sent.rows.retain(|id, _| order.contains(id));
-        sent.links = links;
+        // The last few pushes': a click on the page is a frame or two behind.
+        if sent.links.len() == 16 {
+            sent.links.pop_front();
+        }
+        sent.links.push_back((view.revision, links));
         sent.serial += 1;
         if reset {
             sent.began = sent.serial;
@@ -590,6 +594,9 @@ impl Workspace {
                 continue;
             }
             let Some(subject) = subject.clone() else { continue };
+            // Read against the model as it is now: a click queued across a file read anew names an
+            // entry since replaced, whose revision is newer than the one drawn (`ask` refuses it).
+            self.chat_page_push(&subject);
             let sent = self.drawer.page.borrow();
             let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
@@ -618,8 +625,11 @@ impl Workspace {
             Ask::Ready => {}
             Ask::Group(id) => self.toggle_group(subject, id, cx),
             Ask::Row(id) => self.toggle_row(subject, id, cx),
-            Ask::Link { id, n, cmd } => {
-                let target = self.drawer.page.borrow().links.get(&id).and_then(|links| links.get(n).cloned());
+            Ask::Link { id, n, rev, cmd } => {
+                let sent = self.drawer.page.borrow();
+                let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);
+                let target = drawn.and_then(|links| links.get(&id)).and_then(|links| links.get(n).cloned());
+                drop(sent);
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
                 }

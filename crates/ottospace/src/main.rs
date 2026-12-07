@@ -77,6 +77,7 @@ mod btw;
 mod bug;
 mod calendar;
 mod caps_return;
+mod changes;
 mod chat_page;
 mod chat_select;
 mod child;
@@ -617,6 +618,7 @@ impl AssetSource for Assets {
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
+            "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -731,6 +733,8 @@ const RAIL: f32 = 56.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
+/// The line over the left rail's foot, with its room above and below.
+const RAIL_DIVIDER: f32 = 17.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
 /// What a drag of the sidebar's right edge carries.
@@ -768,7 +772,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 7] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -776,6 +780,7 @@ const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
+    (Section::Changes, "icons/changes.svg", "Changes"),
 ];
 
 /// A small label shown when the pointer rests on a rail icon.
@@ -826,6 +831,8 @@ enum Mark {
     Routine(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A row of the Changes section, by its place in the list.
+    Change(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1070,6 +1077,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
+        KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -1258,6 +1266,8 @@ struct Workspace {
     controls: sneak::Controls,
     /// Where the agent chip's line was last painted; none while it is the badge alone.
     chip_line: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The left rail's room in cells under its divider, as last laid out (`Action::RailRoom`).
+    rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
@@ -1373,6 +1383,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
+    /// Reads the workspace checkout's `git status` for the Changes section.
+    changes: changes::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1925,6 +1937,7 @@ impl Workspace {
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
+                        this.sync_rail_room(window, cx);
                         this.sync_agent_looks();
                         this.read_sneak_app(window, cx);
                         this.take_ax_mode(window, cx);
@@ -1936,6 +1949,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_changes(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -2119,6 +2133,7 @@ impl Workspace {
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
             chip_line: Rc::default(),
+            rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
             seals: seal::Seals::default(),
             fly: fly::Fly::default(),
@@ -2163,6 +2178,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
+            changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -5055,6 +5071,9 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
+            // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
+            "changes_bar": self.changes_bar(),
             // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
             // triage, status, revision, times and counts of options and evidence. Never its words:
             // `decision` gives those, labelled untrusted.
@@ -6621,7 +6640,14 @@ impl Workspace {
         // ⌃X is not `x`. A held key only moves: one press dismisses or opens one row.
         let pressed = list_key(&key.key, key.modifiers.shift).filter(|_| !key.modifiers.control && !key.modifiers.alt);
         let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));
-        let action = match pressed.filter(|key| !event.is_held || repeats(key)) {
+        let pressed = pressed.filter(|key| !event.is_held || repeats(key));
+        // On the left rail's …, ↵ and → open its menu where it is drawn.
+        if self.model.rail_focus == Some(RailFocus::More)
+            && matches!(pressed, Some(ListKey::Open { .. } | ListKey::Side(1)))
+        {
+            return self.open_rail_more(window, cx);
+        }
+        let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
             // In Repos: a new worktree of the selected row's repository.
             Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
@@ -6701,6 +6727,7 @@ impl Workspace {
                 let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
                 return Some(at + headings);
             }
+            Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
@@ -7247,12 +7274,27 @@ impl Workspace {
         let sections = self.model.sections();
         // Calendar only while a calendar feed is set. The tools go to the foot (`Section::tool`).
         let (mut top, mut tools) = (Vec::new(), Vec::new());
+        // A short window: the tools fold into one … (`rail_folded`).
+        let folded = self.model.rail_folded();
         for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
-            let cell = self.rail_section_cell(i, *section, icon, label, cx);
-            if section.tool() { tools.push(cell) } else { top.push(cell) }
+            match section.tool() {
+                false => top.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true if !folded => tools.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true => {}
+            }
         }
+        if folded {
+            tools.push(self.rail_more_cell(cx));
+        }
+        // The rail's height in cells under its divider, for the core's fold.
+        let cells = self.rail_cells.clone();
+        let note = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            cells.set(Some(((f32::from(bounds.size.height) - RAIL_DIVIDER) / RAIL_CELL).max(0.) as usize));
+        };
         div()
             .id("rail")
+            .relative()
+            .child(canvas(note, |_, _, _, _| {}).absolute().size_full())
             .w(px(RAIL))
             .h_full()
             // The raised cell's shadow falls on its neighbours, never over the list.
@@ -7274,6 +7316,44 @@ impl Workspace {
             .child(self.rail_tools(tools, cx))
     }
 
+    /// The left rail's …, its tools folded: a click or its label opens their menu. Raised while
+    /// one of them is open.
+    fn rail_more_cell(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = self.model.sidebar.is_some_and(Section::tool) || self.model.transcript_left();
+        let recording = self.model.listen.on.as_ref().is_some_and(|on| on.status == ottospace_core::listen::Status::On);
+        let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::More));
+        let colour = if active { theme::TEXT } else { theme::MUTED };
+        ui::rail_cell("rail-more", ui::Side::Left, active.then_some(theme::PRIMARY), state)
+            .child(div().text_lg().text_color(rgb(colour)).child("…"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("More".into()))))
+            // What the folded cells would say: a meeting near, a tool that needs you, a recording.
+            .when(recording && self.model.rail_transcript(), |d| d.child(drawer_rail::recording_dot()))
+            .children(self.model.sections().contains(&Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+            .children(
+                self.model
+                    .sections()
+                    .into_iter()
+                    .any(|s| s.tool() && self.model.section_marked(s))
+                    .then(|| self.needs_you_dot()),
+            )
+            .child(self.controls.mark("rail:more"))
+            .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
+    }
+
+    /// The …'s menu by a key, the keys on its first tool. The opening key held does not take it.
+    fn open_rail_more(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.open_row_menu(MenuOf::RailTools, true, window, cx);
+        self.row_menu_spent = self.model.row_menu().is_some();
+    }
+
+    /// Tells the core the left rail's room as last laid out: a resize may fold or unfold its tools.
+    fn sync_rail_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(cells) = self.rail_cells.get() else { return };
+        if self.model.rail_room() != Some(cells) {
+            self.dispatch(Action::RailRoom { cells }, Origin::System, window, cx);
+        }
+    }
+
     /// A section's cell of the left rail: the open one raised, with an accent bar.
     fn rail_section_cell(
         &self,
@@ -7291,6 +7371,7 @@ impl Workspace {
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+            .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
             .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -7577,6 +7658,7 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
+            Section::Changes => self.render_changes_section(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
         div()
@@ -10787,6 +10869,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
             }))
@@ -10812,6 +10897,10 @@ impl Workspace {
                 this.dispatch(Action::FocusDir { dir: Dir::Left }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
+                // On the left rail's …: its menu, as → in list mode.
+                if this.model.rail_focus == Some(RailFocus::More) && this.input == Origin::User {
+                    return this.open_rail_more(window, cx);
+                }
                 this.dispatch(Action::FocusDir { dir: Dir::Right }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusUp, window, cx| {

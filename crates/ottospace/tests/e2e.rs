@@ -18,6 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
+const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -11233,6 +11234,98 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
+/// A short window folds the left rail's tools (Skills, Marks, the transcript here) into one …: Repos and Tasks
+/// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
+/// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
+    // Skills shows while a home is named for it: the shots' made-up one.
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/skills/user");
+    let skills = ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap());
+    // Tabs in panes, a transcript to be had: its cell folds too.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/drawer-rail-many/fixture.jsonl");
+    let env = [
+        ("OTTOSPACE_FEATURES", "skills,pane_tabs"),
+        skills,
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1024x240"),
+    ];
+    let otto = Otto::launch_with("rail-more", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
+    let rails: Vec<String> =
+        otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
+
+    // The user's click: the tools beside the …, its foot on the …'s.
+    let user_click = |p: [f64; 2]| {
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
+        }
+    };
+    user_click(at(more, 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    let names: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
+    assert_eq!((menu["rail_tools"].as_bool(), names), (Some(true), vec!["skills", "marks", "transcript"]), "{menu}");
+    // The transcript's line does its cell's click: shown over the panes, again hidden.
+    for shown in [true, false] {
+        let menu = otto.drawn()["row_menu"].clone();
+        let menu = if menu.is_null() {
+            user_click(at(more, 0.5, 0.5));
+            otto.drawn()["row_menu"].clone()
+        } else {
+            menu
+        };
+        user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+        let state = otto.drawn();
+        assert_eq!(
+            (&state["drawer"]["transcript_left"], &state["row_menu"]),
+            (&json!(shown), &Value::Null),
+            "{}",
+            state["drawer"]
+        );
+    }
+    user_click(at(more, 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    let marks = rect(&menu["items"][1]["rect"]);
+    assert!(marks[0] >= more[0] + more[2] && marks[1] + marks[3] <= more[1] + more[3] + 1., "{marks:?} by {more:?}");
+    // Marks opens its section, and the list is gone.
+    user_click(at(marks, 0.5, 0.5));
+    let state = otto.drawn();
+    assert_eq!(
+        (&state["state"]["sidebar"], &state["row_menu"]),
+        (&json!("marks"), &Value::Null),
+        "{}",
+        state["row_menu"]
+    );
+    otto.user_key("escape");
+
+    // The keys: Repos, Tasks, then the … once, and round again.
+    otto.user_key("cmd-alt-left");
+    let focus = |keys: &str| otto.user_key(keys)["focus"].clone();
+    assert_eq!(focus("cmd-alt-left"), json!({"rail": "repos"}));
+    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
+    assert_eq!(focus("down"), json!({"rail": "repos"}));
+    assert_eq!(focus("up"), json!("rail_more"));
+    // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.
+    let listed = otto.user_key("cmd-alt-right");
+    assert_eq!((listed["row_menu"]["rail_tools"].as_bool(), &listed["row_menu"]["selected"]), (Some(true), &json!(0)));
+    let opened = otto.user_key("enter");
+    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 0})), "{}", opened["focus"]);
+    assert_eq!(opened["state"]["sidebar"], "skills");
+    drop(otto);
+
+    // At CI's size the tools are drawn whole.
+    let mut env = env;
+    env[3] = ("OTTOSPACE_E2E_WINDOW", "1024x674");
+    let otto = Otto::launch_with("rail-whole", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.wait_for("the tools drawn", |o| o.control_opt("rail:skills"));
+    assert!(otto.control_opt("rail:transcript").is_some());
+    assert!(otto.control_opt("rail:more").is_none());
+}
+
 /// How many processes run exactly `line`, e.g. "sleep 2931".
 fn running(line: &str) -> usize {
     let found = Command::new("pgrep").args(["-f", &format!("^{line}$")]).output().expect("pgrep");
@@ -14193,6 +14286,14 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let shut = groups(&otto);
     assert!(!shut.is_empty(), "{ended}");
     assert!(shut.iter().all(|g| g["expanded"] == false && g["calls"].as_u64() >= Some(2)), "{ended}");
+    // Each ended call says how long it took; a group, its first start to its last end: no less.
+    let took = |e: &Value| e["took_ms"].as_u64();
+    assert!(entries.iter().filter(|e| e["kind"] == "tool").all(|e| took(e).is_some()), "{ended}");
+    for g in &shut {
+        let at = g["at"].as_u64().unwrap_or(0) as usize;
+        let longest = entries[at..at + g["entries"].as_u64().unwrap_or(0) as usize].iter().filter_map(took).max();
+        assert!(took(g).is_some() && took(g) >= longest, "{g}");
+    }
     let drawn = |o: &Otto, kind: &str| -> Vec<(String, [f64; 4])> {
         let mut ids: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with(kind)).collect();
         ids.sort_by_key(|(id, _)| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()));
@@ -23499,6 +23600,101 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked
+/// files, then its branch's from main's merge base. A click opens a file's diff beside, ticked;
+/// an untracked file opens as it is. Never a path or a line in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff() {
+    let root = support::temp(&format!("ottospace-e2e-changes-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/a.rs"), "made-up a\n").unwrap();
+    std::fs::write(app.join("src/b.rs"), "made-up b\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/lib.rs"), "made-up SECRET-BRANCH\n").unwrap();
+    commit("the branch");
+    // Staged a.rs, unstaged b.rs, untracked notes.md.
+    std::fs::write(app.join("src/a.rs"), "made-up SECRET-STAGED\n").unwrap();
+    git(&app, &["add", "src/a.rs"]);
+    std::fs::write(app.join("src/b.rs"), "made-up SECRET-UNSTAGED\n").unwrap();
+    std::fs::write(app.join("notes.md"), "made-up SECRET-NOTE\n").unwrap();
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), CHANGES];
+    let otto = Otto::launch_with("changes-1", &env);
+    let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["changes_bar"].clone();
+    assert_eq!(bar(&otto)["checkout"], false, "no tab in a checkout yet");
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    let drawn = |o: &Otto| {
+        let bar = bar(o);
+        let rows = bar["rows"].as_array()?.clone();
+        (rows.len() == 4 && bar["branch"] == "read" && rows.iter().all(|r| !r["row"].is_null())).then_some(rows)
+    };
+    let rows = otto.wait_for("four changes drawn", drawn);
+    let kinds: Vec<(&str, &str)> =
+        rows.iter().map(|r| (r["area"].as_str().unwrap(), r["status"].as_str().unwrap())).collect();
+    assert_eq!(kinds, [("staged", "modified"), ("unstaged", "modified"), ("untracked", "added"), ("branch", "added")]);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["sidebar"], "changes");
+    assert!(!state.to_string().contains("SECRET") && !state.to_string().contains("notes.md"), "no path or line");
+    // A click on the staged file: its diff since the last commit beside, focused, ticked.
+    let opened = |o: &Otto, name: &str| {
+        let s = o.call(json!({"cmd": "state"}));
+        let path = app.join(name).to_string_lossy().into_owned();
+        let pane =
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == json!({"type": "file", "path": path}))?;
+        let id = pane["id"].as_u64()?;
+        let view = s["state"]["viewers"][id.to_string()].clone();
+        (!view["read"]["status"].is_null() && view["read"]["status"] != "reading").then_some((id, view, s))
+    };
+    otto.user_click(at(rect(&rows[0]["row"]), 0.5, 0.5));
+    let (id, view, state) = otto.wait_for("a.rs's diff", |o| opened(o, "src/a.rs"));
+    assert_eq!((&view["read"]["status"], &view["read"]["added"]), (&json!("diff"), &json!(1)), "{view}");
+    assert_eq!(state["state"]["focused"], json!(id));
+    assert_eq!(state["changes_bar"]["rows"][0]["read"], true);
+    // The overlay closed with the pick, as any section's: ⌘⇧G brings it back.
+    let reopen = |o: &Otto| {
+        o.user_key("cmd-shift-g");
+        // At rest: sliding in, its rows are not yet where they are drawn.
+        o.wait_for("the section back", |o| {
+            let s = o.drawn();
+            let rest = s["overlays"]["sidebar"].is_array() && rect(&s["overlays"]["sidebar"])[0] >= 56.;
+            let rows = s["changes_bar"]["rows"].as_array()?.clone();
+            (rest && rows.iter().all(|r| rect(&r["row"])[0] >= 56.)).then_some(rows)
+        })
+    };
+    let rows = reopen(&otto);
+    assert_eq!(rows[0]["read"], true);
+    // The branch's file: its diff from main's merge base.
+    otto.user_click(at(rect(&rows[3]["row"]), 0.5, 0.5));
+    let (_, view, _) = otto.wait_for("lib.rs's diff", |o| opened(o, "src/lib.rs"));
+    assert_eq!((&view["read"]["status"], &view["read"]["added"]), (&json!("diff"), &json!(1)), "{view}");
+    // The untracked file: as it is.
+    let rows = reopen(&otto);
+    otto.user_click(at(rect(&rows[2]["row"]), 0.5, 0.5));
+    let (_, view, state) = otto.wait_for("notes.md shown", |o| opened(o, "notes.md"));
+    assert_ne!(view["read"]["status"], "diff", "{view}");
+    assert!(!state.to_string().contains("SECRET"), "no line in the state");
+    // ⌘⇧G twice: open, then closed.
+    reopen(&otto);
+    otto.user_key("cmd-shift-g");
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
+    drop(otto);
+    // The flag off: the section answers so.
+    let otto = Otto::launch_with("changes-2", &[("OTTOSPACE_REPOS", app_s)]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "changes"}).to_string());
+    assert!(reply.to_string().contains("feature off: changes"), "{reply}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["changes_bar"]["on"], false);
 }
 
 #[test]
