@@ -151,6 +151,18 @@ impl Pages {
     pub(crate) fn chat_seq(&self) -> u64 {
         0
     }
+
+    pub(crate) fn chat_frame(&self) {}
+
+    pub(crate) fn chat_moving(&self, _on: bool) {}
+
+    pub(crate) fn chat_open(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn chat_fits(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(feature = "web")]
@@ -234,6 +246,17 @@ mod cef_pages {
         /// Its paints so far, and whether it is the conversation's page (`chat_trace`).
         seq: u64,
         chat: bool,
+        /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
+        /// one a refresh, while a change settles; something on it moves (its own word); the last sent.
+        train: u32,
+        moving: bool,
+        begun: Option<std::time::Instant>,
+        /// Begin frames sent since a change no paint has followed yet: sent on, a refresh apart,
+        /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
+        /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
+        waiting: Option<u32>,
+        /// `size` is its place's, laid out: not the size it opened at.
+        laid: bool,
     }
 
     struct Dragging {
@@ -441,6 +464,12 @@ mod cef_pages {
                 if frame.chat {
                     let seq = frame.seq;
                     crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
+                    // A paint may have more behind it (a rAF, an image decoded): two more frames.
+                    frame.train = frame.train.max(2);
+                    frame.waiting = None;
+                    drop(frame);
+                    pace_at(REFRESH);
+                    return super::PAINTED.ring();
                 }
                 drop(frame);
                 super::PAINTED.ring();
@@ -1139,14 +1168,15 @@ mod cef_pages {
             }
         }
 
-        /// The conversation's page (`chat_page`): opened once `open` (then kept, warm, for the next
-        /// conversation), hidden while not `shown`: Chromium paints nothing for it meanwhile.
+        /// The conversation's page (`chat_page`): opened once `open` (the flag on), before any
+        /// conversation shows, and kept warm; hidden while not `shown`: Chromium paints nothing for it
+        /// meanwhile.
         pub(crate) fn chat_sync(&mut self, open: bool, shown: bool) {
             if !self.running() {
                 return;
             }
             CHAT.with_borrow_mut(|chat| {
-                if chat.is_none() && open && shown {
+                if chat.is_none() && open {
                     crate::chat_trace::mark("page_open", || serde_json::json!({}));
                     *chat = open_ours(crate::chat_page::url(), true);
                     crate::chat_trace::mark("page_opened", || serde_json::json!({}));
@@ -1158,6 +1188,9 @@ mod cef_pages {
                     page.hidden = !shown;
                     crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
                     host.was_hidden(page.hidden.into());
+                    if shown {
+                        begin(page);
+                    }
                 }
             });
         }
@@ -1187,6 +1220,7 @@ mod cef_pages {
             CHAT.with_borrow(|chat| {
                 if let Some(page) = chat.as_ref() {
                     press(page, at, pointer, modifiers);
+                    begin(page);
                 }
             });
         }
@@ -1204,6 +1238,129 @@ mod cef_pages {
         /// The conversation page's paints so far (`chat_trace`).
         pub(crate) fn chat_seq(&self) -> u64 {
             CHAT.with_borrow(|chat| chat.as_ref().map_or(0, |page| page.frame.borrow().seq))
+        }
+
+        /// The conversation's page is open (loading, or warm).
+        pub(crate) fn chat_open(&self) -> bool {
+            CHAT.with_borrow(Option::is_some)
+        }
+
+        /// The conversation page's newest paint is of its size: drawn, it is not stretched.
+        pub(crate) fn chat_fits(&self) -> bool {
+            CHAT.with_borrow(|chat| {
+                let Some(frame) = chat.as_ref().map(|page| page.frame.borrow()).filter(|frame| frame.laid) else {
+                    return false;
+                };
+                let Some(surface) = frame.surface.as_ref() else { return false };
+                let want = |points: i32| (points as f32 * frame.scale).round() as i64;
+                let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
+                near(surface.get_width(), frame.size.0) && near(surface.get_height(), frame.size.1)
+            })
+        }
+
+        /// A change on the conversation's page (a push, a message it sent): its frame begins now.
+        pub(crate) fn chat_frame(&self) {
+            CHAT.with_borrow(|chat| {
+                if let Some(page) = chat.as_ref() {
+                    begin(page);
+                }
+            });
+        }
+
+        /// Something on the conversation's page moves (`on`), or nothing does any more: its frames
+        /// begin at the display's rate meanwhile, while it shows.
+        pub(crate) fn chat_moving(&self, on: bool) {
+            CHAT.with_borrow(|chat| {
+                if let Some(page) = chat.as_ref() {
+                    page.frame.borrow_mut().moving = on;
+                    pace_at(0.);
+                }
+            });
+        }
+    }
+
+    /// A refresh, in seconds: the page's frame rate (`windowless_frame_rate`).
+    const REFRESH: f64 = 1. / 60.;
+    /// Begin frames sent after a change, one a refresh: its frame can reach the display after it
+    /// drew without it (the renderer late, the script still running), or ask for another (a rAF).
+    const TRAIN: u32 = 4;
+    /// The least time between two begin frames, in seconds: a burst of changes is one frame.
+    const GAP: f64 = 0.004;
+    /// The most begin frames sent after a change while no paint follows (half a second): the
+    /// change drew nothing.
+    const WAIT: u32 = 30;
+
+    /// A change on the conversation's `page`: a frame begins now (or once `GAP` since the last has
+    /// passed), and the next few, one a refresh (`paced`).
+    fn begin(page: &Page) {
+        if let Some(host) = page.browser.host() {
+            begin_on(&page.frame, &host);
+        }
+    }
+
+    fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
+        let mut f = frame.borrow_mut();
+        f.train = f.train.max(TRAIN);
+        f.waiting = Some(0);
+        let since = f.begun.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
+        drop(f);
+        if since < GAP {
+            return pace_at(GAP - since);
+        }
+        send_begin(frame, host);
+        pace_at(REFRESH);
+    }
+
+    fn send_begin(frame: &RefCell<Frame>, host: &BrowserHost) {
+        frame.borrow_mut().begun = Some(std::time::Instant::now());
+        crate::chat_trace::mark("bf", || serde_json::json!({}));
+        host.send_external_begin_frame();
+    }
+
+    /// The conversation page's frame timer (`pace_at`), made at its first ask.
+    static PACE: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    /// The timer's turn: a begin frame while a change settles (`Frame::train`) or, on show,
+    /// something moves; then the next a refresh on. Nothing to do: it waits for the next ask.
+    extern "C" fn paced(_timer: core_foundation::runloop::CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
+        CHAT.with_borrow(|chat| {
+            let Some((page, host)) = chat.as_ref().and_then(|page| Some((page, page.browser.host()?))) else { return };
+            let mut frame = page.frame.borrow_mut();
+            let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
+            if frame.train == 0 && !waits && !(frame.moving && !page.hidden) {
+                return;
+            }
+            frame.train = frame.train.saturating_sub(1);
+            frame.waiting = frame.waiting.map(|sent| sent + 1);
+            drop(frame);
+            send_begin(&page.frame, &host);
+            pace_at(REFRESH);
+        });
+    }
+
+    /// The conversation page's timer fires in `delay` seconds, if that is sooner than it would.
+    /// Main thread.
+    fn pace_at(delay: f64) {
+        use core_foundation::{base::TCFType, date::CFDate, runloop::*};
+        let mut timer = PACE.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            // Its own dates only (`CFRunLoopTimerSetNextFireDate`): an interval of a day.
+            let made = CFRunLoopTimer::new(CFDate::now().abs_time() + 86400., 86400., 0, 0, paced, std::ptr::null_mut());
+            // SAFETY: a constant of CoreFoundation's.
+            CFRunLoop::get_main().add_timer(&made, unsafe { kCFRunLoopDefaultMode });
+            timer = made.as_concrete_TypeRef().cast();
+            PACE.store(timer, std::sync::atomic::Ordering::Release);
+            // Never released: the run loop holds it for the app's life.
+            std::mem::forget(made);
+        }
+        let now = CFDate::now().abs_time();
+        let at = now + delay.max(0.);
+        // SAFETY: the run loop holds the timer for the app's life.
+        unsafe {
+            let next = CFRunLoopTimerGetNextFireDate(timer.cast());
+            if at < next || next <= now {
+                CFRunLoopTimerSetNextFireDate(timer.cast(), at);
+            }
         }
     }
 
@@ -1486,13 +1643,17 @@ mod cef_pages {
                         let changed = {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);
-                            (frame.size, frame.scale) = (size, scale);
+                            (frame.size, frame.scale, frame.laid) = (size, scale, true);
                             changed
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
                         if changed && let Some(host) = &host {
                             host.notify_screen_info_changed();
                             host.was_resized();
+                            // The conversation's page lays out again on a frame of the app's (`pace`).
+                            if frame.borrow().chat {
+                                begin_on(&frame, host);
+                            }
                         }
                     },
                     |_, _, _, _| {},
@@ -1819,9 +1980,20 @@ mod cef_pages {
             surface: None,
             seq: 0,
             chat,
+            train: 0,
+            moving: false,
+            begun: None,
+            waiting: None,
+            laid: false,
         }));
-        let window_info =
-            WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
+        // The conversation's page begins a frame when the app says (`pace`): at once after a change,
+        // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            shared_texture_enabled: 1,
+            external_begin_frame_enabled: chat.into(),
+            ..Default::default()
+        };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(

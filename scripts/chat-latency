@@ -11,8 +11,8 @@ running (--busy). The user's clicks on group --group's head, opening and closing
 --gap ms: first on the native drawer, then with the flag on, on the page; then --keys keys typed into
 each composer, one at a time (the app times each key to the frame that shows its echo:
 `drawer.page.echo`); then --reopens closes and opens the drawer again. --first launches that many
-instances with the flag on from the start, each timing the drawer's first open: the task's click to
-the first frame that draws the page (and the frames without its rows before it). Prints p50 / p95
+instances with the flag on from the start, each timing the conversation's first show: the user's Start
+in its drawer to the first frame that draws the page (and the frames without its rows before it). Prints p50 / p95
 per stage; --out keeps the raw trace, --json the numbers.
 """
 
@@ -393,9 +393,9 @@ def reopen_stages(events, opens):
 
 
 def first_open(args, result):
-    """The drawer's first open, each in a new instance with the flag on from its start: the task's
-    click (its drawer showing a new conversation) to the first frame that draws the page, and the
-    frames the page's body drew before its rows."""
+    """The conversation's first show, each in a new instance with the flag on from its start: the
+    user's Start in its drawer to the first frame that draws the page, and the frames the page's
+    body drew before its rows."""
     rows = []
     for n in range(args.first):
         env = env_of(args)
@@ -404,11 +404,13 @@ def first_open(args, result):
         trace = os.path.join(inst.root, "trace.jsonl")
         try:
             setup(inst, args, start=False)
-            # Chromium started and the window settled: then the user's click.
+            click(inst, *inst.control("task:1", [0.3, 0.3]))
+            # Chromium started and the window settled: then the user's Start, the conversation's first.
             time.sleep(1.5)
+            start = inst.control("talk:talk-start", [0.5, 0.5])
             inst.settle(300)
             at = time.time() * 1e6
-            click(inst, *inst.control("task:1", [0.3, 0.3]))
+            click(inst, *start)
             inst.wait("the page", lambda: shot.path_get(inst.state(), "drawer.page.ready") is True, timeout=20)
             time.sleep(1.0)
             events = read(trace)

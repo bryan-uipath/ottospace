@@ -21,6 +21,10 @@
   let footSerial = 0;
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
+  // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
+  // id: until a push says the app read that click (`clicks`), then as the push has it.
+  const held = new Map();
+  let clicks = 0;
 
   // Each says whose page it was and the revision drawn: a click heard after a switch, or on a row
   // changed since, is refused, not read as the next one's.
@@ -165,7 +169,7 @@
 
   function group(g) {
     const d = el("details", "group");
-    d.open = g.open;
+    d.open = held.has(String(g.id)) ? held.get(String(g.id)).open : g.open;
     d.dataset.group = g.id;
     const s = el("summary");
     ctl(s, "chat-group:" + key + ":" + g.id);
@@ -181,11 +185,10 @@
     if (g.failed) meta.appendChild(el("span", "failed", g.failed + " failed"));
     s.appendChild(meta);
     d.appendChild(s);
-    if (g.open) {
-      const calls = el("div", "calls");
-      for (const c of g.calls) calls.appendChild(call(c));
-      d.appendChild(calls);
-    }
+    // Closed, its calls are drawn too, hidden by the <details>: a click shows them in its own frame.
+    const calls = el("div", "calls");
+    for (const c of g.calls) calls.appendChild(call(c));
+    d.appendChild(calls);
     return d;
   }
 
@@ -482,6 +485,8 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; }
+    // The app read these clicks: its rows say how the groups are now.
+    for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
     revision = patch.revision;
     still = patch.still;
@@ -526,6 +531,7 @@
     const dom = T();
     requestAnimationFrame(() => {
       post({ t: "drew", serial });
+      motion();
       const raf = T();
       setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), serial, sent }), 0);
     });
@@ -541,6 +547,10 @@
       const view = document.body.getBoundingClientRect(), out = [];
       const clip = scroll.getBoundingClientRect();
       for (const e of document.querySelectorAll("[data-control]")) {
+        // A closed group's calls are laid out, not drawn; one opened before the app read the click
+        // is not on show to it yet.
+        const calls = e.closest("details > .calls");
+        if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
         const by = stream.contains(e) ? clip : view;
@@ -575,9 +585,11 @@
     const head = e.target.closest("summary");
     if (head) {
       const g = head.parentElement;
+      // Its <details> opens or closes after this handler: held so until the app reads the click.
+      held.set(g.dataset.group, { open: !g.open, n: ++clicks });
       if (window.__trace) setTimeout(() => trace("p_toggled", { open: g.open, calls: g.querySelectorAll(".call").length }), 0);
       anchor = { id: g.dataset.group };
-      post({ t: "group", id: +g.dataset.group });
+      post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
     const r = e.target.closest(".call[data-row]");
@@ -648,13 +660,28 @@
     }, 300);
   }, { passive: true });
 
+  // The app begins this page's frames: at once on a push or the user's hand, and at the display's
+  // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
+  // that changes; a change of its own otherwise (the clock) asks for one frame.
+  let moving = false;
+  function motion() {
+    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running");
+    if (now !== moving) { moving = now; post({ t: "moving", on: now }); }
+  }
+  for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
+    document.addEventListener(ev, () => setTimeout(motion, 0));
+  }
+
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
   let frame = 0;
   setInterval(() => {
+    const was = workingEl && workingEl.querySelector(".elapsed").textContent;
     tick();
-    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; return; }
+    if (frame % 10 === 0) motion();
     frame++;
-    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; }
+    else for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
   }, 100);
 
   post({ t: "ready" });

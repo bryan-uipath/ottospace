@@ -83,6 +83,10 @@ pub(crate) struct Sent {
     serial: u64,
     drawn: u64,
     began: u64,
+    /// The last push the page said it drew and when that was heard; the newest push a paint since
+    /// showed (`chat_page_shown`).
+    heard: Option<(u64, std::time::Instant)>,
+    painted: u64,
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
@@ -95,12 +99,17 @@ pub(crate) struct Sent {
     echoes: Vec<f32>,
     /// The page's frame times of the last scroll (`Ask::Frames`).
     frames: Option<(usize, f32, f32, f32)>,
+    /// The page's group clicks read so far, by its count: it draws a group as clicked until a push
+    /// says so, then as the push has it.
+    clicks: u64,
+    /// A push is asked for once this update is done (`chat_page_soon`).
+    due: bool,
 }
 
 impl Sent {
     /// The page drew this conversation's view.
     fn shown(&self) -> bool {
-        self.ready && self.drawn >= self.began && self.drawn > 0
+        self.ready && self.painted >= self.began && self.painted > 0
     }
 
     /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
@@ -251,19 +260,74 @@ impl Workspace {
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
-    /// The page draws `subject`'s composer too: it has loaded, and no card waits (a card, and the
-    /// composer under it, stay native until slice 3).
-    pub(crate) fn chat_page_footed(&self, subject: &Subject) -> bool {
-        let ready = self.drawer.page.borrow().shown();
+    /// The conversation the page holds, warm while the drawer is closed: the drawer's, open or not.
+    fn chat_page_held(&self) -> Option<Subject> {
+        let subject = self.model.talk.as_ref().map(|talk| talk.task.clone())?;
+        (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
+    }
+
+    /// The page holds `subject`'s composer too: no card waits (a card, and the composer under it,
+    /// stay native until slice 3). From its first push, so its layout is the same once it shows.
+    fn chat_page_foots(&self, subject: &Subject) -> bool {
         let chat = self.model.chat(subject).filter(|chat| chat.transcript.cards.is_empty());
-        ready && chat.is_some() && self.chat_page_subject().as_ref() == Some(subject)
+        chat.is_some() && self.chat_page_held().as_ref() == Some(subject)
+    }
+
+    /// The drawer lays `subject` out as the page with its composer: the page loaded and holds it,
+    /// the drawer open on it. Until the page painted it (`Sent::shown`) the native drawer covers it.
+    pub(crate) fn chat_page_placed(&self, subject: &Subject) -> bool {
+        self.drawer.page.borrow().ready
+            && self.web.chat_open()
+            && self.chat_page_subject().as_ref() == Some(subject)
+            && self.chat_page_foots(subject)
+    }
+
+    /// The page draws `subject`'s composer: placed, and on show.
+    pub(crate) fn chat_page_footed(&self, subject: &Subject) -> bool {
+        self.chat_page_placed(subject) && self.chat_page_shown()
+    }
+
+    /// The page painted the conversation it holds, at its size: it shows in place of the native drawer.
+    pub(crate) fn chat_page_shown(&self) -> bool {
+        let mut sent = self.drawer.page.borrow_mut();
+        // A paint after the page said it drew a push shows that push.
+        if let Some((serial, heard)) = sent.heard
+            && self.web.chat_painted().is_some_and(|painted| painted > heard)
+        {
+            sent.painted = sent.painted.max(serial);
+            sent.heard = None;
+        }
+        sent.shown() && self.web.chat_fits()
+    }
+
+    /// An action may have changed the conversation: the page told once this update is done, a
+    /// burst of actions one push.
+    pub(crate) fn chat_page_soon(&self, cx: &mut Context<Self>) {
+        let mut sent = self.drawer.page.borrow_mut();
+        if !sent.ready || std::mem::replace(&mut sent.due, true) {
+            return;
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            drop(this.update(cx, |this, _| {
+                this.drawer.page.borrow_mut().due = false;
+                this.chat_page_sync();
+            }))
+        });
+    }
+
+    /// The page told what changed in the conversation it holds, at once: not at the next frame.
+    pub(crate) fn chat_page_sync(&self) {
+        if let Some(subject) = self.chat_page_held() {
+            self.chat_page_push(&subject);
+        }
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
     /// parts, decided as it decides them; the queue and the brief, the core's.
     fn chat_page_foot(&self, subject: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
-        if !self.chat_page_footed(subject) {
+        if !self.chat_page_foots(subject) {
             return None;
         }
         let chat = self.model.chat(subject)?;
@@ -450,6 +514,7 @@ impl Workspace {
             "working": view.working,
             "still": view.still,
             "dropped": view.dropped,
+            "clicks": sent.clicks,
         });
         if sent.foot != foot_text {
             let draft = foot_json["draft"].to_string();
@@ -473,6 +538,7 @@ impl Workspace {
         crate::chat_trace::mark("push_json", || json!({ "bytes": script.len(), "changed": changed_count(&patch) }));
         self.web.chat_run(&script);
         crate::chat_trace::mark("push_sent", || json!({}));
+        self.web.chat_frame();
     }
 
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
@@ -524,8 +590,10 @@ impl Workspace {
             return None;
         }
         let page = self.web.chat_body()?;
-        self.chat_page_push(subject);
-        if !self.drawer.page.borrow().shown() {
+        // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
+        // takes the pointer; else the native drawer alone.
+        let shown = self.chat_page_shown();
+        if !shown && !self.chat_page_placed(subject) {
             return None;
         }
         self.chat_page_echo();
@@ -534,8 +602,8 @@ impl Workspace {
                 this.web.chat_pointer(at, pointer, modifiers)
             }
         };
-        let rects = self.drawer.page.borrow().rects.clone();
-        let footed = self.chat_page_footed(subject);
+        let rects = if shown { self.drawer.page.borrow().rects.clone() } else { Vec::new() };
+        let footed = shown && self.chat_page_placed(subject);
         let rect = |name: &str| rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at);
         let (field, caret, composer) = (rect("talk:field"), rect("talk:caret"), rect("talk:composer"));
         // As a web pane's (`web_body`): no page cursor while a click captures.
@@ -684,7 +752,8 @@ impl Workspace {
             return;
         }
         crate::chat_trace::mark("heard", || json!({ "n": heard.len() }));
-        let subject = self.chat_page_subject();
+        // Its messages are about the conversation it holds, open or warm; clicks come only on show.
+        let subject = self.chat_page_held();
         let key = subject.as_ref().map(crate::talk::key).unwrap_or_default();
         for message in heard {
             // Loaded (again), the drawer open or not: everything is sent anew.
@@ -720,8 +789,24 @@ impl Workspace {
                 Ok(ask) => self.with_origin(Origin::User, |this| this.chat_page_asked(&subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
             }
+            self.chat_page_clicked(&message);
         }
+        // What it asked shown at once, on a frame of its own: not at the app's next frame.
+        self.chat_page_sync();
+        self.web.chat_frame();
         cx.notify();
+    }
+
+    /// A group's click: the page drew it opened or closed at once, so its row is sent again (as the
+    /// core has it, refused or not) and the page told it was read (`clicks`).
+    fn chat_page_clicked(&self, message: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(message) else { return };
+        let (Some("group"), Some(id), Some(n)) = (value["t"].as_str(), value["id"].as_u64(), value["n"].as_u64()) else {
+            return;
+        };
+        let mut sent = self.drawer.page.borrow_mut();
+        sent.rows.remove(&id);
+        (sent.signature, sent.rows_signature, sent.clicks) = (None, None, sent.clicks.max(n));
     }
 
     /// A press or drag in the page's field: the keyboard to it first, as a press in the native one.
@@ -816,11 +901,14 @@ impl Workspace {
             Ask::Drew(serial) => {
                 let mut sent = self.drawer.page.borrow_mut();
                 sent.drawn = sent.drawn.max(serial);
+                sent.heard = Some((sent.drawn, std::time::Instant::now()));
                 if sent.echo == Some(serial) {
                     sent.drew = Some(std::time::Instant::now());
                 }
             }
             Ask::Frames { n, p50, p95, max } => self.drawer.page.borrow_mut().frames = Some((n, p50, p95, max)),
+            Ask::Moving(on) => self.web.chat_moving(on),
+            Ask::Frame => {}
         }
     }
 }
