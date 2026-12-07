@@ -1,6 +1,6 @@
 # cargo audit (.github/workflows/deps.yml): advisories ignored, each dated, as deny.toml's.
 [advisories]
 ignore = [
-    "RUSTSEC-2026-0649", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; no RawValue use
-    "RUSTSEC-2026-0650", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; stack overflow, input local and same-user
+    "RUSTSEC-2026-0649", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; no crate deserializes a RawValue
+    "RUSTSEC-2026-0650", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; agent stream and session lines can carry it (MCP results, model tool args): crash of ottospace, no memory corruption or RCE
 ]
