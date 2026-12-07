@@ -1141,17 +1141,33 @@ mod tests {
         // Undo: back with its tab and its terminal.
         m.update(Action::WorkbookUndo);
         assert_eq!((names(&m), m.space(), m.panes.len()), (vec!["Workspace 2"], &Owner::Workbook { id: 1 }, 1));
-        // Nothing running there, or a client's: the tab closes, and its terminal with it.
-        for (running, origin) in [(Vec::new(), Origin::User), (running.clone(), Origin::Socket)] {
-            let mut m = setup();
-            m.update(ask(&running).sent_by(origin));
-            assert_eq!((m.confirm.is_none(), m.panes.len()), (true, 0), "{origin:?}");
-        }
+        // Nothing running there: closed at once, its terminal kept for the Undo (#784).
+        let mut m = setup();
+        m.update(ask(&Vec::new()));
+        assert_eq!((m.confirm.is_none(), m.workbooks.offered(), m.panes.len()), (true, Some(Change::Closed), 1));
+        // A client's: the tab closes, and its terminal with it.
+        let mut m = setup();
+        m.update(ask(&running).sent_by(Origin::Socket));
+        assert_eq!((m.confirm.is_none(), m.panes.len()), (true, 0));
         // Not its last tab: closes at once.
         let mut m = setup();
         m.update(Action::NewTab);
         m.update(ask(&running));
         assert_eq!((m.confirm.is_none(), m.space_tabs(&Owner::Workbook { id: 1 }).len()), (true, 1));
+    }
+
+    /// #784: the user's close of a workspace's last tab, nothing running, ended its idle terminal at
+    /// once and Undo brought back an empty tab. It closes as × does: the terminal kept for the Undo.
+    #[test]
+    fn closing_the_last_tab_of_a_workspace_keeps_its_terminals_for_the_undo() {
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let effects = m.update(Action::CloseTabAsked { index: None, running: Vec::new() });
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::Closed(_))), "{effects:?}");
+        assert_eq!((m.workbooks.offered(), m.panes.len()), (Some(Change::Closed), 1));
+        m.update(Action::WorkbookUndo);
+        assert_eq!((m.space(), m.focused), (&Owner::Workbook { id: 1 }, Some(1)));
     }
 
     /// A tab of a workspace being closed selected again by the user: it is back on the

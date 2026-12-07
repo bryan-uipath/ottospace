@@ -889,8 +889,8 @@ pub enum Action {
     CloseTab {
         index: Option<usize>,
     },
-    /// The user's ⌘⇧W, a tab's × or its label: `CloseTab`, but the last tab of a workspace
-    /// whose terminals run something (`running`, as for `QuitAsked`) asks first, as its × does.
+    /// The user's ⌘⇧W, a tab's × or its label: `CloseTab`, but the last tab of a workspace is its
+    /// × (`SpaceHideAsked`): asked first if its terminals run something (`running`, as for `QuitAsked`).
     /// Anyone else's: `CloseTab`. Never acted on: `close_tab_asked` turns it into one of those.
     CloseTabAsked {
         index: Option<usize>,
