@@ -106,3 +106,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .diffcard .more { padding: 0 8px 4px; color: var(--subtle); }
 .say img.pic { display: block; border-radius: 6px; cursor: zoom-in; margin: 4px 0 8px; }
 body.still .caret, body.still .led.run { animation: none; }
+.field .caret.hide { visibility: hidden; width: 0; margin: 0; }
+.offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
+.queue .rows { max-height: 30vh; overflow-y: auto; }

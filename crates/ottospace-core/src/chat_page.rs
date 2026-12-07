@@ -379,6 +379,8 @@ pub struct Foot {
     pub offer: Option<Offer>,
     /// Lines from the agent no rule reads: how many, and their kinds for the hover.
     pub unread: Option<(usize, String)>,
+    /// Their kinds shown under it: the user's click opened them.
+    pub unread_open: bool,
 }
 
 /// The offer line (`done_offer_line`): which of its links show.
@@ -463,16 +465,21 @@ pub fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     }
 }
 
+/// What the queue's Send now does: stop the turn first (`stops`), or go into it.
+pub fn send_now_tip(stops: bool) -> &'static str {
+    match stops {
+        true => "Stop this turn, then send them as one message (⌘↵)",
+        false => "Send them into the turn now, as one message (⌘↵)",
+    }
+}
+
 /// `subject`'s queue as the composer docks it; `None` while empty.
 pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option<Queue> {
     let queue = m.queue_of(&chat.subject);
     if queue.is_empty() {
         return None;
     }
-    let now = match m.send_now_stops(&chat.subject) {
-        true => "Stop this turn, then send them as one message (⌘↵)",
-        false => "Send them into the turn now, as one message (⌘↵)",
-    };
+    let now = send_now_tip(m.send_now_stops(&chat.subject));
     let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
     Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
 }
@@ -508,22 +515,11 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
     Some(match m.brief_row(id)? {
         Said::Ready(brief) => of(BriefState::Ready, brief, None, m.brief_links(id)),
         Said::Pending => match m.brief_stale(id) {
-            Some((brief, age)) => of(BriefState::Stale, brief, Some(ago(age)), Vec::new()),
+            Some((brief, age)) => of(BriefState::Stale, brief, Some(crate::tasks::age(0, age)), Vec::new()),
             None => blank(BriefState::Pending),
         },
         Said::Failed => blank(BriefState::Failed),
     })
-}
-
-/// A span of time in one unit, rounded down: "40s", "5m", "2h", "3d".
-pub fn ago(ms: u64) -> String {
-    let s = ms / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        3600..86400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86400),
-    }
 }
 
 /// The most bytes of one message from the page.
@@ -591,11 +587,14 @@ pub enum Ask {
     Keys,
     /// A pasted image's ×.
     ImageRemove(String),
-    /// Picture `n` of reply `id`, as its click: Quick Look.
+    /// Picture `n` of reply `id`, as its click: Quick Look (`⌘`: beside the conversation).
     Picture {
         id: u64,
         n: usize,
+        cmd: bool,
     },
+    /// The unread count's click: its kinds shown or hidden.
+    Unread,
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -734,13 +733,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "model" | "btw" | "start" | "keys")) => {
+        Some(kind @ ("mic" | "model" | "btw" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "model" => foot.switch,
                 "btw" => foot.btw,
                 "start" => foot.start.is_some(),
+                "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
             };
             if !shown {
@@ -751,6 +751,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "model" => Ask::Model,
                 "btw" => Ask::Btw,
                 "start" => Ask::Start,
+                "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
         }
@@ -762,7 +763,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            drawn(says().collect(), id).map(|()| Ask::Picture { id, n })
+            drawn(says().collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -1097,6 +1098,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
+        assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // Nothing of the composer while it is native.
         let native = |m: Value| ask(&m.to_string(), &bare, "1");
         for m in [
@@ -1115,11 +1117,6 @@ mod tests {
             assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
         }
         assert!(ask(&controls(&["talk:field"]).to_string(), &bare, "1").is_err());
-    }
-
-    #[test]
-    fn a_stale_age_is_said_in_one_unit() {
-        assert_eq!([0, 59_000, 60_000, 7_200_000, 90_000_000].map(ago), ["0s", "59s", "1m", "2h", "1d"]);
     }
 
     #[test]

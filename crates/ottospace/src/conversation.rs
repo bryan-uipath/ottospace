@@ -98,7 +98,7 @@ pub struct Look {
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
     /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
     details: bool,
-    unread: bool,
+    pub(crate) unread: bool,
     /// A question card's options, scrolled; the cursor last brought into view (ticket, tab, row);
     /// the contexts opened in full (ticket, question).
     ask_scroll: ScrollHandle,
@@ -838,7 +838,10 @@ impl Workspace {
             return cx.stop_propagation();
         }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
-        let what = self.model.suggestion_key(key, mods).or_else(|| self.model.queue_key(key, mods));
+        // ↑ edits the last queued only where the page draws the composer (`queue_key`).
+        let footed = self.chat_page_footed(&subject);
+        let queued = || self.model.queue_key(key, mods).filter(|_| footed);
+        let what = self.model.suggestion_key(key, mods).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
@@ -3173,11 +3176,7 @@ impl Workspace {
         // Said only when they do not simply go once the agent is done.
         let when = ottospace_core::chat_page::queue_when(chat);
         let stops = self.model.send_now_stops(&chat.subject);
-        let now_tip = if stops {
-            "Stop this turn, then send them as one message (⌘↵)"
-        } else {
-            "Send them into the turn now, as one message (⌘↵)"
-        };
+        let now_tip = ottospace_core::chat_page::send_now_tip(stops);
         let button = |mark: String, label: &'static str, tip: &'static str, action: Action| {
             crate::ui::button(
                 ElementId::Name(mark.clone().into()),

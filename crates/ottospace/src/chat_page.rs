@@ -10,7 +10,8 @@ use std::hash::{Hash, Hasher};
 
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, canvas, div, px, rgb,
+    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 use ottospace_core::chat_page::{self, Ask, Row, View};
 use ottospace_core::edit::Edit;
@@ -59,8 +60,15 @@ pub(crate) struct Sent {
     /// What the view was made from last (`signature`): the same, and nothing is made or sent.
     signature: Option<u64>,
     key: String,
-    /// Each row's JSON as sent, by id.
+    /// Each row's JSON as sent, by id, and what they were made from (`signature`, no composer).
     rows: HashMap<u64, String>,
+    rows_signature: Option<u64>,
+    /// Each read picture as sent (`picture_json`), by path.
+    pictures: HashMap<String, Option<Value>>,
+    /// The draft as last pushed, and that push: a press, drag or caret the page measured on an
+    /// older draft is refused (the text moved under it).
+    draft: String,
+    draft_at: u64,
     /// The composer's JSON as sent (`Foot`).
     foot: String,
     view: Option<View>,
@@ -97,6 +105,9 @@ impl Sent {
 
     /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
     pub(crate) fn keyed(&mut self, at: std::time::Instant) {
+        if !timed() {
+            return;
+        }
         let stale = self.keyed.is_some_and(|was| at.duration_since(was).as_secs() >= 1);
         if self.keyed.is_none() || stale {
             (self.keyed, self.echo, self.pushed, self.drew) = (Some(at), None, None, None);
@@ -179,6 +190,15 @@ fn block_json(block: &Block, links: &mut Vec<Target>, src: &dyn Fn(&str) -> Opti
 /// The most bytes of a picture sent to the page; a larger one is its alt text there.
 const MAX_PICTURE: usize = 2 << 20;
 
+/// The id the page knows `row` by.
+fn row_id(row: &Row) -> u64 {
+    match row {
+        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
+        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } => *id,
+        Row::Call(call) => call.id,
+    }
+}
+
 /// A read picture as the page draws it: a `data:` URL, and its size as the native drawer's.
 fn picture_json(image: &gpui::Image) -> Option<Value> {
     use base64::Engine;
@@ -195,6 +215,12 @@ fn picture_json(image: &gpui::Image) -> Option<Value> {
     let (w, h) = crate::picture::size(&image.bytes).map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
     let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
     Some(json!({ "src": format!("data:{mime};base64,{data}"), "w": w, "h": h }))
+}
+
+/// Echoes are timed in a test run only (`drawer.page.echo`).
+fn timed() -> bool {
+    static TIMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TIMED.get_or_init(|| std::env::var_os("OTTOSPACE_E2E").is_some())
 }
 
 /// The p50, p95 and longest of `times`, in ms, and how many.
@@ -280,10 +306,12 @@ impl Workspace {
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
             (t.unread_lines(), kinds.join("\n"))
         });
+        let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
         // As the native composer's button (`start_button`): Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
-            (Some(chat::Primary::Resume | chat::Primary::Start), Some(true)) => Some("Resume session"),
-            (Some(chat::Primary::Resume | chat::Primary::Start), Some(false)) => Some("Start agent"),
+            (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) => {
+                Some(crate::talk::start_words(resumes).0)
+            }
             _ => None,
         };
         Some(chat_page::Foot {
@@ -305,6 +333,7 @@ impl Workspace {
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
+            unread_open,
         })
     }
 
@@ -339,6 +368,7 @@ impl Workspace {
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let signature = self.signature(subject, still, &foot_text);
+        let rows_signature = self.signature(subject, still, "");
         let mut sent = self.drawer.page.borrow_mut();
         if !sent.ready || signature.is_none() || sent.signature == signature {
             return;
@@ -368,25 +398,29 @@ impl Workspace {
             sent.rows.clear();
             sent.links.clear();
             sent.foot.clear();
+            sent.pictures.clear();
         }
         let mut changed = serde_json::Map::new();
-        let mut order = Vec::new();
-        let mut links = HashMap::new();
-        for row in &view.rows {
-            let (id, value) = self.row_json(subject, row, &mut links);
-            order.push(id);
-            let text = value.to_string();
-            if sent.rows.get(&id) != Some(&text) {
-                changed.insert(id.to_string(), value);
-                sent.rows.insert(id, text);
+        let order: Vec<u64> = view.rows.iter().map(row_id).collect();
+        // A key changes the composer alone: the rows (their pictures too) are not made again.
+        if reset || sent.rows_signature != rows_signature {
+            let mut links = HashMap::new();
+            for row in &view.rows {
+                let value = self.row_json(subject, row, &mut links, &mut sent.pictures);
+                let text = value.to_string();
+                if sent.rows.get(&row_id(row)) != Some(&text) {
+                    changed.insert(row_id(row).to_string(), value);
+                    sent.rows.insert(row_id(row), text);
+                }
             }
+            sent.rows.retain(|id, _| order.contains(id));
+            // The last few pushes': a click on the page is a frame or two behind.
+            if sent.links.len() == 16 {
+                sent.links.pop_front();
+            }
+            sent.links.push_back((view.revision, links));
+            sent.rows_signature = rows_signature;
         }
-        sent.rows.retain(|id, _| order.contains(id));
-        // The last few pushes': a click on the page is a frame or two behind.
-        if sent.links.len() == 16 {
-            sent.links.pop_front();
-        }
-        sent.links.push_back((view.revision, links));
         sent.serial += 1;
         if reset {
             sent.began = sent.serial;
@@ -403,6 +437,10 @@ impl Workspace {
             "dropped": view.dropped,
         });
         if sent.foot != foot_text {
+            let draft = foot_json["draft"].to_string();
+            if sent.draft != draft {
+                (sent.draft, sent.draft_at) = (draft, sent.serial);
+            }
             patch["foot"] = foot_json;
             sent.foot = foot_text;
             // A key's echo rides on this push.
@@ -417,22 +455,28 @@ impl Workspace {
 
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
     /// notice's fixed words.
-    fn row_json(&self, subject: &Subject, row: &Row, links: &mut HashMap<u64, Vec<Target>>) -> (u64, Value) {
+    fn row_json(
+        &self,
+        subject: &Subject,
+        row: &Row,
+        links: &mut HashMap<u64, Vec<Target>>,
+        pictures: &mut HashMap<String, Option<Value>>,
+    ) -> Value {
         let mut value = serde_json::to_value(row).unwrap_or(Value::Null);
-        let id = match row {
-            Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
-            Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } => *id,
-            Row::Call(call) => call.id,
-        };
         match row {
             Row::Say { id, text, .. } => {
                 let parsed = self.drawer.looks.get(subject).and_then(|look| look.blocks(*id));
                 let blocks = parsed.unwrap_or_else(|| std::rc::Rc::new(markdown::parse(text, None)));
                 let mut targets = Vec::new();
-                let src = |path: &str| match self.drawer.thumbs.get(path) {
-                    Some(crate::conversation::Thumb::Ready(image)) => picture_json(image),
-                    _ => None,
-                };
+                // Each read picture encoded once (`pictures`): not again for every push.
+                let mut read = Vec::new();
+                crate::conversation::images(&blocks, &mut |path| read.push(path.to_string()));
+                for path in read {
+                    if let Some(crate::conversation::Thumb::Ready(image)) = self.drawer.thumbs.get(&path) {
+                        pictures.entry(path).or_insert_with(|| picture_json(image));
+                    }
+                }
+                let src = |path: &str| pictures.get(path).cloned().flatten();
                 value["blocks"] = blocks_json(&blocks, &mut targets, &src);
                 links.insert(*id, targets);
                 // The words are in the blocks.
@@ -446,7 +490,7 @@ impl Workspace {
             }
             _ => {}
         }
-        (id, value)
+        value
     }
 
     /// The page in the drawer, in place of the native rows (and, `chat_page_footed`, the composer),
@@ -523,10 +567,13 @@ impl Workspace {
                 let at = |[x, y, w, h]: [f32; 4]| {
                     gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
                 };
-                let Some(field) = field.map(at) else { return };
-                drawn.borrow_mut().set_page(field, caret.map(at));
+                // Before the page reported its field (the first frames), the page's bounds: no key lost.
+                let field = field.map(at);
+                if let Some(field) = field {
+                    drawn.borrow_mut().set_page(field, caret.map(at));
+                }
                 if active {
-                    window.handle_input(&focus, gpui::ElementInputHandler::new(field, entity), cx);
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
                 }
             },
         )
@@ -541,6 +588,14 @@ impl Workspace {
         let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, cx)).map(|(r, strip)| {
             let float = at([r[0], r[1] - 40., r[2], 36.]).flex().rounded_md().occlude();
             float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
+        });
+        // Files from Finder, while the message can be written: their paths into it, quoted, as the
+        // native composer takes them.
+        let body = body.when(self.model.shown_draft_chat().is_some(), |body| {
+            body.on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
+                let (paths, unreadable) = crate::dropped_names(dropped.paths());
+                drop(this.dispatch(Action::TalkDrop { paths, unreadable }, this.input, window, cx));
+            }))
         });
         Some(body.child(input).children(ring).children(strip).into_any_element())
     }
@@ -560,14 +615,26 @@ impl Workspace {
 
     /// The page's transcript has text selected: ⌘C has something to copy.
     pub(crate) fn chat_page_selected(&self) -> bool {
-        self.drawer.page.borrow().selection && self.chat_page_subject().is_some()
+        self.drawer.page.borrow().selection && self.chat_page_subject().is_some() && self.chat_page_keyed()
+    }
+
+    /// The drawer has the keyboard (its field, or the drawer itself): ⌘C is its, not a terminal's
+    /// the user moved to since selecting in the page.
+    fn chat_page_keyed(&self) -> bool {
+        use ottospace_core::model::Mode;
+        let writable = self.model.shown_draft_chat().is_some();
+        matches!((self.model.mode(), writable), (Mode::Talk, _) | (Mode::Normal, false))
     }
 
     /// ⌘C with the page's transcript selected: the page is asked for its words (`Ask::Copied`).
     /// False: the page has none selected.
     pub(crate) fn chat_page_copy(&self) -> bool {
         let mut sent = self.drawer.page.borrow_mut();
-        if !sent.selection || self.chat_page_subject().is_none() || self.input != Origin::User {
+        if !sent.selection
+            || self.chat_page_subject().is_none()
+            || !self.chat_page_keyed()
+            || self.input != Origin::User
+        {
             return false;
         }
         sent.serial += 1;
@@ -600,7 +667,16 @@ impl Workspace {
             let sent = self.drawer.page.borrow();
             let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
+            // A place in the draft measured on an older one (a key came between): dropped.
+            let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
+                && serde_json::from_str::<Value>(&message)
+                    .ok()
+                    .and_then(|m| m["seen"].as_u64())
+                    .is_none_or(|seen| seen < sent.draft_at);
             drop(sent);
+            if stale {
+                continue;
+            }
             match asked {
                 Ok(ask) => self.with_origin(Origin::User, |this| this.chat_page_asked(&subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
@@ -660,13 +736,17 @@ impl Workspace {
             },
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
-            Ask::Picture { id, n } => {
+            Ask::Unread => {
+                let look = self.drawer.looks.entry(subject.clone()).or_default();
+                look.unread = !look.unread;
+            }
+            Ask::Picture { id, n, cmd } => {
                 let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
                 let mut all = Vec::new();
                 crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
                 let pictures = self.shown_pictures(&blocks);
                 if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
-                    self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, false, window, cx);
+                    self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, cmd, window, cx);
                 }
             }
             Ask::DiffPath { id, file, cmd } => {

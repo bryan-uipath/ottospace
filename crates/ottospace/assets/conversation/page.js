@@ -13,6 +13,8 @@
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  // The push whose draft the composer shows: its places are measured on it.
+  let footSerial = 0;
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
 
@@ -289,6 +291,9 @@
       head.appendChild(send);
     }
     d.appendChild(head);
+    // Scrolls past a few: the field stays in reach.
+    const list = el("div", "rows");
+    d.appendChild(list);
     q.rows.forEach((r, n) => {
       const item = el("div", "qitem");
       item.appendChild(el("span", "n", String(n + 1)));
@@ -298,7 +303,7 @@
       const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
       acts.appendChild(edit); acts.appendChild(x);
       item.appendChild(acts);
-      d.appendChild(item);
+      list.appendChild(item);
     });
     return d;
   }
@@ -320,7 +325,7 @@
     const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
     for (let i = 0; i < cuts.length; i++) {
       const at = cuts[i];
-      if (at === t.caret && s0 === s1) box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
       const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : ""].join(" ").trim();
@@ -384,19 +389,32 @@
       if (o.snooze) { d.appendChild(link(null, "Snooze", "offer-snooze", "snooze")); d.appendChild(document.createTextNode("·")); }
       d.appendChild(link("done", "✓ Done", "offer-done", "done"));
     }
-    if (f.unread) { const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; d.appendChild(u); }
+    if (f.unread) {
+      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
+      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
+    }
     return d;
   }
 
   // The composer's dock, drawn anew from the app's `foot`; none: the app draws it natively.
   function drawFoot(f) {
     composer = f;
+    const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
     if (o) foot.appendChild(o);
     if (f.brief) foot.appendChild(brief(f.brief));
     foot.appendChild(composerEl(f));
+    // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
+    const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
+    if (!box) return;
+    box.scrollTop = top;
+    if (c) {
+      const r = c.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+      else if (r.top < b.top) box.scrollTop -= b.top - r.top;
+    }
   }
 
   // ---- Places in the draft ----
@@ -440,7 +458,7 @@
     const said = JSON.stringify([Math.round(r.left), Math.round(r.top), up, down]);
     if (said === caretSaid) return;
     caretSaid = said;
-    post({ t: "caret", rect: [r.left, r.top, r.width, r.height], up, down });
+    post({ t: "caret", rect: [r.left, r.top, r.width, r.height], up, down, seen: footSerial });
   }
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
@@ -485,6 +503,7 @@
     anchor = null;
     report();
     const serial = patch.serial;
+    if (patch.foot !== undefined) footSerial = serial;
     requestAnimationFrame(() => post({ t: "drew", serial }));
   };
 
@@ -525,7 +544,7 @@
       return;
     }
     const pic = e.target.closest("img[data-pic]");
-    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic }); return; }
+    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic, cmd: e.metaKey }); return; }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
     const head = e.target.closest("summary");
@@ -560,7 +579,7 @@
     if (t.closest(".field .text") && composer && composer.draft) {
       e.preventDefault();
       const at = composer.draft.text ? placeAt(e.clientX, e.clientY) : 0;
-      if (at != null) { dragging = true; dragAt = at; post({ t: "press", at, count: Math.min(e.detail || 1, 3), shift: e.shiftKey }); }
+      if (at != null) { dragging = true; dragAt = at; post({ t: "press", at, count: Math.min(e.detail || 1, 3), shift: e.shiftKey, seen: footSerial }); }
       return;
     }
     if (t.closest(".composer")) { e.preventDefault(); post({ t: "keys" }); }
@@ -570,7 +589,7 @@
     const box = textBox().getBoundingClientRect();
     const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 1), y = Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1);
     const at = placeAt(x, y);
-    if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at }); }
+    if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at, seen: footSerial }); }
   });
   addEventListener("mouseup", () => { dragging = false; });
 
