@@ -39,8 +39,14 @@ of its own.
   A reply's markdown is the shell's own parse (`markdown::Block`), sent as plain spans.
 - **Page → core:** `console.log("ottospace-chat:" + json)`, heard only from this page's handler
   (`Shapes { chat: true }`), at most 256 queued. A closed set, parsed by `chat_page::ask`:
-  `ready`, `group {id}`, `row {id}`, `link {id, n, cmd}`, `controls {rects}`. Anything else, an id not
-  on show, a link on a row that is not a reply's, or more than 256 KB is refused and logged.
+  `ready`, `group {id}`, `row {id}`, `link {id, n, cmd}`, `controls {rects}`. Each carries its
+  conversation's key and the transcript revision the page drew. Anything else, another
+  conversation's key, an id not on show, a link on a row that is not a reply's, a click on a row
+  whose content changed since that revision (a replaced file's rows, a reply whose links moved), or
+  more than 256 KB is refused and logged.
+- **Revisions:** `Transcript::revision` bumps on every change to an entry's content; each entry keeps
+  its own (`Item::rev`). A watched file read anew starts its ids again, never its revisions. The
+  native parse cache and the page's pushes are keyed on them.
 - Each ask becomes what the native control does: a group or row's toggle is the drawer's look
   (`toggle_group`, `toggle_row`); a link is the native link's `open_link`, as `Origin::User`, by
   index into the shell's own targets, never a URL from the page. In slice 2 the composer's asks map
@@ -63,13 +69,22 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. The fl
 Chromium (lite, or the web build with Chromium not started) changes nothing
 (`web_conversation_without_chromium_keeps_the_native_drawer`).
 
+## Decided (Bryan, 2026-12-06)
+
+- A group's title: the first sentence of the agent's prose just before it (cut), else its first
+  call's description, else "N calls" (`transcript::groups`, `transcript::lead`): native and page alike.
+- Edit diffs and local image thumbnails in the page: slice 2.
+- Call durations: core call timing, separate work.
+- Clicks carry the revision drawn; the core refuses a stale one.
+- The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
+
 ## Phasing
 
 1. **Slice 1 (this):** the transcript (everything above the composer) is the page: replies as
    markdown, the user's messages, tool groups as cards with the braille meter and a row per call
    with its icon, the working line (spinner, shimmer, time, `↓ 2.1k tokens`, esc esc to stop; the
    latest thought when the model has it). Clicks act as the native drawer's. Composer native.
-2. **Slice 2:** the composer, queue, brief and suggested reply in the page. The composer keeps the
+2. **Slice 2:** the composer, queue, brief and suggested reply in the page; edit diffs and local image thumbnails in the transcript. The composer keeps the
    mockup's glowing block caret (a caret element of its own, not the system's) and its cyan glow
    ring. Then the acceptance criteria below, then the flag on by default.
 3. **Then:** the cards (allow/deny, questions), btw, the switcher; the lite build removed.
@@ -138,5 +153,6 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 - Core: `chat_page` (the view-model, `ask` and its refusals). Shell: the document's CSP, no
   `innerHTML`/`eval`, link numbering.
 - E2E: under `OTTOSPACE_E2E_WEB` with `OTTOSPACE_FEATURES=web_conversation`, the web bundle's binary
-  named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build).
+  named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
+  label `pr-e2e-web` runs them on a pull request).
 - Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened).

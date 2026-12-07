@@ -93,9 +93,9 @@ pub struct Look {
     open: HashSet<u64>,
     /// Groups of calls the user opened, by their first row's id (`transcript::groups`).
     groups: HashSet<u64>,
-    /// Each reply's blocks, by entry, with the length of text they were made from and the
+    /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
-    parsed: HashMap<u64, ((usize, usize), Rc<Vec<Block>>)>,
+    parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
     /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
     details: bool,
     unread: bool,
@@ -139,7 +139,7 @@ struct Rows {
     drilled: Option<String>,
 }
 
-type RowLook = ((usize, Option<ottospace_core::transcript::Call>, bool), bool);
+type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -720,11 +720,12 @@ impl Workspace {
             look.parsed.retain(|id, _| ids.contains(id));
             for item in chat.transcript.items() {
                 let Entry::Assistant { text, .. } = &item.entry else { continue };
-                let made = (text.len(), crate::syntax::built());
+                // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
+                let made = (item.rev, crate::syntax::built());
                 if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
-                recoloured |= look.parsed.get(&item.id).is_some_and(|((len, _), _)| *len == text.len());
+                recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
@@ -1041,9 +1042,6 @@ impl Workspace {
         let key = crate::talk::key(subject);
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
-            let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-            let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(page).children(brief);
-            let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
             // What ottospace added stays native, over the page, and the offer and unread lines under
             // it: slice 1's page draws neither.
             let drilled = chat.drilled().is_some();
@@ -1053,23 +1051,9 @@ impl Workspace {
             let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
             let foot = (offer.is_some() || unread.is_some())
                 .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
-            return div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .children(watching)
-                .children(context.map(|dot| div().px_3().pt_2().child(dot)))
-                .child(list)
-                .children(foot)
-                .children(self.chat_summary(subject, chat, cx))
-                .children(self.chat_card(subject, chat, cx))
-                .children(self.chat_ended(subject, chat, cx))
-                .child(self.chat_composer(subject, chat, cx))
-                .into_any_element();
+            let over = context.map(|dot| div().px_3().pt_2().child(dot).into_any_element());
+            let under = foot.map(IntoElement::into_any_element);
+            return self.chat_frame(subject, chat, over, page, under.into_iter().collect(), cx);
         }
         self.drawer.texts.begin(subject);
         let look = self.drawer.looks.get(subject);
@@ -1218,15 +1202,34 @@ impl Workspace {
             !away,
             moved,
         );
-        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
-        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list =
-            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).children(brief);
         let latest = away.then(|| {
             let subject = subject.clone();
             self.talk_button("chat-latest", "↓ Jump to latest", "Back to the newest message")
                 .on_click(cx.listener(move |this, _, _, cx| this.chat_latest(&subject, cx)))
         });
+        let latest = latest.map(|button| div().flex().justify_center().py_0p5().child(button).into_any_element());
+        let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+        let rows =
+            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
+        self.chat_frame(subject, chat, None, rows, latest.into_iter().chain(working).collect(), cx)
+    }
+
+    /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
+    /// above, the opened brief floating over its foot, `under` below it, then the summary, the
+    /// card, the ended line and the composer. One place: both renderers get every part.
+    fn chat_frame(
+        &self,
+        subject: &Subject,
+        chat: &chat::Chat,
+        over: Option<AnyElement>,
+        rows: AnyElement,
+        under: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = &chat.transcript;
+        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
+        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
+        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows).children(brief);
         let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // As wide as the drawer, never wider: text wraps, code scrolls sideways.
         div()
@@ -1238,9 +1241,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .children(watching)
+            .children(over)
             .child(list)
-            .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
-            .children(self.chat_working(subject, chat))
+            .children(under)
             .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
@@ -1516,7 +1519,7 @@ impl Workspace {
                         self.gist_row(subject, key, id, mark, head, body, cx)
                     }
                     None => {
-                        let line = format!("{tool} · {label}");
+                        let line = ottospace_core::chat_page::call_line(tool, label);
                         self.row(subject, key, id, mark, line, detail.text(), cx)
                     }
                 };
@@ -1532,7 +1535,7 @@ impl Workspace {
             }
             Entry::Note { note, text } => {
                 // Untrusted words on one line, after fixed ones.
-                let words = clean(text.text()).split_whitespace().collect::<Vec<_>>().join(" ");
+                let words = ottospace_core::chat_page::note_words(text.text());
                 let lead = ottospace_core::chat_page::note_lead(*note, words.is_empty());
                 div()
                     .id(ElementId::Name(format!("chat-note:{key}:{id}").into()))
@@ -1546,7 +1549,7 @@ impl Workspace {
                     .into_any_element()
             }
             Entry::AutoDenied { tool, label, reason, detail } => {
-                let line = format!("Denied without asking ({reason}): {tool} · {label}");
+                let line = ottospace_core::chat_page::denied_line(reason, tool, label);
                 self.row(subject, key, id, div().text_color(rgb(theme::ERROR)).child("✕"), line, detail.text(), cx)
             }
             Entry::Notice(notice) => match divider(notice) {

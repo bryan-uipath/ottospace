@@ -453,6 +453,10 @@ Design note: `docs/ai/attention/plan.md`.
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no
   app-window suite; `pr-e2e-apps` adds `cargo e2e-apps`. One job either way. Another label tests
   nothing. Not a required check.
+- `.github/workflows/e2e-web.yml`, on a pull request by the label `pr-e2e-web`: builds the web bundle
+  (`scripts/web-bundle`) and runs the e2e tests that need it (`OTTOSPACE_E2E_WEB_BIN`: the
+  conversation's page), which `cargo e2e`'s lite build skips. Without the label it skips before a
+  runner is taken. Not a required check.
 - Unused code is deleted, or its `cfg`/visibility fixed. A library's `pub` item that no crate uses
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
@@ -465,7 +469,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`, `e2e-web`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.

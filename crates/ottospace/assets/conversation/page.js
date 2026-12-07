@@ -11,12 +11,13 @@
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
-  let key = "", still = false, working = null, workingEl = null, droppedEl = null;
+  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null;
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
 
-  // Each says whose page it was: a click heard after a switch is refused, not read as the next one's.
-  const post = m => console.log("ottospace-chat:" + JSON.stringify({ ...m, key }));
+  // Each says whose page it was and the revision drawn: a click heard after a switch, or on a row
+  // changed since, is refused, not read as the next one's.
+  const post = m => console.log("ottospace-chat:" + JSON.stringify({ ...m, key, rev: revision }));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -190,6 +191,7 @@
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; }
     key = patch.key;
+    revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
     for (const [id, r] of Object.entries(patch.rows)) {
