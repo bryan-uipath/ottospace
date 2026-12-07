@@ -845,6 +845,7 @@ impl Workspace {
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
+        crate::chat_trace::mark("key", || serde_json::json!({}));
         if self.transcript_escape(key, mods) {
             cx.notify();
             return cx.stop_propagation();
@@ -1033,6 +1034,7 @@ impl Workspace {
     /// Opens or closes the group with row `id`: every row's id kept, so it stays open when its
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
+        crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         let Some(chat) = self.model.chat(subject) else { return };
         let all: Vec<&Item> = chat.transcript.items().collect();
         let look = self.drawer.looks.entry(subject.clone()).or_default();
@@ -1041,6 +1043,7 @@ impl Workspace {
             return;
         };
         let ids: Vec<u64> = all[group.items.clone()].iter().map(|item| item.id).collect();
+        crate::chat_trace::mark("toggle_open", || serde_json::json!({ "open": !group.open }));
         if group.open {
             look.groups.retain(|id| !ids.contains(id));
             look.open.retain(|id| !ids.contains(id));
@@ -1059,12 +1062,20 @@ impl Workspace {
         if let Some(page) = self.chat_page_body(subject, cx) {
             // The page draws the composer too (slice 2): what docks on it, the offer line, the
             // brief; native stay the context dot, the watch banner and an ended agent's details.
-            if self.chat_page_footed(subject) {
+            if self.chat_page_placed(subject) {
                 let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
                 let drilled = chat.drilled().is_some();
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+                // Until it painted this conversation at its size, the native drawer covers it (and its
+                // foot line, which the page's composer replaces): never a blank or stretched frame.
+                let cover = (!self.chat_page_shown()).then(|| {
+                    let native = div().size_full().flex().flex_col().child(self.chat_body_native(subject, chat, cx));
+                    let native = native.children(self.agent_foot(subject, cx));
+                    div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
+                });
                 return div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -1076,6 +1087,7 @@ impl Workspace {
                     .children(context.map(|dot| div().px_3().pt_2().child(dot)))
                     .child(page)
                     .children(self.chat_ended(subject, chat, cx))
+                    .children(cover)
                     .into_any_element();
             }
             // What ottospace added stays native, over the page, and the offer and unread lines under
@@ -1091,6 +1103,13 @@ impl Workspace {
             let under = foot.map(IntoElement::into_any_element);
             return self.chat_frame(subject, chat, over, page, under.into_iter().collect(), cx);
         }
+        self.chat_body_native(subject, chat, cx)
+    }
+
+    /// The conversation drawn natively, every part of it.
+    fn chat_body_native(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> AnyElement {
+        let t = &chat.transcript;
+        let key = crate::talk::key(subject);
         self.drawer.texts.begin(subject);
         let look = self.drawer.looks.get(subject);
         let scroll = look.map(|look| look.scroll.clone()).unwrap_or_default();

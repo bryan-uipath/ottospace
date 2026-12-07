@@ -45,7 +45,8 @@ pub enum Row {
         streaming: bool,
     },
     /// A run of calls (`transcript::groups`): its title (none: its count says it), its calls'
-    /// states as the meter counts them, its rows while open.
+    /// states as the meter counts them, its rows (closed ones while it is closed: the page opens it
+    /// at the user's click, before the shell's push agrees).
     Group {
         id: u64,
         born: u64,
@@ -215,10 +216,10 @@ pub fn view(t: &Transcript, look: &Look) -> View {
             // As the native head: no time while a call runs and the glyphs are still.
             let ticks = count(Call::Running) == 0 || !look.still;
             let time = group.took(&all, look.now).filter(|_| ticks).map(transcript::lasted);
-            let calls = match group.open {
-                true => all[group.items.clone()].iter().filter_map(|item| call_row(item, look)).collect(),
-                false => Vec::new(),
-            };
+            // Closed, its rows closed too: a head and its rows, never their input and output.
+            let shut = Look { row_open: &|_| false, ..*look };
+            let rows_look = if group.open { look } else { &shut };
+            let calls = all[group.items.clone()].iter().filter_map(|item| call_row(item, rows_look)).collect();
             rows.push(Row::Group {
                 id: all[n].id,
                 born: all[n].born,
@@ -625,6 +626,11 @@ pub enum Ask {
     },
     /// The draft drawn: its echo (`serial`: the push that carried it).
     Drew(u64),
+    /// Something on the page moves (a spinner, the shimmer, the caret's blink, a transition), or
+    /// nothing does any more: the shell begins its frames at the display's rate meanwhile.
+    Moving(bool),
+    /// The page changed by itself (its clock ticked): a frame to show it.
+    Frame,
     /// The frame times of the last scroll, in ms: how many, p50, p95, the longest.
     Frames {
         n: usize,
@@ -653,10 +659,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
+    // A closed group's rows are in the view, not on show.
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
             Row::Call(call) => vec![(call.id, call.born)],
-            Row::Group { calls, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
+            Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
             _ => Vec::new(),
         })
     };
@@ -785,7 +792,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let file = value["file"].as_u64().ok_or("no file")? as usize;
             let rows = view.rows.iter().flat_map(|row| match row {
                 Row::Call(call) => vec![call],
-                Row::Group { calls, .. } => calls.iter().collect(),
+                Row::Group { calls, open: true, .. } => calls.iter().collect(),
                 _ => Vec::new(),
             });
             drawn(calls().collect(), id)?;
@@ -806,6 +813,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             Ok(Ask::Copied { serial, part, of, text: text.to_string() })
         }
         Some("drew") => Ok(Ask::Drew(value["serial"].as_u64().ok_or("no serial")?)),
+        Some("moving") => Ok(Ask::Moving(value["on"] == true)),
+        Some("frame") => Ok(Ask::Frame),
         Some("frames") => {
             let f = |key: &str| value[key].as_f64().filter(|v| v.is_finite() && *v >= 0.).map(|v| v as f32);
             let n = value["n"].as_u64().ok_or("no count")? as usize;
@@ -974,7 +983,9 @@ mod tests {
             (title.as_deref(), *count, *done, *failed, *running, *open),
             (Some("Looking"), 2, 1, 1, false, false)
         );
-        assert!(calls.is_empty(), "a closed group sends no rows");
+        // Its rows ride along, closed, for the page to open at the click; a click on one is refused.
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
     }
@@ -1061,14 +1072,19 @@ mod tests {
             ask(&m.to_string(), &view, "1")
         };
         assert_eq!(asked(json!({"t": "ready"})), Ok(Ask::Ready));
+        assert_eq!(asked(json!({"t": "moving", "on": true})), Ok(Ask::Moving(true)));
+        assert_eq!(asked(json!({"t": "moving"})), Ok(Ask::Moving(false)));
+        assert_eq!(asked(json!({"t": "frame"})), Ok(Ask::Frame));
         assert_eq!(asked(json!({"t": "group", "id": group})), Ok(Ask::Group(group)));
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
         assert_eq!(
             asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
             Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
         );
-        // A row inside a closed group is not on show; a group's id is not a row's; a call has no links.
+        // A row inside a closed group is in the view, not on show; a group's id is not a row's; a
+        // call has no links.
         assert!(asked(json!({"t": "row", "id": ids[2]})).is_err());
+        assert!(asked(json!({"t": "diff_path", "id": ids[2], "file": 0})).is_err());
         assert!(asked(json!({"t": "group", "id": lone})).is_err());
         assert!(asked(json!({"t": "link", "id": lone, "n": 0})).is_err());
         // Another conversation's click, or one that names none, is not this one's.

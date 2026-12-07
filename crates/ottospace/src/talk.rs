@@ -799,7 +799,7 @@ impl Workspace {
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
-    fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -1210,8 +1210,9 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            // The page's composer has the model and mode as chips (`chat_page`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_footed(&talk.task)));
+            // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
+            // native drawer over it draws this line (`chat_body`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {

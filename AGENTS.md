@@ -410,6 +410,10 @@ Design note: `docs/ai/attention/plan.md`.
   (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
+- `scripts/chat-latency --bin <web bundle>` times the conversation page against the native drawer
+  (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
+  the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`
+  request's events, as real input. See `docs/ai/web-conversation.md`.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
   fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos

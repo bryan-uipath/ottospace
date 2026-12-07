@@ -14,8 +14,10 @@ of its own.
 ## Hosting
 
 - One page, `CHAT` in `web.rs`'s `cef_pages`, beside the web panes: windowless (OSR), its frames
-  IOSurfaces drawn by GPUI's `surface`, a paint rings `PAINTED` as for web panes. Opened the first
-  time the drawer shows with the flag on; hidden (`was_hidden`) while the drawer is.
+  IOSurfaces drawn by GPUI's `surface`, a paint rings `PAINTED` as for web panes. Opened warm while
+  the flag is on, its first paint off show; never `was_hidden` (Chromium drops a hidden page's
+  tiles), sent no begin frames while the drawer is closed, and kept at its size: a reopen draws its
+  last frame. Its frames are the app's (below).
 - Its size is the transcript's place in the drawer (slice 1: everything above the composer). The
   page lays out to its viewport; the shell never measures its content.
 - The page owns scrolling: stick to the bottom while it is there, and the row a click opens stays
@@ -124,9 +126,70 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   21–23 / 26–28, native 1–5 / 7–8). Native is timed to its render, the page to the first GPUI frame
   after Chromium painted the push. The gap is the OSR hand-off the latency study measures
   (`docs/ai/web-conversation-perf.md`, #809): Chromium's idle begin-frame, paint to app, the next GPUI
-  frame; the core, bridge and DOM take 1–2 ms. Its fix (the app drives Chromium's begin-frames, the
-  push sent at once, not in `render`) is the next step before the flag defaults on. Scrolling 400
+  frame; the core, bridge and DOM take 1–2 ms. Fixed by the app driving the page's frames (below).
+  Scrolling 400
   kept replies with code: p50 16.7 ms, p95 16.8 ms (60 Hz) at rest; p95 33 ms under a load average of 30 (one missed refresh).
+
+## The page draws on the app's frames
+
+`external_begin_frame_enabled`: Chromium paints only when the app sends a begin frame (`web.rs`,
+`begin`, `pace_at`).
+
+- A push is sent as soon as the model changes (`chat_page_soon`, deferred from `dispatch`), never in
+  `render`, and a begin frame follows it. Each message from the page asks one too.
+- **The tail's cause:** CEF serves one begin frame at a time, and one that begins before the
+  renderer has the change paints nothing; Chromium's own scheduler then waits for the next. The
+  study's 52 ms p95 and 344 ms stalls were that. So after a change the app sends one a refresh until
+  a paint comes (at most 30), then a few more (`Frame::train`) for what settles after.
+- The next paced begin frame goes as soon as the last painted, a refresh after it began at the
+  soonest (`hold`): a frame slower than a refresh (a long transcript scrolled) is not left a refresh
+  idle. A change's goes at once.
+- While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
+  one when its text changes. At rest none: no paint, no frame.
+- A paint draws the window at once (`window.draw`, 1–3 ms), as a native key's echo is, not at the
+  next display-link frame.
+- A group opens and closes on the click (`held`), its closed calls already in the page; the core's
+  push confirms (`clicks`) and a refused click's row is sent again, reverting it.
+- The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
+  drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
+  conversation: a resize after draws its last frame stretched until the new one, as before. Off
+  show its clock and spinners wait (`__shown`) and its messages draw nothing.
+
+Measured with `scripts/chat-latency` (`OTTOSPACE_CHAT_TRACE`), release, 1024x674, 60 Hz, 40 clicks,
+43 keys, 30 opens each, ms p50 / p95. On screen is modelled: a refresh after the frame's display
+link began, a frame drawn outside it a refresh after the next. Native varies by run on this machine.
+
+| | before (#817) | after | native |
+|---|---|---|---|
+| click on a group → on screen | 52.6 / 67.1 | 36.5 / 41.6 | 19.8–25.4 / 24.3–33.1 |
+| key echo, app's measure (key → frame) | 24.3 / 30.8 | 11.4 / 15.5 | 0.6–6.7 / 3.4–14.0 |
+| key → on screen | 40.7 / 47.2 | 35.2 / 38.6 | 22.8–28.9 / 30.9–31.5 |
+| first open (shown → page on screen) | 120.3 / 125.6 | 97.4 / 108.6 | |
+| warm reopen (page on screen) | 16.6 / 16.6, its fresh paint 33.2 | 16.6 / 16.6, no repaint | |
+| at rest, per second | 2 renders, 0 paints | 2 renders, 0 paints, 0 begin frames | |
+
+### Beyond the drawer: a page per conversation pane
+
+The drawer is expected to go (conversations in panes, `pane_tabs`). What is the page's own is
+already per page: `web::Frame` (its size, scale, `laid`, `seq`, the begin-frame `train`, `waiting`,
+`moving`) and the page's script, which knows only the conversation pushed to it. What is the
+drawer's is a handful of singletons, each becoming keyed by the page's host (the drawer, or a
+conversation pane's id):
+
+- `CHAT` (one `Page`) → a small map or pool of pages, one per conversation pane on show plus one
+  warm spare, the least recently shown closed past the pool's size (each page is a renderer).
+- `PACE` (one timer) → still one timer: `paced` walks every page and sends each its due begin frame.
+- `Sent` (`drawer.page`) → one per page: its pushes, rows, `held` clicks, `shown`.
+- `chat_page_subject` / `chat_page_held` (from `model.talk`) → the subject of the pane that owns the
+  page; `chat_sync`'s `shown` → that pane on show.
+- The warm size hint (`drawer.body`) → the pane's rect, or the last size the spare was laid out at.
+- `Ask` dispatch stays as it is: every ask is checked against the view that page was sent, and user
+  acts only while its pane shows.
+
+First open is mostly the page laying out again at its real place (its warm size is the drawer's);
+the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
+push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
+for it: a click shows before its push (8 ms there), a key's push carries the foot alone (1.4 ms).
 
 ## Acceptance criteria, before the flag is on by default
 
@@ -134,14 +197,14 @@ Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 33 ms (two frames) and < 100 ms. Done |
+| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`. Done. IME: no socket request types marked text; to add. Image paste: native path, page chip; e2e to add |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
-| First paint fast, no blank flash | page kept warm, state pushed before it shows; flag-on → first rows painted |
+| First paint fast, no blank flash | page kept warm (below), the native drawer over it until it drew its rows: `scripts/chat-latency --first` |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
 Dictation is kept exactly: Right Option, the mic, strip, cancel and keep controls, the ⇧ variant,

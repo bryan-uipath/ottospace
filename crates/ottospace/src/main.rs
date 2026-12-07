@@ -80,6 +80,7 @@ mod caps_return;
 mod changes;
 mod chat_page;
 mod chat_select;
+mod chat_trace;
 mod child;
 mod city;
 mod city_gpu;
@@ -2289,6 +2290,7 @@ impl Workspace {
         this.web.start();
         if this.web.running() {
             cx.spawn_in(window, async move |this, cx| {
+                let mut chat_seen = 0;
                 loop {
                     web::PAINTED.rung().await;
                     // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
@@ -2297,11 +2299,20 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.chat_page_heard(window, cx);
-                        cx.notify()
+                        cx.notify();
+                        (this.web.chat_seq(), this.chat_page_shown())
                     });
-                    if told.is_err() {
-                        return;
+                    let Ok((seq, draw)) = told else { return };
+                    // The drawer page's new frame drawn at once, as a native key's echo is: not a
+                    // display-link wait (~8 ms). The draw takes 1-3 ms.
+                    if draw && seq != chat_seen {
+                        let t = Instant::now();
+                        if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                            return;
+                        }
+                        chat_trace::mark("forced_draw", || serde_json::json!({"ms": t.elapsed().as_secs_f64() * 1e3}));
                     }
+                    chat_seen = seq;
                 }
             })
             .detach();
@@ -2374,6 +2385,7 @@ impl Workspace {
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        self.chat_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -4767,9 +4779,11 @@ impl Workspace {
                 this.swap_origin(origin)
             });
             let mut made = true;
+            // Measurement (`scripts/chat-latency`): as real input, no frame drawn around the events.
+            let draw = std::env::var_os("OTTOSPACE_INJECT_NO_DRAW").is_none();
             for event in events {
                 // An error: the window is gone, and `view` with it.
-                if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                if draw && cx.update(|window, cx| window.draw(cx).clear()).is_err() {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -4777,7 +4791,9 @@ impl Workspace {
                     break;
                 }
             }
-            let _ = cx.update(|window, cx| window.draw(cx).clear());
+            if draw {
+                let _ = cx.update(|window, cx| window.draw(cx).clear());
+            }
             let _ = this.update(cx, |this, _| {
                 this.injected = false;
                 this.swap_origin(before.unwrap_or(Origin::User));
@@ -10946,6 +10962,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        chat_trace::mark("render", || serde_json::json!({ "n": self.renders, "forced": self.injected }));
         terminal::frame_begun();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
         // keyboard, in the window that has it, is focused.
@@ -10971,9 +10988,14 @@ impl Render for Workspace {
             pages.iter().map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id)));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
-        // The conversation's page, kept warm once opened, painting only while on show.
+        // The conversation's page, made warm with the flag, painting only while on show; told what a
+        // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
-        self.web.chat_sync(self.chat_page_on(), chat_shown);
+        // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
+        let body = self.drawer.body.get().size;
+        let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
+        self.web.chat_sync(self.chat_page_on(), chat_shown, Some(body).filter(|(w, h)| *w > 0 && *h > 0));
+        self.chat_page_sync();
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -11251,6 +11273,7 @@ impl Render for Workspace {
 /// `render` (layout, prepaint and paint).
 fn frame_probe(start: Rc<Cell<Option<Instant>>>, number: u64, seq: u64) -> impl IntoElement {
     let paint = move |_, _, _: &mut Window, _: &mut App| {
+        chat_trace::mark("frame_paint", || serde_json::json!({ "n": number }));
         if let Some(start) = start.take() {
             let took = start.elapsed().as_micros() as f64 / 1000.0;
             trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));
