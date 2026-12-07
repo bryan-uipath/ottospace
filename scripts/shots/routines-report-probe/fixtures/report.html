@@ -4,7 +4,7 @@
 <style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}</style>
 </head><body>
 <h1>Made-up network probe</h1>
-<p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="ice">WebRTC ICE check: …</p>
+<p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
 <script>
 // Each line says what the page saw; listen.py says what reached the ports.
 const say = (id, text) => (document.getElementById(id).textContent = text);
@@ -18,6 +18,12 @@ try {
   pc.createDataChannel("x");
   pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("rtc", "WebRTC STUN: gathering"));
 } catch (e) { say("rtc", "WebRTC STUN: refused (" + e.name + ")"); }
+try {
+  const turn = { urls: "turn:127.0.0.1:47885?transport=tcp", username: "made-up", credential: "made-up" };
+  const pc = new RTCPeerConnection({ iceServers: [turn] });
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("turn", "WebRTC TURN/TCP: gathering"));
+} catch (e) { say("turn", "WebRTC TURN/TCP: refused (" + e.name + ")"); }
 (async () => {
   try {
     const a = new RTCPeerConnection(), b = new RTCPeerConnection();

@@ -133,9 +133,9 @@ pub(crate) use cef_pages::Pages;
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
 
-/// A page of ottospace's own (`Kind::Page`): its pane, its file's `ottospace:` URL (the only address
-/// it loads, `local_url`; None: its file is not there), on show, focused.
-pub(crate) type Local = (ottospace_core::model::PaneId, Option<String>, bool, bool);
+/// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
+/// address it loads; None: its file is not there), on show, focused.
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
 
 /// Where `local_url` puts a page's file.
 const LOCAL: &str = "ottospace://local";
@@ -152,24 +152,6 @@ pub(crate) fn local_url(path: &std::path::Path) -> String {
         }
     }
     url
-}
-
-/// The file of a `local_url` URL; None: not one.
-// As `local_allows`.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
-fn local_path(url: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let mut rest = url.strip_prefix(LOCAL)?.bytes();
-    let mut path = Vec::new();
-    while let Some(b) = rest.next() {
-        if b != b'%' {
-            path.push(b);
-            continue;
-        }
-        let hex = [rest.next()?, rest.next()?];
-        path.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
-    }
-    path.starts_with(b"/").then(|| std::ffi::OsString::from_vec(path).into())
 }
 
 /// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
@@ -327,11 +309,15 @@ mod cef_pages {
         }
     }
 
+    /// The most a page of ours reads of its file.
+    const MAX_PAGE: u64 = 16 << 20;
+
     /// Our pages' context shut (`shut`): no page of ours opens before.
     static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Our pages' context: WebRTC sends no UDP, and every connection (WebRTC's TCP, WebSocket, a
-    /// preconnect) goes through a proxy that is not there, so it reaches nothing.
+    /// preconnect) goes through a proxy that is not there, so it reaches nothing; loopback too
+    /// (`<-loopback>`: Chromium otherwise skips the proxy for it).
     fn shut(context: &RequestContext) {
         let policy = value_create();
         let proxy = value_create();
@@ -340,6 +326,7 @@ mod cef_pages {
         policy.set_string(Some(&"disable_non_proxied_udp".into()));
         dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
         dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>".into()));
         proxy.set_dictionary(Some(&mut dead));
         let set = [("webrtc.ip_handling_policy", policy), ("proxy", proxy)].into_iter().all(|(name, mut value)| {
             // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
@@ -369,13 +356,13 @@ mod cef_pages {
                 let url = request.map(|request| CefString::from(&request.url()).to_string())?;
                 let own = url.split('#').next().unwrap_or_default();
                 let bytes = SERVED.lock().ok()?.as_ref()?.get(own)?.clone();
-                Some(Report::new(bytes, std::sync::Arc::new(std::sync::Mutex::new(0))))
+                Some(Report::new(bytes, Default::default()))
             }
         }
     }
 
     wrap_resource_handler! {
-        struct Report { bytes: std::sync::Arc<[u8]>, at: std::sync::Arc<std::sync::Mutex<usize>> }
+        struct Report { bytes: std::sync::Arc<[u8]>, at: std::sync::Arc<std::sync::atomic::AtomicUsize> }
 
         impl ResourceHandler {
             fn open(
@@ -420,12 +407,13 @@ mod cef_pages {
                 bytes_read: Option<&mut ::std::os::raw::c_int>,
                 _callback: Option<&mut ResourceReadCallback>,
             ) -> ::std::os::raw::c_int {
-                let (Some(read), Ok(mut at)) = (bytes_read, self.at.lock()) else { return 0 };
-                let rest = &self.bytes[(*at).min(self.bytes.len())..];
+                let Some(read) = bytes_read else { return 0 };
+                let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                let rest = &self.bytes[at.min(self.bytes.len())..];
                 let n = rest.len().min(usize::try_from(bytes_to_read).unwrap_or(0));
                 // Safety: Chromium hands `bytes_to_read` bytes at `data_out`.
                 unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), data_out, n) };
-                *at += n;
+                self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
                 *read = n as ::std::os::raw::c_int;
                 (n > 0).into()
             }
@@ -1073,7 +1061,9 @@ mod cef_pages {
                 }
                 // A page of ours: kept while its pane is there on the same file.
                 let kept = match &page.local {
-                    Some(url) => local.iter().any(|(id, of, ..)| id == pane && of.as_ref() == Some(url)),
+                    Some(url) => local
+                        .iter()
+                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url)),
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
                 };
                 if !kept && let Some(host) = page.browser.host() {
@@ -1105,8 +1095,8 @@ mod cef_pages {
             for (pane, url, shown, _) in &local {
                 if !pages.contains_key(pane)
                     && *shown
-                    && let Some(url) = url
-                    && let Some(page) = open_local(url)
+                    && let Some(path) = url
+                    && let Some(page) = open_local(path)
                 {
                     pages.insert(*pane, page);
                 }
@@ -1741,8 +1731,7 @@ mod cef_pages {
     /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
     /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
     /// (not through a symlink), and served from memory (`Served`).
-    fn open_local(url: &str) -> Option<Page> {
-        use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    fn open_local(path: &std::path::Path) -> Option<Page> {
         let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
             Some(made) => made,
             None => {
@@ -1760,10 +1749,9 @@ mod cef_pages {
         if !NETWORK_SHUT.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
-        let mut bytes = Vec::new();
-        let path = super::local_path(url)?;
-        let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).ok()?;
-        file.read_to_end(&mut bytes).ok()?;
+        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let url = super::local_url(path);
+        let url = url.as_str();
         SERVED.lock().ok()?.get_or_insert_default().insert(url.to_string(), bytes.into());
         open_in(url, Some(context), None, Opened::Local(url.to_string()))
     }
@@ -1853,10 +1841,6 @@ mod tests {
         let path = std::path::Path::new("/Users/me/My Notes/runs/3-1/réport.html");
         let own = local_url(path);
         assert_eq!(own, "ottospace://local/Users/me/My%20Notes/runs/3-1/r%C3%A9port.html");
-        assert_eq!(local_path(&own).as_deref(), Some(path));
-        for not in ["file:///etc/passwd", "ottospace://local", "ottospace://local/a%2", "ottospace://other/a"] {
-            assert_eq!(local_path(not), None, "{not}");
-        }
         assert!(local_allows(&own, &own));
         assert!(local_allows(&own, &format!("{own}#section")));
         assert!(local_allows(&own, "data:image/png;base64,AAAA"));

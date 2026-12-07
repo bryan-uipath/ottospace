@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prints the first hit on each of the probe report's ports: 47881 (WebSocket) and 47883 (preconnect) over TCP,
+"""Prints the first hit on each of the probe report's ports: 47881 (WebSocket), 47883 (preconnect) and 47885 (TURN) over TCP,
 47882 (STUN) and 47884 (ICE check) over UDP. Run it beside `scripts/shot routines-report-probe`."""
 import selectors
 import socket
 
 sel = selectors.DefaultSelector()
-for port, kind in ((47881, socket.SOCK_STREAM), (47883, socket.SOCK_STREAM), (47882, socket.SOCK_DGRAM), (47884, socket.SOCK_DGRAM)):
+for port, kind in ((47881, socket.SOCK_STREAM), (47883, socket.SOCK_STREAM), (47885, socket.SOCK_STREAM), (47882, socket.SOCK_DGRAM), (47884, socket.SOCK_DGRAM)):
     s = socket.socket(socket.AF_INET, kind)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind(("127.0.0.1", port))
