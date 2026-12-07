@@ -19,6 +19,8 @@ pub struct View {
     pub working: Option<Working>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
+    /// The composer and what docks on it; `None`: drawn natively (a card waits, btw is open).
+    pub foot: Option<Foot>,
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's).
@@ -103,6 +105,62 @@ pub struct CallRow {
     pub open: bool,
     pub input: Option<String>,
     pub output: Option<String>,
+    /// Open, an edit's change: each file's lines, as the native drawer's card.
+    pub diff: Option<DiffCard>,
+}
+
+/// An edit's change, as drawn: its files (past `diff::MAX_FILES`: counted).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DiffCard {
+    pub files: Vec<DiffFile>,
+    pub more_files: usize,
+}
+
+/// One file of it: its path from the repository, a click reveals it (`linked`), its lines.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DiffFile {
+    pub path: String,
+    pub linked: bool,
+    pub to: Option<String>,
+    /// "new file", "deleted", "written whole", "every occurrence", or none.
+    pub what: Option<&'static str>,
+    pub added: usize,
+    pub removed: usize,
+    /// Each line: its sign (`+`, `−`, ` `, `@`) and words.
+    pub lines: Vec<(char, String)>,
+    pub more: usize,
+}
+
+fn diff_card(diff: &crate::diff::Diff, repo: Option<&str>) -> DiffCard {
+    use crate::diff::{Change, Sign};
+    let files = diff.files.iter().map(|file| DiffFile {
+        path: file.shown(repo),
+        linked: file.target(repo).is_some(),
+        to: file.to.as_ref().map(|to| crate::diff::shown_path(to.text(), repo)),
+        what: match file.change {
+            Change::Add => Some("new file"),
+            Change::Delete => Some("deleted"),
+            Change::Write => Some("written whole"),
+            Change::Edit => file.all.then_some("every occurrence"),
+        },
+        added: file.added,
+        removed: file.removed,
+        lines: file
+            .lines
+            .iter()
+            .map(|line| {
+                let sign = match line.sign {
+                    Sign::Added => '+',
+                    Sign::Removed => '−',
+                    Sign::Context => ' ',
+                    Sign::Hunk => '@',
+                };
+                (sign, line.text.text().to_string())
+            })
+            .collect(),
+        more: file.more,
+    });
+    DiffCard { files: files.collect(), more_files: diff.more_files }
 }
 
 /// The thinking line: what it says (`working::line`), how long the turn has run (the page counts
@@ -166,7 +224,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
     });
-    View { dropped: t.dropped, rows, working, still: look.still }
+    View { dropped: t.dropped, rows, working, still: look.still, foot: None }
 }
 
 fn row(item: &Item, look: &Look) -> Option<Row> {
@@ -256,7 +314,178 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         open,
         input,
         output,
+        diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
     })
+}
+
+/// The composer and what docks on it, as the page draws them (mockup §3 to §5). The shell fills
+/// what it decides (the draft's look, the words for its state); the core's parts are `queue`
+/// and `brief`. Model text (a suggestion, a brief, a queued message) goes to the page alone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Foot {
+    /// The message being written; `None`: no field (the agent ended, the editor has it).
+    pub draft: Option<Draft>,
+    pub placeholder: String,
+    /// The placeholder is the suggested reply: ⇥ takes it.
+    pub ghost: bool,
+    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc esc stops".
+    pub hint: String,
+    /// The user's editor has the draft: what the composer says instead.
+    pub editing: Option<String>,
+    /// The suggestion's choices, the recommended one lit: ⌥1–3.
+    pub chips: Vec<Chip>,
+    pub queue: Option<Queue>,
+    pub brief: Option<Brief>,
+    /// The pasted images' ids, each a chip with ×.
+    pub images: Vec<String>,
+    /// The model's chip; `switch`: a click opens its picker (`talk_models`).
+    pub model: Option<String>,
+    pub switch: bool,
+    /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
+    pub mode: Option<String>,
+    pub bypass: bool,
+    /// The mic: `Some(true)` while dictating into the composer.
+    pub mic: Option<bool>,
+    pub btw: bool,
+    /// Resume or Start, once the agent ended.
+    pub start: Option<String>,
+}
+
+/// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
+/// method's marked text, in UTF-16 (the page's string indexes). `keys`: the field has the keyboard.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Draft {
+    pub text: String,
+    pub sel: [usize; 2],
+    pub caret: usize,
+    pub marked: Option<[usize; 2]>,
+    pub keys: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Chip {
+    pub text: String,
+    pub lit: bool,
+}
+
+/// The queue docked in the composer: "Send now" (`now`, its tooltip) only while it sends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Queue {
+    pub when: Option<&'static str>,
+    pub now: Option<&'static str>,
+    pub rows: Vec<Queued>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Queued {
+    pub id: u64,
+    /// Its first line.
+    pub text: String,
+}
+
+/// The brief's readout: its LED by `state` (`needs`: amber), its words, opened its fields and links.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Brief {
+    pub state: BriefState,
+    pub needs: bool,
+    pub status: String,
+    pub next: String,
+    pub needs_you: Option<String>,
+    /// A stale brief's age: "2h".
+    pub age: Option<String>,
+    pub open: bool,
+    pub links: Vec<BriefLink>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BriefState {
+    Ready,
+    Pending,
+    /// The reply before's, while this one's is on its way.
+    Stale,
+    Failed,
+}
+
+/// An artifact's chip: its kind's icon; `linked`: checked, opens (else dashed text).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefLink {
+    pub label: String,
+    pub kind: crate::summary::Kind,
+    pub linked: bool,
+}
+
+/// When the queue goes, said only when not simply once the agent is done.
+pub fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
+    match () {
+        _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
+        _ if !chat.transcript.live => Some("once the agent runs again"),
+        _ => None,
+    }
+}
+
+/// `subject`'s queue as the composer docks it; `None` while empty.
+pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option<Queue> {
+    let queue = m.queue_of(&chat.subject);
+    if queue.is_empty() {
+        return None;
+    }
+    let now = match m.send_now_stops(&chat.subject) {
+        true => "Stop this turn, then send them as one message (⌘↵)",
+        false => "Send them into the turn now, as one message (⌘↵)",
+    };
+    let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
+    Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
+}
+
+/// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
+pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief> {
+    use crate::summary::Row as Said;
+    let links = |brief: &crate::summary::Summary, checked: Vec<Option<&str>>| {
+        let linked = checked.into_iter().map(|link| link.is_some()).chain(std::iter::repeat(false));
+        let links = brief.artifacts.iter().zip(linked);
+        links.map(|(a, linked)| BriefLink { label: a.label.clone(), kind: a.kind, linked }).collect()
+    };
+    let of = |state, brief: &crate::summary::Summary, age: Option<String>, checked| Brief {
+        state,
+        needs: state == BriefState::Ready && brief.needs_you.is_some(),
+        status: brief.status.clone(),
+        next: brief.next.clone(),
+        needs_you: brief.needs_you.clone(),
+        age,
+        open: state == BriefState::Ready && m.brief_open(id),
+        links: links(brief, checked),
+    };
+    let blank = |state| Brief {
+        state,
+        needs: false,
+        status: String::new(),
+        next: String::new(),
+        needs_you: None,
+        age: None,
+        open: false,
+        links: Vec::new(),
+    };
+    Some(match m.brief_row(id)? {
+        Said::Ready(brief) => of(BriefState::Ready, brief, None, m.brief_links(id)),
+        Said::Pending => match m.brief_stale(id) {
+            Some((brief, age)) => of(BriefState::Stale, brief, Some(ago(age)), Vec::new()),
+            None => blank(BriefState::Pending),
+        },
+        Said::Failed => blank(BriefState::Failed),
+    })
+}
+
+/// A span of time in one unit, rounded down: "40s", "5m", "2h", "3d".
+pub fn ago(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86400),
+    }
 }
 
 /// The most bytes of one message from the page.
@@ -275,10 +504,75 @@ pub enum Ask {
     /// Open or close call row `id`, as its click.
     Row(u64),
     /// Link `n` of reply `id`, in the order its markdown lists them (`⌘`: as the native ⌘-click).
-    Link { id: u64, n: usize, cmd: bool },
+    Link {
+        id: u64,
+        n: usize,
+        cmd: bool,
+    },
     /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
     /// clicks find them. Each id is one the native drawer gives the same control.
     Controls(Vec<(String, [f32; 4])>),
+    /// A press in the draft at UTF-16 `at` (`count` 2: a word, 3: all; `shift` extends).
+    Press {
+        at: usize,
+        count: usize,
+        shift: bool,
+    },
+    /// The pressed pointer moved to UTF-16 `to` in the draft.
+    Drag(usize),
+    /// Where the page drew the caret, from its top-left, for the draft it last drew; and the
+    /// UTF-16 place on the row drawn above and below it (none on the first or last): ↑ and ↓.
+    Caret {
+        rect: [f32; 4],
+        up: Option<usize>,
+        down: Option<usize>,
+    },
+    /// A queued message back in the composer (`edit`), or removed.
+    Queue {
+        id: u64,
+        edit: bool,
+    },
+    /// The queue's Send now.
+    QueueNow,
+    /// The brief's readout, a link chip, Copy, ↻; or a suggestion taken (`Act::Take`).
+    Brief(crate::summary::Act),
+    /// The mic, as its press: dictation starts, or keeps the words.
+    Mic,
+    /// The model's chip: its picker.
+    Model,
+    Btw,
+    Start,
+    /// A press in the composer: the keyboard to it.
+    Keys,
+    /// A pasted image's ×.
+    ImageRemove(String),
+    /// Picture `n` of reply `id`, as its click: Quick Look.
+    Picture {
+        id: u64,
+        n: usize,
+    },
+    /// File `file`'s path in call `id`'s diff: revealed, as its click.
+    DiffPath {
+        id: u64,
+        file: usize,
+        cmd: bool,
+    },
+    /// The transcript has a selection (⌘C copies it), or none.
+    Selection(bool),
+    /// What the user selected, asked for by ⌘C (`serial`: the shell's ask).
+    Copied {
+        serial: u64,
+        text: String,
+    },
+    /// The draft drawn: its echo (`serial`: the push that carried it).
+    Drew(u64),
+    /// The frame times of the last scroll, in ms: how many, p50, p95, the longest.
+    Frames {
+        n: usize,
+        p50: f32,
+        p95: f32,
+        max: f32,
+    },
 }
 
 /// `message` from the page, read against what it shows (`view`) and its conversation's key
@@ -322,12 +616,128 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let said = view.rows.iter().any(|row| matches!(row, Row::Say { id: of, .. } if *of == id));
             said.then_some(Ask::Link { id, n, cmd: value["cmd"] == true }).ok_or_else(|| "no such reply".into())
         }
+        Some("press" | "drag") => {
+            let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
+            let len = draft.text.encode_utf16().count();
+            let at = value["at"].as_u64().filter(|at| *at as usize <= len).ok_or("not in the draft")? as usize;
+            Ok(match value["t"].as_str() {
+                Some("press") => {
+                    let count = value["count"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
+                    Ask::Press { at, count, shift: value["shift"] == true }
+                }
+                _ => Ask::Drag(at),
+            })
+        }
+        Some("caret") => {
+            let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
+            let len = draft.text.encode_utf16().count() as u64;
+            let rect = rect_of(&value["rect"])?;
+            let place = |key: &str| value[key].as_u64().filter(|at| *at <= len).map(|at| at as usize);
+            Ok(Ask::Caret { rect, up: place("up"), down: place("down") })
+        }
+        Some("queue") => {
+            let id = id()?;
+            let queue = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).ok_or("no queue")?;
+            let on = queue.rows.iter().any(|row| row.id == id);
+            on.then_some(Ask::Queue { id, edit: value["edit"] == true }).ok_or_else(|| "no such queued".into())
+        }
+        Some("queue_now") => {
+            let sends = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).is_some_and(|q| q.now.is_some());
+            sends.then_some(Ask::QueueNow).ok_or_else(|| "no Send now".into())
+        }
+        Some("brief") => {
+            use crate::summary::Act;
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let brief = foot.brief.as_ref();
+            let state = brief.map(|brief| brief.state);
+            let n = value["n"].as_u64().map(|n| n as usize);
+            let act = match value["do"].as_str() {
+                Some("toggle") if state == Some(BriefState::Ready) => Act::Toggle,
+                Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
+                Some("copy") if brief.is_some_and(|brief| brief.open) => Act::Copy,
+                Some("open")
+                    if brief.is_some_and(|b| b.open && n.is_some_and(|n| b.links.get(n).is_some_and(|l| l.linked))) =>
+                {
+                    Act::Open(n.unwrap_or_default())
+                }
+                Some("take") if n.is_none() && foot.ghost => Act::Take(None),
+                Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
+                _ => return Err("not the brief's".into()),
+            };
+            Ok(Ask::Brief(act))
+        }
+        Some(kind @ ("mic" | "model" | "btw" | "start" | "keys")) => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let shown = match kind {
+                "mic" => foot.mic.is_some(),
+                "model" => foot.switch,
+                "btw" => foot.btw,
+                "start" => foot.start.is_some(),
+                _ => foot.draft.is_some(),
+            };
+            if !shown {
+                return Err(format!("no {kind} on show"));
+            }
+            Ok(match kind {
+                "mic" => Ask::Mic,
+                "model" => Ask::Model,
+                "btw" => Ask::Btw,
+                "start" => Ask::Start,
+                _ => Ask::Keys,
+            })
+        }
+        Some("image_remove") => {
+            let name = value["image"].as_str().ok_or("no image")?;
+            let on = view.foot.as_ref().is_some_and(|foot| foot.images.iter().any(|image| image == name));
+            on.then(|| Ask::ImageRemove(name.to_string())).ok_or_else(|| "no such image".into())
+        }
+        Some("picture") => {
+            let id = id()?;
+            let n = value["n"].as_u64().ok_or("no picture")? as usize;
+            let said = view.rows.iter().any(|row| matches!(row, Row::Say { id: of, .. } if *of == id));
+            said.then_some(Ask::Picture { id, n }).ok_or_else(|| "no such reply".into())
+        }
+        Some("diff_path") => {
+            let id = id()?;
+            let file = value["file"].as_u64().ok_or("no file")? as usize;
+            let rows = view.rows.iter().flat_map(|row| match row {
+                Row::Call(call) => vec![call],
+                Row::Group { calls, .. } => calls.iter().collect(),
+                _ => Vec::new(),
+            });
+            let mut calls = rows.filter(|call| call.id == id);
+            let linked =
+                calls.any(|call| call.diff.as_ref().is_some_and(|d| d.files.get(file).is_some_and(|f| f.linked)));
+            linked.then_some(Ask::DiffPath { id, file, cmd: value["cmd"] == true }).ok_or_else(|| "no such path".into())
+        }
+        Some("selection") => Ok(Ask::Selection(value["has"] == true)),
+        Some("copied") => {
+            let serial = value["serial"].as_u64().ok_or("no serial")?;
+            let text = value["text"].as_str().ok_or("no text")?;
+            Ok(Ask::Copied { serial, text: text.to_string() })
+        }
+        Some("drew") => Ok(Ask::Drew(value["serial"].as_u64().ok_or("no serial")?)),
+        Some("frames") => {
+            let f = |key: &str| value[key].as_f64().filter(|v| v.is_finite() && *v >= 0.).map(|v| v as f32);
+            let n = value["n"].as_u64().ok_or("no count")? as usize;
+            match (f("p50"), f("p95"), f("max")) {
+                (Some(p50), Some(p95), Some(max)) => Ok(Ask::Frames { n, p50, p95, max }),
+                _ => Err("not frame times".into()),
+            }
+        }
         Some("controls") => {
             let rects = value["rects"].as_array().ok_or("no rects")?;
             if rects.len() > MAX_RECTS {
                 return Err("too many rects".into());
             }
+            let foot = view.foot.as_ref();
             let known = |name: &str| {
+                if let Some(talk) = name.strip_prefix("talk:") {
+                    return foot.filter(|foot| foot_control(foot, talk)).map(|_| ());
+                }
+                if name == "dictate-mic" {
+                    return foot.and_then(|foot| foot.mic).map(|_| ());
+                }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
                 match kind {
@@ -339,16 +749,51 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let mut out = Vec::new();
             for rect in rects {
                 let name = rect[0].as_str().ok_or("no control id")?;
-                let at: Vec<f32> = (1..5).filter_map(|i| rect[i].as_f64()).map(|v| v as f32).collect();
-                if at.len() != 4 || at.iter().any(|v| !v.is_finite()) || at[2] < 0. || at[3] < 0. {
-                    return Err("not a rect".into());
-                }
+                let at: Vec<Value> = (1..5).map(|i| rect[i].clone()).collect();
+                let at = rect_of(&Value::Array(at))?;
                 known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
-                out.push((name.to_string(), [at[0], at[1], at[2], at[3]]));
+                out.push((name.to_string(), at));
             }
             Ok(Ask::Controls(out))
         }
         _ => Err("not a message the page may send".into()),
+    }
+}
+
+/// `[x, y, w, h]`, finite, never negative in size.
+fn rect_of(value: &Value) -> Result<[f32; 4], String> {
+    let at: Vec<f32> = (0..4).filter_map(|i| value[i].as_f64()).map(|v| v as f32).collect();
+    if at.len() != 4 || at.iter().any(|v| !v.is_finite()) || at[2] < 0. || at[3] < 0. {
+        return Err("not a rect".into());
+    }
+    Ok([at[0], at[1], at[2], at[3]])
+}
+
+/// A `talk:` control the page's composer draws now, by the native id after `talk:`.
+fn foot_control(foot: &Foot, name: &str) -> bool {
+    let n = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok());
+    let queue = foot.queue.as_ref();
+    let brief = foot.brief.as_ref();
+    match name {
+        "field" | "composer" => true,
+        "queue-now" => queue.is_some_and(|q| q.now.is_some()),
+        "brief" => brief.is_some(),
+        "brief-toggle" => brief.is_some_and(|b| b.state == BriefState::Ready),
+        "brief-refresh" => brief.is_some_and(|b| b.open || b.state == BriefState::Failed),
+        "brief-copy" => brief.is_some_and(|b| b.open),
+        "talk-model" => foot.switch,
+        "chat-btw" => foot.btw,
+        "talk-start" => foot.start.is_some(),
+        "suggestion" => foot.ghost,
+        _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
+            queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
+        }
+        _ if let Some(i) = n("brief-link:") => {
+            brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
+        }
+        _ if let Some(i) = n("suggest:") => (i as usize) < foot.chips.len(),
+        _ if let Some(image) = name.strip_prefix("talk-image:") => foot.images.iter().any(|i| i == image),
+        _ => false,
     }
 }
 
@@ -522,6 +967,98 @@ mod tests {
         }
         assert!(ask("{", &view, "1").is_err());
         assert!(ask(&" ".repeat(MAX_ASK + 1), &view, "1").is_err());
+    }
+
+    fn with_foot(mut view: View) -> View {
+        view.foot = Some(Foot {
+            draft: Some(Draft { text: "héllo 👋".into(), ..Default::default() }),
+            ghost: true,
+            chips: vec![Chip { text: "Yes".into(), lit: true }],
+            queue: Some(Queue { when: None, now: Some("tip"), rows: vec![Queued { id: 7, text: "q".into() }] }),
+            brief: Some(Brief {
+                state: BriefState::Ready,
+                needs: false,
+                status: "s".into(),
+                next: "n".into(),
+                needs_you: None,
+                age: None,
+                open: true,
+                links: vec![
+                    BriefLink { label: "#1".into(), kind: crate::summary::Kind::Pr, linked: true },
+                    BriefLink { label: "doc".into(), kind: crate::summary::Kind::Url, linked: false },
+                ],
+            }),
+            mic: Some(false),
+            ..Default::default()
+        });
+        view
+    }
+
+    /// The composer's asks: each about what it shows, the draft's places inside its text (UTF-16).
+    #[test]
+    fn the_composers_asks_are_about_what_it_shows() {
+        use crate::summary::Act;
+        let t = transcript();
+        let bare = view(&t, &look(&|_| false, &|_| false));
+        let view = with_foot(bare.clone());
+        let asked = |m: Value| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.insert("key".into(), json!("1")));
+            ask(&m.to_string(), &view, "1")
+        };
+        // "héllo 👋": 8 UTF-16 units.
+        assert_eq!(asked(json!({"t": "press", "at": 8, "count": 2})), Ok(Ask::Press { at: 8, count: 2, shift: false }));
+        assert!(asked(json!({"t": "press", "at": 9})).is_err());
+        assert_eq!(asked(json!({"t": "drag", "at": 0})), Ok(Ask::Drag(0)));
+        let caret = asked(json!({"t": "caret", "rect": [1, 2, 7, 16], "up": null, "down": 3}));
+        assert_eq!(caret, Ok(Ask::Caret { rect: [1., 2., 7., 16.], up: None, down: Some(3) }));
+        assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
+        assert!(asked(json!({"t": "queue", "id": 8})).is_err());
+        assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
+        assert_eq!(asked(json!({"t": "brief", "do": "open", "n": 0})), Ok(Ask::Brief(Act::Open(0))));
+        assert!(asked(json!({"t": "brief", "do": "open", "n": 1})).is_err(), "an unchecked link opens nothing");
+        assert_eq!(asked(json!({"t": "brief", "do": "take"})), Ok(Ask::Brief(Act::Take(None))));
+        assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
+        assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
+        assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
+        // Nothing of the composer while it is native.
+        let native = |m: Value| ask(&m.to_string(), &bare, "1");
+        for m in [
+            json!({"t": "press", "at": 0, "key": "1"}),
+            json!({"t": "queue_now", "key": "1"}),
+            json!({"t": "mic", "key": "1"}),
+        ] {
+            assert!(native(m.clone()).is_err(), "{m}");
+        }
+        let rect = |name: &str| json!([name, 1.0, 2.0, 30.0, 4.0]);
+        let controls = |names: &[&str]| json!({"t": "controls", "key": "1", "rects": names.iter().map(|n| rect(n)).collect::<Vec<_>>()});
+        let ok =
+            ["talk:field", "talk:queue-now", "talk:queue-edit:7", "talk:brief-link:0", "talk:suggest:0", "dictate-mic"];
+        assert!(matches!(ask(&controls(&ok).to_string(), &view, "1"), Ok(Ask::Controls(r)) if r.len() == ok.len()));
+        for wrong in ["talk:queue-edit:8", "talk:brief-link:1", "talk:talk-model", "talk:anything"] {
+            assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
+        }
+        assert!(ask(&controls(&["talk:field"]).to_string(), &bare, "1").is_err());
+    }
+
+    #[test]
+    fn a_stale_age_is_said_in_one_unit() {
+        assert_eq!([0, 59_000, 60_000, 7_200_000, 90_000_000].map(ago), ["0s", "59s", "1m", "2h", "1d"]);
+    }
+
+    #[test]
+    fn an_opened_edit_carries_its_diff() {
+        let t = transcript();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (first, edit) = (ids[1], ids[2]);
+        let view = view(&t, &look(&|id| id == first, &|id| id == edit));
+        let Row::Group { calls, .. } = &view.rows[1] else { panic!() };
+        let diff = calls[1].diff.as_ref().expect("its diff");
+        let file = &diff.files[0];
+        assert_eq!((file.path.as_str(), file.added, file.removed), ("src/a.rs", 2, 1));
+        assert!(file.lines.iter().any(|(sign, text)| *sign == '+' && text == "z"), "{:?}", file.lines);
+        assert!(calls[0].diff.is_none(), "a command has none");
     }
 
     #[test]

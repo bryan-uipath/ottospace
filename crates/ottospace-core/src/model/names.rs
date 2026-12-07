@@ -116,7 +116,7 @@ impl Model {
         if !self.features.on(Feature::TaskSummaries) {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
-            self.briefs_open = Vec::new();
+            (self.briefs_open, self.briefs_before) = (Vec::new(), Vec::new());
             let open = |at: &(TaskId, u64)| {
                 let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
@@ -141,8 +141,14 @@ impl Model {
                 continue;
             }
             let (input, urls) = self.brief_input(id);
-            // A newer reply's brief replaces the older's.
+            // A newer reply's brief replaces the older's, kept meanwhile as stale (`brief_stale`).
             self.brief_urls.retain(|(task, _, _)| *task != id);
+            let read = self.brief_read.iter().find(|(task, _)| *task == id).map(|(_, at)| *at);
+            let old = self.briefs.iter().find_map(|(task, _, brief)| brief.clone().filter(|_| *task == id));
+            if let (Some(old), Some(read)) = (old, read) {
+                self.briefs_before.retain(|(task, _, _)| *task != id);
+                self.briefs_before.push((id, read, old));
+            }
             self.briefs.retain(|(task, _, _)| *task != id);
             // Never open by itself: a new brief comes folded.
             self.briefs_open.retain(|open| *open != id);
@@ -207,6 +213,9 @@ impl Model {
         self.needs_lines.extend(line.map(|line| (id, item, line)));
         self.briefs.retain(|(task, _, _)| *task != id);
         self.briefs.push((id, item, Some(brief)));
+        self.briefs_before.retain(|(task, _, _)| *task != id);
+        self.brief_read.retain(|(task, _)| *task != id);
+        self.brief_read.push((id, self.now));
     }
 
     /// Task `id`'s brief, while it needs you for the reply that brief read. Model text: drawn
@@ -318,6 +327,16 @@ impl Model {
         let Some(chat) = self.chat_mut(&Subject::Task(id)) else { return };
         chat.draft.apply(crate::edit::Edit::Paste(text));
         chat.untrusted = true;
+    }
+
+    /// Task `id`'s brief of an earlier reply while the latest's is on its way, and how long ago it
+    /// was read (ms): what the readout shows dim, "previous turn". Model text: drawn only.
+    pub fn brief_stale(&self, id: TaskId) -> Option<(&crate::summary::Summary, u64)> {
+        if !matches!(self.brief_row(id)?, crate::summary::Row::Pending) {
+            return None;
+        }
+        let (_, read, brief) = self.briefs_before.iter().find(|(task, _, _)| *task == id)?;
+        Some((brief, self.now.saturating_sub(*read)))
     }
 
     /// The row at the foot of task `id`'s chat (`task_summaries`), while it needs you for a
@@ -684,6 +703,25 @@ mod tests {
         act(&mut m, Act::Refresh, Origin::User);
         assert_eq!((m.brief_open(id), m.brief_row(id)), (false, Some(crate::summary::Row::Pending)));
         assert_eq!(brief_asked(&m.update(Action::Tick { now: 8 })).iter().filter(|(t, _, _)| *t == id).count(), 1);
+    }
+
+    /// A newer reply's brief on its way: the last one stays, stale, with its age; gone once the new
+    /// one is read.
+    #[test]
+    fn a_brief_of_the_reply_before_is_stale_while_the_next_is_asked() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let asked = |effects: &[Effect]| brief_asked(effects).into_iter().find(|(t, _, _)| *t == id).map(|(_, i, _)| i);
+        said(&mut m, id, "Done. Merge?");
+        let item = asked(&m.update(Action::Tick { now: 1_000 })).unwrap_or_default();
+        summarized(&mut m, id, item, r#"{"status":"Done","next":"Merge"}"#, &[], Origin::System);
+        assert!(m.brief_stale(id).is_none(), "the latest is ready");
+        said(&mut m, id, "Pushed. Merge now?");
+        let next = asked(&m.update(Action::Tick { now: 7_201_000 })).unwrap_or_default();
+        let stale = m.brief_stale(id).map(|(brief, age)| (brief.status.clone(), age));
+        assert_eq!(stale, Some(("Done".into(), 7_200_000)));
+        summarized(&mut m, id, next, r#"{"status":"Pushed","next":"Merge"}"#, &[], Origin::System);
+        assert!(m.brief_stale(id).is_none(), "the new one read");
     }
 
     /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.
