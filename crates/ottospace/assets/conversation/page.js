@@ -35,6 +35,9 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The header's motion: Reduce Motion alone (`still` also stills a working line while a card waits).
+  let calm = false;
+  const headStill = () => calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
   // A control the app knows by its native id (sneak labels, tests' clicks).
   const ctl = (e, id) => { e.dataset.control = id; return e; };
 
@@ -472,6 +475,8 @@
       return;
     }
     if (s.key === lineKey) {
+      // Back on what shows: a turn still waiting is stale.
+      clearTimeout(pendingTimer); pendingTimer = 0; pending = null;
       const fresh = lineItem(s);
       if (lineEl.className !== fresh.className || lineEl.childElementCount !== fresh.childElementCount) { lineEl.replaceWith(fresh); lineEl = fresh; return; }
       const [a, b] = [lineEl.children, fresh.children];
@@ -480,7 +485,7 @@
       return;
     }
     const wait = flipped + HOLD_MS - performance.now();
-    if (wait > 0 && !reduced()) {
+    if (wait > 0 && !headStill()) {
       pending = s;
       if (!pendingTimer) pendingTimer = setTimeout(() => { pendingTimer = 0; const p = pending; pending = null; if (p && head) turn(line, p); }, wait);
       return;
@@ -492,14 +497,19 @@
     const next = lineItem(s);
     lineKey = s.key;
     flipped = performance.now();
+    // One left leaving (its animation cancelled, so never ended) goes now.
+    line.querySelectorAll(".it.leave").forEach(o => o.remove());
     for (const o of line.querySelectorAll(".it:not(.leave)")) {
       o.getAnimations().forEach(a => a.finish());
       o.classList.remove("enter");
-      if (reduced()) { o.remove(); continue; }
+      if (headStill()) { o.remove(); continue; }
       o.classList.add("leave");
-      o.addEventListener("animationend", () => o.remove(), { once: true });
+      for (const ev of ["animationend", "animationcancel"]) o.addEventListener(ev, () => o.remove(), { once: true });
     }
-    if (!reduced()) { next.classList.add("enter"); next.addEventListener("animationend", () => next.classList.remove("enter"), { once: true }); }
+    if (!headStill()) {
+      next.classList.add("enter");
+      for (const ev of ["animationend", "animationcancel"]) next.addEventListener(ev, () => next.classList.remove("enter"), { once: true });
+    }
     lineEl = line.appendChild(next);
   }
 
@@ -512,18 +522,20 @@
       if (want === was && !first) return;
       d.dataset.s = want;
       d.className = want;
-      if (!first && !reduced() && (want === "on" || want === "wait")) { void d.offsetWidth; d.classList.add("flare"); d.addEventListener("animationend", () => d.classList.remove("flare"), { once: true }); }
+      if (!first && !headStill() && (want === "on" || want === "wait")) { void d.offsetWidth; d.classList.add("flare"); d.addEventListener("animationend", () => d.classList.remove("flare"), { once: true }); }
     });
   }
 
+  // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
   function placeLine(h) {
-    const p = h.place, line = el("span");
+    const p = h.place, line = el("span", "place");
     if (!p) return line;
-    line.title = p.full;
-    if (p.repo) { line.appendChild(el("i", null, p.repo)); if (p.path) line.appendChild(document.createTextNode(" › ")); }
-    if (p.path) line.appendChild(document.createTextNode(p.path));
+    const where = line.appendChild(el("span", "where"));
+    where.title = p.full;
+    if (p.repo) { where.appendChild(el("i", null, p.repo)); if (p.path) where.appendChild(document.createTextNode(" › ")); }
+    if (p.path) where.appendChild(document.createTextNode(p.path));
+    if (p.branch) where.appendChild(document.createTextNode(" · " + p.branch));
     if (p.pr) { line.appendChild(document.createTextNode(" · ")); const pr = headCtl(el("span", "pr", p.pr), "talk-pr"); pr.title = "Open the pull request"; line.appendChild(pr); }
-    if (p.branch) line.appendChild(document.createTextNode(" · " + p.branch));
     return line;
   }
 
@@ -664,13 +676,14 @@
   let pressed = null;
   headBox.addEventListener("mousedown", e => {
     const b = e.target.closest("[data-head]");
-    pressed = b && !b.classList.contains("off") ? b.dataset.head : null;
+    pressed = b && !b.classList.contains("off") ? { id: b.dataset.head, of: key } : null;
   });
   headBox.addEventListener("mouseup", e => {
-    const b = e.target.closest("[data-head]"), id = pressed;
+    const b = e.target.closest("[data-head]"), was = pressed;
     pressed = null;
-    if (!b || b.dataset.head !== id || b.classList.contains("off")) return;
-    post({ t: "head", id });
+    // Released on the button pressed, in the conversation pressed in.
+    if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
+    post({ t: "head", id: was.id });
   });
   headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
@@ -741,6 +754,8 @@
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
+    calm = !!patch.calm;
+    document.body.classList.toggle("calm", calm);
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);

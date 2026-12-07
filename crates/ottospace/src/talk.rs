@@ -862,7 +862,7 @@ impl Workspace {
 
     /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
     /// workspace selected.
-    fn header_says_where(&self, subject: &Subject) -> bool {
+    pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
         let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
         task.is_some() && self.header_checkout().is_some()
     }
@@ -1173,9 +1173,11 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        let header = self.talk_header(&talk.task, cx)?;
         // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
-        let header = (!self.chat_page_heads(&talk.task)).then_some(header);
+        let header = match self.chat_page_heads(&talk.task) {
+            true => None,
+            false => Some(self.talk_header(&talk.task, cx)?),
+        };
         let editor = self.model.editor_shown();
         // Not the editor: a fold drops it, the conversation would show in its place.
         if !editor {
@@ -1426,11 +1428,4 @@ mod tests {
         assert_eq!(&one[14..15], "4");
         assert!(matches!(one.as_bytes()[19], b'8' | b'9' | b'a' | b'b'), "{one}");
     }
-}
-
-/// Letters for a conversation with none of its own: its title's first two words' first letters,
-/// e.g. `record the task fill` → `RT`.
-pub(crate) fn initials(title: &str) -> String {
-    let letters = title.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));
-    letters.take(2).flat_map(char::to_uppercase).collect()
 }

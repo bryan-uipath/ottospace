@@ -367,8 +367,12 @@ impl Workspace {
     /// session's (its banner stays native, over the transcript).
     fn chat_page_heads_held(&self, subject: &Subject) -> bool {
         let chat = self.model.chat(subject);
-        let own =
-            chat.is_some_and(|chat| chat.drilled().is_none() && !(chat.transcript.watched && !chat.transcript.live));
+        // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
+        let own = chat.is_some_and(|chat| {
+            chat.drilled().is_none()
+                && !(chat.transcript.watched && !chat.transcript.live)
+                && chat.transcript.faces(None).is_empty()
+        });
         own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
     }
 
@@ -396,7 +400,9 @@ impl Workspace {
         let [x, y, w, h] = self.drawer.page.borrow().rect("talk:strip")?;
         let added = self.model.chat(subject)?.added.clone()?;
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
-        Some(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).px_3().flex().items_center().child(dot))
+        // Opened, its list drops over the transcript on the drawer's ground, as a menu does.
+        let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
+        Some(strip.bg(rgb(theme::BACKGROUND)).occlude().child(dot))
     }
 
     /// The header as the page draws it (`chat_page::Head`): the core's readout; the title, place
@@ -417,7 +423,7 @@ impl Workspace {
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
         let tip = [vec![title.clone()], facts].concat().join("\n");
-        let badge = self.mono_of(subject).unwrap_or_else(|| crate::talk::initials(&title));
+        let badge = self.mono_of(subject).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
         let mut controls = Vec::new();
         let control = |id, label: &str, kbd, tip: String, look| Control { id, label: label.into(), kbd, tip, look };
         if let Subject::Session { runner, id } = subject
@@ -440,7 +446,8 @@ impl Workspace {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }
         Some(chat_page::Head {
-            readout: chat_page::readout(&chat.transcript, crate::now_ms()),
+            // To the second: its times and shares move once a second, so the head does too.
+            readout: chat_page::readout(&chat.transcript, crate::now_ms() / 1000 * 1000),
             badge,
             title,
             tip,
@@ -460,12 +467,15 @@ impl Workspace {
         let dir = self.agent_dir(subject)?;
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
-        let checkout = self.chat_checkout(subject);
+        // What the top row already says (repository, worktree, pull request) is not said again, as natively.
+        let said = self.header_says_where(subject);
+        let checkout = self.chat_checkout(subject).filter(|_| !said);
         let pr = checkout
             .as_deref()
             .and_then(|path| self.model.checkout_pr(path))
             .map(|pr| format!("#{}", pr.summary().number));
-        Some(chat_page::Place { repo: place.repo, path: place.path, pr, branch: place.worktree, full: place.full })
+        let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
+        Some(chat_page::Place { repo, path: place.path, pr, branch, full: place.full })
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
@@ -664,6 +674,7 @@ impl Workspace {
             "rows": changed,
             "working": view.working,
             "still": view.still,
+            "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
         });

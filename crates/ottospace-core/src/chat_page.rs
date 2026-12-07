@@ -990,7 +990,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent");
+            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
+                && (!head.collapsed || name == "dial")
+                && !(name == "view-terminal" && head.view == Some(false));
             (pressable && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
                 .ok_or_else(|| "not a header control on show".into())
@@ -1643,6 +1646,19 @@ mod tests {
         assert!(matches!(asked(rects), Ok(Ask::Controls(r)) if r.len() == 2));
         let strip = json!({"t": "controls", "key": "k", "rects": [["talk:strip", 0, 0, 9, 9]]});
         assert!(asked(strip).is_err(), "no strip asked for");
+        // Greyed Terminal, and a collapsed header's hidden buttons: a click queued before is refused.
+        if let Some(head) = view.head.as_mut() {
+            head.view = Some(false);
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-terminal"}).to_string(), &view, "k").is_err());
+        if let Some(head) = view.head.as_mut() {
+            head.collapsed = true;
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
+            Ok(Ask::Head("dial".into()))
+        );
         view.head = None;
         let refused = ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k");
         assert!(refused.is_err(), "no header on show");

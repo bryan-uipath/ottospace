@@ -1104,9 +1104,10 @@ impl Workspace {
             }
             // What ottospace added stays native, over the page, and the offer and unread lines under
             // it: slice 1's page draws neither.
-            let drilled = chat.drilled().is_some() || heads;
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let drilled = chat.drilled().is_some();
+            // The page's header leaves the context dot's room under it (`head_strip`).
+            let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
+                .map(|added| self.context_dot(subject, &key, added, cx));
             let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
             let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
             let foot = (offer.is_some() || unread.is_some())

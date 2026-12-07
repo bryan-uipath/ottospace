@@ -99,10 +99,18 @@ impl Spent {
         let label = label.trim();
         if !label.is_empty() {
             let full = account.labels.len() >= MOST_LABELS;
-            match account.labels.iter_mut().find(|(of, _)| of == label) {
-                Some((_, n)) => *n = n.saturating_add(1),
+            match account.labels.iter().position(|(of, _)| of == label) {
+                Some(at) => account.labels[at].1 = account.labels[at].1.saturating_add(1),
                 None if !full => account.labels.push((label.to_string(), 1)),
-                None => {}
+                // Full: it takes the least-run one's place and count, plus one (space-saving), so a
+                // label run often later still comes to lead.
+                None => {
+                    let least = account.labels.iter().enumerate().min_by_key(|(_, (_, n))| *n).map(|(at, _)| at);
+                    if let Some(at) = least {
+                        let n = account.labels[at].1.saturating_add(1);
+                        account.labels[at] = (label.to_string(), n);
+                    }
+                }
             }
         }
         self.running.retain(|(of, ..)| of != id);
@@ -241,6 +249,20 @@ mod tests {
         let rows: Vec<_> = w.rows.iter().map(|r| (r.name, r.calls)).collect();
         assert_eq!(rows, [("Agents", 1), ("Shell", 8)], "the sub-agent's read is its agent's");
         assert_eq!(w.rows[1].tops, "cargo · git · ls");
+    }
+
+    #[test]
+    fn a_label_run_often_after_the_table_filled_still_leads() {
+        let mut s = Spent::default();
+        for n in 0..MOST_LABELS {
+            call(&mut s, &format!("a{n}"), Station::Shell, &format!("tool{n}"), 0, 0);
+        }
+        for n in 0..100 {
+            call(&mut s, &format!("c{n}"), Station::Shell, "cargo", 0, 0);
+        }
+        let w = s.view(1_000, None, false).unwrap();
+        assert_eq!(w.rows[0].calls as usize, MOST_LABELS + 100);
+        assert!(w.rows[0].tops.starts_with("cargo"), "{}", w.rows[0].tops);
     }
 
     #[test]
