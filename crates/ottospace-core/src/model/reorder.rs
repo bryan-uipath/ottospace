@@ -262,18 +262,29 @@ mod tests {
         drag(&mut m, "Zoom", 2);
         assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
         let file = m.layout_file(&[], &[], 0);
-        let restarted = |ordered: bool| {
-            let layout = Box::new(Layout { ordered, ..file.clone() });
+        let restarted = |file: &Layout| {
+            let layout = Box::new(file.clone());
             let mut r = Model::default();
             r.update(
                 Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
             );
-            r.workbook_rename(id(&r, "Arima"), "Yak");
-            names(&r)
+            r
         };
-        assert_eq!(restarted(file.ordered), ["Yak", "Slack", "Zoom"]);
-        // An older build's file says nothing: by name, it stays by name.
-        assert_eq!(restarted(false), ["Slack", "Yak", "Zoom"]);
+        let mut r = restarted(&file);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Yak", "Slack", "Zoom"]);
+        // An older build's file keeps no places: by name, it stays by name.
+        let mut old = file.clone();
+        old.spaces.iter_mut().for_each(|space| space.order = None);
+        let mut r = restarted(&old);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Slack", "Yak", "Zoom"]);
+        // The list's order, not the row's: a hidden one keeps its place on the row.
+        let index = row(&m).iter().position(|of| *of == Owner::Workbook { id: id(&m, "Zoom") });
+        m.update(Action::SpaceHide { index }.sent_by(Origin::System));
+        m.update(Action::WorkbookNew { uid: UIDS[3].into() });
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom", "Workspace 2"]);
+        assert_eq!(names(&restarted(&m.layout_file(&[], &[], 0))), names(&m));
     }
 
     #[test]

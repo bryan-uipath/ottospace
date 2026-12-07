@@ -56,10 +56,6 @@ pub struct Layout {
     /// tab. An older build's had: read, they are a kept workspace's, "Workspace".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spaces: Vec<SavedSpace>,
-    /// The workspaces are in the user's dragged order, even one by name (`Workbook::order`).
-    /// False in an older build's file: theirs only if not by name.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ordered: bool,
     /// The Repos section's repositories folded under their name, by path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos_folded: Vec<String>,
@@ -128,6 +124,10 @@ pub struct SavedSpace {
     /// workspace bound to its task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_task: Option<bool>,
+    /// Its workspace's place in the user's dragged order (`Workbook::order`). None while by name,
+    /// and in an older file: then the row says (`Workbooks::arrange`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
 }
 
 /// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
@@ -372,6 +372,7 @@ impl Model {
             };
             let (workbook, name) = (book.map(|book| book.uid.clone()), book.map(|book| book.name.clone()));
             let worktree = book.and_then(|book| book.worktree.clone());
+            let order = book.and_then(|book| book.order);
             let tasks: Vec<TaskId> = space.joined.iter().copied().filter(|id| known(Some(*id)).is_some()).collect();
             let front = self.front(&space.of).filter(|id| tasks.contains(id));
             let hidden = space.hidden;
@@ -391,6 +392,7 @@ impl Model {
                 canvas,
                 canvas_tiles,
                 from_task: space.of.task().map(|_| space.from_task),
+                order,
             };
             Some((space.of.clone(), space.last, saved))
         };
@@ -502,7 +504,6 @@ impl Model {
             sidebar_pinned: self.sidebar_pinned,
             tabs,
             spaces,
-            ordered: self.workbooks.list.iter().any(|book| book.order.is_some()),
             repos_folded,
             fill,
             cameras,
@@ -586,7 +587,7 @@ impl Model {
             else {
                 continue;
             };
-            books.push((at, id));
+            books.push((at, id, saved.order));
             self.workbooks.set_worktree(id, saved.worktree.clone());
             let task = saved.task.filter(|task| saved.kind == "task" && self.tasks.live(*task).is_some());
             if let Some(task) = task.filter(|task| self.workbooks.bound_to(*task).is_none()) {
@@ -594,7 +595,7 @@ impl Model {
             }
         }
         books.sort();
-        self.workbooks.arrange(&books.into_iter().map(|(_, id)| id).collect::<Vec<_>>(), layout.ordered);
+        self.workbooks.arrange(&books.into_iter().map(|(_, id, order)| (id, order)).collect::<Vec<_>>());
         let mut owners: Vec<Owner> = layout.spaces.iter().map(|saved| self.owner_of(saved)).collect();
         // The first space's tabs, by place: all of it that is named, and in a file with no
         // spaces every tab of no live task.
