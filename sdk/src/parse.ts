@@ -1771,6 +1771,8 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
     ghost: bool(o.ghost, `${at}.ghost`),
     chips: num(o.chips, `${at}.chips`),
     mic: orNull(bool)(o.mic, `${at}.mic`),
+    images: num(o.images, `${at}.images`),
+    thumbs: num(o.thumbs, `${at}.thumbs`),
   };
 }
 

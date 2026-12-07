@@ -268,6 +268,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           ghost: false,
           chips: 0,
           mic: false,
+          images: 1,
+          thumbs: 1,
         },
         selection: false,
         controls: 3,

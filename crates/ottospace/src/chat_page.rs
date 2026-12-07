@@ -86,6 +86,10 @@ pub(crate) struct Sent {
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
+    /// The pasted images whose thumbnails were sent, by id.
+    thumbs: std::collections::HashSet<String>,
+    /// The parts of that copy heard so far (`Ask::Copied`), in order.
+    copying: Vec<String>,
     /// A key's echo on its way: when the key came, the push that carried its draft and when it was
     /// sent, when the page drew that. Each echo's time to the frame that shows it, in ms (`echoes`).
     keyed: Option<std::time::Instant>,
@@ -189,6 +193,20 @@ fn block_json(block: &Block, links: &mut Vec<Target>, src: &dyn Fn(&str) -> Opti
 
 /// The most bytes of a picture sent to the page; a larger one is its alt text there.
 const MAX_PICTURE: usize = 2 << 20;
+
+/// A pasted image's thumbnail as a `data:` URL: none for a GIF (as the native chip) or past `MAX_PICTURE`.
+fn image_thumb(image: &ottospace_core::tasks::Pasted) -> Option<String> {
+    use base64::Engine;
+    let mime = match image.kind() {
+        "png" => "image/png",
+        "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => return None,
+    };
+    let file = crate::conversation::image_file(&crate::config::images_dir()?, image)?;
+    let bytes = std::fs::read(file).ok().filter(|bytes| bytes.len() <= MAX_PICTURE)?;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
 
 /// The id the page knows `row` by.
 fn row_id(row: &Row) -> u64 {
@@ -404,6 +422,7 @@ impl Workspace {
             sent.links.clear();
             sent.foot.clear();
             sent.pictures.clear();
+            sent.thumbs.clear();
         }
         let mut changed = serde_json::Map::new();
         let order: Vec<u64> = view.rows.iter().map(row_id).collect();
@@ -444,6 +463,17 @@ impl Workspace {
             "still": view.still,
             "dropped": view.dropped,
         });
+        // The pasted images' thumbnails, each once, as the native chips' (`image_chips`).
+        let thumbs: serde_json::Map<String, Value> = chat
+            .images
+            .iter()
+            .filter(|image| !sent.thumbs.contains(image.id()))
+            .filter_map(|image| Some((image.id().to_string(), json!(image_thumb(image)?))))
+            .collect();
+        if !thumbs.is_empty() {
+            sent.thumbs.extend(thumbs.keys().cloned());
+            patch["thumbs"] = Value::Object(thumbs);
+        }
         if sent.foot != foot_text {
             let draft = foot_json["draft"].to_string();
             if sent.draft != draft {
@@ -647,7 +677,7 @@ impl Workspace {
         }
         sent.serial += 1;
         let serial = sent.serial;
-        sent.copy = Some(serial);
+        (sent.copy, sent.copying) = (Some(serial), Vec::new());
         drop(sent);
         self.web.chat_run(&format!("window.chatCopy({serial})"));
         true
@@ -773,10 +803,32 @@ impl Workspace {
                 }
             }
             Ask::Selection(has) => self.drawer.page.borrow_mut().selection = has,
-            Ask::Copied { serial, text } => {
-                let asked = self.drawer.page.borrow_mut().copy.take_if(|asked| *asked == serial);
-                if asked.is_some() && !text.is_empty() {
-                    self.copy_untrusted(text, cx);
+            Ask::Copied { serial, part, of, text } => {
+                let mut sent = self.drawer.page.borrow_mut();
+                if sent.copy != Some(serial) {
+                    return;
+                }
+                // Too much to copy, or a part out of order (none should be): said, never a silent miss.
+                if of == 0 || part != sent.copying.len() {
+                    (sent.copy, sent.copying) = (None, Vec::new());
+                    drop(sent);
+                    let why = if of == 0 {
+                        "Too much selected to copy: select less"
+                    } else {
+                        "The copy did not arrive whole"
+                    };
+                    self.error = Some(why.into());
+                    return cx.notify();
+                }
+                sent.copying.push(text);
+                if sent.copying.len() < of {
+                    return;
+                }
+                let whole = std::mem::take(&mut sent.copying).concat();
+                sent.copy = None;
+                drop(sent);
+                if !whole.is_empty() {
+                    self.copy_untrusted(whole, cx);
                 }
             }
             Ask::Drew(serial) => {
@@ -814,6 +866,8 @@ pub(crate) fn snapshot(on: bool, sent: &RefCell<Sent>) -> Value {
             "ghost": foot.ghost,
             "chips": foot.chips.len(),
             "mic": foot.mic,
+            "images": foot.images.len(),
+            "thumbs": foot.images.iter().filter(|id| sent.thumbs.contains(*id)).count(),
         })
     });
     let test = std::env::var_os("OTTOSPACE_E2E").is_some();
