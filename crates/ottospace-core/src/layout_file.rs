@@ -449,35 +449,10 @@ impl Model {
         // Home's own tab is not kept: it is always there.
         // Nor Decisions: it ends with the run.
         let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
-        let tabs: Vec<(usize, &crate::model::Tab)> =
-            (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space)).collect();
-        let shown = self.tabs[self.active].id;
-        // Past the cap each space keeps one tab first, the space on show its tab on show, else its
-        // last: restore removes a workspace with none (#819). Home is never removed.
-        let first = |of: &Owner, last: Option<u32>| {
-            let own = || tabs.iter().filter(|(_, tab)| tab.space == *of);
-            let want = if of == self.space() { Some(shown) } else { last };
-            own().find(|(_, tab)| Some(tab.id) == want).or_else(|| own().next()).map(|(_, tab)| tab.id)
-        };
-        let firsts: Vec<u32> = (spaces.iter())
-            .filter(|(of, ..)| *of != Owner::Home || of == self.space())
-            .filter_map(|(of, last, _)| first(of, *last))
-            .collect();
-        let mut room = MAX_TABS.saturating_sub(firsts.len());
-        let mut capped = Vec::new();
-        for (index, tab) in tabs {
-            if firsts.contains(&tab.id) {
-                capped.push((index, tab));
-            } else if room > 0 {
-                room -= 1;
-                capped.push((index, tab));
-            }
-        }
-        for (index, tab) in capped {
-            let Some(mut record) = self.tab_record(index, cwds, &histories) else { continue };
-            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
-            // An older build reads a tab's task from the record.
-            record.task = known(space.and_then(|at| spaces[at].0.task()));
+        let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
+        // Each tab's record, if the file would read it back.
+        let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
+            let mut record = self.tab_record(index, cwds, &histories)?;
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
             for pane in record.panes.iter_mut().filter(|pane| pane.unsound().is_some()) {
                 pane.cwd = None;
@@ -485,9 +460,32 @@ impl Model {
                     pane.kind = RecordKind::Empty;
                 }
             }
-            if record.unsound().is_some() {
-                continue;
+            record.unsound().is_none().then_some((tab, record))
+        }))
+        .collect();
+        let shown = self.tabs[self.active].id;
+        // Past the cap each space keeps one tab first, the space on show its tab on show, else its
+        // last: restore removes a workspace with none (#819).
+        let first = |of: &Owner, last: Option<u32>| {
+            let own = || tabs.iter().filter(|(tab, _)| tab.space == *of);
+            let want = if of == self.space() { Some(shown) } else { last };
+            own().find(|(tab, _)| Some(tab.id) == want).or_else(|| own().next()).map(|(tab, _)| tab.id)
+        };
+        let firsts: Vec<u32> = spaces.iter().filter_map(|(of, last, _)| first(of, *last)).collect();
+        let mut room = MAX_TABS.saturating_sub(firsts.len());
+        let mut capped = Vec::new();
+        for (tab, record) in tabs {
+            if firsts.contains(&tab.id) {
+                capped.push((tab, record));
+            } else if room > 0 {
+                room -= 1;
+                capped.push((tab, record));
             }
+        }
+        for (tab, mut record) in capped {
+            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
+            // An older build reads a tab's task from the record.
+            record.task = known(space.and_then(|at| spaces[at].0.task()));
             self.keep_levels(&mut record);
             // Panes by their place in reading order, from 1: the file says nothing of this run's ids.
             let ids: Vec<(u32, PaneId)> = record.panes.iter().zip(1..).map(|(pane, new)| (pane.id, new)).collect();
@@ -1290,12 +1288,17 @@ mod tests {
             for _ in 0..if at == 0 { 100 } else { 0 } {
                 m.update(Action::NewTab);
             }
+            // The second one's last tab nests too deep to be written: its first is kept instead.
+            if at == 1 {
+                m.update(Action::NewTab);
+                (0..55).for_each(|_| split(&mut m, Down, Kind::Terminal));
+            }
         }
         // On show: the workspace of the last tab, past the cap.
         let last = m.tabs.iter().rposition(|tab| tab.space != Owner::Home).expect("a workspace's tab");
         m.update(Action::SelectTab { index: last });
         let on_show = m.space_title(m.space());
-        assert_eq!(m.tabs.iter().filter(|tab| tab.id != HOME_TAB).count(), 300);
+        assert_eq!(m.tabs.iter().filter(|tab| tab.id != HOME_TAB).count(), 301);
         let file = parse(&write(&m.layout_file(&[], &[], 0))).expect("reads back");
         assert_eq!(file.tabs.len(), MAX_TABS);
         let (fresh, _) = restored(&m, file, &[], false);
