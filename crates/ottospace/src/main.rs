@@ -731,6 +731,8 @@ const RAIL: f32 = 56.;
 /// Height of every rail cell (left and right) and of the section panel's header: the open cell
 /// and the header end on one line.
 const RAIL_CELL: f32 = 40.;
+/// The line over the left rail's foot, with its room above and below.
+const RAIL_DIVIDER: f32 = 17.;
 /// The drawer is never narrower than this, unless the window is.
 const MIN_DRAWER: f32 = ottospace_core::talk::MIN_WIDTH;
 /// What a drag of the sidebar's right edge carries.
@@ -1258,6 +1260,8 @@ struct Workspace {
     controls: sneak::Controls,
     /// Where the agent chip's line was last painted; none while it is the badge alone.
     chip_line: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The left rail's room in cells under its divider, as last laid out (`Action::RailRoom`).
+    rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
@@ -1925,6 +1929,7 @@ impl Workspace {
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
+                        this.sync_rail_room(window, cx);
                         this.sync_agent_looks();
                         this.read_sneak_app(window, cx);
                         this.take_ax_mode(window, cx);
@@ -2119,6 +2124,7 @@ impl Workspace {
             home: home::Shared::default(),
             controls: sneak::Controls::default(),
             chip_line: Rc::default(),
+            rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
             seals: seal::Seals::default(),
             fly: fly::Fly::default(),
@@ -6621,7 +6627,14 @@ impl Workspace {
         // ⌃X is not `x`. A held key only moves: one press dismisses or opens one row.
         let pressed = list_key(&key.key, key.modifiers.shift).filter(|_| !key.modifiers.control && !key.modifiers.alt);
         let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));
-        let action = match pressed.filter(|key| !event.is_held || repeats(key)) {
+        let pressed = pressed.filter(|key| !event.is_held || repeats(key));
+        // On the left rail's …, ↵ and → open its menu where it is drawn.
+        if self.model.rail_focus == Some(RailFocus::More)
+            && matches!(pressed, Some(ListKey::Open { .. } | ListKey::Side(1)))
+        {
+            return self.open_rail_more(window, cx);
+        }
+        let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
             // In Repos: a new worktree of the selected row's repository.
             Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
@@ -7242,12 +7255,27 @@ impl Workspace {
         let sections = self.model.sections();
         // Calendar only while a calendar feed is set. The tools go to the foot (`Section::tool`).
         let (mut top, mut tools) = (Vec::new(), Vec::new());
+        // A short window: the tools fold into one … (`rail_folded`).
+        let folded = self.model.rail_folded();
         for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
-            let cell = self.rail_section_cell(i, *section, icon, label, cx);
-            if section.tool() { tools.push(cell) } else { top.push(cell) }
+            match section.tool() {
+                false => top.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true if !folded => tools.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                true => {}
+            }
         }
+        if folded {
+            tools.push(self.rail_more_cell(cx));
+        }
+        // The rail's height in cells under its divider, for the core's fold.
+        let cells = self.rail_cells.clone();
+        let note = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            cells.set(Some(((f32::from(bounds.size.height) - RAIL_DIVIDER) / RAIL_CELL).max(0.) as usize));
+        };
         div()
             .id("rail")
+            .relative()
+            .child(canvas(note, |_, _, _, _| {}).absolute().size_full())
             .w(px(RAIL))
             .h_full()
             // The raised cell's shadow falls on its neighbours, never over the list.
@@ -7267,6 +7295,44 @@ impl Workspace {
                     .child(div().flex_1().border_r_1().border_color(rgb(theme::BORDER))),
             )
             .child(self.rail_tools(tools, cx))
+    }
+
+    /// The left rail's …, its tools folded: a click or its label opens their menu. Raised while
+    /// one of them is open.
+    fn rail_more_cell(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = self.model.sidebar.is_some_and(Section::tool) || self.model.transcript_left();
+        let recording = self.model.listen.on.as_ref().is_some_and(|on| on.status == ottospace_core::listen::Status::On);
+        let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::More));
+        let colour = if active { theme::TEXT } else { theme::MUTED };
+        ui::rail_cell("rail-more", ui::Side::Left, active.then_some(theme::PRIMARY), state)
+            .child(div().text_lg().text_color(rgb(colour)).child("…"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("More".into()))))
+            // What the folded cells would say: a meeting near, a tool that needs you, a recording.
+            .when(recording && self.model.rail_transcript(), |d| d.child(drawer_rail::recording_dot()))
+            .children(self.model.sections().contains(&Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
+            .children(
+                self.model
+                    .sections()
+                    .into_iter()
+                    .any(|s| s.tool() && self.model.section_marked(s))
+                    .then(|| self.needs_you_dot()),
+            )
+            .child(self.controls.mark("rail:more"))
+            .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
+    }
+
+    /// The …'s menu by a key, the keys on its first tool. The opening key held does not take it.
+    fn open_rail_more(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.open_row_menu(MenuOf::RailTools, true, window, cx);
+        self.row_menu_spent = self.model.row_menu().is_some();
+    }
+
+    /// Tells the core the left rail's room as last laid out: a resize may fold or unfold its tools.
+    fn sync_rail_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(cells) = self.rail_cells.get() else { return };
+        if self.model.rail_room() != Some(cells) {
+            self.dispatch(Action::RailRoom { cells }, Origin::System, window, cx);
+        }
     }
 
     /// A section's cell of the left rail: the open one raised, with an accent bar.
@@ -10806,6 +10872,10 @@ impl Workspace {
                 this.dispatch(Action::FocusDir { dir: Dir::Left }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
+                // On the left rail's …: its menu, as → in list mode.
+                if this.model.rail_focus == Some(RailFocus::More) && this.input == Origin::User {
+                    return this.open_rail_more(window, cx);
+                }
                 this.dispatch(Action::FocusDir { dir: Dir::Right }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusUp, window, cx| {
