@@ -21,8 +21,17 @@ impl Model {
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
     /// pane on show (the focused first), else it is a new tab of the focused pane.
     pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::PaneTabs) || matches!(self.space(), Owner::Home | Owner::Decisions) {
+        if !self.features.on(Feature::PaneTabs) || *self.space() == Owner::Home {
             return;
+        }
+        // Decisions: the card's conversation splits beside the card (⌘L), never behind it.
+        let card = self.decisions.as_ref().map(|run| run.pane).filter(|_| *self.space() == Owner::Decisions);
+        if *self.space() == Owner::Decisions && card.is_none() {
+            return;
+        }
+        // Before a gone task's pane empties: in Decisions it is the next card's (its task deleted).
+        if card.is_some() {
+            self.settle_card_talk(effects);
         }
         // A task gone: its conversation's pane is an empty place.
         for pane in &mut self.panes {
@@ -61,6 +70,8 @@ impl Model {
         };
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
         let id = match (at, empty) {
+            // `add`, not `open`: `open` leaves the conversation, taking back the keys ⌘L gave it.
+            _ if let Some(card) = card => self.add(kind, Some(card), Axis::Right),
             // Its empty state gives way, as ⌘D's terminal fills it.
             (_, Some(at)) => {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
@@ -81,10 +92,16 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        // A live window keeps the focus (e.g. Back to app ending an annotation).
-        match self.live {
-            Some(live) => self.focused = Some(live),
-            None => self.focus_talk_pane(id, effects),
+        // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
+        // keeps it unless the conversation was asked for the keys.
+        match (self.live, card) {
+            (Some(live), _) => self.focused = Some(live),
+            (None, Some(card)) if !talk.keys => self.focused = Some(card),
+            (None, _) => self.focus_talk_pane(id, effects),
+        }
+        // Visual mode is the focused terminal's: focus moved off it, it ends (seed 107).
+        if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
+            self.leave_visual(effects);
         }
         // Its agent's first start, this step, or once its new worktree is made: a new task, which the
         // shell grows into its pane.
@@ -95,6 +112,44 @@ impl Model {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));
+    }
+
+    /// Decisions: a conversation pane of a card no longer on show is the shown card's while its
+    /// conversation is open (nothing moves), else it closes.
+    fn settle_card_talk(&mut self, effects: &mut Vec<Effect>) {
+        let talk = self.talk.clone().filter(|talk| talk.open);
+        let of = |m: &Model, id: &PaneId| match m.pane(*id).map(|p| &p.kind) {
+            Some(Kind::Conversation { subject }) => Some(subject.clone()),
+            _ => None,
+        };
+        let stale: Vec<PaneId> = self
+            .talk_panes_of(self.active)
+            .into_iter()
+            .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
+            .collect();
+        match talk {
+            Some(talk) if self.talk_pane(&talk.task).is_none() => {
+                for pane in self.panes.iter_mut().filter(|p| stale.contains(&p.id)) {
+                    pane.kind = Kind::Conversation { subject: talk.task.clone() };
+                }
+            }
+            _ => self.close_talk_panes(stale, effects),
+        }
+    }
+
+    /// The conversation panes of tab `at`, kept behind or not.
+    pub(crate) fn talk_panes_of(&self, at: usize) -> Vec<PaneId> {
+        let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+        self.with_stacked(self.leaves_of(at)).into_iter().filter(talk).collect()
+    }
+
+    /// Closes conversation panes as views only: the shown conversation stays as it was.
+    pub(crate) fn close_talk_panes(&mut self, ids: Vec<PaneId>, effects: &mut Vec<Effect>) {
+        let kept = self.talk.clone();
+        for id in ids {
+            self.close_pane(id, effects);
+        }
+        self.talk = kept;
     }
 
     /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
@@ -158,12 +213,8 @@ impl Model {
 
     /// `pane_tabs` turned off: conversations leave their panes for the drawer, as they were.
     pub(crate) fn talk_panes_off(&mut self, effects: &mut Vec<Effect>) {
-        let talk = self.talk.clone();
         let held: Vec<PaneId> =
             self.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect();
-        for id in held {
-            self.close_pane(id, effects);
-        }
-        self.talk = talk;
+        self.close_talk_panes(held, effects);
     }
 }

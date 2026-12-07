@@ -315,9 +315,10 @@ impl Workspace {
         let mut hasher = std::hash::DefaultHasher::new();
         crate::talk::key(subject).hash(&mut hasher);
         for item in t.items() {
-            let (bytes, state, streaming) = item.look();
+            // Its revision: any change to its content (`Item::rev`), a replaced file's too.
+            let (rev, _, state, streaming) = item.look();
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
-            (item.id, bytes, state.map(|state| state as u8), streaming, opened).hash(&mut hasher);
+            (item.id, rev, state.map(|state| state as u8), streaming, opened).hash(&mut hasher);
         }
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
@@ -387,6 +388,7 @@ impl Workspace {
         }
         let mut patch = json!({
             "key": key,
+            "revision": view.revision,
             "reset": reset,
             "serial": sent.serial,
             "order": order,

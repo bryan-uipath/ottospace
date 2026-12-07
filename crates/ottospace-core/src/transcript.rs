@@ -500,19 +500,21 @@ impl Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: u64,
+    /// The transcript's revision when its content last changed (`Transcript::revision`).
+    pub rev: u64,
     pub entry: Entry,
 }
 
 impl Item {
-    /// What its row shows, in short: its bytes, a call's state, a reply still streaming. A row
-    /// standing in whose look changed is drawn again (`shown_rows`).
-    pub fn look(&self) -> (usize, Option<Call>, bool) {
+    /// What its row shows, in short: its revision, its bytes, a call's state, a reply still
+    /// streaming. A row standing in whose look changed is drawn again (`shown_rows`).
+    pub fn look(&self) -> (u64, usize, Option<Call>, bool) {
         let (state, streaming) = match &self.entry {
             Entry::Tool { state, task, .. } => (Some(state.with(*task)), false),
             Entry::Assistant { streaming, .. } => (None, *streaming),
             _ => (None, false),
         };
-        (self.entry.bytes(), state, streaming)
+        (self.rev, self.entry.bytes(), state, streaming)
     }
 }
 
@@ -529,13 +531,20 @@ pub struct Group {
 /// Each run of two or more calls of the agent's own, with only calls between: one group. A
 /// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
 /// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
-/// never by itself.
+/// never by itself. Its title: the first sentence of the agent's prose just before it (`lead`),
+/// else its first call's description; none, its count says it.
 pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut out = Vec::new();
     let mut close = |run: Option<Group>, end: usize| {
         if let Some(group) = run.filter(|group| group.calls.len() > 1) {
             let open = items[group.items.start..end].iter().any(|item| opened(item.id));
-            out.push(Group { items: group.items.start..end, open, ..group });
+            let before = group.items.start.checked_sub(1).map(|n| &items[n].entry);
+            let said = match before {
+                Some(Entry::Assistant { text, .. }) => lead(text.text()),
+                _ => None,
+            };
+            let title = said.or(group.title);
+            out.push(Group { items: group.items.start..end, open, title, ..group });
         }
     };
     let mut run: Option<Group> = None;
@@ -556,6 +565,33 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     }
     close(run, items.len());
     out
+}
+
+/// The most characters of a group's title taken from prose.
+const MAX_LEAD: usize = 72;
+
+/// The first sentence of `prose`, plain and on one line, cut at a word past `MAX_LEAD` (`…`), its
+/// end's `.` or `:` dropped: "Let me run the tests:" is `Let me run the tests`. None: no words.
+pub fn lead(prose: &str) -> Option<String> {
+    let line = prose.lines().map(str::trim).find(|line| !line.is_empty())?;
+    // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code.
+    let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
+    let plain: String = clean(line).chars().filter(|c| !matches!(c, '*' | '`' | '_')).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A sentence ends at `.`, `!` or `?` before a space; a dot inside a word (`e2e.rs`) does not.
+    let end =
+        words.char_indices().find(|&(n, c)| matches!(c, '.' | '!' | '?') && words[n + c.len_utf8()..].starts_with(' '));
+    let sentence = end.map_or(words.as_str(), |(n, c)| &words[..n + c.len_utf8()]);
+    let sentence = sentence.trim_end_matches(['.', ':']);
+    if sentence.is_empty() {
+        return None;
+    }
+    if sentence.chars().count() <= MAX_LEAD {
+        return Some(sentence.to_string());
+    }
+    let cut: String = sentence.chars().take(MAX_LEAD).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).trim_end_matches([',', ';', ':']);
+    Some(format!("{cut}…"))
 }
 
 /// Braille cells of `n` dots, eight to a cell, filled in reading order: `dots(10)` is `⣿⠃`.
@@ -620,6 +656,9 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
+    /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
+    revision: u64,
     bytes: usize,
     /// Entries dropped from memory, oldest first: the session's file still has them.
     pub dropped: usize,
@@ -698,6 +737,17 @@ impl Transcript {
         self.items.iter()
     }
 
+    /// The newest of its entries' revisions (`Item::rev`).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The next revision, for an entry whose content changes now.
+    fn stamp(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
+    }
+
     /// A turn runs or a request waits: nothing is sent, and the view does not switch.
     pub fn busy(&self) -> bool {
         self.turn.is_some() || !self.cards.is_empty()
@@ -710,7 +760,8 @@ impl Transcript {
 
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
-        self.items.push_back(Item { id: self.next, entry });
+        let rev = self.stamp();
+        self.items.push_back(Item { id: self.next, rev, entry });
         self.next += 1;
         self.trim();
     }
@@ -727,8 +778,12 @@ impl Transcript {
 
     /// The live reply block, if one is being written.
     fn streaming(&mut self) -> Option<&mut Text> {
-        match self.items.back_mut().map(|item| &mut item.entry) {
-            Some(Entry::Assistant { text, streaming: true }) => Some(text),
+        let rev = self.revision + 1;
+        match self.items.back_mut() {
+            Some(Item { rev: at, entry: Entry::Assistant { text, streaming: true }, .. }) => {
+                (*at, self.revision) = (rev, rev);
+                Some(text)
+            }
             _ => None,
         }
     }
@@ -745,8 +800,11 @@ impl Transcript {
     }
 
     fn settle(&mut self) {
-        if let Some(Item { entry: Entry::Assistant { streaming, .. }, .. }) = self.items.back_mut() {
-            *streaming = false;
+        let rev = self.revision + 1;
+        if let Some(Item { rev: at, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
+            self.items.back_mut()
+        {
+            (*streaming, *at, self.revision) = (false, rev, rev);
         }
     }
 
@@ -1087,9 +1145,10 @@ impl Transcript {
                 None => self.push(Entry::Assistant { text, streaming: true }),
             },
             Event::Text { text } => match self.items.back_mut() {
-                Some(Item { entry: Entry::Assistant { text: live, streaming: streaming @ true }, .. }) => {
+                Some(Item { rev, entry: Entry::Assistant { text: live, streaming: streaming @ true }, .. }) => {
                     self.bytes = (self.bytes + text.len()).saturating_sub(live.len());
-                    (*live, *streaming) = (text, false);
+                    self.revision += 1;
+                    (*live, *streaming, *rev) = (text, false, self.revision);
                     self.trim();
                 }
                 _ => self.push(Entry::Assistant { text, streaming: false }),
@@ -1131,12 +1190,16 @@ impl Transcript {
                 if let Some(face) = self.subs.iter_mut().find(|face| face.id == id) {
                     face.ended = Some(at);
                 }
+                let rev = self.revision + 1;
                 let call = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-                    Entry::Tool { id: of, state, gist, output, .. } if *of == id => Some((state, gist, output)),
+                    Entry::Tool { id: of, state, gist, output, .. } if *of == id => {
+                        Some((&mut item.rev, state, gist, output))
+                    }
                     _ => None,
                 });
                 let mut grew = 0;
-                if let Some((state, gist, kept)) = call {
+                if let Some((at, state, gist, kept)) = call {
+                    (*at, self.revision) = (rev, rev);
                     *state = if failed { Call::Failed } else { Call::Done };
                     // Only a command's row opens on what it printed.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
@@ -1250,7 +1313,8 @@ impl Transcript {
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
             Event::WatchFromStart if !self.live => {
-                *self = Transcript { watched: !self.past, past: self.past, ..Transcript::default() }
+                let (watched, past, revision) = (!self.past, self.past, self.revision);
+                *self = Transcript { watched, past, revision, ..Transcript::default() }
             }
             Event::WatchFromStart => {}
             // Its history played nothing: glances and holds start from here.
@@ -1281,27 +1345,34 @@ impl Transcript {
     /// Sets the task of the call `id`'s row; false if no row has that id.
     fn task(&mut self, id: Option<&str>, to: Task) -> bool {
         // The newest row with that id, as `ToolEnd` finds it.
+        let rev = self.revision + 1;
         let row = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-            Entry::Tool { id: of, task, .. } if Some(of.as_str()) == id => Some(task),
+            Entry::Tool { id: of, task, .. } if Some(of.as_str()) == id => Some((&mut item.rev, task)),
             _ => None,
         });
-        row.map(|task| *task = Some(to)).is_some()
+        let Some((at, task)) = row else { return false };
+        (*task, *at, self.revision) = (Some(to), rev, rev);
+        true
     }
 
     /// Tasks still running when their process ends never finished: failed, as `end_calls`'s calls.
     fn stop_tasks(&mut self) {
+        let rev = self.revision + 1;
         for item in &mut self.items {
             if let Entry::Tool { task: task @ Some(Task::Runs), .. } = &mut item.entry {
                 *task = Some(Task::Ended(Status::Failed));
+                (item.rev, self.revision) = (rev, rev);
             }
         }
     }
 
     /// Calls still running when their turn ends never finished: shown as failed.
     fn end_calls(&mut self) {
+        let rev = self.revision + 1;
         for item in &mut self.items {
             if let Entry::Tool { state: state @ Call::Running, .. } = &mut item.entry {
                 *state = Call::Failed;
+                (item.rev, self.revision) = (rev, rev);
             }
         }
     }
@@ -1446,6 +1517,7 @@ mod tests {
     fn an_items_look_changes_when_a_call_ends_or_a_reply_grows() {
         let call = |state| Item {
             id: 1,
+            rev: 0,
             entry: Entry::Tool {
                 id: "t".into(),
                 parent: None,
@@ -1460,8 +1532,11 @@ mod tests {
             },
         };
         assert_ne!(call(Call::Running).look(), call(Call::Done).look());
-        let reply =
-            |text: &str, streaming| Item { id: 2, entry: Entry::Assistant { text: Text::new(text), streaming } };
+        let reply = |text: &str, streaming| Item {
+            id: 2,
+            rev: 0,
+            entry: Entry::Assistant { text: Text::new(text), streaming },
+        };
         assert_ne!(reply("a", true).look(), reply("ab", true).look());
         assert_ne!(reply("ab", true).look(), reply("ab", false).look());
         assert_eq!(reply("ab", false).look(), reply("ab", false).look());
@@ -1488,7 +1563,7 @@ mod tests {
             's' => call(n, Some("t0"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, entry: entry((n, c)) }).collect()
+        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, entry: entry((n, c)) }).collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -1515,18 +1590,39 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_title_is_its_first_calls_description_and_its_calls_their_states() {
-        let items = run("txrc");
-        let items: Vec<&Item> = items.iter().collect();
-        let group = groups(&items, |_| false).remove(0);
-        assert_eq!(group.title.as_deref(), Some("Look 1"));
+    fn a_groups_title_is_the_prose_before_it_else_its_first_calls_description() {
+        // The prose just before: its first sentence.
+        let mut items = run("txrc");
+        items[0].entry = Entry::Assistant { text: Text::new("Now the tests. They take long."), streaming: false };
+        let refs: Vec<&Item> = items.iter().collect();
+        let group = groups(&refs, |_| false).remove(0);
+        assert_eq!(group.title.as_deref(), Some("Now the tests"));
         assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
+        // No prose just before (a call ends the run before it): the first call's description.
+        let items = run("xrc");
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Look 0"));
         let mut items = run("cc");
         if let Entry::Tool { gist, .. } = &mut items[0].entry {
             *gist = None;
         }
         let items: Vec<&Item> = items.iter().collect();
         assert_eq!(groups(&items, |_| false)[0].title, None, "no description: the shell says how many");
+    }
+
+    #[test]
+    fn a_lead_is_the_first_sentence_plain_and_cut_at_a_word() {
+        assert_eq!(lead("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
+        assert_eq!(lead("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
+        assert_eq!(lead("Done!  Next"), Some("Done!".into()));
+        assert_eq!(lead("  \n\n"), None);
+        assert_eq!(lead("..."), None);
+        let long = "I'll record the before and after shots of the task fill, then build the PR's pictures from them.";
+        let said = lead(long).unwrap_or_default();
+        assert_eq!(said, "I'll record the before and after shots of the task fill, then build the…");
+        assert!(said.chars().count() <= MAX_LEAD + 1);
+        // Control characters out, as every drawn text.
+        assert_eq!(lead("a\u{1b}[31mred").as_deref(), Some("ared"));
     }
 
     #[test]

@@ -12,6 +12,9 @@ use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Trans
 /// What the page shows of one conversation, top to bottom.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct View {
+    /// The transcript's revision it was made at (`Transcript::revision`): the page's messages
+    /// carry it back, and a click on a row changed since is refused (`ask`).
+    pub revision: u64,
     /// Entries dropped from memory: the session's file has them.
     pub dropped: usize,
     pub rows: Vec<Row>,
@@ -23,7 +26,8 @@ pub struct View {
     pub foot: Option<Foot>,
 }
 
-/// One row of the stream. `id`: its entry's number (a group's: its first entry's).
+/// One row of the stream. `id`: its entry's number (a group's: its first entry's); `rev`, on a
+/// row the user may click, its entry's revision (`Item::rev`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
@@ -35,13 +39,15 @@ pub enum Row {
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
         id: u64,
+        rev: u64,
         text: String,
         streaming: bool,
     },
-    /// A run of calls (`transcript::groups`): its title (the first call's description; none: its
-    /// count says it), its calls' states as the meter counts them, its rows while open.
+    /// A run of calls (`transcript::groups`): its title (none: its count says it), its calls'
+    /// states as the meter counts them, its rows while open.
     Group {
         id: u64,
+        rev: u64,
         title: Option<String>,
         count: usize,
         done: usize,
@@ -89,6 +95,7 @@ pub enum Icon {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CallRow {
     pub id: u64,
+    pub rev: u64,
     pub state: Call,
     pub icon: Icon,
     /// Its tool's name, for its tooltip.
@@ -205,6 +212,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
             };
             rows.push(Row::Group {
                 id: all[n].id,
+                rev: all[n].rev,
                 title: group.title.clone(),
                 count: group.calls.len(),
                 done: count(Call::Done),
@@ -224,25 +232,41 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
     });
-    View { dropped: t.dropped, rows, working, still: look.still, foot: None }
+    View { revision: t.revision(), dropped: t.dropped, rows, working, still: look.still, foot: None }
 }
 
 fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
         Entry::User { text } => Row::You { id, text: clean(text.text()) },
-        Entry::Assistant { text, streaming } => Row::Say { id, text: text.text().to_string(), streaming: *streaming },
+        Entry::Assistant { text, streaming } => {
+            Row::Say { id, rev: item.rev, text: text.text().to_string(), streaming: *streaming }
+        }
         Entry::Tool { .. } => Row::Call(call_row(item, look)?),
         Entry::Note { note, text } => {
-            // Untrusted words on one line, after fixed ones.
-            let text = clean(text.text()).split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = note_words(text.text());
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
         }
         Entry::AutoDenied { tool, label, reason, .. } => {
-            Row::Denied { id, line: clean(&format!("Denied without asking ({reason}): {tool} · {label}")) }
+            Row::Denied { id, line: clean(&denied_line(reason, tool, label)) }
         }
         Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
     })
+}
+
+/// A note's own words: untrusted, cleaned, on one line, after its fixed ones (`note_lead`).
+pub fn note_words(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A call's line with no gist to say it: `Bash · ls`.
+pub fn call_line(tool: &str, label: &str) -> String {
+    format!("{tool} · {label}")
+}
+
+/// A call denied without asking: `Denied without asking (rule): Bash · rm`.
+pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
+    format!("Denied without asking ({reason}): {}", call_line(tool, label))
 }
 
 /// The fixed words before a note's own, e.g. "Subtask done:".
@@ -290,7 +314,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
                 _ => (line, None, false),
             }
         }
-        None => (clean(&format!("{tool} · {label}")), None, false),
+        None => (clean(&call_line(tool, label)), None, false),
     };
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
@@ -301,6 +325,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
     });
     Some(CallRow {
         id: item.id,
+        rev: item.rev,
         state: state.with(*task),
         icon: icon(tool, gist.as_ref(), diff.is_some()),
         tool: clean(tool),
@@ -511,6 +536,8 @@ pub const MAX_RECTS: usize = 2000;
 pub enum Ask {
     /// The page loaded: it wants the whole view.
     Ready,
+    /// The rest carry the revision the page drew (`View::revision`) and are refused when what they
+    /// name changed since: a replaced file's rows, a reply whose links moved.
     /// Open or close the group whose first row is `id`, as its head's click.
     Group(u64),
     /// Open or close call row `id`, as its click.
@@ -601,34 +628,46 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         return Err("another conversation's".into());
     }
     let id = || value["id"].as_u64().ok_or_else(|| "no id".to_string());
+    // Each clickable row by id, with its revision.
     let groups = || {
         view.rows.iter().filter_map(|row| match row {
-            Row::Group { id, .. } => Some(*id),
+            Row::Group { id, rev, .. } => Some((*id, *rev)),
             _ => None,
         })
     };
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
-            Row::Call(call) => vec![call.id],
-            Row::Group { calls, .. } => calls.iter().map(|call| call.id).collect(),
+            Row::Call(call) => vec![(call.id, call.rev)],
+            Row::Group { calls, .. } => calls.iter().map(|call| (call.id, call.rev)).collect(),
             _ => Vec::new(),
         })
+    };
+    let says = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Say { id, rev, .. } => Some((*id, *rev)),
+            _ => None,
+        })
+    };
+    // The row `id` among `rows`, unchanged since the revision the page drew.
+    let drawn = |rows: Vec<(u64, u64)>, id: u64| -> Result<(), String> {
+        let seen = value["rev"].as_u64().ok_or("no revision")?;
+        let (_, rev) = rows.into_iter().find(|(of, _)| *of == id).ok_or("not on show")?;
+        if rev > seen { Err("changed since it was drawn".into()) } else { Ok(()) }
     };
     match value["t"].as_str() {
         Some("ready") => Ok(Ask::Ready),
         Some("group") => {
             let id = id()?;
-            groups().any(|g| g == id).then_some(Ask::Group(id)).ok_or_else(|| "no such group".into())
+            drawn(groups().collect(), id).map(|()| Ask::Group(id))
         }
         Some("row") => {
             let id = id()?;
-            calls().any(|c| c == id).then_some(Ask::Row(id)).ok_or_else(|| "no such row".into())
+            drawn(calls().collect(), id).map(|()| Ask::Row(id))
         }
         Some("link") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
-            let said = view.rows.iter().any(|row| matches!(row, Row::Say { id: of, .. } if *of == id));
-            said.then_some(Ask::Link { id, n, cmd: value["cmd"] == true }).ok_or_else(|| "no such reply".into())
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, cmd: value["cmd"] == true })
         }
         Some("press" | "drag") => {
             let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
@@ -717,8 +756,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            let said = view.rows.iter().any(|row| matches!(row, Row::Say { id: of, .. } if *of == id));
-            said.then_some(Ask::Picture { id, n }).ok_or_else(|| "no such reply".into())
+            drawn(says().collect(), id).map(|()| Ask::Picture { id, n })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -728,6 +766,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Row::Group { calls, .. } => calls.iter().collect(),
                 _ => Vec::new(),
             });
+            drawn(calls().collect(), id)?;
             let mut calls = rows.filter(|call| call.id == id);
             let linked =
                 calls.any(|call| call.diff.as_ref().is_some_and(|d| d.files.get(file).is_some_and(|f| f.linked)));
@@ -767,8 +806,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
                 match kind {
-                    "chat-group" => groups().any(|g| g == n).then_some(()),
-                    "chat-row" => calls().any(|c| c == n).then_some(()),
+                    "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
+                    "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     _ => None,
                 }
             };
@@ -902,7 +941,7 @@ mod tests {
         let Row::Group { title, count, done, failed, running, open, calls, .. } = &view.rows[1] else { panic!() };
         assert_eq!(
             (title.as_deref(), *count, *done, *failed, *running, *open),
-            (Some("List it"), 2, 1, 1, false, false)
+            (Some("Looking"), 2, 1, 1, false, false)
         );
         assert!(calls.is_empty(), "a closed group sends no rows");
         let Row::Call(lone) = &view.rows[3] else { panic!() };
@@ -966,7 +1005,7 @@ mod tests {
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let (say, group, lone) = (ids[0], ids[1], ids[4]);
         let asked = |mut m: Value| {
-            m.as_object_mut().map(|m| m.insert("key".into(), json!("1")));
+            m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(view.revision))]));
             ask(&m.to_string(), &view, "1")
         };
         assert_eq!(asked(json!({"t": "ready"})), Ok(Ask::Ready));
@@ -1089,6 +1128,51 @@ mod tests {
         assert_eq!((file.path.as_str(), file.added, file.removed), ("src/a.rs", 2, 1));
         assert!(file.lines.iter().any(|(sign, text)| *sign == '+' && text == "z"), "{:?}", file.lines);
         assert!(calls[0].diff.is_none(), "a command has none");
+    }
+
+    #[test]
+    fn a_change_to_an_entry_bumps_its_revision_and_a_new_read_keeps_counting() {
+        let mut t = Transcript::default();
+        t.fold(Event::TextDelta { text: Text::new("Hel") }, 1);
+        let rev = |t: &Transcript| t.items().last().map(|item| item.rev);
+        let first = rev(&t);
+        t.fold(Event::TextDelta { text: Text::new("lo") }, 1);
+        assert!(rev(&t) > first, "a reply that grows is changed");
+        let (grown, total) = (rev(&t), t.revision());
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 1);
+        assert_eq!(t.items().next().map(|item| item.rev), Some(grown.unwrap_or(0) + 1), "settled: changed");
+        assert!(t.revision() > total);
+        // A watched file read anew: its ids start again, its revisions do not.
+        let before = t.revision();
+        t.fold(Event::WatchFromStart, 1);
+        t.fold(Event::Text { text: Text::new("other") }, 1);
+        assert!(t.items().next().is_some_and(|item| item.id == 0 && item.rev > before));
+    }
+
+    #[test]
+    fn a_click_on_a_row_changed_since_the_page_drew_it_is_refused() {
+        let mut t = transcript();
+        let drawn = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (say, group, lone) = (ids[0], ids[1], ids[4]);
+        let click = |m: Value, at: u64, view: &View| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(at))]));
+            ask(&m.to_string(), view, "1")
+        };
+        // The lone call ends after the page drew it: its click names what it no longer is.
+        t.fold(end("c", false), 2);
+        let now = view(&t, &look(&|_| false, &|_| false));
+        assert!(click(json!({"t": "row", "id": lone}), drawn.revision, &now).is_err());
+        assert_eq!(click(json!({"t": "row", "id": lone}), now.revision, &now), Ok(Ask::Row(lone)));
+        // Rows unchanged since still take the old revision's click; no revision, none.
+        assert_eq!(click(json!({"t": "group", "id": group}), drawn.revision, &now), Ok(Ask::Group(group)));
+        assert!(ask(&json!({"t": "group", "id": group, "key": "1"}).to_string(), &now, "1").is_err());
+        // A reply replaced in place (a watched file read anew): its links are not the ones drawn.
+        t.fold(Event::WatchFromStart, 3);
+        t.fold(Event::Text { text: Text::new("Looking.") }, 3);
+        let replaced = view(&t, &look(&|_| false, &|_| false));
+        assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
     }
 
     #[test]
