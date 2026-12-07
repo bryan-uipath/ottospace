@@ -492,7 +492,7 @@ Design note: `docs/ai/attention/plan.md`.
   and on changes to `scripts/e2e-for`, its table or its test: `scripts/test-e2e-for.sh`.
   A file the test starts to read is added to its `paths`.
 - One Rust cache for the macOS dev build: `macos.yml` saves it, on `main` only, red or green
-  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `bench.yml` and
+  (`shared-key: e2e`); `e2e.yml`'s run of it, `app-windows.yml`, `bench.yml`, `e2e-web.yml` and
   `reliability.yml` restore it and save none (`save-if: false`). A job that builds the same
   dependencies joins it; one that saves from a pull request does not. Linux's `check` keeps its own.
 - `.github/workflows/bench.yml`, on pull requests that carry the label `pr-bench` and change `crates/**`, `Cargo.lock`, `scripts/bench`,

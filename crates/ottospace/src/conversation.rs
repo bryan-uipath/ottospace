@@ -1519,7 +1519,7 @@ impl Workspace {
                         self.gist_row(subject, key, id, mark, head, body, cx)
                     }
                     None => {
-                        let line = ottospace_core::chat_page::call_line(tool, label);
+                        let line = ottospace_core::chat_page::tool_line(tool, label);
                         self.row(subject, key, id, mark, line, detail.text(), cx)
                     }
                 };
@@ -3629,8 +3629,10 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
-        Notice::Allowed { tool, label } => format!("You allowed {tool} · {label}."),
-        Notice::Denied { tool, label } => format!("You denied {tool} · {label}."),
+        Notice::Allowed { tool, label } => {
+            format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
+        }
+        Notice::Denied { tool, label } => format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label)),
         Notice::Declined => "You declined to answer.".into(),
         Notice::DeniedBy { tool, by } => {
             let by = match by {

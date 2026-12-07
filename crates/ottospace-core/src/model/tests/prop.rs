@@ -5246,8 +5246,8 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            // Tabs in panes turned off: what had no drawer (the welcome, a pane's conversation) is in it again.
-            let undrawn = tabs_were && !m.tools_left();
+            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421).
+            let undrawn = tabs_were && !m.tools_left() && m.welcome_shown();
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }

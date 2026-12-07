@@ -271,7 +271,8 @@ whether the regression is real and accepted.
   and runs the e2e tests that need it, `OTTOSPACE_E2E_WEB_BIN` naming its binary (the conversation's
   page, `web_conversation`). `cargo e2e` is the lite build: there they skip. Locally:
   `scripts/web-bundle`, then `OTTOSPACE_E2E_WEB_BIN=$PWD/target/web/ottospace.app/Contents/MacOS/ottospace
-  scripts/e2e-for --run --wait`.
+  scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
+  on a clean checkout it selects none: add the label instead).
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied. The nightly run keeps the issue "Flaky tests", one it

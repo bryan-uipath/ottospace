@@ -502,6 +502,9 @@ pub struct Item {
     pub id: u64,
     /// The transcript's revision when its content last changed (`Transcript::revision`).
     pub rev: u64,
+    /// The revision it was added at: a later one under the same id is another entry (a watched
+    /// file read anew).
+    pub born: u64,
     pub entry: Entry,
 }
 
@@ -572,11 +575,32 @@ const MAX_LEAD: usize = 72;
 
 /// The first sentence of `prose`, plain and on one line, cut at a word past `MAX_LEAD` (`…`), its
 /// end's `.` or `:` dropped: "Let me run the tests:" is `Let me run the tests`. None: no words.
-pub fn lead(prose: &str) -> Option<String> {
-    let line = prose.lines().map(str::trim).find(|line| !line.is_empty())?;
-    // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code.
+fn lead(prose: &str) -> Option<String> {
+    // Its first paragraph, its lines joined: markdown's soft breaks are spaces.
+    let mut lines = prose.lines().map(str::trim).skip_while(|line| line.is_empty());
+    // A list's next item is not a soft break: `- a` or `2. b` starts another.
+    let item = |line: &&str| {
+        let numbered = line.starts_with(|c: char| c.is_ascii_digit())
+            && line.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(['.', ')']);
+        line.starts_with(['-', '*', '+']) || numbered
+    };
+    let first = lines.next()?;
+    let rest = lines.take_while(|line| !line.is_empty() && !item(line));
+    let line = std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" ");
+    // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code. `_`
+    // stays: it is in names (`user_id`) more than around words.
+    // A fence opens code, not prose: no title from it.
+    if line.starts_with("```") || line.starts_with("~~~") {
+        return None;
+    }
     let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-    let plain: String = clean(line).chars().filter(|c| !matches!(c, '*' | '`' | '_')).collect();
+    // A numbered list's mark: `1. ` or `1) `.
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let line = match line[digits..].strip_prefix(['.', ')']) {
+        Some(rest) if digits > 0 && rest.starts_with(' ') => rest.trim_start(),
+        _ => line,
+    };
+    let plain: String = clean(line).chars().filter(|c| !matches!(c, '*' | '`')).collect();
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     // A sentence ends at `.`, `!` or `?` before a space; a dot inside a word (`e2e.rs`) does not.
     let end =
@@ -761,7 +785,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
         self.next += 1;
         self.trim();
     }
@@ -773,18 +797,6 @@ impl Transcript {
                 self.bytes = self.bytes.saturating_sub(gone.entry.bytes());
                 self.dropped += 1;
             }
-        }
-    }
-
-    /// The live reply block, if one is being written.
-    fn streaming(&mut self) -> Option<&mut Text> {
-        let rev = self.revision + 1;
-        match self.items.back_mut() {
-            Some(Item { rev: at, entry: Entry::Assistant { text, streaming: true }, .. }) => {
-                (*at, self.revision) = (rev, rev);
-                Some(text)
-            }
-            _ => None,
         }
     }
 
@@ -1135,14 +1147,21 @@ impl Transcript {
                 }
                 self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
             }
-            Event::TextDelta { text } => match self.streaming() {
-                Some(live) => {
+            Event::TextDelta { text } => match self.items.back_mut() {
+                // The live reply block: it goes on.
+                Some(Item { rev, entry: Entry::Assistant { text: live, streaming: true }, .. }) => {
                     let before = live.len();
                     live.push(text.text());
-                    self.bytes += live.len() - before;
+                    // Changed only if it grew: past `MAX_TEXT` a delta keeps nothing.
+                    let grew = live.len() - before;
+                    if grew > 0 {
+                        self.revision += 1;
+                        *rev = self.revision;
+                    }
+                    self.bytes += grew;
                     self.trim();
                 }
-                None => self.push(Entry::Assistant { text, streaming: true }),
+                _ => self.push(Entry::Assistant { text, streaming: true }),
             },
             Event::Text { text } => match self.items.back_mut() {
                 Some(Item { rev, entry: Entry::Assistant { text: live, streaming: streaming @ true }, .. }) => {
@@ -1518,6 +1537,7 @@ mod tests {
         let call = |state| Item {
             id: 1,
             rev: 0,
+            born: 0,
             entry: Entry::Tool {
                 id: "t".into(),
                 parent: None,
@@ -1535,6 +1555,7 @@ mod tests {
         let reply = |text: &str, streaming| Item {
             id: 2,
             rev: 0,
+            born: 0,
             entry: Entry::Assistant { text: Text::new(text), streaming },
         };
         assert_ne!(reply("a", true).look(), reply("ab", true).look());
@@ -1563,7 +1584,7 @@ mod tests {
             's' => call(n, Some("t0"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, entry: entry((n, c)) }).collect()
+        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -1613,6 +1634,10 @@ mod tests {
     #[test]
     fn a_lead_is_the_first_sentence_plain_and_cut_at_a_word() {
         assert_eq!(lead("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
+        assert_eq!(lead("1. Run the tests\n2. Fix").as_deref(), Some("Run the tests"));
+        assert_eq!(lead("```bash\nls\n```"), None);
+        // A soft break is a space; a name keeps its `_`.
+        assert_eq!(lead("I'll check\n`user_id` first. Then rerun.").as_deref(), Some("I'll check user_id first"));
         assert_eq!(lead("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
         assert_eq!(lead("Done!  Next"), Some("Done!".into()));
         assert_eq!(lead("  \n\n"), None);
