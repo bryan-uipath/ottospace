@@ -143,19 +143,21 @@ impl Workspace {
         let look = self.drawer.looks.get(subject);
         let t = &chat.transcript;
         let now = crate::now_ms();
+        let mut ticking = false;
         let mut hasher = std::hash::DefaultHasher::new();
         crate::talk::key(subject).hash(&mut hasher);
         for item in t.items() {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
-            // A running call's clock, by the second, while it ticks (`CallRow::time`).
-            let clock = item.entry.took(now).filter(|(_, running)| *running && !still).map(|(ms, _)| ms / 1000);
-            (item.id, item.rev, opened, clock).hash(&mut hasher);
+            (item.id, item.rev, opened).hash(&mut hasher);
+            // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
+            ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
+        ticking.then_some(now / 1000).hash(&mut hasher);
         (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone())).hash(&mut hasher);
         Some(hasher.finish())
     }
@@ -206,11 +208,14 @@ impl Workspace {
             }
         }
         sent.rows.retain(|id, _| order.contains(id));
-        // The last few pushes': a click on the page is a frame or two behind.
-        if sent.links.len() == 16 {
-            sent.links.pop_front();
+        // The last few revisions': a click on the page is a frame or two behind. A clock's push keeps
+        // its revision's.
+        if sent.links.back().is_none_or(|(at, _)| *at != view.revision) {
+            if sent.links.len() == 16 {
+                sent.links.pop_front();
+            }
+            sent.links.push_back((view.revision, links));
         }
-        sent.links.push_back((view.revision, links));
         let patch = json!({
             "key": key,
             "revision": view.revision,

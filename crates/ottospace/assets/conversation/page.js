@@ -103,7 +103,7 @@
     if (c.code) desc.appendChild(el("code", null, c.code));
     r.appendChild(desc);
     // Its time at the right, dim mono (`41s`, running `0:41`); open, a ▾ after.
-    r.appendChild(el("span", "dur", [c.time, c.open ? "▾" : null].filter(Boolean).join(" ")));
+    r.appendChild(el("span", "dur", [c.time, c.open ? "▾" : null].filter(Boolean).join(" "))).dataset.time = "";
     if (!c.open) return r;
     const box = el("div");
     box.appendChild(r);
@@ -130,10 +130,11 @@
     // No description: its count is its title, as the native drawer's.
     // `6 calls · 48s`, as the native head.
     const counted = g.count + " calls" + (g.time ? " · " + g.time : "");
-    s.appendChild(el("span", "what", g.title == null ? counted : g.title));
+    const what = s.appendChild(el("span", "what", g.title == null ? counted : g.title));
     const meta = el("span", "meta");
     meta.appendChild(meter(g));
-    if (g.title != null) meta.appendChild(el("span", null, counted));
+    if (g.title != null) meta.appendChild(el("span", null, counted)).dataset.time = "";
+    else what.dataset.time = "";
     if (g.failed) meta.appendChild(el("span", "failed", g.failed + " failed"));
     s.appendChild(meta);
     d.appendChild(s);
@@ -185,6 +186,9 @@
     if (e.textContent !== said) e.textContent = said;
   }
 
+  // A row's JSON without its times.
+  const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
+
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line.
@@ -200,8 +204,15 @@
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);
+      // Only a clock moved: its words change in place, so a selection or scroll in the row stays.
+      const before = old && old.el.querySelectorAll("[data-time]"), after = e.querySelectorAll("[data-time]");
+      if (old && untimed(old.r) === untimed(r) && before.length === after.length) {
+        before.forEach((t, n) => { if (t.textContent !== after[n].textContent) t.textContent = after[n].textContent; });
+        old.r = r;
+        continue;
+      }
       if (old) old.el.replaceWith(e);
-      rows.set(id, { el: e });
+      rows.set(id, { el: e, r });
     }
     const order = patch.order.map(String);
     const on = new Set(order);
