@@ -679,6 +679,7 @@ impl Section {
             Section::Skills => "skills",
             Section::Calendar => "calendar",
             Section::Marks => "marks",
+            Section::Changes => "changes",
         }
     }
 
@@ -692,6 +693,7 @@ impl Section {
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
             Section::Marks => "Marks",
+            Section::Changes => "Changes",
         }
     }
 
@@ -6818,7 +6820,12 @@ impl Model {
         self.settle_left();
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
+        let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_talk_pane(&mut effects);
+        // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
+        if self.layout.as_ref().map(Node::leaves) != shown {
+            self.settle_slots(&mut effects);
+        }
         // Its pane may now hide the picture being annotated, which ends the markup (seed 296).
         if self.annotated().is_some() {
             self.settle_capture(&mut effects);

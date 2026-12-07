@@ -419,14 +419,14 @@ mod tests {
 
     #[test]
     fn a_short_rail_folds_its_tools_when_its_sections_would_keep_fewer_than_two_cells() {
-        let tools = [Section::Skills, Section::Calendar, Section::Marks];
+        let tools = [Section::Skills, Section::Calendar, Section::Marks, Section::Changes];
         assert!(tools.iter().all(|s| rail_of(0).sections().contains(s)), "{:?}", rail_of(0).sections());
-        // Not drawn yet: whole. Room for the three and two more: whole; one less: folded.
+        // Not drawn yet: whole. Room for the four and two more: whole; one less: folded.
         assert!(!Model::default().rail_folded());
-        assert!(!rail_of(3 + TOP_CELLS).rail_folded());
-        assert!(rail_of(3 + TOP_CELLS - 1).rail_folded());
+        assert!(!rail_of(4 + TOP_CELLS).rail_folded());
+        assert!(rail_of(4 + TOP_CELLS - 1).rail_folded());
         // The transcript's cell (tabs in panes) asks one more.
-        let mut m = rail_of(3 + TOP_CELLS);
+        let mut m = rail_of(4 + TOP_CELLS);
         m.features = m.features.with(crate::features::Feature::PaneTabs, true);
         m.listen.available = true;
         assert!(m.rail_folded());
@@ -434,6 +434,7 @@ mod tests {
         let mut m = rail_of(0);
         m.skills.on = false;
         m.calendar.on = false;
+        m.features = m.features.with(crate::features::Feature::Changes, false);
         assert!(!m.rail_folded());
         // With the transcript's cell it is two: they fold together.
         m.features = m.features.with(crate::features::Feature::PaneTabs, true);
@@ -492,7 +493,12 @@ mod tests {
         let items = m.row_menu().map(|(_, items)| items);
         assert_eq!(
             items,
-            Some(vec![Item::Tool(Section::Skills), Item::Tool(Section::Calendar), Item::Tool(Section::Marks)])
+            Some(vec![
+                Item::Tool(Section::Skills),
+                Item::Tool(Section::Calendar),
+                Item::Tool(Section::Marks),
+                Item::Tool(Section::Changes)
+            ])
         );
         // A client's is refused: the rail is the user's.
         let mut client = rail_of(3);
@@ -521,7 +527,7 @@ mod tests {
         m.update(Action::RowMenuClose.sent_by(Origin::User));
         for shown in [true, false] {
             m.update(open.clone().sent_by(Origin::User));
-            m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
+            m.update(Action::RowMenuChoose { index: Some(4) }.sent_by(Origin::User));
             assert_eq!((m.transcript_left(), m.row_menu().is_none()), (shown, true));
         }
         // Unfolded under it, the open menu closes.
