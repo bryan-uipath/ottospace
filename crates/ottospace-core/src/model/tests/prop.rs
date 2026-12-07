@@ -292,6 +292,7 @@ impl Gen<'_> {
             ),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
+            2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
@@ -843,6 +844,7 @@ impl Gen<'_> {
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
             started_at: self.rng.coin().then(|| self.time()),
             finished_at: self.rng.one_in(4).then(|| self.time()),
+            ended_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
@@ -2339,6 +2341,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
     |g| Action::SidebarResize { width: g.rng.pick(&[0., 320., 9e9, f32::NAN]) },
+    |g| Action::RailRoom { cells: g.rng.below(12) },
     |_| Action::SidebarPin,
     |_| Action::TalkWide,
     |_| Action::DialToggle,
@@ -4264,6 +4267,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
@@ -4609,6 +4613,14 @@ fn check_zones(m: &Model) -> Result<(), String> {
     }
     if m.rail_focus.is_some() {
         ensure!(m.list.is_none() && m.mode() == Mode::List, "a rail and {:?} have the keyboard", m.mode());
+    }
+    // The left rail's keys are on what is drawn: a folded tool's cell is the ….
+    match m.rail_focus {
+        Some(crate::model::zones::RailFocus::More) => ensure!(m.rail_folded(), "the keyboard on the …, not folded"),
+        Some(crate::model::zones::RailFocus::Left(section)) if section.tool() => {
+            ensure!(!m.rail_folded(), "the keyboard on {section:?}, folded into the …")
+        }
+        _ => {}
     }
     if let Some(crate::model::zones::RailFocus::Right(item)) = m.rail_focus {
         ensure!(m.rail().contains(&item), "the keyboard on {item:?}, not on the rail");
@@ -8460,6 +8472,52 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
+/// the focus went back to the card, visual mode left on the terminal (seed 224).
+#[test]
+fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let ask = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::ToggleVisual.into(),
+        set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A task's workspace whose tab a system's close took stayed listed with no tab once the task
+/// was dismissed: unbound after the step's sweep of such workspaces (seed 669).
+#[test]
+fn a_dismissed_tasks_workspace_with_no_tab_goes() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "@codex".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::User),
+        Action::CloseTab { index: None }.sent_by(Origin::System),
+        Action::RowDismiss { id: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// A ⌘E pick into a waiting slot was still pending when the slot filled; the next pane opened (an
 /// explorer) took that pick as its own and ended the filled slot.
