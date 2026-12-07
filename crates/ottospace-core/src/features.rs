@@ -40,10 +40,11 @@ pub enum Feature {
     SuggestedReply,
     WebConversation,
     Changes,
+    DiffComments,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 11] = [
+pub const ALL: [Feature; 12] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -55,6 +56,7 @@ pub const ALL: [Feature; 11] = [
     Feature::SuggestedReply,
     Feature::WebConversation,
     Feature::Changes,
+    Feature::DiffComments,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -104,6 +106,7 @@ impl Feature {
             Feature::SuggestedReply => "suggested_reply",
             Feature::WebConversation => "web_conversation",
             Feature::Changes => "changes",
+            Feature::DiffComments => "diff_comments",
         }
     }
 
@@ -117,7 +120,8 @@ impl Feature {
             | Feature::Skills
             | Feature::SuggestedReply
             | Feature::WebConversation
-            | Feature::Changes => Stage::Experimental,
+            | Feature::Changes
+            | Feature::DiffComments => Stage::Experimental,
             Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
         }
     }
@@ -141,6 +145,7 @@ impl Feature {
             Feature::SuggestedReply => "Suggested reply",
             Feature::WebConversation => "Conversation in a web view",
             Feature::Changes => "Changes",
+            Feature::DiffComments => "Diff comments",
         }
     }
 
@@ -185,6 +190,9 @@ impl Feature {
             Feature::Changes => {
                 "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
             }
+            Feature::DiffComments => {
+                "Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; each kept in its workspace"
+            }
         }
     }
 
@@ -206,6 +214,7 @@ impl Feature {
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::WebConversation => "feature off: web_conversation",
             Feature::Changes => "feature off: changes",
+            Feature::DiffComments => "feature off: diff_comments",
         }
     }
 }
@@ -352,7 +361,8 @@ mod tests {
                 Feature::Skills,
                 Feature::SuggestedReply,
                 Feature::WebConversation,
-                Feature::Changes
+                Feature::Changes,
+                Feature::DiffComments
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -367,10 +377,11 @@ mod tests {
                 .with(Feature::Skills, true)
                 .with(Feature::SuggestedReply, true)
                 .with(Feature::WebConversation, true)
-                .with(Feature::Changes, true),
+                .with(Feature::Changes, true)
+                .with(Feature::DiffComments, true),
             Features::all()
         );
-        let list = " changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -418,7 +429,8 @@ mod tests {
                     ("skills", false),
                     ("suggested_reply", false),
                     ("web_conversation", false),
-                    ("changes", false)
+                    ("changes", false),
+                    ("diff_comments", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -443,7 +455,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

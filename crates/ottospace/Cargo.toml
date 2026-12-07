@@ -83,6 +83,8 @@ cef = { version = "=158.0.0", default-features = false, optional = true }
 # MIT OR Apache-2.0.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
 base64 = "0.22"
+# A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
+url = "2"
 
 [features]
 web = ["dep:cef", "dep:tungstenite"]

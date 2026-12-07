@@ -19,6 +19,7 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
+const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -19470,6 +19471,50 @@ fn viewer_read(otto: &Otto, pane: u64, lines: u64) -> Value {
 
 fn line_count(path: &Path) -> u64 {
     std::fs::read_to_string(path).unwrap().lines().count() as u64
+}
+
+/// Diff comments (`diff_comments`): in a file's viewer `V` selects a line and moves extend it, `c`
+/// writes a comment there (drawn, its words never in the state), `]n` and `[n` select each again,
+/// `dc` deletes one. Off, `V` is no viewer's key.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-comments-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let path = file.to_str().unwrap();
+    let otto = Otto::launch_with("diff-comments", &[DIFF_COMMENTS]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": path}));
+    viewer_read(&otto, 2, 80);
+    let reply = otto.user_key("2 j shift-v 3 j");
+    assert_eq!(view(&reply, 2)["select"], json!([2, 5]));
+    let reply = otto.user_key("c");
+    assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
+    let reply = otto.user_key("r e n a m e - S E C R E T enter");
+    assert_eq!(reply["state"]["mark_input"], Value::Null);
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert_eq!(view(&reply, 2)["select"], Value::Null, "kept, the selection ends");
+    // A second, further down; `[n` and `]n` select each.
+    let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
+    let second = at("4 0 j shift-v");
+    assert!(second[0].as_u64() > Some(5), "{second}");
+    otto.user_key("c o k enter");
+    assert_eq!(at("[ n"), json!([2, 5]));
+    assert_eq!(at("] n"), second);
+    // `dc` deletes the one selected.
+    let reply = otto.user_key("d c");
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
+    drop(otto);
+    // Off: `V` is no viewer's key.
+    let otto = Otto::launch("diff-comments-off");
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": path}));
+    viewer_read(&otto, 2, 80);
+    assert_eq!(view(&otto.user_key("shift-v"), 2)["select"], Value::Null);
 }
 
 #[test]

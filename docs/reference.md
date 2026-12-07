@@ -1286,6 +1286,12 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
+- **Diff comments** (`diff_comments` flag) in a diff or a file's viewer (not markdown drawn):
+  **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
+  comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
+  it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
+  and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
+  state has their rows, never their words.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
@@ -1674,6 +1680,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `web_conversation` | Experimental | off | Conversation in a web view: In the web build, a native conversation's transcript is drawn by a page of ottospace's own (bundled, no network): tool-call groups as cards, the thinking line at its end. The composer stays native; the lite build draws it natively |
 | `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
+| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; each kept in its workspace |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1813,7 +1820,7 @@ as plain text. Only ottospace reads a verdict: a client's is refused. Once a run
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
 it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
-file alone, read once: no other file, no network (no WebSocket, WebRTC or other connection), its links open in your browser. Without Chromium, HTML opens in your browser.
+file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch or WebSocket; a WebRTC connection to port 443 can open, though no request goes through it), its links open in your browser. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
@@ -2222,6 +2229,8 @@ first brainstorm:
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.
 - [web-sign-in-via-chrome.md](ai/web-sign-in-via-chrome.md): signing a web pane in through Chrome in a throwaway profile, then moving its cookies over. Proposed.
 - [web-conversation-perf.md](ai/web-conversation-perf.md): where the web conversation drawer's click latency goes, stage by stage, and the fixes ranked. Measured.
+- [remote-devices/plan.md](ai/remote-devices/plan.md): a headset on the home network, API only: trusted networks, pairing, an encrypted channel in plain HTTP, what a device may do, the entities and routes, streaming, audio to text. Proposed.
+- [remote-devices/vr-app.md](ai/remote-devices/vr-app.md): guidelines for the headset app: how it connects, what it shows, speech and typing, what it must never do with what it reads. Proposed.
 - [multi-monitor.md](ai/1-initial-brainstorm/multi-monitor.md): options for more than one display, and a staged recommendation. Nothing measured yet.
 - `background/`: mockup images.
 

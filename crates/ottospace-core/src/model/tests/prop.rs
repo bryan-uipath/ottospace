@@ -67,8 +67,10 @@ const OFFERED: &str = "OFFEREDTITLE";
 const LISTEN_IDS: &[&str] = &["t1", "t2", ""];
 const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
-const VIEWER_KEYS: &[&str] =
-    &["j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f"];
+const VIEWER_KEYS: &[&str] = &[
+    "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
+    "d", "n",
+];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",
@@ -3926,7 +3928,7 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "worktree" | "address", field)), Some(name), ..) => {
+        (Some(("mark" | "workbook" | "tab" | "worktree" | "address" | "comment", field)), Some(name), ..) => {
             std::ptr::eq(field, name)
         }
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
@@ -4150,7 +4152,23 @@ fn check(m: &Model) -> Result<(), String> {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
+        Some(MarkInput::Comment { pane, comment, text }) => {
+            let selects = m.viewers.get(pane).is_some_and(|view| view.select.is_some());
+            ensure!(selects, "a comment is typed for viewer {pane}, which selects nothing");
+            let known = comment.is_none_or(|id| m.diff_comments.iter().any(|c| c.id == id));
+            ensure!(known, "comment {comment:?} is written again, and is gone");
+            ensure!(text.text().chars().count() <= super::diff_comments::MAX_COMMENT, "a typed comment is too long");
+        }
         Some(MarkInput::Jump) | None => {}
+    }
+    let mut ids: Vec<u32> = m.diff_comments.iter().map(|c| c.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ensure!(ids.len() == m.diff_comments.len(), "two comments share an id");
+    for c in &m.diff_comments {
+        let on = m.features.on(crate::features::Feature::DiffComments);
+        ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);
+        ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
     }
     if m.mark_input.is_some() {
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some();
@@ -4546,6 +4564,15 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         }
         let typing = m.keyboard_viewer() == Some(*id);
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
+        ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
+        if let Some([a, b]) = view.select {
+            let on = m.features.on(crate::features::Feature::DiffComments);
+            ensure!(
+                on && view.selectable() && a.max(b) < view.rows(),
+                "viewer {id} selects {a}..{b} of {}",
+                view.rows()
+            );
+        }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
         ensure!(view.zoom.is_none_or(|z| (MIN_ZOOM..=MAX_ZOOM).contains(&z)), "viewer {id} zoomed to {:?}", view.zoom);
@@ -6344,6 +6371,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            // A comment being typed goes with its selection (`settle_diff_comments`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));

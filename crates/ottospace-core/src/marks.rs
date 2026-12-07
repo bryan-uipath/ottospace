@@ -219,6 +219,14 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A comment on viewer `pane`'s selection is being typed (`model::diff_comments`), `comment`'s
+    /// if it writes one again. Its words are never in the state.
+    Comment {
+        pane: PaneId,
+        comment: Option<u32>,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -229,7 +237,8 @@ impl MarkInput {
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
             | MarkInput::Worktree { text, .. }
-            | MarkInput::Address { text, .. } => Some(text),
+            | MarkInput::Address { text, .. }
+            | MarkInput::Comment { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -240,7 +249,8 @@ impl MarkInput {
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
             | MarkInput::Worktree { text, .. }
-            | MarkInput::Address { text, .. } => Some(text),
+            | MarkInput::Address { text, .. }
+            | MarkInput::Comment { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1448,7 +1458,8 @@ impl Model {
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
                 | MarkInput::Worktree { .. }
-                | MarkInput::Address { .. },
+                | MarkInput::Address { .. }
+                | MarkInput::Comment { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1463,7 +1474,8 @@ impl Model {
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
                 | MarkInput::Worktree { .. }
-                | MarkInput::Address { .. },
+                | MarkInput::Address { .. }
+                | MarkInput::Comment { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1499,6 +1511,10 @@ impl Model {
             Some(MarkInput::Address { pane, text }) => {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
+            }
+            Some(MarkInput::Comment { pane, comment, text }) => {
+                let (pane, comment, words) = (*pane, *comment, text.text().to_string());
+                self.comment_keep(pane, comment, &words);
             }
             _ => {}
         }

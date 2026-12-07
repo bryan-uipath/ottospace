@@ -162,6 +162,10 @@ pictures with the `pr-image-upload` skill, never commit them.
   folder (a clone of this one's), runs the same scenarios with the same fixtures on both, and
   writes one labelled side-by-side per shot. A scenario that fails on the base (its view did not
   exist) gives an "after only" picture. `--bin-before`/`--bin-after` skip the builds.
+- **Flags.** Shots are taken with your active feature flags (the names set true under `features`
+  in `~/.ottospace/settings.json`, or `$OTTOSPACE_HOME`'s; nothing else of it is read) plus those
+  the scenario turns on; the body names them (each scenario's `flags:` line). `OTTOSPACE_FEATURES`
+  replaces yours, `--no-my-flags` drops them, and a flag the build lacks (a compare's base) is left out.
 - **Local only.** No CI takes a pull request's before/after pictures: run `--compare` against the base on your machine, screen
   unlocked, and upload them with the `pr-image-upload` skill.
 - **Its test.** `scripts/test-shot.sh [binary]`: one scenario, a compare of a build with itself,
@@ -304,7 +308,10 @@ whether the regression is real and accepted.
   they are.
 - Dependencies: `.cargo/config.toml` resolves only versions published at least 7 days ago (Cargo
   1.100), CI builds with `--locked`, and Dependabot (`.github/dependabot.yml`) opens weekly,
-  grouped updates with the same cooldown.
+  grouped updates with the same cooldown. Exception: serde_json 1.0.157, taken 2026-12-07 (its
+  publish day) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a stack overflow parsing `Value`,
+  reachable from agent output and web pages), by `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+  cargo update -p serde_json --precise 1.0.157`.
 - `.github/workflows/release.yml`, on a `v*` tag: the GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that change `site/`: deploys `site/` to
   GitHub Pages. Pages must be on for the repository, with GitHub Actions as its source.

@@ -312,6 +312,8 @@ impl Model {
             Some(("slot", _)) => true,
             // A web address may carry a token: drawn, never in the state.
             Some(("address", _)) => true,
+            // A comment's words are the user's review: drawn, never in the state.
+            Some(("comment", _)) => true,
             // Its draft's chat: also an ended one the composer goes on with.
             Some(("talk", _)) => self.shown_draft_chat().is_some_and(|chat| chat.answers_other() || chat.untrusted),
             _ => false,
