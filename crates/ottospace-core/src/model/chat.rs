@@ -1178,10 +1178,11 @@ impl Model {
                 }
             }
             Action::TalkAnswer { allow, ticket } => {
+                let now = self.now;
                 let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) else { return };
                 let words = chat.draft.text().trim().to_string();
                 let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
-                let Some(answered) = chat.transcript.answer(allow) else { return };
+                let Some(answered) = chat.transcript.answer(allow, now) else { return };
                 debug_assert_eq!(answered, ticket);
                 if message.is_some() {
                     chat.draft = Field::lines(MAX_DRAFT);
@@ -1300,16 +1301,17 @@ impl Model {
     /// A key or click on `subject`'s question card `ticket`, while its agent runs: a move or a
     /// pick, ↵ (the answers go) or Esc (declined). The drawer's (`TalkAsk`) or Decisions' card's.
     pub(super) fn ask_act(&mut self, subject: &Subject, ticket: u64, act: Act, effects: &mut Vec<Effect>) {
+        let now = self.now;
         let waits = |chat: &&mut Chat| chat.transcript.live && chat.front_is(ticket) && !chat.deny;
         let Some(chat) = self.chat_mut(subject).filter(waits) else { return };
         match act {
             Act::Decline if chat.transcript.form_mut().is_some() => {
-                chat.transcript.answer(false);
+                chat.transcript.answer(false, now);
                 let message = Some(ask::DECLINED.to_string());
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow: false, message });
             }
             Act::Submit => {
-                let Some((_, answers)) = chat.transcript.reply() else { return };
+                let Some((_, answers)) = chat.transcript.reply(now) else { return };
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
             }
             act => {
