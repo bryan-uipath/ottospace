@@ -133,6 +133,9 @@ def my_flags(no_my_flags=False):
     if flags is None:
         say(f"flags: none of yours ({path} missing or unreadable)")
         return []
+    # Retired ones (stable or removed) do nothing: not said.
+    retired = (known_flags() or (set(), set()))[1]
+    flags = [f for f in flags if f not in retired]
     say(f"flags: {', '.join(flags) or 'none'} (your settings)")
     return flags
 

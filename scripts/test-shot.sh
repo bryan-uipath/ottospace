@@ -70,8 +70,8 @@ cat >"$HOME/.ottospace/settings.json" <<'EOF'
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
-check "those set true, read" says "flags: marks, no_such_flag, skills (your settings)"
-check "one the build lacks, left out; a retired one quietly" says "not in this build, left out: no_such_flag"
+check "those set true, read" says "flags: no_such_flag, skills (your settings)"
+check "one the build lacks, left out; a retired one, quietly" says "not in this build, left out: no_such_flag"
 check "the instance's flags" says "  flags: skills"
 check "false ones skipped" sh -c '! printf "%s" "$1" | grep -q ax_mode' _ "$out"
 run "$shot" routines-empty --bin "$bin" --out "$work/flags"
