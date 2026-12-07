@@ -120,8 +120,9 @@ impl Spent {
             let waited = at.saturating_sub(from);
             self.account(Station::You).ms += waited;
             self.waited += waited;
+            // Each call moved on by the part of the wait it ran through (one started during it, from its start).
             for (_, _, since) in &mut self.running {
-                *since = since.saturating_add(waited);
+                *since = since.saturating_add(at.saturating_sub(from.max(*since)));
             }
         }
         if !self.running.is_empty() {
@@ -377,6 +378,20 @@ mod tests {
         // You 60 + 20 s, Shell 3 + 5 s; the model 2 + 10 + 10 s; 110 s passed.
         assert_eq!(rows, [("You", Some(91), "2 prompts"), ("Shell", Some(9), "rm")]);
         assert_eq!((w.total.as_deref(), w.model), (Some("1m 50s"), Some(20)));
+    }
+
+    #[test]
+    fn a_call_started_while_a_prompt_waits_keeps_its_time_after_the_answer() {
+        let mut s = Spent::default();
+        s.turn(Some(0));
+        s.ask(Some(10_000));
+        s.start("a", None, Station::Shell, "ls", Some(50_000));
+        s.answered(Some(60_000));
+        s.end("a", Some(70_000));
+        let w = s.view(70_000, None, false).unwrap();
+        let shell = w.rows.iter().find(|r| r.station == Station::Shell).map(|r| r.pct);
+        // You 50 s, Shell 10 s (after the answer).
+        assert_eq!(shell, Some(Some(17)));
     }
 
     #[test]
