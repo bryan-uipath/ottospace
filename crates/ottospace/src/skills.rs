@@ -57,7 +57,7 @@ impl Workspace {
     /// The home and workspace folder to the core, and a read while the section is open: on its
     /// opening, when the workspace changes, then every 10 s (`projects::due`).
     pub(crate) fn tick_skills(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let of = config::skills_globals().map(|home| (home, self.model.skills_folder().map(PathBuf::from)));
+        let of = config::skills_globals().map(|home| (home, self.model.workspace_folder().map(PathBuf::from)));
         let named = |dir: &PathBuf| dir.to_string_lossy().into_owned();
         if of != self.skills.of || of.is_some() != self.model.skills.on {
             let dir = of.as_ref().and_then(|(_, dir)| dir.as_ref().map(named));

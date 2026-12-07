@@ -372,7 +372,7 @@ impl Drop for Watch {
 /// user's and the model's words too. Untrusted text, drawn only: never in the state or a log.
 fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
     use ottospace_sessions::What;
-    match &event.what {
+    let said = match &event.what {
         What::UserMessage => vec![Event::MessageElsewhere],
         What::Words { user: true, text } => vec![Event::UserText { text: text.clone() }],
         What::Words { user: false, text } => vec![Event::Text { text: text.clone() }],
@@ -411,7 +411,16 @@ fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
         What::Cwd { .. } => Vec::new(),
-    }
+    };
+    // A call is timed by its record, not by when the file was read (0: the record has no time).
+    let call = said.iter().any(|said| matches!(said, Event::ToolStart { .. } | Event::ToolEnd { .. }));
+    let recorded = call.then_some(Event::Recorded { at: event.at });
+    recorded.into_iter().chain(said).collect()
+}
+
+/// A call's time at its row's right: dim, mono (`41s`, running `0:41`).
+fn call_time(time: String) -> Div {
+    div().flex_none().font_family(crate::terminal::font_family()).text_size(px(11.)).opacity(0.7).child(time)
 }
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
@@ -1111,14 +1120,20 @@ impl Workspace {
         let (mut children, mut placed) = (Vec::new(), Vec::new());
         for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
             if let Some((group, rows)) = card.take_if(|(group, _)| !group.items.contains(n)) {
-                children.push(self.group_card(subject, &key, all[group.items.start].id, group, rows, cx));
+                children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
             }
             while let Some(group) = heads.next_if(|group| group.items.start <= *n) {
                 match group.open {
                     true => card = Some((group, Vec::new())),
-                    false => {
-                        children.push(self.group_card(subject, &key, all[group.items.start].id, group, vec![], cx))
-                    }
+                    false => children.push(self.group_card(
+                        subject,
+                        &key,
+                        all[group.items.start].id,
+                        group,
+                        &all,
+                        vec![],
+                        cx,
+                    )),
                 }
             }
             if let Some((_, rows)) = card.as_mut() {
@@ -1142,10 +1157,10 @@ impl Workspace {
             }
         }
         if let Some((group, rows)) = card {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, rows, cx));
+            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
         }
         for group in heads {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, vec![], cx));
+            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, vec![], cx));
         }
         if let Some(look) = look {
             look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
@@ -1471,6 +1486,10 @@ impl Workspace {
             }
             Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
                 let mark = self.call_mark(subject, state.with(*task));
+                // A running clock ticks on the spinner's frames: none while it is still, so no time then.
+                let ticks = !self.working_still(subject);
+                let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
+                let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
                 let row = match gist {
                     Some(gist) => {
@@ -1516,11 +1535,11 @@ impl Workspace {
                                 .id(ElementId::Name(format!("chat-row-body:{key}:{id}").into()))
                                 .child(self.tool_part(subject, key, id, Part::Input, detail.text(), cx)),
                         });
-                        self.gist_row(subject, key, id, mark, head, body, cx)
+                        self.gist_row(subject, key, id, mark, head, body, time, cx)
                     }
                     None => {
                         let line = ottospace_core::chat_page::tool_line(tool, label);
-                        self.row(subject, key, id, mark, line, detail.text(), cx)
+                        self.row(subject, key, id, mark, line, detail.text(), time, cx)
                     }
                 };
                 // A sub-agent's calls sit under the row that started it.
@@ -1550,7 +1569,8 @@ impl Workspace {
             }
             Entry::AutoDenied { tool, label, reason, detail } => {
                 let line = ottospace_core::chat_page::denied_line(reason, tool, label);
-                self.row(subject, key, id, div().text_color(rgb(theme::ERROR)).child("✕"), line, detail.text(), cx)
+                let mark = div().text_color(rgb(theme::ERROR)).child("✕");
+                self.row(subject, key, id, mark, line, detail.text(), None, cx)
             }
             Entry::Notice(notice) => match divider(notice) {
                 Some((word, tip)) => {
@@ -1602,18 +1622,25 @@ impl Workspace {
     /// A group as a raised card: its head, its title (else its count), at the right a dot a call
     /// (`transcript::dots`; done green, failed red, a spinner while one runs) beside the count;
     /// open, its rows under a rule. Only the user's click or label opens it.
+    #[allow(clippy::too_many_arguments)]
     fn group_card(
         &self,
         subject: &Subject,
         key: &str,
         id: u64,
         group: &Group,
+        all: &[&Item],
         rows: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = |state| group.calls.iter().filter(|call| **call == state).count();
         let (done, failed, n) = (count(Call::Done), count(Call::Failed), group.calls.len());
-        let calls = format!("{n} calls");
+        // `6 calls · 48s`: its first call's start to its last's end, or now while one runs.
+        let ticks = count(Call::Running) == 0 || !self.working_still(subject);
+        let calls = match group.took(all, crate::now_ms()).filter(|_| ticks) {
+            Some(ms) => format!("{n} calls · {}", ottospace_core::transcript::lasted(ms)),
+            None => format!("{n} calls"),
+        };
         let (title, meta) = match &group.title {
             Some(title) => (title.clone(), Some(calls)),
             None => (calls, None),
@@ -1678,6 +1705,7 @@ impl Workspace {
         mark: Div,
         head: Div,
         body: Option<gpui::Stateful<Div>>,
+        time: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subject = subject.clone();
@@ -1700,6 +1728,7 @@ impl Workspace {
                     .text_color(rgb(theme::MUTED))
                     .child(mark.flex_none())
                     .child(head.flex_1())
+                    .children(time.map(call_time))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
                             this.toggle_row(&subject, id, cx)
@@ -1720,6 +1749,7 @@ impl Workspace {
         mark: Div,
         line: String,
         detail: &str,
+        time: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
@@ -1742,7 +1772,8 @@ impl Workspace {
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
                     .child(mark)
-                    .child(div().truncate().child(clean(&line)))
+                    .child(div().flex_1().truncate().child(clean(&line)))
+                    .children(time.map(call_time))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
                             this.toggle_row(&who, id, cx)

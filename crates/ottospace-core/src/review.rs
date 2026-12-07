@@ -379,7 +379,11 @@ pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
     })
 }
 
-/// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`.
+/// A `Base::base` that is the working tree's change from `HEAD` (`git diff HEAD`), not a merge base's.
+pub const WORKING_TREE: &str = "HEAD";
+
+/// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
+/// `WORKING_TREE`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Base {
     pub root: String,

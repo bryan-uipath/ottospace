@@ -9,10 +9,10 @@ export interface NativeChat {
   /** Its structured process runs now. */
   native: boolean;
   transcript: {
-    /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
+    /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
-    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, and `expanded`: the user opened it. Never its title. */
-    groups: { at: number; entries: number; calls: number; running: number; failed: number; expanded: boolean }[];
+    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, `took_ms`: its first call's start to its last's end (null while one runs or a time is unknown), and `expanded`: the user opened it. Never its title. */
+    groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
     /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
@@ -194,7 +194,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -206,7 +206,8 @@ export type Feature =
   | "place_box"
   | "skills"
   | "suggested_reply"
-  | "web_conversation";
+  | "web_conversation"
+  | "changes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1090,6 +1091,28 @@ export interface SkillRow {
   linked: boolean;
   /** Its SKILL.md did not read. */
   broken: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface ChangesBar {
+  /** The `changes` flag is on. */
+  on: boolean;
+  /** The workspace on show has a checkout Repos lists. */
+  checkout: boolean;
+  /** Its branch has a pull request. */
+  pr: boolean;
+  /** The branch's change from its base: null with no checkout. */
+  branch: "reading" | "read" | "no_base" | "unread" | null;
+  /** Staged, unstaged, untracked, then the branch's in reading order. Never a path. */
+  rows: ChangeRow[];
+}
+
+export interface ChangeRow {
+  area: "staged" | "unstaged" | "untracked" | "branch";
+  status: ChangeStatus;
+  /** Opened since the section read it. */
+  read: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -2624,6 +2647,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
   /** The week's focus: never an area's name. Null only from an older build. */

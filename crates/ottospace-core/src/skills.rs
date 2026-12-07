@@ -123,9 +123,9 @@ impl crate::model::Model {
         self.agent(agent.unwrap_or(self.default_agent())).runner
     }
 
-    /// The folder whose skills the section lists as the workspace's: the shown tab's checkout,
+    /// The workspace's folder (its skills, its Changes): the shown tab's checkout,
     /// else its space's default worktree, else its task's.
-    pub fn skills_folder(&self) -> Option<&str> {
+    pub fn workspace_folder(&self) -> Option<&str> {
         let tab = self.tabs.get(self.active)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         let space = || self.space_worktree(&tab.space);
@@ -202,7 +202,7 @@ mod tests {
         m.update(Action::SetSkills { on: false, dir: None, listed: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Skills));
         // No listed checkout: no workspace folder.
-        assert_eq!(m.skills_folder(), None);
+        assert_eq!(m.workspace_folder(), None);
         // The flag off: no cell.
         m.update(set(Vec::new()));
         let off = Features::all().with(Feature::Skills, false);
