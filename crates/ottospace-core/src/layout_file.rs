@@ -450,12 +450,9 @@ impl Model {
         // Nor Decisions: it ends with the run.
         let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
         let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
-        let shown = self.tabs[self.active].id;
-        for (index, tab) in tabs.take(MAX_TABS) {
-            let Some(mut record) = self.tab_record(index, cwds, &histories) else { continue };
-            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
-            // An older build reads a tab's task from the record.
-            record.task = known(space.and_then(|at| spaces[at].0.task()));
+        // Each tab's record, if the file would read it back.
+        let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
+            let mut record = self.tab_record(index, cwds, &histories)?;
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
             for pane in record.panes.iter_mut().filter(|pane| pane.unsound().is_some()) {
                 pane.cwd = None;
@@ -463,9 +460,32 @@ impl Model {
                     pane.kind = RecordKind::Empty;
                 }
             }
-            if record.unsound().is_some() {
-                continue;
+            record.unsound().is_none().then_some((tab, record))
+        }))
+        .collect();
+        let shown = self.tabs[self.active].id;
+        // Past the cap each space keeps one tab first, the space on show its tab on show, else its
+        // last: restore removes a workspace with none (#819).
+        let first = |of: &Owner, last: Option<u32>| {
+            let own = || tabs.iter().filter(|(tab, _)| tab.space == *of);
+            let want = if of == self.space() { Some(shown) } else { last };
+            own().find(|(tab, _)| Some(tab.id) == want).or_else(|| own().next()).map(|(tab, _)| tab.id)
+        };
+        let firsts: Vec<u32> = spaces.iter().filter_map(|(of, last, _)| first(of, *last)).collect();
+        let mut room = MAX_TABS.saturating_sub(firsts.len());
+        let mut capped = Vec::new();
+        for (tab, record) in tabs {
+            if firsts.contains(&tab.id) {
+                capped.push((tab, record));
+            } else if room > 0 {
+                room -= 1;
+                capped.push((tab, record));
             }
+        }
+        for (tab, mut record) in capped {
+            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
+            // An older build reads a tab's task from the record.
+            record.task = known(space.and_then(|at| spaces[at].0.task()));
             self.keep_levels(&mut record);
             // Panes by their place in reading order, from 1: the file says nothing of this run's ids.
             let ids: Vec<(u32, PaneId)> = record.panes.iter().zip(1..).map(|(pane, new)| (pane.id, new)).collect();
@@ -1256,6 +1276,35 @@ mod tests {
         assert_eq!((file.spaces.len(), hidden), (MAX_SPACES, MAX_SPACES - 251));
         // A tab of a space left out is left out too: it would land in another.
         assert!(file.tabs.iter().all(|saved| saved.space.is_some()));
+    }
+
+    /// More tabs than the reader takes (#819): every workspace keeps a tab, the one on show its
+    /// tab on show, so a restart loses none.
+    #[test]
+    fn too_many_tabs_keep_a_tab_of_each_workspace_and_the_one_on_show() {
+        let mut m = Model::default();
+        for at in 0..200 {
+            m.update(Action::WorkbookNew { uid: format!("{at:016x}") });
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+            // The first one holds 101 tabs: 300 in all.
+            for _ in 0..if at == 0 { 100 } else { 0 } {
+                m.update(Action::NewTab);
+            }
+            // The second one's last tab nests too deep to be written: its first is kept instead.
+            if at == 1 {
+                m.update(Action::NewTab);
+                (0..55).for_each(|_| split(&mut m, Down, Kind::Terminal));
+            }
+        }
+        // On show: the workspace of the last tab, past the cap.
+        let last = m.tabs.iter().rposition(|tab| tab.space != Owner::Home).expect("a workspace's tab");
+        m.update(Action::SelectTab { index: last });
+        let on_show = m.space_title(m.space());
+        assert_eq!(m.tabs.iter().filter(|tab| tab.id != HOME_TAB).count(), 301);
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).expect("reads back");
+        assert_eq!(file.tabs.len(), MAX_TABS);
+        let (fresh, _) = restored(&m, file, &[], false);
+        assert_eq!((fresh.workbooks.list.len(), fresh.space_title(fresh.space())), (200, on_show));
     }
 
     /// A workspace bound to a task is kept with the task's space: back after a restart, bound,

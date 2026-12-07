@@ -4408,6 +4408,13 @@ fn check(m: &Model) -> Result<(), String> {
     let layout = m.layout_file(&[], &[], 0);
     // What is written reads back (#786).
     ensure!(layout.unsound().is_none(), "layout.json is unsound: {:?}", layout.unsound());
+    // Each workspace in it keeps a tab, the one on show its tab on show: restore drops one with none (#819).
+    for (at, space) in layout.spaces.iter().enumerate().filter(|(_, space)| space.kind == "workbook") {
+        ensure!(layout.tabs.iter().any(|saved| saved.space == Some(at)), "{:?} has no tab in layout.json", space.name);
+    }
+    let on_show =
+        matches!(m.space(), Owner::Workbook { id } if m.workbooks.get(*id).is_some_and(|b| b.closing.is_none()));
+    ensure!(!on_show || layout.selected.is_some(), "layout.json selects no tab of the workspace on show");
     for book in books.iter().filter(|book| book.closing.is_some()) {
         let of = Owner::Workbook { id: book.id };
         ensure!(!m.workbook_rows().iter().any(|row| row.id == book.id), "closing workspace {:?} is listed", book.name);
