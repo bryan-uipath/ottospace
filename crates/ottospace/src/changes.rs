@@ -122,10 +122,15 @@ impl Workspace {
         let counts: std::collections::HashMap<&str, (u32, u32)> = branch
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
             .unwrap_or_default();
+        let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
         for (at, ((area, path), status)) in files.iter().enumerate() {
             if at == 0 || files[at - 1].0.0 != *area {
                 let n = files.iter().filter(|(row, _)| row.0 == *area).count();
-                children.push(heading(&self.branch_label(*area, pr), n).into_any_element());
+                if *area == Area::Branch {
+                    children.extend(self.branch_heading(pr, n, cx));
+                } else {
+                    children.push(heading(&self.branch_label(*area, pr), n).into_any_element());
+                }
             }
             let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
             let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
@@ -159,7 +164,10 @@ impl Workspace {
             Some(Listing::Unread) => Some("git could not read the branch's change"),
             Some(Listing::Read { .. } | Listing::Unlisted) => None,
         };
-        let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
+        // With no branch row, its heading still holds the base: another may have some.
+        if !branch_rows {
+            children.extend(self.branch_heading(pr, 0, cx));
+        }
         children.extend(said.filter(|_| !branch_rows).map(|said| muted(said.into()).into_any_element()));
         let bar = &self.model.changes_bar;
         let locals = match &bar.locals {
@@ -182,12 +190,108 @@ impl Workspace {
             Some(Listing::Read { base, .. }) => base.clone(),
             _ => String::new(),
         };
-        // The pull request's only when read from its base (the first two asked), not a fallback.
-        let pr = pr.filter(|_| branch.is_some_and(|b| b.pr && b.asked.iter().take(2).any(|a| *a == base)));
+        // The pull request's when picked, or read from its base (the first two asked), not a fallback.
+        let picked = self.model.changes_bar.pick.is_some();
+        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.pr && b.asked.iter().take(2).any(|a| *a == base)));
         match (area, pr) {
             (Area::Branch, Some(n)) => format!("Pull request #{n}"),
-            (Area::Branch, None) => format!("Branch vs {base}"),
             _ => area.label().to_string(),
+        }
+    }
+
+    /// The branch group's heading, its base a button (`b`: its menu), accented while picked;
+    /// under it a stacked pull request's strip, and a note when the base picked went.
+    fn branch_heading(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let picked = self.model.changes_bar.pick.is_some();
+        let colour = if picked { theme::PRIMARY } else { theme::MUTED };
+        let base = div()
+            .id("changes-base")
+            .ml_auto()
+            .flex_shrink()
+            .flex()
+            .gap_1()
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(if picked { theme::PRIMARY } else { theme::BORDER_STRONG }))
+            .text_xs()
+            .text_color(rgb(colour))
+            .cursor_pointer()
+            .min_w_0()
+            .max_w(px(150.))
+            .child(cut_text(self.model.changes_base_label()).min_w_0())
+            .child(div().flex_none().child("▾"))
+            .child(self.controls.mark("changes:base"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
+            }));
+        let mut all =
+            vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
+        all.extend(self.stack_strip(cx));
+        if self.model.changes_bar.gone.is_some() {
+            let note = "The base picked is gone: back to the default";
+            all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(note).into_any_element());
+        }
+        all
+    }
+
+    /// A stacked pull request's strip: `main › #683 › #684 › #685 › #686`. Lit from the base read up
+    /// to this one (what is listed); a click on the root or a parent reads from it; those on this
+    /// one dimmed, for orientation.
+    fn stack_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use ottospace_core::changes::Place;
+        let stack = self.model.changes_stack();
+        if !stacked(&stack) {
+            return None;
+        }
+        let base = self.model.changes_base_ref();
+        let from = stack.iter().position(|chip| chip.place != Place::Me && Some(&chip.name) == base.as_ref());
+        let mut strip = div().flex().flex_wrap().items_center().gap_1().px_2().text_xs();
+        for (at, chip) in stack.iter().enumerate() {
+            if at > 0 {
+                strip = strip.child(div().text_color(rgb(theme::MUTED)).child("›"));
+            }
+            let lit = from.is_some_and(|from| at > from) && chip.place != Place::Child;
+            let words = chip.number.map_or(chip.name.clone(), |n| format!("#{n}"));
+            let border = match chip.place {
+                Place::Me => theme::PRIMARY,
+                _ if Some(at) == from => theme::TEXT,
+                _ => theme::BORDER_STRONG,
+            };
+            let face = div()
+                .id(("changes-chip", at))
+                .px_1()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(border))
+                .when(lit, |c| c.bg(rgb(theme::SELECTION)))
+                .text_color(rgb(if lit || Some(at) == from { theme::TEXT } else { theme::MUTED }))
+                .when(chip.place == Place::Child, |c| c.opacity(0.45))
+                .child(cut_text(words).max_w(px(120.)))
+                .child(mark(&self.marks, Mark::StackChip(at)));
+            // Only the root and the parents act: sneak labels them alone.
+            let face = match chip.place {
+                Place::Root | Place::Parent => {
+                    let name = chip.name.clone();
+                    face.cursor_pointer().child(self.controls.mark(format!("changes-chip:{at}"))).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::ChangesBase { base: Some(name.clone()) }, this.input, window, cx);
+                        },
+                    ))
+                }
+                _ => face,
+            };
+            strip = strip.child(face);
+        }
+        Some(strip.into_any_element())
+    }
+
+    /// A click on the strip's chip `at` (sneak's label, or the socket's press): as its click.
+    pub(crate) fn click_changes_chip(&mut self, at: usize, window: &gpui::Window, cx: &mut Context<Self>) {
+        use ottospace_core::changes::Place;
+        let chip = self.model.changes_stack().into_iter().nth(at);
+        if let Some(chip) = chip.filter(|chip| matches!(chip.place, Place::Root | Place::Parent)) {
+            self.dispatch(Action::ChangesBase { base: Some(chip.name) }, self.input, window, cx);
         }
     }
 
@@ -204,7 +308,11 @@ impl Workspace {
         let headings = (0..=at.min(files.len().saturating_sub(1)))
             .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
             .count();
-        at + headings + 1
+        // The branch heading's strip and note come before its rows too.
+        let under =
+            usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone.is_some());
+        let branch = files.get(at).is_some_and(|(row, _)| row.0 == Area::Branch);
+        at + headings + 1 + if branch { under } else { 0 }
     }
 
     /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
@@ -229,12 +337,36 @@ impl Workspace {
             Listing::Unread => "unread",
         });
         let pr = root.is_some_and(|root| self.model.checkout_pr(root).is_some());
-        serde_json::json!({ "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows })
+        // The base: picked or the default, how many choices, the button; the strip's chips, by place.
+        let chips = self.model.changes_stack();
+        let drawn = root.is_some() && stacked(&chips);
+        let stack: Vec<serde_json::Value> = (chips.into_iter().enumerate())
+            .filter(|_| drawn)
+            .map(|(at, chip)| {
+                let drawn = marks.get(&Mark::StackChip(at)).copied().map(rect);
+                serde_json::json!({ "place": chip.place, "rect": drawn })
+            })
+            .collect();
+        let base = serde_json::json!({
+            "picked": self.model.changes_bar.pick.is_some(),
+            "gone": self.model.changes_bar.gone.is_some(),
+            "choices": if root.is_some() { self.model.changes_choices().len() } else { 0 },
+            "button": self.controls.bounds("changes:base").map(rect).filter(|_| root.is_some()),
+        });
+        serde_json::json!({
+            "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows, "base": base, "stack": stack,
+        })
     }
 }
 
+/// Whether a pull request is stacked: on another's branch, or another on its. Only then a strip.
+fn stacked(stack: &[ottospace_core::changes::Chip]) -> bool {
+    use ottospace_core::changes::Place;
+    stack.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child))
+}
+
 /// An area's heading and how many files it has.
-fn heading(label: &str, count: usize) -> impl IntoElement {
+fn heading(label: &str, count: usize) -> gpui::Div {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()
         .flex()

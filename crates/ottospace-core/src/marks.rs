@@ -1227,7 +1227,8 @@ impl Model {
                 let base = self.next_id;
                 let tab = self.rebuild_tab(record, of, effects);
                 let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
-                self.wait_for_kept(&panes, record);
+                let rebuilt: Vec<(PaneId, &PaneRecord)> = panes.iter().copied().zip(record.held()).collect();
+                self.wait_for_kept(&rebuilt);
                 let held = record.held().iter().map(|pane| pane.id).zip(panes).collect();
                 self.marks.bind(id, tab);
                 self.marks.bind_panes(id, held);
@@ -2005,7 +2006,14 @@ mod tests {
         // Swapped: Private is at place 1, set Off.
         m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
         m.update(Action::AgentLevel { pane: Some(private), level: Level::Off });
-        // Reopened: each window takes its own level back.
+        // Kept on Private's own record, none on Work's.
+        let Target::Tab(record) = &m.marks.list[0].target else { panic!("a tab mark") };
+        let kept = |title: &str| {
+            let pane = record.panes.iter().find(|p| matches!(&p.kind, RecordKind::App { title: t, .. } if t == title));
+            pane.and_then(|pane| pane.extra.get(crate::agent_mode::KEY)).cloned()
+        };
+        assert_eq!((kept("Private"), kept("Work")), (Some(serde_json::json!({ "level": "off" })), None));
+        // Reopened: a title is only a hint (either window may fill either pane), so both are Off (#820).
         m.update(Action::CloseTab { index: None });
         let into: Vec<(PaneId, String)> = (go(&mut m, "fix zoom").iter())
             .filter_map(|effect| match effect {
@@ -2019,7 +2027,7 @@ mod tests {
         }
         let level =
             |m: &Model, title: &str| into.iter().find(|(_, t)| t == title).map(|(pane, _)| m.agent.level(*pane));
-        assert_eq!((level(&m, "Private"), level(&m, "Work")), (Some(Level::Off), Some(Level::Act)));
+        assert_eq!((level(&m, "Private"), level(&m, "Work")), (Some(Level::Off), Some(Level::Off)));
     }
 
     /// A level the user picked is kept on a tab mark's record and, rebuilt, is the pane's again

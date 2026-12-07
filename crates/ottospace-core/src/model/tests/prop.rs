@@ -2060,6 +2060,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
+    |g| Action::ChangesBase {
+        base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
+    },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -4339,6 +4342,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
+            MenuOf::ChangesBase => m.sidebar == Some(Section::Changes) && m.changes_root().is_some(),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
@@ -4353,6 +4357,15 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(listed, "a menu of {:?}, which is not listed", menu.row);
         let on = menu.selected.is_none_or(|at| at < items.len());
         ensure!(on, "a menu on item {:?} of {}", menu.selected, items.len());
+    }
+    // The Changes section's picked base is one of its choices, never the default's, while its
+    // checkout's pull requests are read (a failed read keeps it).
+    if let Some(pick) = &m.changes_bar.pick {
+        let root = m.changes_root();
+        let unread =
+            !m.prs.iter().any(|(_, prs, b)| !prs.is_empty() && b.iter().any(|b| Some(b.path.as_str()) == root));
+        let there = unread || m.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
+        ensure!(there, "a picked base {:?} that is no choice", pick.base);
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
     let books = &m.workbooks.list;
@@ -4408,6 +4421,13 @@ fn check(m: &Model) -> Result<(), String> {
     let layout = m.layout_file(&[], &[], 0);
     // What is written reads back (#786).
     ensure!(layout.unsound().is_none(), "layout.json is unsound: {:?}", layout.unsound());
+    // Each workspace in it keeps a tab, the one on show its tab on show: restore drops one with none (#819).
+    for (at, space) in layout.spaces.iter().enumerate().filter(|(_, space)| space.kind == "workbook") {
+        ensure!(layout.tabs.iter().any(|saved| saved.space == Some(at)), "{:?} has no tab in layout.json", space.name);
+    }
+    let on_show =
+        matches!(m.space(), Owner::Workbook { id } if m.workbooks.get(*id).is_some_and(|b| b.closing.is_none()));
+    ensure!(!on_show || layout.selected.is_some(), "layout.json selects no tab of the workspace on show");
     for book in books.iter().filter(|book| book.closing.is_some()) {
         let of = Owner::Workbook { id: book.id };
         ensure!(!m.workbook_rows().iter().any(|row| row.id == book.id), "closing workspace {:?} is listed", book.name);

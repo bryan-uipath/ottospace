@@ -450,12 +450,9 @@ impl Model {
         // Nor Decisions: it ends with the run.
         let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
         let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
-        let shown = self.tabs[self.active].id;
-        for (index, tab) in tabs.take(MAX_TABS) {
-            let Some(mut record) = self.tab_record(index, cwds, &histories) else { continue };
-            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
-            // An older build reads a tab's task from the record.
-            record.task = known(space.and_then(|at| spaces[at].0.task()));
+        // Each tab's record, if the file would read it back.
+        let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
+            let mut record = self.tab_record(index, cwds, &histories)?;
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
             for pane in record.panes.iter_mut().filter(|pane| pane.unsound().is_some()) {
                 pane.cwd = None;
@@ -463,9 +460,32 @@ impl Model {
                     pane.kind = RecordKind::Empty;
                 }
             }
-            if record.unsound().is_some() {
-                continue;
+            record.unsound().is_none().then_some((tab, record))
+        }))
+        .collect();
+        let shown = self.tabs[self.active].id;
+        // Past the cap each space keeps one tab first, the space on show its tab on show, else its
+        // last: restore removes a workspace with none (#819).
+        let first = |of: &Owner, last: Option<u32>| {
+            let own = || tabs.iter().filter(|(tab, _)| tab.space == *of);
+            let want = if of == self.space() { Some(shown) } else { last };
+            own().find(|(tab, _)| Some(tab.id) == want).or_else(|| own().next()).map(|(tab, _)| tab.id)
+        };
+        let firsts: Vec<u32> = spaces.iter().filter_map(|(of, last, _)| first(of, *last)).collect();
+        let mut room = MAX_TABS.saturating_sub(firsts.len());
+        let mut capped = Vec::new();
+        for (tab, record) in tabs {
+            if firsts.contains(&tab.id) {
+                capped.push((tab, record));
+            } else if room > 0 {
+                room -= 1;
+                capped.push((tab, record));
             }
+        }
+        for (tab, mut record) in capped {
+            let space = spaces.iter().position(|(of, ..)| *of == tab.space);
+            // An older build reads a tab's task from the record.
+            record.task = known(space.and_then(|at| spaces[at].0.task()));
             self.keep_levels(&mut record);
             // Panes by their place in reading order, from 1: the file says nothing of this run's ids.
             let ids: Vec<(u32, PaneId)> = record.panes.iter().zip(1..).map(|(pane, new)| (pane.id, new)).collect();
@@ -683,6 +703,7 @@ impl Model {
             self.add_space(of);
         }
         let mut built: Vec<(u32, Vec<PaneId>)> = Vec::new();
+        let mut waits: Vec<(PaneId, &PaneRecord)> = Vec::new();
         for (saved, of) in layout.tabs.iter().zip(of_tab) {
             let mut record = saved.tab.clone();
             for pane in record.panes.iter_mut().filter(|pane| pane.kind == RecordKind::Terminal) {
@@ -699,8 +720,8 @@ impl Model {
             }
             // As a workbook's: each terminal that started shows its history, typed command and all.
             let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
-            // A level the user picked, for a task still there: it waits for the window.
-            self.wait_for_kept(&panes, &record);
+            // A level the user picked: it waits for the window, once every tab is built.
+            waits.extend(panes.iter().copied().zip(saved.tab.held()));
             for (pane, kept) in panes.iter().zip(record.held()) {
                 let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
                 // The Settings tab's terminal: the editor again, once, with no history. Its title
@@ -725,6 +746,7 @@ impl Model {
             }
             built.push((tab, panes));
         }
+        self.wait_for_kept(&waits);
         // Each space's last tab, as kept, else it shows its first; and hidden as it was.
         for space in &mut self.spaces {
             space.last = None;
@@ -1254,6 +1276,35 @@ mod tests {
         assert_eq!((file.spaces.len(), hidden), (MAX_SPACES, MAX_SPACES - 251));
         // A tab of a space left out is left out too: it would land in another.
         assert!(file.tabs.iter().all(|saved| saved.space.is_some()));
+    }
+
+    /// More tabs than the reader takes (#819): every workspace keeps a tab, the one on show its
+    /// tab on show, so a restart loses none.
+    #[test]
+    fn too_many_tabs_keep_a_tab_of_each_workspace_and_the_one_on_show() {
+        let mut m = Model::default();
+        for at in 0..200 {
+            m.update(Action::WorkbookNew { uid: format!("{at:016x}") });
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+            // The first one holds 101 tabs: 300 in all.
+            for _ in 0..if at == 0 { 100 } else { 0 } {
+                m.update(Action::NewTab);
+            }
+            // The second one's last tab nests too deep to be written: its first is kept instead.
+            if at == 1 {
+                m.update(Action::NewTab);
+                (0..55).for_each(|_| split(&mut m, Down, Kind::Terminal));
+            }
+        }
+        // On show: the workspace of the last tab, past the cap.
+        let last = m.tabs.iter().rposition(|tab| tab.space != Owner::Home).expect("a workspace's tab");
+        m.update(Action::SelectTab { index: last });
+        let on_show = m.space_title(m.space());
+        assert_eq!(m.tabs.iter().filter(|tab| tab.id != HOME_TAB).count(), 301);
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).expect("reads back");
+        assert_eq!(file.tabs.len(), MAX_TABS);
+        let (fresh, _) = restored(&m, file, &[], false);
+        assert_eq!((fresh.workbooks.list.len(), fresh.space_title(fresh.space())), (200, on_show));
     }
 
     /// A workspace bound to a task is kept with the task's space: back after a restart, bound,
@@ -1906,6 +1957,63 @@ mod tests {
         r.update(Action::Fill { pane: waits, kind: app(13, "Notes") }.sent_by(Origin::System));
         assert_eq!(r.agent.level(waits), Level::Act);
         assert_eq!(kept(&r.layout_file(&[], &[], 0)), []);
+    }
+
+    /// The file cannot tell two windows of one app apart, and either may fill either pane: both
+    /// come back at the stricter level, never the other's more open one (#820).
+    #[test]
+    fn two_windows_of_one_app_come_back_at_the_stricter_level() {
+        use crate::agent_mode::Level;
+        let app = |window, name: &str| Kind::App { window, title: String::new(), bundle: None, name: name.into() };
+        // Mail A's pick, Mail B's (None: the default, Act), Slack's.
+        for (a, b) in [(Some(Level::Off), Some(Level::Act)), (Some(Level::See), None)] {
+            let mut m = Model::default();
+            for (window, name) in [(1, "Mail"), (2, "Mail"), (3, "Slack")] {
+                m.update(Action::Open { kind: app(window, name), axis: Right, beside: None });
+            }
+            let panes = m.tab_leaves().swap_remove(0);
+            for (pane, level) in panes.iter().zip([a, b, Some(Level::Act)]) {
+                if let Some(level) = level {
+                    m.update(Action::AgentLevel { pane: Some(*pane), level });
+                }
+            }
+            let (mut r, _) = restored(&m, parse(&write(&m.layout_file(&[], &[], 0))).unwrap(), &[], false);
+            // The windows come back the other way round.
+            let back = r.tab_leaves().swap_remove(0);
+            for (pane, window) in back.iter().zip([12, 11, 13]) {
+                let name = if window == 13 { "Slack" } else { "Mail" };
+                r.update(Action::Fill { pane: *pane, kind: app(window, name) }.sent_by(Origin::System));
+            }
+            let levels: Vec<Level> = back.iter().map(|pane| r.agent.level(*pane)).collect();
+            let strict = a.unwrap_or(Level::Act).min(b.unwrap_or(Level::Act));
+            assert_eq!(levels, [strict, strict, Level::Act], "{a:?} {b:?}");
+        }
+    }
+
+    /// A later wait (a tab mark opened) and an earlier one (a restore) of one app take the
+    /// stricter level together; an unpicked pane beside a pick is held to it too (#820).
+    #[test]
+    fn waits_of_one_app_from_two_rebuilds_share_the_stricter_level() {
+        use crate::agent_mode::{KEY, Level};
+        let mut m = Model::default();
+        for _ in 0..3 {
+            split(&mut m, Right, Kind::Empty);
+        }
+        let panes = m.tab_leaves().swap_remove(0);
+        assert!(panes.iter().all(|pane| m.pane(*pane).is_some_and(|p| p.kind == Kind::Empty)), "{panes:?}");
+        let mail = |level: Option<&str>| {
+            let kind = RecordKind::App { bundle: None, name: "Mail".into(), title: String::new(), extra: Extra::new() };
+            let extra =
+                level.map(|level| (KEY.to_string(), serde_json::json!({ "level": level }))).into_iter().collect();
+            PaneRecord { id: 0, kind, cwd: None, extra }
+        };
+        let (act, off, unpicked) = (mail(Some("act")), mail(Some("off")), mail(None));
+        m.wait_for_kept(&[(panes[0], &act), (panes[1], &unpicked)]);
+        let level = |m: &Model, pane: PaneId| m.agent.restored.get(&pane).map(|waiting| waiting.level);
+        assert_eq!((level(&m, panes[0]), level(&m, panes[1])), (Some(Level::Act), Some(Level::Act)));
+        m.wait_for_kept(&[(panes[2], &off)]);
+        let levels: Vec<Option<Level>> = panes.iter().map(|pane| level(&m, *pane)).collect();
+        assert_eq!(levels, [Some(Level::Off); 3]);
     }
 
     #[test]

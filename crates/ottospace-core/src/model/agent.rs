@@ -88,17 +88,44 @@ impl Model {
         }
     }
 
-    /// The panes `panes` rebuilt from `record` (in `shown` order): each empty or slot pane whose record
-    /// keeps a level waits for its window, to take it (`settle_agent`).
-    pub(crate) fn wait_for_kept(&mut self, panes: &[PaneId], record: &crate::marks::TabRecord) {
-        for (pane, kept) in panes.iter().zip(record.held()) {
-            let picked = kept.extra.get(agent_mode::KEY).cloned();
-            let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
-            if let (Some(picked), crate::marks::RecordKind::App { bundle, name, .. }) = (picked, &kept.kind)
-                && self.waits_for_window(*pane)
-            {
-                let waiting = agent_mode::Waiting { level: picked.level, bundle: bundle.clone(), name: name.clone() };
-                self.agent.restored.insert(*pane, waiting);
+    /// Each pane rebuilt from its record: an empty or slot pane whose record keeps a level waits
+    /// for its window, to take it (`settle_agent`). Any free window of an app may fill any empty
+    /// pane waiting for it (a title is only a hint, `pick_window`), so those all take the strictest
+    /// level among them, earlier waits too; a slot's own selector picks its window (#820).
+    pub(crate) fn wait_for_kept(&mut self, rebuilt: &[(PaneId, &crate::marks::PaneRecord)]) {
+        let slot = |model: &Model, pane: PaneId| matches!(model.pane(pane).map(|p| &p.kind), Some(Kind::Slot { .. }));
+        // (pane, its wait at its own level, picked by the user).
+        let mut waits: Vec<(PaneId, agent_mode::Waiting, bool)> = (rebuilt.iter())
+            .filter(|(pane, _)| self.waits_for_window(*pane))
+            .filter_map(|(pane, kept)| {
+                let crate::marks::RecordKind::App { bundle, name, .. } = &kept.kind else { return None };
+                let picked = kept.extra.get(agent_mode::KEY).cloned();
+                let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
+                let level = picked.map_or(self.agent.default, |picked| picked.level);
+                Some((
+                    *pane,
+                    agent_mode::Waiting { level, bundle: bundle.clone(), name: name.clone() },
+                    picked.is_some(),
+                ))
+            })
+            .collect();
+        let earlier = self.agent.restored.iter().filter(|(pane, _)| !slot(self, **pane));
+        waits.extend(earlier.map(|(pane, waiting)| (*pane, waiting.clone(), true)).collect::<Vec<_>>());
+        for (pane, waiting, picked) in &waits {
+            if slot(self, *pane) {
+                if *picked {
+                    self.agent.restored.insert(*pane, waiting.clone());
+                }
+                continue;
+            }
+            let app = (waiting.bundle.as_deref(), waiting.name.as_str());
+            let alike = |(other, w, _): &&(PaneId, agent_mode::Waiting, bool)| {
+                !slot(self, *other) && crate::marks::same_app(app, (w.bundle.as_deref(), &w.name))
+            };
+            let level = waits.iter().filter(alike).map(|(_, w, _)| w.level).min().unwrap_or(waiting.level);
+            // An unpicked pane waits only if another's pick could land on it.
+            if *picked || waits.iter().filter(alike).any(|(other, _, picked)| other != pane && *picked) {
+                self.agent.restored.insert(*pane, agent_mode::Waiting { level, ..waiting.clone() });
             }
         }
     }

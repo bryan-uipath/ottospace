@@ -1931,6 +1931,11 @@ pub enum Action {
     ChangesOpen {
         row: usize,
     },
+    /// The Changes section's branch group read from `base` (a ref of `Model::changes_choices`; none:
+    /// the default), as the user's pick in its base menu or a click on its stack strip.
+    ChangesBase {
+        base: Option<String>,
+    },
     /// The shell read the uncommitted files of checkout `root` (none: git could not). The shell's alone.
     SetChanges {
         root: String,
@@ -3579,6 +3584,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
+            | Action::ChangesBase { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3677,6 +3683,7 @@ impl Action {
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
+            Action::ChangesBase { .. } => Some(Feature::Changes),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -8913,6 +8920,7 @@ impl Model {
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
+            Action::ChangesBase { base } => self.changes_base(base),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -14005,6 +14013,7 @@ mod tests {
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ChangesOpen { .. },
+        Action::ChangesBase { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -14505,6 +14514,7 @@ mod tests {
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ChangesOpen { row: 0 },
+            Action::ChangesBase { base: None },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },

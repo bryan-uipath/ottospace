@@ -37,7 +37,9 @@ Decided, and built:
 - **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
   read back it is the pane's again once a window of the same app fills it, whoever fills it. No
   offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
-  while its window is away.
+  while its window is away. Any free window of an app may fill any empty pane waiting for it (a title is
+  only a hint), so those panes take the strictest of their levels, an unpicked one beside a pick
+  too; a slot keeps its own (`wait_for_kept`, #820).
 - **`workspace` lists the rest** (`elsewhere`): every other workspace's app panes with their
   grants, so an agent with only the MCP tools can find a pane to read.
 - **Gone:** the offer (`AgentOfferAccept`, the header's "Let … see this?"), the level picked ahead

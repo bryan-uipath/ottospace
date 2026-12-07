@@ -4,6 +4,10 @@
 // is the app's: keys go to the app, which pushes the draft back; the page only draws it.
 "use strict";
 (() => {
+  // Measuring (`OTTOSPACE_CHAT_TRACE`: the app sets `__trace`): stages in epoch µs, the app's clock.
+  const T = () => (performance.timeOrigin + performance.now()) * 1000;
+  const trace = (ev, f) => { if (window.__trace) console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f })); };
+  window.__ping = r => trace("pong", { r });
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
@@ -19,6 +23,10 @@
   const thumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
+  // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
+  // id: until a push says the app read that click (`clicks`), then as the push has it.
+  const held = new Map();
+  let clicks = 0;
 
   // Each says whose page it was and the revision drawn: a click heard after a switch, or on a row
   // changed since, is refused, not read as the next one's.
@@ -163,7 +171,7 @@
 
   function group(g) {
     const d = el("details", "group");
-    d.open = g.open;
+    d.open = held.has(String(g.id)) ? held.get(String(g.id)).open : g.open;
     d.dataset.group = g.id;
     const s = el("summary");
     ctl(s, "chat-group:" + key + ":" + g.id);
@@ -179,11 +187,10 @@
     if (g.failed) meta.appendChild(el("span", "failed", g.failed + " failed"));
     s.appendChild(meta);
     d.appendChild(s);
-    if (g.open) {
-      const calls = el("div", "calls");
-      for (const c of g.calls) calls.appendChild(call(c));
-      d.appendChild(calls);
-    }
+    // Closed, its calls are drawn too, hidden by the <details>: a click shows them in its own frame.
+    const calls = el("div", "calls");
+    for (const c of g.calls) calls.appendChild(call(c));
+    d.appendChild(calls);
     return d;
   }
 
@@ -481,11 +488,17 @@
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
+  // The push waiting for its frame to say it drew; each group's open, as drawn.
+  let drew = null;
+  const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
+    const tin = T(), sent = window.__sent;
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; }
+    // The app read these clicks: its rows say how the groups are now.
+    for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
     revision = patch.revision;
     still = patch.still;
@@ -495,7 +508,8 @@
       const e = row(r);
       // Only a clock moved: its words change in place, so a selection or scroll in the row stays.
       const before = old && old.el.querySelectorAll("[data-time]"), after = e.querySelectorAll("[data-time]");
-      if (old && untimed(old.r) === untimed(r) && before.length === after.length) {
+      // A group opened by a click the app refused is drawn again, closed.
+      if (old && untimed(old.r) === untimed(r) && before.length === after.length && opens(old.el) === opens(e)) {
         before.forEach((t, n) => { if (t.textContent !== after[n].textContent) t.textContent = after[n].textContent; });
         old.r = r;
         continue;
@@ -530,7 +544,18 @@
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
-    requestAnimationFrame(() => post({ t: "drew", serial }));
+    const dom = T();
+    // One `drew` a frame, the newest push's: a hidden page's pushes wait for its next frame.
+    const first = !drew;
+    drew = { serial, tin, dom, sent };
+    if (first) requestAnimationFrame(() => {
+      const d = drew;
+      drew = null;
+      post({ t: "drew", serial: d.serial });
+      motion();
+      const raf = T();
+      if (window.__trace) setTimeout(() => trace("p_chat", { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+    });
   };
 
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
@@ -543,6 +568,10 @@
       const view = document.body.getBoundingClientRect(), out = [];
       const clip = scroll.getBoundingClientRect();
       for (const e of document.querySelectorAll("[data-control]")) {
+        // A closed group's calls are laid out, not drawn; one opened before the app read the click
+        // is not on show to it yet.
+        const calls = e.closest("details > .calls");
+        if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
         const by = stream.contains(e) ? clip : view;
@@ -562,6 +591,7 @@
   // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
   // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
+    trace("p_click", {});
     const link = e.target.closest("a[data-link]");
     if (link) {
       e.preventDefault();
@@ -576,8 +606,11 @@
     const head = e.target.closest("summary");
     if (head) {
       const g = head.parentElement;
+      // Its <details> opens or closes after this handler: held so until the app reads the click.
+      held.set(g.dataset.group, { open: !g.open, n: ++clicks });
+      if (window.__trace) setTimeout(() => trace("p_toggled", { open: g.open, calls: g.querySelectorAll(".call").length }), 0);
       anchor = { id: g.dataset.group };
-      post({ t: "group", id: +g.dataset.group });
+      post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
     const r = e.target.closest(".call[data-row]");
@@ -669,13 +702,30 @@
     }, 300);
   }, { passive: true });
 
+  // The app begins this page's frames: at once on a push or the user's hand, and at the display's
+  // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
+  // that changes; a change of its own otherwise (the clock) asks for one frame.
+  let moving = false;
+  function motion() {
+    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running");
+    if (now !== moving) { moving = now; post({ t: "moving", on: now }); }
+  }
+  for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
+    document.addEventListener(ev, () => setTimeout(motion, 0));
+  }
+
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
   let frame = 0;
+  // Off show (`__shown`, the app's) its clock and spinners wait: nothing of it is drawn.
   setInterval(() => {
+    if (window.__shown === false) return;
+    const was = workingEl && workingEl.querySelector(".elapsed").textContent;
     tick();
-    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; return; }
+    if (frame % 10 === 0) motion();
     frame++;
-    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; }
+    else for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
   }, 100);
 
   post({ t: "ready" });
