@@ -160,8 +160,8 @@ impl Model {
         self.changes.iter().map(|(root, change)| (root.as_str(), change.asked.as_slice(), change.asking)).collect()
     }
 
-    /// The checkouts whose change is wanted: each review list's, and with the code city each
-    /// city's on show (its changes layer). Only while Repos lists it.
+    /// The checkouts whose change is wanted: each review list's, with the code city each city's on
+    /// show (its changes layer), and the Changes section's. Only while Repos lists it.
     fn changes_wanted(&self) -> Vec<String> {
         let lists = self.panes.iter().filter_map(|pane| match &pane.kind {
             Kind::Review { root } => Some(root.clone()),
@@ -169,8 +169,13 @@ impl Model {
         });
         let places = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
         let cities = places.filter_map(|at| self.empty_folder(at).map(String::from)).collect::<Vec<_>>();
-        let mut wanted: Vec<String> =
-            lists.chain(cities).filter(|root| crate::viewer::sound(root) && self.repo_listed(root)).collect();
+        // The Changes section's checkout: its branch group and the rail's count.
+        let section = self.changes_root().filter(|_| self.features.on(crate::features::Feature::Changes));
+        let mut wanted: Vec<String> = lists
+            .chain(cities)
+            .chain(section.map(String::from))
+            .filter(|root| crate::viewer::sound(root) && self.repo_listed(root))
+            .collect();
         wanted.sort();
         wanted.dedup();
         wanted

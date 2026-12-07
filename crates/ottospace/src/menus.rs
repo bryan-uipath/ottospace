@@ -25,6 +25,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
     let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
     let routines = features.on(ottospace_core::features::Feature::Routines);
+    let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     vec![
         Menu {
@@ -93,6 +94,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .chain(mark_tab)
             .chain(transcribe)
             .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
+            .chain(changes.then(|| item("Show Changes", commands::ShowChanges)))
             .chain(agent)
             .chain([
                 MenuItem::separator(),

@@ -66,6 +66,7 @@ macro_rules! commands {
                 match self {
                     Command::CommentAnywhere => Some(Feature::CommentAnywhere),
                     Command::PauseRoutines => Some(Feature::Routines),
+                    Command::ShowChanges => Some(Feature::Changes),
                     _ => None,
                 }
             }
@@ -115,6 +116,7 @@ commands! {
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
     ReviewChanges: "Review Changes", Panes;
+    ShowChanges: "Show Changes", View;
     ZoomOut: "Zoom Out or In", View;
     NewTask: "New Task", Tasks;
     QuickNote: "Quick Note", Tasks;
