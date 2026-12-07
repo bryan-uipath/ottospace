@@ -1,0 +1,439 @@
+# Remote devices: a headset on the home network (design note, 2026-12-07)
+
+Status: proposed. Nothing built. Slice 0's checks decide whether it is built as written.
+Guidelines for the app that uses it: [vr-app.md](vr-app.md).
+
+Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
+intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
+listen on its machines and which devices may read their content. API only for now: installed
+apps, the Quest's first; the phone's browser page is dropped (Later).
+
+The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
+headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
+network", with "authentication set up and pairing to avoid accidentally exposing it in a public
+wifi". Decided in the same conversation: no TLS on a network the owner owns; after pairing, a key
+pair and encryption underneath HTTP. Asked for here: the entities, streaming, and audio from the
+device turned into text.
+
+## Rules
+
+1. **Off until the user turns it on, and open only on networks the user approved.** Elsewhere the
+   port is closed, not refusing. Only the user's own act in the app turns it on, approves a
+   network or pairs a device: never a socket request, an agent, or `settings_propose`.
+2. **The network test keeps strangers' networks out; the key keeps everyone out.** Someone who
+   knows the Wi-Fi's password can fake the network (§1). What they reach gives nothing without a
+   paired key. Safety never rests on the network test alone.
+3. **Shown while on.** The status bar says the listener is open and how many devices are connected.
+4. **A device is its key.** Pairing gives each device a key pair; every later connection proves
+   it. No password, cookie or bearer token crosses the network.
+5. **Everything after the handshake is encrypted.** Requests, replies, events and audio.
+6. **A device's request is `Origin::Remote`, never `User` or `Socket`.** The core lets it do what
+   its grants name and nothing else (§4), typing into a terminal included.
+7. **A device gets a view made for it, never the socket's state.** What the state keeps out
+   (decision words, meeting titles, a web pane's URL) stays out here too, or is given by one read
+   that the device's grant covers.
+8. **Audio is heard and dropped.** It is never stored, logged or sent on; the words go back to
+   the device that sent the sound, never into the state (§7).
+9. **The control socket does not change.** It stays a same-user Unix socket. This is a second
+   listener with a second, smaller closed set of requests.
+
+## Options
+
+| Option | Verdict |
+|---|---|
+| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Still the plan for worker machines. |
+| A Cloudflare tunnel with Cloudflare Access | The away-from-home path, later, under the owner's own account: real TLS and a sign-in, but a third party reads the content. It would carry the same routes (§6). |
+| LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
+| LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |
+| **LAN, plain HTTP, a Noise channel inside it** | Proposed. No certificate to trust, other devices see ciphertext, forward secrecy. |
+| A browser page for the phone, served by the listener | Dropped for now (the owner, 2026-12-07). Its code would arrive unencrypted before the channel exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. |
+| Check the device's MAC address | Left out. The key proves more, a MAC is copied by anyone on the Wi-Fi, and a device's private Wi-Fi address changes, so it would raise false alarms. |
+
+## 1. The listener
+
+- Turned on by the user in the app (Settings, the palette). The core refuses the action from
+  any other origin, as `CaptureStart`. Whether it is on, the approved networks and the paired
+  devices are not in `settings.json`: they are in the sealed file of §2.
+- **Wi-Fi only, IPv4 only, at first.** A wired network has no name or password to test.
+- **A trusted network** is one the user approved while joined to it. It is recognised by three
+  things together: its name, that it is password-protected (WPA2 or WPA3), and the hardware
+  address of its default gateway (the router, from the neighbour table). Not the access point's
+  own address: a mesh has one for each node and band, and moving between them is not a new
+  network. An open network is never trusted.
+- **What the test does and does not stop.** A stranger's access point with the same name cannot
+  complete the join without the Wi-Fi password. Someone who has the password (a guest, a device
+  on the network that was taken over) can copy all three and stand up a twin: the listener would
+  open there. So the test is one layer, and rule 2 is the other: on any network, a peer without
+  a paired key gets a handshake that fails and nothing else.
+- **Bound to the interface, not only its address.** macOS takes a packet for one of its
+  addresses on any interface, so binding the address alone lets a second, untrusted network
+  reach it. The socket is bound to the Wi-Fi interface (`IP_BOUND_IF`), and a peer whose address
+  is not in that interface's subnet is dropped: traffic routed in from a guest network, another
+  interface or a VPN is refused. A peer with the Mac's own address is dropped too.
+- The network changes (a new Wi-Fi, a cable, sleep and wake, the gateway's address): the
+  listener closes and **every open connection is closed with it**, then it opens again only if
+  the new network is a trusted one. Nothing asks the user; the status bar's line goes away.
+- Nothing is advertised (no Bonjour). A device learns the address at pairing. If the Mac's
+  address changes, the device says it cannot find it and the Mac shows the address again
+  (a QR code that carries no secret). A DHCP reservation on the router avoids this.
+- What it serves on plain HTTP, to anyone on the network: the upgrade to a WebSocket at
+  `/v1/channel`, and nothing else: no page, no file. The `Host` header must be the bound address
+  and port, and a request with an `Origin` header is refused: no client is a browser, so a web
+  page on any site cannot reach it, by DNS rebinding or otherwise.
+- **Before a handshake succeeds a peer gets little.** At most 8 connections that have not
+  finished one, 10 seconds to finish it, 4 kB to do it in, and a peer that fails is not heard
+  again for a few seconds. No stream, queue or recogniser is made for a peer without a key.
+
+To check in slice 0: reading the Wi-Fi's name needs Location Services for ottospace; whether the
+security type and the gateway's hardware address are readable without more permissions.
+
+## 2. Pairing
+
+Started on the Mac, by the user, for one device at a time. A pairing window is open for two
+minutes.
+
+1. The Mac shows a QR code: its address, its public key, and a one-time secret of 128 bits. The
+   secret travels through the headset's camera only.
+2. The device makes its own key pair, keeps the private key, and starts the handshake of §3
+   with the secret mixed in.
+3. **The Mac holds the device as a candidate until the device has proved it knows the secret.**
+   In this handshake the secret is mixed into the Mac's reply, so finishing the handshake proves
+   nothing to the Mac: the proof is the device's first encrypted message after it. Only then is
+   the candidate real. A peer without the secret never gets that far, uses up no try, and cannot
+   close the window: the secret is too long to guess.
+4. **The user confirms on the Mac.** Both screens show the same four digits (from the
+   handshake's hash) and the name the device gave. The user presses Pair on the Mac. This stops
+   a program on the Mac that read the QR code off the screen from pairing itself first: its
+   pairing would show a name and digits the headset does not.
+5. The Mac keeps the device's public key, its name, its grants, when it was paired and last
+   seen. The window closes.
+
+- **A headset that cannot scan** is not designed here. Eight typed digits cannot carry the Mac's
+  address and public key, which the handshake needs before it starts: that path is its own
+  design (the address typed too, a password-authenticated exchange that binds both keys). Open
+  decision 4.
+- **Where it is kept.** `<home>/remote/remote.json`, mode 0600: on or off, the approved
+  networks, the devices. It is sealed: a check value made with a key in the Keychain, tested at
+  every read. A file that fails the test is not used: the listener stays closed and the status
+  bar says why. The Mac's own private key is in the Keychain.
+- Settings lists paired devices: name, last seen, each grant a switch, **Remove**. Changing a
+  grant or removing a device **closes that device's connection at once**: its subscriptions and
+  any speech stream end with it, and it connects again with what it now has.
+
+## 3. The channel
+
+The Noise protocol (the framework WireGuard is built on), not a design of our own, with
+25519, ChaChaPoly and BLAKE2s; in Rust, the `snow` crate. The patterns are to be confirmed in
+review against the libraries on each side.
+
+- **At pairing: `IKpsk2`.** The device knows the Mac's key from the QR code and sends its own,
+  encrypted; the one-time secret is the pre-shared key.
+- **After pairing: `IK`, no pre-shared key.** Each side has the other's key pinned. The Mac
+  looks the device's key up in its list and ends a handshake from a key it does not know. There
+  is no long-lived shared secret to keep on either side.
+- Each connection has fresh keys: what is recorded today cannot be read with a key stolen later.
+- **One Noise message is one whole WebSocket binary message**, never a WebSocket frame: a sender
+  may split a message over frames. Its size is checked before it is decrypted: 65,535 bytes at
+  most, the 16-byte check included. A repeated, reordered or altered message ends the connection.
+- A reply longer than that is sent as numbered parts, each a Noise message, and put together
+  after each part has passed its check. A message over 4 MB whole is refused.
+- No HMAC signing of requests on top: the channel covers both directions.
+
+A new crate, `ottospace-remote`, holds what can be tested without a socket: messages and their
+parts, the handshake, the pairing window's rules, the routes and their grants. Pure: std, serde,
+`snow`; no I/O, no clock and no randomness of its own (the time and the random bytes for each
+handshake are passed in, so a test's handshake is the same every run). The shell owns the
+listener and the WebSocket, and translates a route into an `Action` with `Origin::Remote`.
+CLAUDE.md's table gets the crate, and the shell's row one more clause: it listens, on networks
+the user approved.
+
+## 4. What a device may do
+
+`Origin::Remote(Grants)`: a fourth origin. The shell passes the device's grants; the core decides.
+An action from a remote device that its grants do not cover changes nothing, and the model's
+property test checks that for every action.
+
+| Grant | Lets the device | Default |
+|---|---|---|
+| `read` | List and follow tasks, sessions, cards, workspaces, routines, repositories; a terminal pane's text | On |
+| `answer` | Answer a card's question; reply to a conversation at its turn | On |
+| `speak` | Send audio to be turned into text (§7) | On |
+| `start` | Start a task (slice 4) | On |
+| `control` | Answer a card that is a permission prompt; insert text into a terminal and press its keys (slice 5) | On (decided 2026-12-07); a switch on the Mac turns it off |
+
+- **Approving and typing are one grant** (the owner, 2026-12-07: "keep it simple and not
+  differentiate typing and approve"). A device that can press keys in a terminal can approve an
+  agent's prompt there, so two switches would withhold nothing. `control` is as strong as a
+  shell as the user.
+- **Typing goes through the core.** Today the socket's `type` and `capture` never become an
+  `Action`: the shell writes to and reads the terminal itself. For a device they are actions
+  (`RemoteInsert`, `RemoteKey`, `RemoteFollow`) that the core checks against the grants and
+  answers with an effect, so the property test covers the strongest grant too.
+- **A changed rule.** Today the state's `decisions` says "only the user opens it, answers,
+  skips, puts off or closes it; a client is refused". An answer from a paired device is the
+  user's, given on another screen: this note changes that rule to "the user, or a device the
+  user paired and granted". A socket client is still refused.
+
+Never for any device: the test-only requests, settings and their proposals, the week's focus,
+sorting filed decisions (triage), pairing, hosting or moving a window, the capture key's capture
+(`CaptureStart`), agent mode's grants.
+
+## 5. Entities
+
+Each has an `id` and its `machine`. A client treats names it does not know (a runner, a pane
+kind, a state) as opaque: the lists grow.
+
+| Entity | Fields | From |
+|---|---|---|
+| **Machine** | `id`, `name`, `os`, `os_version`, `arch`, `app_version`, `protocol`, `epoch`, `this` | New. One today: this Mac. Worker machines later |
+| **Runner** | `name` (`claude`, `codex`), `display`, `models` | `RunnerSpec`. A runner is its spec: OpenCode or pi is a new row, not a new field |
+| **Agent** | `name`, `runner`, `model`, `saved`; `prompt` only on a single read | `agents::Agent` (a tag: a runner and a model) and a saved agent's file |
+| **Session** | `id`, `runner`, `model`, `task`, `pane`, `state` (`working`, `waiting`, `ended`), `waits_for` (`permission`, `question`, `input`, `turn`), `turn`, `station`, `context` | `sessions`, `activity::Station`. A run of an agent: one conversation |
+| **Card** | `id`, `task`, `ticket`, `kind` (`question`, `permission`), `priority`, `since`; on a single read its form: each question and its options, or the tool and what it would run | `rank::Card::Ask`: an agent stopped on the person. What ⌘J's queue holds |
+| **Filed decision** | `id`, `source`, `status`, `triage`, `revision`, `filed`, `expires`, counts; its words only on a single read. Read-only for a device | `filed::Decision` |
+| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `snoozed_until`, `session` | `tasks::Task` |
+| **Routine** | `name`, `trigger`, `next_fire`, `model`, `permission`; `body` only on a single read | `routines::Routine` |
+| **Workspace** | `id`, `of` (`home`, `task`, `session`, `workbook`, `decisions`), `hidden`, `tabs`, each its `panes` | `spaces::Space`, `Tab` |
+| **Pane** | `id`, `kind` (`terminal`, `app`, `file`, `explorer`, `review`, `decision`, `web`, `slot`), `cwd`, `name` | `model::Pane`. Never a web pane's URL, as in the state |
+| **Repository** | `name`, `path`, `branch`, `worktrees`: each `name`, `path`, `branch` | `repos::Repo`, `Worktree` |
+
+Answers to the owner's sketch:
+
+- **Agent and Session are two things.** An agent is who would run (a runner, a model, a prompt);
+  a session is one run of it. A task has a session; a session has no task when it was started in
+  a terminal of the user's own.
+- **Card is added: what needs the user**, and a device's first screen. It is the core's own
+  queue (`decision_queue`), in its order: an agent's question, or its permission prompt once
+  those are wired (`agent-runners.md`). A card is one ask: a form of one or more questions,
+  each with one or several choices.
+- **A session in a terminal that waits has no card.** Its runner draws its own prompt in the
+  terminal: the device sees `waits_for`, opens the pane's text, and answers there with `control`.
+- **A filed decision is read-only here.** Answering one from a device is later: some of its
+  options act on the Mac (`open_link`, `go_to_pane`), which a device must never set off, and
+  one starts a task, which needs `start`.
+- **Not given to a device at all:** the week's focus card, a settings proposal, triage. They
+  change what the Mac does or keeps.
+- **Machine has no IP address.** The device already has the one it connected to, and a reply
+  need not list the network. `id` is random, made once.
+- **Worktree sits under its repository**, as the core has it; a task names both.
+- **A prompt, a routine's body, a card's form and a filed decision's words are given by a single
+  read, never in a list or an event**, as the socket's `decision` gives a decision's words. A
+  device shows them as text, never as instructions to itself.
+
+## 6. API
+
+**One route table, carried inside the channel.** A plain REST call would show its path and method
+to the Wi-Fi, so each request is a message in the encrypted channel, shaped as REST:
+
+```
+→ {"id":7,"method":"GET","path":"/v1/tasks?state=needs_you"}
+← {"id":7,"status":200,"body":{"tasks":[…],"seq":412,"epoch":"k3f9"}}
+```
+
+A client library can present it as REST. If a TLS carrier is added later (the Cloudflare option),
+the same routes are served as real HTTP, with `SUBSCRIBE` as server-sent events.
+
+| Route | Grant | Gives or does |
+|---|---|---|
+| `GET /v1/machine` | `read` | This machine; the routes and grants this device has |
+| `GET /v1/runners`, `/v1/agents`, `/v1/agents/{name}` | `read` | Runners; agents; one agent with its prompt |
+| `GET /v1/tasks`, `/v1/tasks/{id}` | `read` | Tasks, filtered by `state` |
+| `GET /v1/sessions`, `/v1/sessions/{id}` | `read` | Sessions; one with what it waits for |
+| `GET /v1/cards`, `/v1/cards/{id}` | `read` | The queue in the order ⌘J gives; one card with its form |
+| `GET /v1/filed`, `/v1/filed/{id}` | `read` | Filed decisions; one with its words |
+| `GET /v1/workspaces`, `/v1/routines`, `/v1/repositories` | `read` | As §5 |
+| `POST /v1/cards/{id}/answer` `{"ticket":41,"answers":[[1],[0,2]]}` | `answer`; `control` for a permission | Answers the form: the chosen options of each question. `409` if the task's ask is no longer that ticket |
+| `POST /v1/sessions/{id}/reply` `{"turn":9,"text":"…"}` | `answer` | A reply at the turn it names. `409` if the session has moved on from that turn |
+| `POST /v1/tasks` `{"text":"…","repository":"…"}` | `start` | Starts a task, as the new-task box does |
+| `SUBSCRIBE /v1/events` `{"since":412,"epoch":"k3f9"}` | `read` | What changed (below) |
+| `SUBSCRIBE /v1/sessions/{id}/events` | `read` | That conversation as it happens |
+| `SUBSCRIBE /v1/panes/{id}/text` | `read` | A terminal pane's screen as text, as it changes (below) |
+| `POST /v1/panes/{id}/insert` `{"text":"…"}` | `control` | Text into the terminal as one paste (below) |
+| `POST /v1/panes/{id}/key` `{"key":"enter"}` | `control` | One key of a closed list: `enter`, `escape`, `tab`, `backspace`, the arrows, `ctrl-c`. A key is live: the program in front decides what it does |
+| `OPEN /v1/speech` | `speak` | Audio in, words out (§7) |
+
+Errors are HTTP's: `403` a grant the device lacks, `404` a path not in the table, `409` stale,
+`422` refused as it stands, `429` too many. The table is a closed set, as `Request` is.
+
+Conventions:
+
+- **Versions.** `/v1` changes only by adding: a route, a field, an event, a value of a list. A
+  client ignores a field or event it does not know, and shows a value it does not know plainly.
+  A change that breaks is `/v2`; `GET /v1/machine` says which the Mac speaks (`protocol`).
+- **Ids** are opaque strings to a client, even where the core's is a number. Times are
+  milliseconds since 1970, as in the state.
+- **Lists** take `limit` (100 at most) and `after` (the last id seen), and say `more`.
+- **A write names what the user saw**: a card's `ticket`, a reply's `turn`. Stale is `409`,
+  never applied to what came after. A key names nothing (a terminal's screen changes too often
+  to pin): the device presses keys only in the pane on show (vr-app.md).
+- **A write is applied once.** Each `POST` carries `op`, a random id the device makes. The Mac
+  remembers each device's last 256 for ten minutes, across connections: the same `op` again
+  gets the first one's reply and is not done twice. A device that lost its connection before
+  the reply sends the same `op` again; it never guesses.
+
+**Streaming.** A subscription is a stream of numbered events on the same channel:
+
+```
+← {"stream":7,"seq":413,"event":"task.changed","body":{…}}
+← {"stream":7,"seq":414,"event":"card.opened","body":{"id":…,"task":…}}
+```
+
+- Events: `task.changed`, `task.removed`, `session.changed`, `card.opened`, `card.closed`,
+  `filed.changed`, `workspace.changed`. A session's own stream: `text` (the reply as it is
+  written), `call` (a tool call, by station), `waits` (it needs the user: what for, and its
+  `turn`), `ended`.
+- **One count for everything.** `seq` counts every change the Mac makes, and every list reply
+  says the `seq` it is true at. A device subscribes first and then reads the lists, and applies
+  an event to an entity only if the event's `seq` is higher than the reply that gave it the
+  entity. So a change between two reads is never lost.
+- **`epoch`** is a random id made each time ottospace starts. A device that reconnects sends
+  the last `seq` it saw and the epoch it came with. Another epoch, or a `seq` too far back:
+  `resync`, and the device reads the lists again.
+- Each subscriber has a bounded queue. One that falls behind is sent `resync` and its queue
+  dropped: a slow device never slows the app.
+- **A terminal pane's text** is not what `capture` gives (that joins wrapped lines and drops
+  blank ones). It is the screen as drawn: its columns and rows, then each row by its place, and
+  after that the rows that change. A new whole screen follows a resize, a switch to or from the
+  alternate screen, and a `resync`. What a live pass hides on the Mac (`[hidden]`) is hidden
+  here too.
+
+**Insert.** `insert` is dictation's `Effect::Insert` (dictation.md §4): one bracketed paste, and
+only into a program that asked for brackets (`?2004h`). Then the text is text: a line break in
+it is not a ↵, and a program that reads keys one at a time (Vim in Normal mode, a runner's
+permission prompt, `less`) does not take its letters as commands. A program that did not ask for
+brackets: `422`, nothing typed, and the device says so. Text with a control character is `422`.
+
+## 7. Audio to text
+
+The device's microphone, the Mac's recogniser. The Mac is the transcriber and nothing more:
+
+```
+→ {"id":9,"method":"OPEN","path":"/v1/speech","body":{"format":"pcm_s16le","rate":16000,"channels":1,"task":12}}
+→ binary messages: the sound, 20 to 100 ms each
+← {"stream":9,"event":"words","body":{"settled":"rebase it on main","volatile":"and run the"}}
+→ {"stream":9,"method":"CLOSE"}
+← {"stream":9,"event":"done","body":{"text":"rebase it on main and run the tests"}}
+```
+
+- **The words go back to the device.** It shows them and the user sends them, as a reply, a new
+  task or text into a terminal, with an ordinary request. Nothing is inserted on the Mac by
+  sound: dictation's rule "release inserts, never sends" holds on the device.
+- **Into a terminal** (the owner, 2026-12-07: "type into a terminal (via dictation)"): the words
+  wait in the device's field until the user sends them; `insert` puts them in as a paste, which
+  runs nothing; Enter is `key`, a press of the user's own. Dictation's rule 4 holds: nothing
+  spoken runs until the user presses Enter.
+- The engine is the one transcripts and dictation use (Apple's `SpeechAnalyzer`, on the Mac,
+  through `ottospace-mac`'s shim). `task` or `repository` only biases the vocabulary, as
+  dictation's §5.
+- Raw 16 kHz mono PCM: 32 kB a second, nothing on a LAN, and no codec to add.
+- Dictation's rules, as they apply here: the Mac's own microphone is never opened by a device
+  (rule 1: this is the device's microphone, opened there by the user); the audio never leaves the
+  Mac once it arrives (rule 2); the words are never in the state (rule 5).
+- One speech stream a device, five minutes at most, ended when its connection ends.
+- The model missing: the stream fails saying so, as dictation's start does.
+
+To check in slice 0: that the shim takes sound pushed to it from outside (it takes an app's from
+ScreenCaptureKit and the microphone's today).
+
+## Limits
+
+- **At home, on Wi-Fi.** Away from home there is no path until a TLS carrier is added (the
+  tunnel). A Mac on a cable only cannot use it yet.
+- **A VPN may block it.** One on the Mac that sends everything through its tunnel may keep LAN
+  devices from reaching it.
+- **The port is visible** to the network while it is on: that something listens, not what it
+  says.
+- **Someone with the Wi-Fi's password can fake the network** (§1) and can keep a device from
+  connecting. They cannot read the channel, pair, or act.
+- **A key press is live.** `insert` cannot run anything; `key` can: Enter runs what is at the
+  prompt, and the screen may have changed since the device drew it.
+
+## Safety
+
+- The listener is the one new way in. It is closed off trusted networks, serves nothing but a
+  handshake to a stranger, bounds what a stranger can use (§1), and ends a handshake from a key
+  it does not know.
+- A paired device that is stolen: Remove ends it. Its grants bound what it did meanwhile; the
+  defaults let it read, answer, approve, start a task and control a terminal: keep the
+  headset's own lock on.
+- With `control`, the pairing key and the channel are what stand between the Wi-Fi and a shell as
+  the user. That is why a device is its key, nothing is served to a stranger, and each grant can
+  be turned off on the Mac, for one device.
+- **An agent on the Mac.** One held to the control socket or to ottospace's MCP tools cannot
+  open the listener, pair, or raise a grant: those are the user's acts in the app (rule 1), and
+  none is a setting. One with a shell as the user can already type into terminals; what it must
+  not gain is a way in from the network that outlives it. Writing `remote.json` by hand does
+  not give it one: the seal's key is in the Keychain, and a file that fails the seal closes the
+  listener. This raises the bar; it is no wall against code running as the user, which can ask
+  the Keychain too (the user is then asked to allow it). A program that reads the pairing QR
+  off the screen is stopped by the confirm on the Mac (§2).
+- Text a device receives (titles, questions, a conversation, a terminal's rows) is data from
+  agents and files. The device's app shows it and never acts on it.
+- New dependencies (`snow`, a WebSocket crate) pass `cargo deny` and the seven-day cooldown.
+
+## Tests
+
+- **Core.** `Origin::Remote`: each grant lets its actions through and no other; `RemoteInsert`,
+  `RemoteKey` and `RemoteFollow` need their grants; a permission card needs `control`; a card
+  answered with a ticket that is no longer the ask changes nothing; turning it on, pairing and
+  approving a network are refused from every origin but the user. The property test sends every
+  action as a remote device with every set of grants.
+- **`ottospace-remote`.** Both handshakes against the patterns' test vectors; a candidate is not
+  a device until its first message passes; a peer without the secret closes no window; an
+  unknown key, a repeated, reordered or altered message end the connection; a message split over
+  WebSocket frames is read whole; one too long is refused before it is decrypted; every path not
+  in the table is `404`, every route without its grant `403`; the same `op` twice is done once;
+  replay from `since`, another epoch, and `resync`.
+- **E2E.** A test run listens on loopback only, never an interface, with a made-up trusted
+  network (`OTTOSPACE_REMOTE_NETWORK`, read only under `OTTOSPACE_E2E`) and keys in the folder
+  `OTTOSPACE_HOME` names, never the Keychain. A test client pairs, reads, follows events, answers
+  a card, inserts into a terminal that asked for brackets and is refused by one that did not,
+  loses a grant and is disconnected, is removed. The made-up network changing closes its
+  connection. Speech in a test run is a fixture's words, never the recogniser. The state's
+  `remote`: `on`, `trusted`, how many devices are paired and connected; never a key, a name or
+  an address.
+
+## Slices
+
+0. **Checks, before the listener.** What reading the Wi-Fi's name, security and gateway needs;
+   binding to an interface. On the Quest: a Noise library, reading a QR code, a microphone
+   stream. The speech shim taking pushed sound.
+1. **The rules.** `Origin::Remote(Grants)` in the core with its tests; `ottospace-remote`:
+   messages, handshakes, pairing rules, routes. No listener.
+2. **Listen, pair, read.** Turning it on, trusted networks, the sealed file, the status bar's
+   line, the device list, the `read` routes and `/v1/events`. First client: a command-line test
+   client, then the Quest app.
+3. **Answer.** Cards and replies; the grants.
+4. **Speech, and starting a task.** With slices 2 and 3 this is the whole loop from the headset
+   (the owner, 2026-12-07: "work from vr easily when on my local network"): say a task, watch it,
+   answer and approve, read the result.
+5. **Terminals.** A pane's text, insert and keys: words spoken on the headset into a terminal.
+6. **Later**: answering a filed decision; worker machines behind the same entities; a wired
+   Mac; a TLS carrier; a phone, as an installed app or, with its limit accepted, a page.
+
+## Open decisions
+
+Decided, 2026-12-07:
+
+- **A device may approve and may type into a terminal**, by dictation, on by default: "as long
+  as we can disable on the mac later that's ok, it's only in the local wifi anyway". One grant
+  for both, `control`. Each grant is a switch on the Mac. (A filed decision's acting options
+  come with slice 6.)
+- **A fake of the home network by someone with its password is accepted** (§1): the key still
+  keeps them out, and "i can set a private wifi later if needed". Nothing asks the user after a
+  network change.
+- **API only for now.** The phone's browser page is dropped; an installed iOS app needs a paid
+  Apple developer account, so the phone waits.
+
+Open:
+
+1. **Words to the device, or straight into the task?** Proposed: to the device (§7). Straight in
+   is faster and breaks "release inserts, never sends".
+2. **Finding the Mac after its address changes.** Proposed: show the address again on the Mac.
+   Bonjour would be easier and tells the network ottospace is there.
+3. **Words at a shell prompt.** Spoken words are a prompt to an agent in a terminal, but not a
+   shell command. Dictation's §4 has an agent CLI translate them, and shows the command with its
+   risk before it is inserted. Proposed: the same for a device, the Mac translating and the
+   device showing the command; until then words go in as said.
+4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
+   Quest app cannot read its camera.
