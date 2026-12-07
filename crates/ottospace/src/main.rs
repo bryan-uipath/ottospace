@@ -10563,6 +10563,7 @@ impl Workspace {
             .when(
                 self.transcript_selected()
                     || self.field_selected()
+                    || self.chat_page_selected()
                     || self.copy_pane().is_some()
                     || self.model.keyboard_web().is_some(),
                 |d| d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx))),

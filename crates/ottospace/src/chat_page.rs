@@ -77,10 +77,11 @@ pub(crate) struct Sent {
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
-    /// A key's echo on its way: when the key came, the push that carried its draft, when the page
-    /// drew that. Each echo's time to the frame that shows it, in ms (`echoes`).
+    /// A key's echo on its way: when the key came, the push that carried its draft and when it was
+    /// sent, when the page drew that. Each echo's time to the frame that shows it, in ms (`echoes`).
     keyed: Option<std::time::Instant>,
     echo: Option<u64>,
+    pushed: Option<std::time::Instant>,
     drew: Option<std::time::Instant>,
     echoes: Vec<f32>,
     /// The page's frame times of the last scroll (`Ask::Frames`).
@@ -97,7 +98,7 @@ impl Sent {
     pub(crate) fn keyed(&mut self, at: std::time::Instant) {
         let stale = self.keyed.is_some_and(|was| at.duration_since(was).as_secs() >= 1);
         if self.keyed.is_none() || stale {
-            (self.keyed, self.echo, self.drew) = (Some(at), None, None);
+            (self.keyed, self.echo, self.pushed, self.drew) = (Some(at), None, None, None);
         }
     }
 
@@ -402,7 +403,7 @@ impl Workspace {
             sent.foot = foot_text;
             // A key's echo rides on this push.
             if sent.keyed.is_some() && sent.echo.is_none() {
-                sent.echo = Some(sent.serial);
+                (sent.echo, sent.pushed) = (Some(sent.serial), Some(std::time::Instant::now()));
             }
         }
         (sent.key, sent.signature, sent.view) = (key, signature, Some(view));
@@ -541,15 +542,21 @@ impl Workspace {
     }
 
     /// A key's echo, the page's: drawn once the page drew the push that carried it and Chromium
-    /// painted a frame since. This frame shows it.
+    /// painted a frame since the push (that frame's: a still page paints only on a change). This
+    /// frame shows it.
     fn chat_page_echo(&self) {
         let painted = self.web.chat_painted();
         let mut sent = self.drawer.page.borrow_mut();
-        let (Some(at), Some(drew)) = (sent.keyed, sent.drew) else { return };
-        if painted.is_some_and(|painted| painted >= drew) {
+        let (Some(at), Some(pushed), Some(_)) = (sent.keyed, sent.pushed, sent.drew) else { return };
+        if painted.is_some_and(|painted| painted >= pushed) {
             sent.echoes.push(at.elapsed().as_secs_f32() * 1000.);
-            (sent.keyed, sent.echo, sent.drew) = (None, None, None);
+            (sent.keyed, sent.echo, sent.pushed, sent.drew) = (None, None, None, None);
         }
+    }
+
+    /// The page's transcript has text selected: ⌘C has something to copy.
+    pub(crate) fn chat_page_selected(&self) -> bool {
+        self.drawer.page.borrow().selection && self.chat_page_subject().is_some()
     }
 
     /// ⌘C with the page's transcript selected: the page is asked for its words (`Ask::Copied`).
