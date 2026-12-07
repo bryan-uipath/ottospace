@@ -1214,7 +1214,8 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, cx));
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_footed(&talk.task)));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {

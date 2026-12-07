@@ -10,13 +10,16 @@ use std::hash::{Hash, Hasher};
 
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, div, px,
+    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, canvas, div, px, rgb,
 };
-use ottospace_core::Origin;
 use ottospace_core::chat_page::{self, Ask, Row, View};
+use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
+use ottospace_core::model::chat;
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
+use ottospace_core::{Action, Origin, theme};
 use serde_json::{Value, json};
 
 use crate::Workspace;
@@ -58,16 +61,58 @@ pub(crate) struct Sent {
     key: String,
     /// Each row's JSON as sent, by id.
     rows: HashMap<u64, String>,
+    /// The composer's JSON as sent (`Foot`).
+    foot: String,
     view: Option<View>,
     /// Each reply's links, in the order its page lists them.
     links: HashMap<u64, Vec<Target>>,
     /// Where the page drew its controls (`Ask::Controls`).
     rects: Vec<(String, [f32; 4])>,
+    /// Each push's number: the page says which it drew (`Ask::Drew`); the last it drew, and the
+    /// push that began this conversation's view. Not drawn yet: the native drawer shows, never a
+    /// blank or another conversation's page.
+    serial: u64,
+    drawn: u64,
+    began: u64,
+    /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
+    selection: bool,
+    copy: Option<u64>,
+    /// A key's echo on its way: when the key came, the push that carried its draft, when the page
+    /// drew that. Each echo's time to the frame that shows it, in ms (`echoes`).
+    keyed: Option<std::time::Instant>,
+    echo: Option<u64>,
+    drew: Option<std::time::Instant>,
+    echoes: Vec<f32>,
+    /// The page's frame times of the last scroll (`Ask::Frames`).
+    frames: Option<(usize, f32, f32, f32)>,
 }
 
-/// `blocks` as the page draws them; each link's target pushed to `links`, its number in the span.
-fn blocks_json(blocks: &[Block], links: &mut Vec<Target>) -> Value {
-    Value::Array(blocks.iter().map(|block| block_json(block, links)).collect())
+impl Sent {
+    /// The page drew this conversation's view.
+    fn shown(&self) -> bool {
+        self.ready && self.drawn >= self.began && self.drawn > 0
+    }
+
+    /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
+    pub(crate) fn keyed(&mut self, at: std::time::Instant) {
+        let stale = self.keyed.is_some_and(|was| at.duration_since(was).as_secs() >= 1);
+        if self.keyed.is_none() || stale {
+            (self.keyed, self.echo, self.drew) = (Some(at), None, None);
+        }
+    }
+
+    /// The native field drew the draft: a key's echo, if one waits and the page is not the field.
+    pub(crate) fn echo_native(&mut self) {
+        if let Some(at) = self.keyed.take().filter(|_| self.echo.is_none()) {
+            self.echoes.push(at.elapsed().as_secs_f32() * 1000.);
+        }
+    }
+}
+
+/// `blocks` as the page draws them; each link's target pushed to `links`, its number in the span;
+/// a local picture as a `data:` URL (`src`), else its alt text.
+fn blocks_json(blocks: &[Block], links: &mut Vec<Target>, src: &dyn Fn(&str) -> Option<Value>) -> Value {
+    Value::Array(blocks.iter().map(|block| block_json(block, links, src)).collect())
 }
 
 fn spans_json(spans: &[Span], links: &mut Vec<Target>) -> Value {
@@ -89,15 +134,17 @@ fn spans_json(spans: &[Span], links: &mut Vec<Target>) -> Value {
     Value::Array(spans.iter().map(|s| span(s, links)).collect())
 }
 
-fn block_json(block: &Block, links: &mut Vec<Target>) -> Value {
+fn block_json(block: &Block, links: &mut Vec<Target>, src: &dyn Fn(&str) -> Option<Value>) -> Value {
     match block {
         Block::Para(spans) => json!({ "k": "p", "s": spans_json(spans, links) }),
         Block::Heading { level, spans, .. } => json!({ "k": "h", "l": level, "s": spans_json(spans, links) }),
         Block::Code { label, shown, more, .. } => json!({ "k": "code", "label": label, "text": shown, "more": more }),
-        Block::Quote { blocks, .. } => json!({ "k": "quote", "b": blocks_json(blocks, links) }),
+        Block::Quote { blocks, .. } => json!({ "k": "quote", "b": blocks_json(blocks, links, src) }),
         Block::List { start, items } => {
-            let items: Vec<Value> =
-                items.iter().map(|item| json!({ "task": item.task, "b": blocks_json(&item.blocks, links) })).collect();
+            let items: Vec<Value> = items
+                .iter()
+                .map(|item| json!({ "task": item.task, "b": blocks_json(&item.blocks, links, src) }))
+                .collect();
             json!({ "k": "list", "start": start, "items": items })
         }
         Block::Table { align, rows, .. } => {
@@ -113,15 +160,50 @@ fn block_json(block: &Block, links: &mut Vec<Target>) -> Value {
                 rows.iter().map(|row| Value::Array(row.iter().map(|cell| spans_json(cell, links)).collect())).collect();
             json!({ "k": "table", "align": align, "rows": rows })
         }
-        Block::Image { alt, .. } => json!({ "k": "img", "alt": alt }),
+        Block::Image { alt, path } => match src(path) {
+            Some(picture) => json!({ "k": "img", "alt": alt, "pic": picture }),
+            None => json!({ "k": "img", "alt": alt }),
+        },
         Block::Rule => json!({ "k": "hr" }),
         Block::Footnotes(notes) => {
             let notes: Vec<Value> =
-                notes.iter().map(|note| json!({ "n": note.n, "b": blocks_json(&note.blocks, links) })).collect();
+                notes.iter().map(|note| json!({ "n": note.n, "b": blocks_json(&note.blocks, links, src) })).collect();
             json!({ "k": "notes", "notes": notes })
         }
         Block::Cut { blocks } => json!({ "k": "cut", "blocks": blocks }),
     }
+}
+
+/// The most bytes of a picture sent to the page; a larger one is its alt text there.
+const MAX_PICTURE: usize = 2 << 20;
+
+/// A read picture as the page draws it: a `data:` URL, and its size as the native drawer's.
+fn picture_json(image: &gpui::Image) -> Option<Value> {
+    use base64::Engine;
+    if image.bytes.len() > MAX_PICTURE {
+        return None;
+    }
+    let mime = match image.format {
+        gpui::ImageFormat::Png => "image/png",
+        gpui::ImageFormat::Jpeg => "image/jpeg",
+        gpui::ImageFormat::Gif => "image/gif",
+        gpui::ImageFormat::Webp => "image/webp",
+        _ => return None,
+    };
+    let (w, h) = crate::picture::size(&image.bytes).map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
+    let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+    Some(json!({ "src": format!("data:{mime};base64,{data}"), "w": w, "h": h }))
+}
+
+/// The p50, p95 and longest of `times`, in ms, and how many.
+fn spread(times: &[f32]) -> Value {
+    if times.is_empty() {
+        return Value::Null;
+    }
+    let mut sorted = times.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let at = |p: f32| sorted[((sorted.len() - 1) as f32 * p).round() as usize];
+    json!({ "n": sorted.len(), "p50": at(0.5), "p95": at(0.95), "max": sorted[sorted.len() - 1] })
 }
 
 impl Workspace {
@@ -136,8 +218,97 @@ impl Workspace {
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
-    /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn.
-    fn signature(&self, subject: &Subject, still: bool) -> Option<u64> {
+    /// The page draws `subject`'s composer too: it has loaded, and no card waits (a card, and the
+    /// composer under it, stay native until slice 3).
+    pub(crate) fn chat_page_footed(&self, subject: &Subject) -> bool {
+        let ready = self.drawer.page.borrow().shown();
+        let chat = self.model.chat(subject).filter(|chat| chat.transcript.cards.is_empty());
+        ready && chat.is_some() && self.chat_page_subject().as_ref() == Some(subject)
+    }
+
+    /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
+    /// parts, decided as it decides them; the queue and the brief, the core's.
+    fn chat_page_foot(&self, subject: &Subject) -> Option<chat_page::Foot> {
+        use ottospace_core::summary::Suggestion;
+        if !self.chat_page_footed(subject) {
+            return None;
+        }
+        let chat = self.model.chat(subject)?;
+        let t = &chat.transcript;
+        let (placeholder, hint, ghost) = self.composer_words(subject, chat);
+        let editing = self.model.edits(subject).then(|| self.editing_words());
+        let open = t.live || self.model.shown_draft_chat().is_some();
+        let draft = (open && editing.is_none()).then(|| {
+            let field = &chat.draft;
+            let (sel, u) = (field.selection(), |byte| field.utf16(byte));
+            chat_page::Draft {
+                text: field.text().to_string(),
+                sel: [u(sel.start), u(sel.end)],
+                caret: u(field.cursor()),
+                marked: field.marked().map(|m| [u(m.start), u(m.end)]),
+                keys: self.model.field().is_some_and(|(of, _)| of == "talk"),
+            }
+        });
+        let task = subject.task();
+        let chips = match task.and_then(|id| self.model.suggestion(id)) {
+            Some(Suggestion::Choices(choices, lit)) => choices
+                .iter()
+                .enumerate()
+                .map(|(n, text)| chat_page::Chip { text: text.clone(), lit: lit == Some(n) })
+                .collect(),
+            _ => Vec::new(),
+        };
+        // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
+        let briefed = self.on(Feature::TaskSummaries) && t.turn.is_none() && t.items().next().is_some();
+        let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
+        let line = self.agent_line(subject);
+        let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
+        let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
+        let offer = {
+            let restart = self.model.restart_offered(subject);
+            let done = task.filter(|_| self.model.done_offered(subject)).and_then(|_| self.model.finish(subject));
+            (restart || done.is_some()).then(|| chat_page::Offer {
+                restart,
+                done: done.is_some(),
+                snooze: done.is_some_and(|buttons| buttons.snooze),
+            })
+        };
+        let unread = (t.unread_lines() > 0).then(|| {
+            let kinds: Vec<String> =
+                t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
+            (t.unread_lines(), kinds.join("\n"))
+        });
+        // As the native composer's button (`start_button`): Stop is the header's.
+        let start = match (self.model.composer_button(), self.model.talk_resumes()) {
+            (Some(chat::Primary::Resume | chat::Primary::Start), Some(true)) => Some("Resume session"),
+            (Some(chat::Primary::Resume | chat::Primary::Start), Some(false)) => Some("Start agent"),
+            _ => None,
+        };
+        Some(chat_page::Foot {
+            draft,
+            placeholder: placeholder.to_string(),
+            ghost,
+            hint: hint.to_string(),
+            editing,
+            chips,
+            queue: chat_page::queue(&self.model, chat),
+            brief,
+            images: chat.images.iter().map(|image| image.id().to_string()).collect(),
+            model: fact("Model"),
+            switch: !self.model.talk_models(subject).is_empty(),
+            mode,
+            bypass: line.bypass,
+            mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            btw: self.model.btw_offered(subject) && chat.btw.is_none(),
+            start: start.map(str::to_string),
+            offer: offer.filter(|_| chat.drilled().is_none()),
+            unread,
+        })
+    }
+
+    /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,
+    /// the pictures read, and the composer as the page would draw it.
+    fn signature(&self, subject: &Subject, still: bool, foot: &str) -> Option<u64> {
         let chat = self.model.chat(subject)?;
         let look = self.drawer.looks.get(subject);
         let t = &chat.transcript;
@@ -152,15 +323,20 @@ impl Workspace {
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
-        (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone())).hash(&mut hasher);
+        let read = self.drawer.thumbs.values().filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
+        (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone()), read.count(), foot)
+            .hash(&mut hasher);
         Some(hasher.finish())
     }
 
     /// Sends the page what changed in `subject`'s view since it was last sent: each row whose JSON
-    /// differs, the order of all, the working line. Nothing while the page has not loaded.
+    /// differs, the order of all, the working line, the composer. Nothing while the page has not loaded.
     fn chat_page_push(&self, subject: &Subject) {
         let still = self.working_still(subject);
-        let signature = self.signature(subject, still);
+        let foot = self.chat_page_foot(subject);
+        let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
+        let foot_text = foot_json.to_string();
+        let signature = self.signature(subject, still, &foot_text);
         let mut sent = self.drawer.page.borrow_mut();
         if !sent.ready || signature.is_none() || sent.signature == signature {
             return;
@@ -171,7 +347,7 @@ impl Workspace {
         let drilled = chat.drilled().map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
-        let view = chat_page::view(
+        let mut view = chat_page::view(
             &chat.transcript,
             &chat_page::Look {
                 group_open: &group_open,
@@ -183,11 +359,13 @@ impl Workspace {
                 still,
             },
         );
+        view.foot = foot;
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
         if reset {
             sent.rows.clear();
             sent.links.clear();
+            sent.foot.clear();
         }
         let mut changed = serde_json::Map::new();
         let mut order = Vec::new();
@@ -203,15 +381,28 @@ impl Workspace {
         }
         sent.rows.retain(|id, _| order.contains(id));
         sent.links = links;
-        let patch = json!({
+        sent.serial += 1;
+        if reset {
+            sent.began = sent.serial;
+        }
+        let mut patch = json!({
             "key": key,
             "reset": reset,
+            "serial": sent.serial,
             "order": order,
             "rows": changed,
             "working": view.working,
             "still": view.still,
             "dropped": view.dropped,
         });
+        if sent.foot != foot_text {
+            patch["foot"] = foot_json;
+            sent.foot = foot_text;
+            // A key's echo rides on this push.
+            if sent.keyed.is_some() && sent.echo.is_none() {
+                sent.echo = Some(sent.serial);
+            }
+        }
         (sent.key, sent.signature, sent.view) = (key, signature, Some(view));
         drop(sent);
         self.web.chat_run(&format!("window.chat({patch})"));
@@ -231,7 +422,11 @@ impl Workspace {
                 let parsed = self.drawer.looks.get(subject).and_then(|look| look.blocks(*id));
                 let blocks = parsed.unwrap_or_else(|| std::rc::Rc::new(markdown::parse(text, None)));
                 let mut targets = Vec::new();
-                value["blocks"] = blocks_json(&blocks, &mut targets);
+                let src = |path: &str| match self.drawer.thumbs.get(path) {
+                    Some(crate::conversation::Thumb::Ready(image)) => picture_json(image),
+                    _ => None,
+                };
+                value["blocks"] = blocks_json(&blocks, &mut targets, &src);
                 links.insert(*id, targets);
                 // The words are in the blocks.
                 value.as_object_mut().map(|row| row.remove("text"));
@@ -247,8 +442,9 @@ impl Workspace {
         (id, value)
     }
 
-    /// The page in the drawer, in place of the native rows, with the pointer handed to it (only
-    /// the user's hand). None while it is not open or has not loaded: the native rows draw meanwhile.
+    /// The page in the drawer, in place of the native rows (and, `chat_page_footed`, the composer),
+    /// with the pointer handed to it (only the user's hand). None while it is not open or has not
+    /// loaded: the native rows draw meanwhile.
     pub(crate) fn chat_page_body(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The flag turned off: the page is hidden, the native rows draw.
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
@@ -256,12 +452,19 @@ impl Workspace {
         }
         let page = self.web.chat_body()?;
         self.chat_page_push(subject);
+        if !self.drawer.page.borrow().shown() {
+            return None;
+        }
+        self.chat_page_echo();
         let send = |this: &mut Self, at, pointer, modifiers| {
             if this.input == Origin::User && this.model.annotated().is_none() {
                 this.web.chat_pointer(at, pointer, modifiers)
             }
         };
         let rects = self.drawer.page.borrow().rects.clone();
+        let footed = self.chat_page_footed(subject);
+        let rect = |name: &str| rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at);
+        let (field, caret, composer) = (rect("talk:field"), rect("talk:caret"), rect("talk:composer"));
         // As a web pane's (`web_body`): no page cursor while a click captures.
         let cursor = if self.model.annotated().is_none() { self.web.chat_cursor() } else { CursorStyle::Arrow };
         let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
@@ -299,8 +502,67 @@ impl Workspace {
                 }
             }))
             .child(page)
-            .child(self.controls.marks(rects));
-        Some(body.into_any_element())
+            .child(self.controls.marks(rects.clone()));
+        if !footed {
+            return Some(body.into_any_element());
+        }
+        // The page draws the field; the keys and the input method stay the window's (`chat_key`),
+        // so the input method asks here, at the field the page drew, its caret where it drew it.
+        let active = self.model.field().is_some_and(|(of, _)| of == "talk");
+        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
+        let input = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let at = |[x, y, w, h]: [f32; 4]| {
+                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
+                };
+                let Some(field) = field.map(at) else { return };
+                drawn.borrow_mut().set_page(field, caret.map(at));
+                if active {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(field, entity), cx);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
+        // Dictation as the native composer's, over the page: the ring round the field, the strip
+        // floating above the composer.
+        let ring = field.zip(self.dictate_ring(crate::dictate::Spot::Reply)).map(|(r, ring)| at(r).child(ring));
+        let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, cx)).map(|(r, strip)| {
+            let float = at([r[0], r[1] - 40., r[2], 36.]).flex().rounded_md().occlude();
+            float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
+        });
+        Some(body.child(input).children(ring).children(strip).into_any_element())
+    }
+
+    /// A key's echo, the page's: drawn once the page drew the push that carried it and Chromium
+    /// painted a frame since. This frame shows it.
+    fn chat_page_echo(&self) {
+        let painted = self.web.chat_painted();
+        let mut sent = self.drawer.page.borrow_mut();
+        let (Some(at), Some(drew)) = (sent.keyed, sent.drew) else { return };
+        if painted.is_some_and(|painted| painted >= drew) {
+            sent.echoes.push(at.elapsed().as_secs_f32() * 1000.);
+            (sent.keyed, sent.echo, sent.drew) = (None, None, None);
+        }
+    }
+
+    /// ⌘C with the page's transcript selected: the page is asked for its words (`Ask::Copied`).
+    /// False: the page has none selected.
+    pub(crate) fn chat_page_copy(&self) -> bool {
+        let mut sent = self.drawer.page.borrow_mut();
+        if !sent.selection || self.chat_page_subject().is_none() || self.input != Origin::User {
+            return false;
+        }
+        sent.serial += 1;
+        let serial = sent.serial;
+        sent.copy = Some(serial);
+        drop(sent);
+        self.web.chat_run(&format!("window.chatCopy({serial})"));
+        true
     }
 
     /// What the page said since the last look, each read against what it shows (`chat_page::ask`)
@@ -324,26 +586,106 @@ impl Workspace {
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
             drop(sent);
             match asked {
-                Ok(Ask::Ready) => {}
-                Ok(Ask::Group(id)) => self.toggle_group(&subject, id, cx),
-                Ok(Ask::Row(id)) => self.toggle_row(&subject, id, cx),
-                Ok(Ask::Link { id, n, cmd }) => {
-                    let target = self.drawer.page.borrow().links.get(&id).and_then(|links| links.get(n).cloned());
-                    if let Some(target) = target {
-                        self.with_origin(Origin::User, |this| {
-                            this.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx)
-                        });
-                    }
-                }
-                Ok(Ask::Controls(rects)) => self.drawer.page.borrow_mut().rects = rects,
+                Ok(ask) => self.with_origin(Origin::User, |this| this.chat_page_asked(&subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
             }
         }
         cx.notify();
     }
+
+    /// A press or drag in the page's field: the keyboard to it first, as a press in the native one.
+    fn chat_page_edit(&mut self, edit: Edit, window: &Window, cx: &mut Context<Self>) {
+        if self.model.field().is_none_or(|(of, _)| of != "talk") {
+            self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+        }
+        self.dispatch(Action::FieldEdit { edit }, Origin::User, window, cx);
+    }
+
+    /// One ask of the page's, as the native control's click or key does it.
+    fn chat_page_asked(&mut self, subject: &Subject, ask: Ask, window: &Window, cx: &mut Context<Self>) {
+        let task = subject.task();
+        let byte = |this: &Self, at: usize| this.model.chat(subject).map_or(0, |chat| chat.draft.byte(at));
+        match ask {
+            Ask::Ready => {}
+            Ask::Group(id) => self.toggle_group(subject, id, cx),
+            Ask::Row(id) => self.toggle_row(subject, id, cx),
+            Ask::Link { id, n, cmd } => {
+                let target = self.drawer.page.borrow().links.get(&id).and_then(|links| links.get(n).cloned());
+                if let Some(target) = target {
+                    self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            Ask::Controls(rects) => self.drawer.page.borrow_mut().rects = rects,
+            Ask::Press { at, count, shift } => {
+                self.chat_page_edit(Edit::Click { at: byte(self, at), count, shift }, window, cx)
+            }
+            Ask::Drag(to) => self.chat_page_edit(Edit::Drag { to: byte(self, to) }, window, cx),
+            Ask::Caret { up, down, .. } => self.field.borrow_mut().set_page_moves(up, down),
+            Ask::Queue { id, edit: true } => drop(self.dispatch(Action::QueueEdit { id }, Origin::User, window, cx)),
+            Ask::Queue { id, edit: false } => drop(self.dispatch(Action::QueueRemove { id }, Origin::User, window, cx)),
+            Ask::QueueNow => drop(self.dispatch(Action::QueueSendAll, Origin::User, window, cx)),
+            Ask::Brief(does) => {
+                if let Some(id) = task {
+                    self.dispatch(Action::Brief { id, does }, Origin::User, window, cx);
+                }
+            }
+            Ask::Mic => self.dictate_toggle(window, cx),
+            Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
+            Ask::Btw => drop(self.dispatch(Action::BtwOpen, Origin::User, window, cx)),
+            Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
+            Ask::Offer(name) => match (name, task) {
+                ("offer-done", Some(id)) => self.done(id, window, cx),
+                ("offer-snooze", Some(id)) => self.snooze(id, window, cx),
+                ("offer-restart", _) => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+                _ => {}
+            },
+            Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
+            Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
+            Ask::Picture { id, n } => {
+                let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
+                let mut all = Vec::new();
+                crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
+                let pictures = self.shown_pictures(&blocks);
+                if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
+                    self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, false, window, cx);
+                }
+            }
+            Ask::DiffPath { id, file, cmd } => {
+                let repo = self.repo_of(subject);
+                let chat = self.model.chat(subject);
+                let diff =
+                    chat.and_then(|chat| chat.transcript.items().find(|item| item.id == id)).and_then(
+                        |item| match &item.entry {
+                            ottospace_core::transcript::Entry::Tool { diff: Some(diff), .. } => Some(diff.clone()),
+                            _ => None,
+                        },
+                    );
+                let target = diff.and_then(|diff| diff.files.get(file)?.target(repo.as_deref()));
+                if let Some(target) = target {
+                    self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            Ask::Selection(has) => self.drawer.page.borrow_mut().selection = has,
+            Ask::Copied { serial, text } => {
+                let asked = self.drawer.page.borrow_mut().copy.take_if(|asked| *asked == serial);
+                if asked.is_some() && !text.is_empty() {
+                    self.copy_untrusted(text, cx);
+                }
+            }
+            Ask::Drew(serial) => {
+                let mut sent = self.drawer.page.borrow_mut();
+                sent.drawn = sent.drawn.max(serial);
+                if sent.echo == Some(serial) {
+                    sent.drew = Some(std::time::Instant::now());
+                }
+            }
+            Ask::Frames { n, p50, p95, max } => self.drawer.page.borrow_mut().frames = Some((n, p50, p95, max)),
+        }
+    }
 }
 
-/// The page's state for the socket: never a word, only that it is on and what it drew.
+/// The page's state for the socket: never a word, only that it is on and what it drew; in a test
+/// run, its keys' echo times (the native field's too) and its last scroll's frame times.
 pub(crate) fn snapshot(on: bool, sent: &RefCell<Sent>) -> Value {
     let sent = sent.borrow();
     let rows = sent.view.as_ref().map(|view| {
@@ -356,7 +698,29 @@ pub(crate) fn snapshot(on: bool, sent: &RefCell<Sent>) -> Value {
             "working": view.working.is_some(),
         })
     });
-    json!({ "on": on, "ready": sent.ready, "rows": rows, "controls": sent.rects.len() })
+    let foot = sent.view.as_ref().and_then(|view| view.foot.as_ref()).map(|foot| {
+        json!({
+            "draft": foot.draft.is_some(),
+            "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
+            "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
+            "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
+            "ghost": foot.ghost,
+            "chips": foot.chips.len(),
+            "mic": foot.mic,
+        })
+    });
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+    let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
+    json!({
+        "on": on,
+        "ready": sent.ready,
+        "rows": rows,
+        "foot": foot,
+        "selection": sent.selection,
+        "controls": sent.rects.len(),
+        "echo": if test { spread(&sent.echoes) } else { Value::Null },
+        "frames": if test { frames } else { None },
+    })
 }
 
 #[cfg(test)]
@@ -384,7 +748,7 @@ mod tests {
         let blocks =
             markdown::parse("See [a](https://a.example) and https://b.example.\n\n- [c](https://c.example)", None);
         let mut links = Vec::new();
-        let value = blocks_json(&blocks, &mut links);
+        let value = blocks_json(&blocks, &mut links, &|_| None);
         assert_eq!(links.len(), 3);
         assert_eq!(value[0]["s"][1]["a"], 0);
         assert!(matches!(&links[2], Target::Web(url) if url.contains("c.example")));

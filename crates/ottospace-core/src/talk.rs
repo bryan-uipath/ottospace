@@ -254,12 +254,18 @@ pub fn where_of(dir: &str, home: Option<&str>, repo: Option<Checkout>, worktree:
     Where { repo, worktree, path, full: full.join("\n") }
 }
 
+/// The word for a mode that lets the agent act unasked (`auto`, `accept edits`, `bypass`); `None`
+/// for one that asks or refuses.
+pub fn unasked(mode: &str) -> Option<&'static str> {
+    UNASKED.iter().find(|(name, _)| *name == mode).map(|(_, word)| *word)
+}
+
 /// The drawer's agent line. `model`: the one the CLI reported, else the one it was started
 /// with (an id or a runner's name); `mode` as the CLI reported it; `secs` how long it has run,
 /// while it runs; `place` where it runs (or would).
 pub fn agent_line(model: Option<&str>, mode: Option<&str>, secs: Option<u64>, place: Place) -> AgentLine {
     let model = model.and_then(crate::sessions::short_model);
-    let unasked = mode.and_then(|mode| UNASKED.iter().find(|(name, _)| *name == mode)).map(|(_, word)| *word);
+    let unasked = mode.and_then(unasked);
     let short = place.dir.map(|dir| short_dir(dir, place.home, place.worktree));
     let foot = [model.as_deref(), unasked, short.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let elapsed = secs.map(|s| if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}h", s / 3600) });

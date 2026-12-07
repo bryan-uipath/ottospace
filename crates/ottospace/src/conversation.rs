@@ -828,7 +828,10 @@ impl Workspace {
             return cx.stop_propagation();
         }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
-        let what = self.model.suggestion_key(key, mods).map_or_else(|| chat.key(key, mods), Key::Act);
+        let what = self.model.suggestion_key(key, mods).or_else(|| self.model.queue_key(key, mods));
+        let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
+        // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
+        self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         if self.transcript_escape(key, mods) {
             cx.notify();
             return cx.stop_propagation();
@@ -1041,6 +1044,27 @@ impl Workspace {
         let key = crate::talk::key(subject);
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
+            // The page draws the composer too (slice 2): what docks on it, the offer line, the
+            // brief; native stay the context dot, the watch banner and an ended agent's details.
+            if self.chat_page_footed(subject) {
+                let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+                let drilled = chat.drilled().is_some();
+                let context =
+                    chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+                return div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .children(watching)
+                    .children(context.map(|dot| div().px_3().pt_2().child(dot)))
+                    .child(page)
+                    .children(self.chat_ended(subject, chat, cx))
+                    .into_any_element();
+            }
             let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
             let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(page).children(brief);
             let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
@@ -2912,13 +2936,32 @@ impl Workspace {
     /// names (`composer_button`): Stop while a turn runs, Resume or Start once the agent ended.
     pub(crate) fn chat_composer(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Div {
         let card = !chat.transcript.cards.is_empty();
-        let ending = self.model.is_ending(subject);
         // The user's editor has the draft: the composer says so, and takes no typing.
         let editing = self.model.edits(subject).then(|| muted(self.editing_words()).text_sm().py_0p5());
+        let (placeholder, hint, _) = self.composer_words(subject, chat);
+        self.drawer.page.borrow_mut().echo_native();
+        let suggestion = subject.task().and_then(|id| Some((id, self.model.suggestion(id)?)));
+        let chips = suggestion.and_then(|(id, suggestion)| self.suggestion_chips(id, suggestion, cx));
+        let open = chat.transcript.live || self.model.shown_draft_chat().is_some();
+        let field = (open && (!card || chat.deny) && editing.is_none())
+            .then(|| self.render_field_with("talk", placeholder, cx));
+        self.composer_rest(subject, chat, field, editing, hint, chips, cx)
+    }
+
+    /// What the composer says now: its placeholder, what its keys do, and whether the placeholder is
+    /// the brief's suggested reply (ghost text). The native composer's and the page's.
+    pub(crate) fn composer_words(
+        &self,
+        subject: &Subject,
+        chat: &chat::Chat,
+    ) -> (gpui::SharedString, &'static str, bool) {
+        let card = !chat.transcript.cards.is_empty();
+        let ending = self.model.is_ending(subject);
+        let editing = self.model.edits(subject);
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
-            _ if editing.is_some() && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
-            _ if editing.is_some() => ("", "⌃G back to the editor"),
+            _ if editing && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
+            _ if editing => ("", "⌃G back to the editor"),
             // ↵ meanwhile: sent once the session is gone on with, after the process is gone.
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
@@ -2950,18 +2993,28 @@ impl Workspace {
             _ => ("Message", ""),
         };
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
-        let suggestion = subject.task().and_then(|id| Some((id, self.model.suggestion(id)?)));
-        let (placeholder, hint): (gpui::SharedString, &'static str) = match suggestion {
-            Some((_, summary::Suggestion::Reply(text))) => (text.to_string().into(), "⇥ takes the suggestion"),
-            Some((_, summary::Suggestion::Choices(..))) if hint.is_empty() => {
-                (placeholder.into(), "⌥1–3 take a choice")
+        let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
+        match suggestion {
+            Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
+            Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {
+                (placeholder.into(), "⌥1–3 take a choice", false)
             }
-            _ => (placeholder.into(), hint),
-        };
-        let chips = suggestion.and_then(|(id, suggestion)| self.suggestion_chips(id, suggestion, cx));
-        let open = chat.transcript.live || self.model.shown_draft_chat().is_some();
-        let field = (open && (!card || chat.deny) && editing.is_none())
-            .then(|| self.render_field_with("talk", placeholder, cx));
+            _ => (placeholder.into(), hint, false),
+        }
+    }
+
+    /// The composer around its field: the queue, chips, images, the mic, Start, the hint and btw.
+    #[allow(clippy::too_many_arguments)]
+    fn composer_rest(
+        &self,
+        subject: &Subject,
+        chat: &chat::Chat,
+        field: Option<impl IntoElement>,
+        editing: Option<Div>,
+        hint: &'static str,
+        chips: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         // Stop is the header's, in Done's slot (`talk_header`).
         let button = self.model.composer_button().and_then(|primary| match primary {
             Primary::Stop => None,
@@ -3084,12 +3137,7 @@ impl Workspace {
             return None;
         }
         // Said only when they do not simply go once the agent is done.
-        let when = match () {
-            _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
-            _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
-            _ if !chat.transcript.live => Some("once the agent runs again"),
-            _ => None,
-        };
+        let when = ottospace_core::chat_page::queue_when(chat);
         let stops = self.model.send_now_stops(&chat.subject);
         let now_tip = if stops {
             "Stop this turn, then send them as one message (⌘↵)"
@@ -3462,36 +3510,49 @@ impl Workspace {
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big · ⌘-click: open beside".into()))))
             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let root = match &of {
-                    Links::Chat(subject) => this.repo_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
-                    Links::File { .. } => None,
-                };
-                let inside = |shown: &String| {
-                    let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
-                    Some((shown.clone(), real.to_string_lossy().into_owned()))
-                };
-                let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
-                let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
-                    this.error =
-                        Some("that picture is not in the task's repository or ottospace's shared folder".into());
-                    return cx.notify();
-                };
-                // Each drawn under its checked path too: what Quick Look draws.
-                for (shown, real) in &checked {
-                    if let Some(Thumb::Ready(image)) = this.drawer.thumbs.get(shown) {
-                        let image = image.clone();
-                        this.drawer.thumbs.insert(real.clone(), Thumb::Ready(image));
-                    }
-                }
-                let action = if e.modifiers().platform {
-                    let path = checked[place].1.clone();
-                    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
-                } else {
-                    Action::QuickLookOpen { pictures: checked.into_iter().map(|(_, real)| real).collect(), at: place }
-                };
-                this.dispatch(action, this.input, window, cx);
+                this.open_picture(&of, &path, &pictures, e.modifiers().platform, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// Picture `path` of `pictures` (a reply's, as drawn), as its click: Quick Look over them all;
+    /// `cmd`: open beside. Only one in the task's repository or the shared folder.
+    pub(crate) fn open_picture(
+        &mut self,
+        of: &Links,
+        path: &str,
+        pictures: &[String],
+        cmd: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = match of {
+            Links::Chat(subject) => self.repo_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
+            Links::File { .. } => None,
+        };
+        let inside = |shown: &String| {
+            let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
+            Some((shown.clone(), real.to_string_lossy().into_owned()))
+        };
+        let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
+        let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
+            self.error = Some("that picture is not in the task's repository or ottospace's shared folder".into());
+            return cx.notify();
+        };
+        // Each drawn under its checked path too: what Quick Look draws.
+        for (shown, real) in &checked {
+            if let Some(Thumb::Ready(image)) = self.drawer.thumbs.get(shown) {
+                let image = image.clone();
+                self.drawer.thumbs.insert(real.clone(), Thumb::Ready(image));
+            }
+        }
+        let action = if cmd {
+            let path = checked[place].1.clone();
+            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+        } else {
+            Action::QuickLookOpen { pictures: checked.into_iter().map(|(_, real)| real).collect(), at: place }
+        };
+        self.dispatch(action, self.input, window, cx);
     }
 }
 

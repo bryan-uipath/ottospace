@@ -349,6 +349,18 @@ pub struct Foot {
     pub btw: bool,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
+    /// Under the last reply: "Got what you needed?" and its buttons, or a usage limit's way on.
+    pub offer: Option<Offer>,
+    /// Lines from the agent no rule reads: how many, and their kinds for the hover.
+    pub unread: Option<(usize, String)>,
+}
+
+/// The offer line (`done_offer_line`): which of its links show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    pub restart: bool,
+    pub done: bool,
+    pub snooze: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -542,6 +554,8 @@ pub enum Ask {
     Model,
     Btw,
     Start,
+    /// The offer line's links: `offer-done`, `offer-snooze`, `offer-restart`.
+    Offer(&'static str),
     /// A press in the composer: the keyboard to it.
     Keys,
     /// A pasted image's ×.
@@ -666,6 +680,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             };
             Ok(Ask::Brief(act))
         }
+        Some("offer") => {
+            let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
+            match value["do"].as_str() {
+                Some("done") if offer.done => Ok(Ask::Offer("offer-done")),
+                Some("snooze") if offer.snooze => Ok(Ask::Offer("offer-snooze")),
+                Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
+                _ => Err("not the offer's".into()),
+            }
+        }
         Some(kind @ ("mic" | "model" | "btw" | "start" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
@@ -738,6 +761,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
                 }
+                if let Some(image) = name.strip_prefix("talk-image:") {
+                    return foot.filter(|foot| foot.images.iter().any(|i| i == image)).map(|_| ());
+                }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
                 match kind {
@@ -775,7 +801,11 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let queue = foot.queue.as_ref();
     let brief = foot.brief.as_ref();
     match name {
-        "field" | "composer" => true,
+        "field" | "composer" | "caret" | "dock" => true,
+        "offer-done" => foot.offer.is_some_and(|o| o.done),
+        "offer-snooze" => foot.offer.is_some_and(|o| o.snooze),
+        "offer-restart" => foot.offer.is_some_and(|o| o.restart),
+        "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
         "brief-toggle" => brief.is_some_and(|b| b.state == BriefState::Ready),
@@ -792,7 +822,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
         _ if let Some(i) = n("suggest:") => (i as usize) < foot.chips.len(),
-        _ if let Some(image) = name.strip_prefix("talk-image:") => foot.images.iter().any(|i| i == image),
         _ => false,
     }
 }
@@ -1021,6 +1050,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         // Nothing of the composer while it is native.
         let native = |m: Value| ask(&m.to_string(), &bare, "1");

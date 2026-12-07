@@ -61,11 +61,29 @@ pub struct Drawn {
     shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, u32)>, Pixels)>,
     line_height: Pixels,
     pointer_y: Pixels,
+    /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
+    /// places (UTF-16) on the rows above and below the caret, for ↑ and ↓.
+    page: Option<(Bounds<Pixels>, Option<usize>, Option<usize>)>,
 }
 
 impl Drawn {
     pub fn set_panel(&mut self, bounds: Bounds<Pixels>) {
         self.panel = bounds;
+    }
+
+    /// The conversation's page drew the field at `bounds` and its caret at `caret` (window points).
+    pub fn set_page(&mut self, bounds: Bounds<Pixels>, caret: Option<Bounds<Pixels>>) {
+        self.bounds = bounds;
+        let moves = self.page.and_then(|(_, up, down)| Some((up, down))).unwrap_or_default();
+        self.page = caret.map(|caret| (caret, moves.0, moves.1));
+        (self.line, self.rows, self.lines, self.shaped) = (None, Vec::new(), Vec::new(), None);
+    }
+
+    /// The page's places on the rows above and below its caret.
+    pub fn set_page_moves(&mut self, up: Option<usize>, down: Option<usize>) {
+        if let Some(page) = self.page.as_mut() {
+            (page.1, page.2) = (up, down);
+        }
     }
 
     /// True if `position` is over the new-task box's content, or the padding around it.
@@ -110,6 +128,10 @@ impl Workspace {
         let (_, field) = self.model.field()?;
         let drawn = self.drawn();
         let drawn = drawn.borrow();
+        // The page drew it: the places it measured.
+        if let Some((_, above, below)) = drawn.page {
+            return if down { below } else { above }.map(|at| field.byte(at));
+        }
         let on = drawn.row_of(field.cursor())?;
         let to = if down { on + 1 } else { on.checked_sub(1)? };
         let x = drawn.row_x(&drawn.rows[on], field.cursor());
@@ -270,6 +292,7 @@ impl Workspace {
         let drawn = drawn.borrow();
         let (b, selection) = (drawn.bounds, field.selection());
         let x = match (&drawn.line, drawn.place(field.cursor())) {
+            _ if let Some((caret, ..)) = drawn.page => caret.left() - b.left() + drawn.scroll,
             _ if field.text().is_empty() => px(0.),
             (_, Some((x, _))) => x,
             (Some(line), None) => line.x_for_index(field.cursor()),
@@ -423,6 +446,10 @@ impl EntityInputHandler for Workspace {
         let (_, field) = self.model.field()?;
         let drawn = self.drawn();
         let drawn = drawn.borrow();
+        // The page drew it: at its caret.
+        if let Some((caret, ..)) = drawn.page {
+            return Some(caret);
+        }
         // Several rows: under the row the range starts on.
         if let Some((x, top)) = drawn.place(field.byte(range.start)).filter(|_| !field.text().is_empty()) {
             let (left, height) = (drawn.bounds.left() + x, drawn.line_height);
@@ -643,6 +670,7 @@ impl Element for FieldElement {
         let x = |index: usize| if empty { px(0.) } else { line.x_for_index(index) };
 
         let mut drawn = self.drawn.borrow_mut();
+        drawn.page = None;
         // Keep the cursor in view; never scroll past the text's end.
         let (cursor_x, width) = (x(self.cursor), bounds.size.width - px(2.));
         let furthest = if empty { px(0.) } else { (line.width - width).max(px(0.)) };
@@ -743,6 +771,7 @@ impl FieldElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut drawn = self.drawn.borrow_mut();
+        drawn.page = None;
         // Shaped again only when the text, its composition or the width changed: not to blink.
         let marked = self.marked.clone().filter(|_| !empty);
         // A placeholder wraps in the width it is drawn in, right of the caret.
