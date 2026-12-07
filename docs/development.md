@@ -304,7 +304,10 @@ whether the regression is real and accepted.
   they are.
 - Dependencies: `.cargo/config.toml` resolves only versions published at least 7 days ago (Cargo
   1.100), CI builds with `--locked`, and Dependabot (`.github/dependabot.yml`) opens weekly,
-  grouped updates with the same cooldown.
+  grouped updates with the same cooldown. Exception: serde_json 1.0.157, taken 2026-12-07 (its
+  publish day) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a stack overflow parsing `Value`,
+  reachable from agent output and web pages), by `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+  cargo update -p serde_json --precise 1.0.157`.
 - `.github/workflows/release.yml`, on a `v*` tag: the GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that change `site/`: deploys `site/` to
   GitHub Pages. Pages must be on for the repository, with GitHub Actions as its source.
