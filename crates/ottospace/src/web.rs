@@ -130,7 +130,7 @@ impl Pages {
 
     pub(crate) fn chat_run(&self, _script: &str) {}
 
-    pub(crate) fn chat_take(&self) -> Vec<String> {
+    pub(crate) fn chat_take(&self) -> Vec<(String, std::time::Instant)> {
         Vec::new()
     }
 
@@ -153,6 +153,8 @@ impl Pages {
     }
 
     pub(crate) fn chat_frame(&self) {}
+
+    pub(crate) fn chat_repaint(&self) {}
 
     pub(crate) fn chat_moving(&self, _on: bool) {}
 
@@ -236,7 +238,7 @@ mod cef_pages {
         /// Where the page went since the workspace last looked (`Pages::take_went`).
         went: Option<String>,
         /// The conversation page's messages not yet taken (`Pages::chat_take`).
-        posted: Vec<String>,
+        posted: Vec<(String, std::time::Instant)>,
 
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
@@ -467,8 +469,11 @@ mod cef_pages {
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
                     frame.waiting = None;
+                    // The next as soon as this one is done, a refresh after it began at the soonest: a
+                    // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
+                    let wait = hold(&frame, REFRESH);
                     drop(frame);
-                    pace_at(REFRESH);
+                    pace_at(wait);
                     return super::PAINTED.ring();
                 }
                 drop(frame);
@@ -623,7 +628,7 @@ mod cef_pages {
                 let mut frame = self.painter.frame.borrow_mut();
                 // A page that never stops posting cannot grow this without end.
                 if frame.posted.len() < 256 {
-                    frame.posted.push(message.to_string());
+                    frame.posted.push((message.to_string(), std::time::Instant::now()));
                 }
                 drop(frame);
                 super::PAINTED.ring();
@@ -1184,12 +1189,14 @@ mod cef_pages {
                 }
                 let Some(page) = chat.as_mut() else { return };
                 let mut frame = page.frame.borrow_mut();
-                let resized = match size.filter(|size| !frame.laid && frame.size != *size) {
-                    Some(size) => std::mem::replace(&mut frame.size, size) != size,
-                    None => false,
-                };
+                let resized = size.filter(|size| !frame.laid && frame.size != *size);
+                if let Some(size) = resized {
+                    frame.size = size;
+                }
                 drop(frame);
-                if resized && let Some(host) = page.browser.host() {
+                if resized.is_some()
+                    && let Some(host) = page.browser.host()
+                {
                     host.was_resized();
                 }
                 // Never hidden from Chromium (a hidden page drops its tiles and takes ~60 ms to show
@@ -1198,6 +1205,9 @@ mod cef_pages {
                 if page.hidden == shown {
                     page.hidden = !shown;
                     crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
+                    if let Some(main) = page.browser.main_frame() {
+                        main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
+                    }
                     if shown {
                         begin(page);
                     }
@@ -1215,7 +1225,7 @@ mod cef_pages {
         }
 
         /// The conversation page's messages since the last take.
-        pub(crate) fn chat_take(&self) -> Vec<String> {
+        pub(crate) fn chat_take(&self) -> Vec<(String, std::time::Instant)> {
             CHAT.with_borrow(|chat| chat.as_ref().map(|page| std::mem::take(&mut page.frame.borrow_mut().posted)))
                 .unwrap_or_default()
         }
@@ -1277,6 +1287,17 @@ mod cef_pages {
             });
         }
 
+        /// A whole new frame of the conversation's page, though nothing in it changed: its paint
+        /// shows what it drew.
+        pub(crate) fn chat_repaint(&self) {
+            CHAT.with_borrow(|chat| {
+                if let Some((page, host)) = chat.as_ref().and_then(|page| Some((page, page.browser.host()?))) {
+                    host.invalidate(PaintElementType::default());
+                    begin(page);
+                }
+            });
+        }
+
         /// Something on the conversation's page moves (`on`), or nothing does any more: its frames
         /// begin at the display's rate meanwhile, while it shows.
         pub(crate) fn chat_moving(&self, on: bool) {
@@ -1294,13 +1315,13 @@ mod cef_pages {
     /// Begin frames sent after a change, one a refresh: its frame can reach the display after it
     /// drew without it (the renderer late, the script still running), or ask for another (a rAF).
     const TRAIN: u32 = 4;
-    /// The least time between two begin frames, in seconds: a burst of changes is one frame.
-    const GAP: f64 = 0.004;
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+    /// The least time between a change's begin frame and the last, in seconds: a burst is one.
+    const GAP: f64 = 0.004;
 
-    /// A change on the conversation's `page`: a frame begins now (or once `GAP` since the last has
+    /// A change on the conversation's `page`: a frame begins now (or once the last is done, `hold`, has
     /// passed), and the next few, one a refresh (`paced`).
     fn begin(page: &Page) {
         let warming = page.frame.borrow().seq == 0;
@@ -1313,13 +1334,20 @@ mod cef_pages {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
         f.waiting = Some(0);
-        let since = f.begun.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
+        let wait = hold(&f, GAP);
         drop(f);
-        if since < GAP {
-            return pace_at(GAP - since);
+        if wait > 0. {
+            return pace_at(wait);
         }
         send_begin(frame, host);
         pace_at(REFRESH);
+    }
+
+    /// Seconds until the next begin frame may go: `least` after the last (a change's at once, the
+    /// paced ones a refresh apart).
+    fn hold(f: &Frame, least: f64) -> f64 {
+        let since = f.begun.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
+        if since < least { least - since } else { 0. }
     }
 
     fn send_begin(frame: &RefCell<Frame>, host: &BrowserHost) {
@@ -1343,6 +1371,10 @@ mod cef_pages {
             let off = page.hidden && frame.seq > 0;
             if off || (frame.train == 0 && !waits && !frame.moving) {
                 return;
+            }
+            let wait = hold(&frame, REFRESH);
+            if wait > 0. {
+                return pace_at(wait);
             }
             frame.train = frame.train.saturating_sub(1);
             frame.waiting = frame.waiting.map(|sent| sent + 1);

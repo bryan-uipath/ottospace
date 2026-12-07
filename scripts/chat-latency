@@ -138,10 +138,11 @@ def first(events, after, ev, pred=lambda e: True, before=float("inf")):
     return None
 
 
-def shown_at(events, cef, before=float("inf")):
-    """The frame that draws page paint `cef`: its GPUI paint and when it shows."""
-    gp = cef and first(events, cef["us"], "chat_gpaint", lambda e: e["seq"] >= cef["seq"], before)
-    fp = gp and first(events, gp["us"], "frame_paint", before=before)
+def shown_at(span, cef, before, events):
+    """The frame in `span` that draws page paint `cef`: its GPUI paint and when it shows (timed
+    against the whole trace `events`: the display link's frames before the span)."""
+    gp = cef and first(span, cef["us"], "chat_gpaint", lambda e: e["seq"] >= cef["seq"], before)
+    fp = gp and first(span, gp["us"], "frame_paint", before=before)
     return (gp, fp, on_screen(events, fp["us"]) if fp else float("nan"))
 
 
@@ -161,9 +162,9 @@ def click_stages(events, ups, until):
         ps = tog and get("push_sent", tog["us"])
         pc = ps and next((e for e in span if e["ev"] == "p_chat" and e["in"] >= ps["us"] - 5000), None)
         cef = pc and get("cef_paint", pc["raf"])
-        _, push_fp, push_screen = shown_at(span, cef, end)
+        _, push_fp, push_screen = shown_at(span, cef, end, events)
         early = get("cef_paint")
-        _, early_fp, early_screen = shown_at(span, early, end)
+        _, early_fp, early_screen = shown_at(span, early, end, events)
         if not (tog and early_fp):
             continue
         # The click shows in the first frame after it if the page toggled with its calls drawn (or a
@@ -212,7 +213,7 @@ def key_stages(events, keys, until):
         ps = first(span, t0, "push_sent")
         pc = ps and next((e for e in span if e["ev"] == "p_chat" and e["in"] >= ps["us"] - 5000), None)
         cef = pc and first(span, pc["raf"], "cef_paint")
-        gp, fp, screen = shown_at(span, cef, end)
+        gp, fp, screen = shown_at(span, cef, end, events)
         if not fp:
             continue
         rows.append({"push sent": (ps["us"] - t0) / 1000, "page: DOM done": (pc["dom"] - t0) / 1000,
@@ -441,7 +442,7 @@ def reopen_stages(events, opens):
         drawn = first(span, t0, "chat_gpaint")
         # A fresh paint only when something changed while closed (none: its last frame stands).
         cef = first(span, t0, "cef_paint", before=t0 + 200e3)
-        _, fp, screen = shown_at(span, cef, end)
+        _, fp, screen = shown_at(span, cef, end, events)
         fp0 = drawn and first(span, drawn["us"], "frame_paint")
         if fp0:
             rows.append({"page drawn (frame on screen)": (on_screen(events, fp0["us"]) - t0) / 1000,
@@ -519,7 +520,14 @@ def main():
         first_open(args, result)
     if args.json:
         with open(args.json, "w") as f:
-            json.dump(result, f, indent=1)
+            # A stage with no samples (a reopen with nothing to repaint) is null: strict JSON.
+            def clean(v):
+                if isinstance(v, dict):
+                    return {k: clean(x) for k, x in v.items()}
+                if isinstance(v, list):
+                    return [clean(x) for x in v]
+                return None if v != v else v
+            json.dump(clean(result), f, indent=1, allow_nan=False)
 
 
 if __name__ == "__main__":

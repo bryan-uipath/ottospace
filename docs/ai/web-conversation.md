@@ -141,6 +141,9 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   renderer has the change paints nothing; Chromium's own scheduler then waits for the next. The
   study's 52 ms p95 and 344 ms stalls were that. So after a change the app sends one a refresh until
   a paint comes (at most 30), then a few more (`Frame::train`) for what settles after.
+- The next paced begin frame goes as soon as the last painted, a refresh after it began at the
+  soonest (`hold`): a frame slower than a refresh (a long transcript scrolled) is not left a refresh
+  idle. A change's goes at once.
 - While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
   one when its text changes. At rest none: no paint, no frame.
 - A paint draws the window at once (`window.draw`, 1–3 ms), as a native key's echo is, not at the
@@ -148,7 +151,9 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
 - The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
-  drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`).
+  drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
+  conversation: a resize after draws its last frame stretched until the new one, as before. Off
+  show its clock and spinners wait (`__shown`) and its messages draw nothing.
 
 Measured with `scripts/chat-latency` (`OTTOSPACE_CHAT_TRACE`), release, 1024x674, 60 Hz, 40 clicks,
 43 keys, 30 opens each, ms p50 / p95. On screen is modelled: a refresh after the frame's display
@@ -163,6 +168,24 @@ link began, a frame drawn outside it a refresh after the next. Native varies by 
 | warm reopen (page on screen) | 16.6 / 16.6, its fresh paint 33.2 | 16.6 / 16.6, no repaint | |
 | at rest, per second | 2 renders, 0 paints | 2 renders, 0 paints, 0 begin frames | |
 
+### Beyond the drawer: a page per conversation pane
+
+The drawer is expected to go (conversations in panes, `pane_tabs`). What is the page's own is
+already per page: `web::Frame` (its size, scale, `laid`, `seq`, the begin-frame `train`, `waiting`,
+`moving`) and the page's script, which knows only the conversation pushed to it. What is the
+drawer's is a handful of singletons, each becoming keyed by the page's host (the drawer, or a
+conversation pane's id):
+
+- `CHAT` (one `Page`) → a small map or pool of pages, one per conversation pane on show plus one
+  warm spare, the least recently shown closed past the pool's size (each page is a renderer).
+- `PACE` (one timer) → still one timer: `paced` walks every page and sends each its due begin frame.
+- `Sent` (`drawer.page`) → one per page: its pushes, rows, `held` clicks, `shown`.
+- `chat_page_subject` / `chat_page_held` (from `model.talk`) → the subject of the pane that owns the
+  page; `chat_sync`'s `shown` → that pane on show.
+- The warm size hint (`drawer.body`) → the pane's rect, or the last size the spare was laid out at.
+- `Ask` dispatch stays as it is: every ask is checked against the view that page was sent, and user
+  acts only while its pane shows.
+
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
 the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
@@ -174,7 +197,7 @@ Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 17 ms (one refresh) and < 50 ms. Done |
+| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |

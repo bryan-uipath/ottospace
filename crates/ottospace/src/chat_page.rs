@@ -86,7 +86,10 @@ pub(crate) struct Sent {
     /// The last push the page said it drew and when that was heard; the newest push a paint since
     /// showed (`chat_page_shown`).
     heard: Option<(u64, std::time::Instant)>,
+    said: Option<std::time::Instant>,
     painted: u64,
+    /// It painted this conversation at its size once: a resize after keeps its last frame, not the cover.
+    fitted: bool,
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
@@ -321,7 +324,8 @@ impl Workspace {
             sent.painted = sent.painted.max(serial);
             sent.heard = None;
         }
-        sent.shown() && self.web.chat_fits()
+        sent.fitted |= sent.shown() && self.web.chat_fits();
+        sent.shown() && sent.fitted
     }
 
     /// An action may have changed the conversation: the page told once this update is done, a
@@ -527,7 +531,7 @@ impl Workspace {
         }
         sent.serial += 1;
         if reset {
-            sent.began = sent.serial;
+            (sent.began, sent.fitted) = (sent.serial, false);
         }
         let mut patch = json!({
             "key": key,
@@ -796,10 +800,11 @@ impl Workspace {
         // Its messages are about the conversation it holds, open or warm; clicks come only on show.
         let subject = self.chat_page_held();
         let key = subject.as_ref().map(crate::talk::key).unwrap_or_default();
-        for message in heard {
+        for (message, at) in heard {
             // Loaded (again), the drawer open or not: everything is sent anew.
             if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
                 *self.drawer.page.borrow_mut() = Sent { ready: true, ..Default::default() };
+                self.web.chat_run(&format!("window.__shown = {}", self.chat_page_subject().is_some()));
                 // Measuring: the page traces too, and pings bound its clock's offset from the app's.
                 if crate::chat_trace::on() {
                     self.web.chat_run("window.__trace = true");
@@ -826,16 +831,34 @@ impl Workspace {
             if stale {
                 continue;
             }
+            // The user's acts only while the drawer shows it: one queued as it closed does nothing.
+            let told = matches!(
+                asked,
+                Ok(Ask::Controls(_)
+                    | Ask::Caret { .. }
+                    | Ask::Selection(_)
+                    | Ask::Copied { .. }
+                    | Ask::Drew(_)
+                    | Ask::Moving(_)
+                    | Ask::Frame
+                    | Ask::Frames { .. })
+            );
+            // When Chromium said it: a paint after that shows what it drew.
+            self.drawer.page.borrow_mut().said = Some(at);
             match asked {
+                Ok(_) if !told && self.chat_page_subject().as_ref() != Some(&subject) => {}
                 Ok(ask) => self.with_origin(Origin::User, |this| this.chat_page_asked(&subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
             }
             self.chat_page_clicked(&message);
         }
-        // What it asked shown at once, on a frame of its own: not at the app's next frame.
+        // What it asked shown at once, on a frame of its own: not at the app's next frame. Off show
+        // nothing of it is drawn.
         self.chat_page_sync();
         self.web.chat_frame();
-        cx.notify();
+        if self.chat_page_subject().is_some() {
+            cx.notify();
+        }
     }
 
     /// A group's click: the page drew it opened or closed at once, so its row is sent again (as the
@@ -971,9 +994,17 @@ impl Workspace {
             Ask::Drew(serial) => {
                 let mut sent = self.drawer.page.borrow_mut();
                 sent.drawn = sent.drawn.max(serial);
-                sent.heard = Some((sent.drawn, std::time::Instant::now()));
+                let said = sent.said.unwrap_or_else(std::time::Instant::now);
+                sent.heard = Some((sent.drawn, said));
                 if sent.echo == Some(serial) {
                     sent.drew = Some(std::time::Instant::now());
+                }
+                // Under the native drawer still: its paint may have come before this, and an idle
+                // page paints no other. One more, so it shows.
+                let covered = serial >= sent.began && sent.painted < sent.began;
+                drop(sent);
+                if covered {
+                    self.web.chat_repaint();
                 }
             }
             Ask::Frames { n, p50, p95, max } => self.drawer.page.borrow_mut().frames = Some((n, p50, p95, max)),

@@ -10990,6 +10990,7 @@ impl Render for Workspace {
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
+        // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
         let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
         self.web.chat_sync(self.chat_page_on(), chat_shown, Some(body).filter(|(w, h)| *w > 0 && *h > 0));

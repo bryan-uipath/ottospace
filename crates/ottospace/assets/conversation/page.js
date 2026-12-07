@@ -488,6 +488,9 @@
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
+  // The push waiting for its frame to say it drew; each group's open, as drawn.
+  let drew = null;
+  const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
     const follow = atFoot() && !anchor;
@@ -505,7 +508,8 @@
       const e = row(r);
       // Only a clock moved: its words change in place, so a selection or scroll in the row stays.
       const before = old && old.el.querySelectorAll("[data-time]"), after = e.querySelectorAll("[data-time]");
-      if (old && untimed(old.r) === untimed(r) && before.length === after.length) {
+      // A group opened by a click the app refused is drawn again, closed.
+      if (old && untimed(old.r) === untimed(r) && before.length === after.length && opens(old.el) === opens(e)) {
         before.forEach((t, n) => { if (t.textContent !== after[n].textContent) t.textContent = after[n].textContent; });
         old.r = r;
         continue;
@@ -541,11 +545,16 @@
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
     const dom = T();
-    requestAnimationFrame(() => {
-      post({ t: "drew", serial });
+    // One `drew` a frame, the newest push's: a hidden page's pushes wait for its next frame.
+    const first = !drew;
+    drew = { serial, tin, dom, sent };
+    if (first) requestAnimationFrame(() => {
+      const d = drew;
+      drew = null;
+      post({ t: "drew", serial: d.serial });
       motion();
       const raf = T();
-      setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), serial, sent }), 0);
+      if (window.__trace) setTimeout(() => trace("p_chat", { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
     });
   };
 
@@ -707,7 +716,9 @@
 
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
   let frame = 0;
+  // Off show (`__shown`, the app's) its clock and spinners wait: nothing of it is drawn.
   setInterval(() => {
+    if (window.__shown === false) return;
     const was = workingEl && workingEl.querySelector(".elapsed").textContent;
     tick();
     if (frame % 10 === 0) motion();
