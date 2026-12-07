@@ -1017,6 +1017,7 @@ impl Workspace {
     /// Opens or closes the group with row `id`: every row's id kept, so it stays open when its
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
+        crate::chat_trace::mark("toggle", serde_json::json!({ "id": id }));
         let Some(chat) = self.model.chat(subject) else { return };
         let all: Vec<&Item> = chat.transcript.items().collect();
         let look = self.drawer.looks.entry(subject.clone()).or_default();

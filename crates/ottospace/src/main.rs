@@ -79,6 +79,7 @@ mod calendar;
 mod caps_return;
 mod chat_page;
 mod chat_select;
+mod chat_trace;
 mod child;
 mod city;
 mod city_gpu;
@@ -2273,6 +2274,7 @@ impl Workspace {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     web::PAINTED.rung().await;
+                    crate::chat_trace::mark("woke", serde_json::json!({}));
                     // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
                     let told = this.update_in(cx, |this, window, cx| {
                         for (pane, url) in this.web.take_went() {
@@ -10850,6 +10852,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        crate::chat_trace::mark("render", serde_json::json!({ "n": self.renders, "forced": self.injected }));
         terminal::frame_begun();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
         // keyboard, in the window that has it, is focused.
@@ -11155,6 +11158,7 @@ impl Render for Workspace {
 /// `render` (layout, prepaint and paint).
 fn frame_probe(start: Rc<Cell<Option<Instant>>>, number: u64, seq: u64) -> impl IntoElement {
     let paint = move |_, _, _: &mut Window, _: &mut App| {
+        crate::chat_trace::mark("frame_paint", serde_json::json!({ "n": number }));
         if let Some(start) = start.take() {
             let took = start.elapsed().as_micros() as f64 / 1000.0;
             trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));

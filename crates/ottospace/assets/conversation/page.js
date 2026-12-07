@@ -3,6 +3,11 @@
 // goes back as one of a closed set of messages (`post`); the app checks each.
 "use strict";
 (() => {
+  // Perf trace (measurement branch): epoch µs, the app's clock.
+  const T = () => (performance.timeOrigin + performance.now()) * 1000;
+  const trace = (ev, f) => console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f }));
+  trace("p_script", { nav: performance.timeOrigin * 1000, since_nav_ms: performance.now() });
+  window.__ping = r => trace("pong", { r });
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
@@ -185,6 +190,7 @@
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line.
   window.chat = patch => {
+    const tin = T();
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
@@ -219,6 +225,10 @@
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
     report();
+    if (window.__trace) {
+      const dom = T();
+      requestAnimationFrame(() => { const raf = T(); setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), n: Object.keys(patch.rows).length }), 0); });
+    }
   };
 
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
@@ -244,6 +254,7 @@
   // The user's clicks: a group's head, a call's row, a link. The app opens and closes; the page
   // opens a group at once (the app's redraw agrees) and keeps what was clicked where it was.
   stream.addEventListener("click", e => {
+    if (window.__trace) trace("p_click", { ts: (performance.timeOrigin + e.timeStamp) * 1000 });
     const link = e.target.closest("a[data-link]");
     if (link) {
       e.preventDefault();

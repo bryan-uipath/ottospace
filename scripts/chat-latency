@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""The conversation drawer's click latency, native and as the web page (`web_conversation`), stage
+by stage. Needs a web bundle built from the measurement branch (`OTTOSPACE_CHAT_TRACE`: the app and
+the page append each stage to a file). See docs/ai/web-conversation-perf.md.
+
+  scripts/chat-latency --bin PATH [--clicks N] [--idle] [--reopens N] [--out FILE]
+
+A private instance (scripts/shot's `Instance`) runs the chat-page scenario's turn; the user's clicks
+on its last group's head, every --gap ms: first on the native drawer, then with the flag on, on the
+page. --idle: the turn ends first (no working line ticking). --reopens: the drawer closed and opened
+again that many times (the page kept warm). Prints p50 / p95 per stage; --out writes the raw trace.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("shot", os.path.join(HERE, "shot"))
+_spec = importlib.util.spec_from_loader("shot", _loader)
+shot = importlib.util.module_from_spec(_spec)
+_loader.exec_module(shot)
+
+SESSION = "8f14e45f-ceea-467f-a8d3-0242ac130003"
+END = ('{"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", '
+       '"tool_use_id": "toolu_10", "content": "ok", "is_error": false}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}\n'
+       '{"type": "result", "subtype": "success", "is_error": false, "result": "done", "stop_reason": "end_turn", '
+       '"session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}\n')
+
+
+def long_turn(n):
+    """A made-up turn of `n` replies, each a paragraph, a list and a code block, then 3 shell calls."""
+    line = lambda kind, content: json.dumps({"type": kind, "parent_tool_use_id": None,
+                                             "message": {"content": content}, "session_id": SESSION}) + "\n"
+    out = json.dumps({"type": "system", "subtype": "init", "model": "claude-opus-5-5",
+                      "permissionMode": "default", "session_id": SESSION}) + "\n"
+    for i in range(n):
+        text = (f"Step {i}: the **made-up** change reads `config.rs` and [the docs](https://example.com/{i}).\n\n"
+                "- one point\n- another point\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n")
+        out += line("assistant", [{"type": "text", "text": text}])
+        for j in range(3):
+            tid = f"toolu_{i}_{j}"
+            out += line("assistant", [{"type": "tool_use", "id": tid, "name": "Bash",
+                                       "input": {"command": f"echo made-up {i} {j}", "description": "Echo"}}])
+            out += line("user", [{"type": "tool_result", "tool_use_id": tid, "content": "made-up output\n" * 5,
+                                  "is_error": False}])
+    return out + json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done",
+                             "stop_reason": "end_turn", "session_id": SESSION}) + "\n"
+
+
+def read(path):
+    out = []
+    with open(path) as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return sorted(out, key=lambda e: e["us"])
+
+
+def pct(values, p):
+    values = sorted(values)
+    if not values:
+        return float("nan")
+    k = (len(values) - 1) * p
+    lo = int(k)
+    hi = min(lo + 1, len(values) - 1)
+    return values[lo] + (values[hi] - values[lo]) * (k - lo)
+
+
+def offset_of(events):
+    """The page's clock minus the app's. A line the page traced was heard after it was written
+    (offset >= us - heard); a script the app ran was run after it was sent (offset <= in - sent):
+    the middle of the tightest bounds, and their half-width."""
+    low = max(e["us"] - e["heard"] for e in events if "heard" in e)
+    highs = [e["us"] - e["r"] for e in events if e["ev"] == "pong"]
+    sent = [e["us"] for e in events if e["ev"] == "push_sent"]
+    for e in events:
+        if e["ev"] == "p_chat":
+            before = [s for s in sent if s <= e["heard"]]
+            if before:
+                highs.append(e["in"] - before[-1])
+    high = min(highs)
+    return (low + high) / 2, (high - low) / 2
+
+
+PERIOD_US = 1e6 / 60
+
+
+def next_vsync(events, t):
+    """The display's next refresh after `t`: on the grid of the display link's frames (renders not
+    forced by an injected event), from the last one before `t`. None: no such frame near."""
+    starts = [e["us"] for e in events if e["ev"] == "render" and e.get("forced") is False and t - 2e6 < e["us"] <= t]
+    if not starts:
+        return None
+    r0 = starts[-1]
+    k = -(-(t - r0) // PERIOD_US)
+    return r0 + k * PERIOD_US
+
+
+def on_screen(events, painted):
+    """When a frame painted at `painted` shows: a frame the display link drew is presented with it
+    and shows a refresh later; one an injected event forced is presented at the next refresh."""
+    renders = [e for e in events if e["ev"] == "render" and painted - 50e3 < e["us"] <= painted]
+    if not renders:
+        return None
+    if renders[-1].get("forced"):
+        tick = next_vsync(events, painted)
+        return tick and tick + PERIOD_US
+    return renders[-1]["us"] + PERIOD_US
+
+
+def first(events, after, ev, pred=lambda e: True):
+    for e in events:
+        if e["us"] >= after and e["ev"] == ev and pred(e):
+            return e
+    return None
+
+
+def click_stages(events, ups, until):
+    """Per click on the page: each stage's time (ms) from the GPUI mouse-up."""
+    rows = []
+    for n, up in enumerate(ups):
+        end = ups[n + 1]["us"] if n + 1 < len(ups) else until
+        span = [e for e in events if up["us"] <= e["us"] < end]
+        get = lambda ev, after=up["us"], pred=lambda e: True: first(span, after, ev, pred)
+        pclick = get("p_click")
+        cin = get("console_in", pred=lambda e: '"group"' in e.get("head", "") or "group" in e.get("head", ""))
+        heard = cin and get("heard", cin["us"])
+        tog = heard and get("toggled", heard["us"])
+        pb = tog and get("push_begin", tog["us"])
+        # Pushed from the frame's render, or at once (no render between).
+        render = pb and (lambda r: r if r and r["us"] <= pb["us"] else pb)(get("render", tog["us"]))
+        pv = pb and get("push_view", pb["us"])
+        pj = pv and get("push_json", pv["us"])
+        ps = pj and get("push_sent", pj["us"])
+        pc = ps and next((e for e in span if e["ev"] == "p_chat" and e["in"] >= ps["us"] - 5000), None)
+        cef = pc and get("cef_paint", pc["raf"])
+        gp = cef and get("chat_gpaint", cef["us"], lambda e: e["seq"] >= cef["seq"])
+        fp = gp and get("frame_paint", gp["us"])
+        if not all([pclick, cin, heard, tog, render, pb, pv, pj, ps, pc, cef, gp, fp]):
+            continue
+        t0 = up["us"]
+        ms = lambda us: (us - t0) / 1000
+        rows.append({
+            "page click handler": ms(pclick["us"]),
+            "message heard (browser)": ms(cin["us"]),
+            "GPUI task took it": ms(heard["us"]),
+            "toggled (shell look)": ms(tog["us"]),
+            "GPUI render began": ms(render["us"]),
+            "push: view built": ms(pv["us"]),
+            "push: JSON built": ms(pj["us"]),
+            "push: execute_java_script": ms(ps["us"]),
+            "page: window.chat in": ms(pc["in"]),
+            "page: DOM done": ms(pc["dom"]),
+            "page: rAF": ms(pc["raf"]),
+            "page: frame's work done": ms(pc["after"]),
+            "CEF paint (IOSurface)": ms(cef["us"]),
+            "GPUI painted it": ms(gp["us"]),
+            "GPUI frame painted": ms(fp["us"]),
+            "on screen (a refresh after present)": ms(on_screen(events, fp["us"]) or float("nan")),
+            "_bytes": pj["bytes"],
+            "_view_ms": (pv["us"] - pb["us"]) / 1000,
+            "_json_ms": (pj["us"] - pv["us"]) / 1000,
+            "_exec_ms": (ps["us"] - pj["us"]) / 1000,
+            "_sig_ms": pb.get("sig_us", 0) / 1000,
+        })
+    return rows
+
+
+def native_stages(events, toggles, until):
+    rows = []
+    for n, tog in enumerate(toggles):
+        end = toggles[n + 1]["us"] if n + 1 < len(toggles) else until
+        span = [e for e in events if tog["us"] <= e["us"] < end]
+        render = first(span, tog["us"], "render")
+        fp = render and first(span, render["us"], "frame_paint")
+        if fp:
+            vs = on_screen(events, fp["us"])
+            rows.append({"GPUI render began": (render["us"] - tog["us"]) / 1000,
+                         "GPUI frame painted": (fp["us"] - tog["us"]) / 1000,
+                         "on screen (a refresh after present)": (vs - tog["us"]) / 1000 if vs else float("nan")})
+    return rows
+
+
+def table(title, rows):
+    print(f"\n{title} ({len(rows)} clicks), ms from the click's GPUI mouse-up")
+    if not rows:
+        return {}
+    out = {}
+    for k in rows[0]:
+        vals = [r[k] for r in rows if r[k] == r[k]]
+        out[k] = {"p50": pct(vals, 0.5), "p95": pct(vals, 0.95)}
+        print(f"  {k:32} p50 {out[k]['p50']:8.2f}   p95 {out[k]['p95']:8.2f}")
+    return out
+
+
+def click(inst, x, y):
+    for action in ["down", "up"]:
+        inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": 1, "as": "user"})
+
+
+def last_group(inst):
+    """The last group head on show, [x, y, w, h]: the same twice (nothing moving)."""
+    last = None
+    for _ in range(10):
+        heads = {int(k.rsplit(":", 1)[1]): v for k, v in inst.controls().items() if k.startswith("chat-group:1:")}
+        head = heads[max(heads)] if heads else None
+        if head and head == last:
+            return head
+        last = head
+        time.sleep(0.05)
+    raise shot.Failed("no group head on show")
+
+
+def clicks(inst, args):
+    """The user's clicks on the last group's head, found again before each: the transcript may scroll."""
+    for _ in range(args.clicks):
+        hx, hy, hw, hh = last_group(inst)
+        x, y = hx + hw * 0.3, hy + hh * 0.5
+        time.sleep(args.gap / 1000)
+        click(inst, x, y)
+        time.sleep(args.gap / 1000)
+
+
+def analyze(events):
+    """Stage tables from a trace: native clicks before the flag went on, the page's after."""
+    # A trace without the windows: the page opened, its first click.
+    opened = next(e["us"] for e in events if e["ev"] == "page_open") - 1
+    flag_on = next((e["us"] for e in events if e["ev"] == "x_flag_on"), opened)
+    page_from = next((e["us"] for e in events if e["ev"] == "x_page_from"),
+                     next((e["us"] for e in events if e["ev"] == "up"), opened))
+    native_from, native_to, page_to = 0, flag_on, float("inf")
+    result = {}
+    offset, rtt = offset_of(events)
+    for e in events:
+        if e["ev"].startswith("p_") or e["ev"] == "pong":
+            e["us"] -= offset
+            for k in ("in", "dom", "raf", "after", "ts"):
+                if k in e:
+                    e[k] -= offset
+    events.sort(key=lambda e: e["us"])
+    print(f"page clock offset {offset / 1000:.2f} ms, ± {rtt / 1000:.2f} ms")
+    result["offset_pm_ms"] = rtt / 1000
+    toggles = [e for e in events if e["ev"] == "toggle" and native_from <= e["us"] < native_to]
+    result["native"] = table("Native drawer", native_stages(events, toggles, native_to))
+    ups = [e for e in events if e["ev"] == "up" and page_from <= e["us"] < page_to]
+    rows = click_stages(events, ups, page_to)
+    result["page"] = table("Web page", rows)
+    # First paint, flag on: settings written → page opened → script → ready → first push → painted.
+    po = first(events, flag_on, "page_open")
+    if po:
+        ops = first(events, po["us"], "page_opened")
+        ps = first(events, po["us"], "p_script")
+        rd = first(events, po["us"], "console_in", lambda e: "ready" in e.get("head", ""))
+        pu = rd and first(events, rd["us"], "push_sent")
+        pc = pu and first(events, pu["us"], "cef_paint")
+        gp = pc and first(events, pc["us"], "chat_gpaint", lambda e: e["seq"] >= pc["seq"])
+        ms = lambda e: round((e["us"] - po["us"]) / 1000, 2) if e else None
+        fp = {"settings written → page_open": round((po["us"] - flag_on) / 1000, 2),
+              "create_browser_sync returned": ms(ops), "page script ran": ms(ps),
+              "ready heard": ms(rd), "first push sent": ms(pu), "CEF paint after push": ms(pc),
+              "GPUI painted it": ms(gp), "document bytes": ops and ops.get("bytes")}
+        result["first_paint"] = fp
+        print("\nFirst paint (ms from page_open):")
+        for k, v in fp.items():
+            print(f"  {k:32} {v}")
+    result["offset_ms"] = offset / 1000
+    return result
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin")
+    ap.add_argument("--clicks", type=int, default=40)
+    ap.add_argument("--gap", type=int, default=400)
+    ap.add_argument("--idle", action="store_true")
+    ap.add_argument("--long", type=int, default=0, help="a made-up turn of N replies and 3N calls (implies --idle)")
+    ap.add_argument("--reopens", type=int, default=0)
+    ap.add_argument("--env", action="append", default=[], help="K=V for the instance")
+    ap.add_argument("--analyze", help="a trace written by --out, with --windows: analyse it again")
+    ap.add_argument("--out")
+    ap.add_argument("--json")
+    args = ap.parse_args()
+    if args.analyze:
+        return analyze(read(args.analyze))
+    env = {"OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WINDOW": "1024x674"}
+    env.update(kv.split("=", 1) for kv in args.env)
+    inst = shot.Instance(args.bin, "chat-page", env)
+    trace = os.path.join(inst.root, "trace.jsonl")
+    result = {}
+    try:
+        args.idle = args.idle or args.long > 0
+        if args.long:
+            open(os.path.join(inst.root, "fixtures", "turn1.jsonl"), "w").write(long_turn(args.long))
+        elif args.idle:
+            fixture = os.path.join(inst.root, "fixtures", "turn1.jsonl")
+            lines = [l for l in open(fixture) if "_sleep" not in l]
+            open(fixture, "w").write("".join(lines) + END)
+        inst.ok({"cmd": "split", "kind": "empty"})
+        inst.ok({"cmd": "task_new", "line": "record the task fill >app"})
+        # The Tasks section open: toggled until its row shows.
+        for _ in range(4):
+            if "task:1" in inst.controls():
+                break
+            inst.ok({"cmd": "section", "section": "tasks", "as": "user"})
+            time.sleep(0.3)
+        click(inst, *inst.control("task:1", [0.3, 0.3]))
+        click(inst, *inst.control("talk:talk-start", [0.5, 0.5]))
+        if not args.long:
+            inst.wait("the groups", lambda: shot.path_get(inst.state(), "drawer.native.chats.1.transcript.groups.1.calls") == 4)
+        if args.idle:
+            inst.wait("the turn's end", lambda: shot.path_get(inst.state(), "drawer.native.chats.1.transcript.turn") is None)
+        inst.settle(1000)
+        native_from = time.time() * 1e6
+        clicks(inst, args)
+        native_to = time.time() * 1e6
+        settings = os.path.join(inst.root, "home", "settings.json")
+        flag_on = time.time() * 1e6
+        with open(settings + ".new", "w") as f:
+            json.dump({"repos": [os.path.join(inst.root, "repos/app")], "conversation_view": "native",
+                       "restore_layout": False, "features": {"web_conversation": True}}, f)
+        os.replace(settings + ".new", settings)
+        inst.wait("the page", lambda: shot.path_get(inst.state(), "drawer.page.ready") is True)
+        inst.wait("its rows", lambda: (shot.path_get(inst.state(), "drawer.page.rows.groups") or 0) >= 2)
+        inst.settle(1500)
+        page_from = time.time() * 1e6
+        clicks(inst, args)
+        page_to = time.time() * 1e6
+        time.sleep(0.5)
+        # The windows, for --analyze: the flag turned on, the page's clicks begin.
+        with open(trace, "a") as f:
+            f.write(json.dumps({"us": flag_on, "ev": "x_flag_on"}) + "\n")
+            f.write(json.dumps({"us": page_from, "ev": "x_page_from"}) + "\n")
+        result.update(analyze(read(trace)))
+        if args.reopens:
+            result["reopen"] = reopen(inst, args.reopens, trace)
+    finally:
+        if args.out and os.path.exists(trace):
+            shutil.copy(trace, args.out)
+        inst.close()
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(result, f, indent=1)
+
+
+def reopen(inst, n, trace):
+    """The drawer closed and opened again: `was_hidden(false)` to the page's next paint on screen."""
+    times = []
+    for _ in range(n):
+        click(inst, *inst.control("talk:talk-close", [0.5, 0.5]))
+        time.sleep(0.4)
+        t = time.time() * 1e6
+        click(inst, *inst.control("drawer-rail:1", [0.5, 0.5]))
+        time.sleep(0.6)
+        events = read(trace)
+        shown = first(events, t, "was_hidden", lambda e: e["hidden"] is False)
+        cef = shown and first(events, shown["us"], "cef_paint")
+        gp = cef and first(events, cef["us"], "chat_gpaint", lambda e: e["seq"] >= cef["seq"])
+        if gp:
+            times.append(((cef["us"] - shown["us"]) / 1000, (gp["us"] - shown["us"]) / 1000))
+    print(f"\nReopen, page warm ({len(times)}): was_hidden(false) → CEF paint p50 {pct([a for a, _ in times], .5):.1f} "
+          f"p95 {pct([a for a, _ in times], .95):.1f}; → GPUI painted p50 {pct([b for _, b in times], .5):.1f}")
+    return times
+
+
+if __name__ == "__main__":
+    main()

@@ -159,12 +159,14 @@ impl Workspace {
     /// Sends the page what changed in `subject`'s view since it was last sent: each row whose JSON
     /// differs, the order of all, the working line. Nothing while the page has not loaded.
     fn chat_page_push(&self, subject: &Subject) {
+        let t0 = crate::chat_trace::now_us();
         let still = self.working_still(subject);
         let signature = self.signature(subject, still);
         let mut sent = self.drawer.page.borrow_mut();
         if !sent.ready || signature.is_none() || sent.signature == signature {
             return;
         }
+        crate::chat_trace::mark_at("push_begin", t0, json!({ "sig_us": crate::chat_trace::now_us() - t0 }));
         let Some(chat) = self.model.chat(subject) else { return };
         let look = self.drawer.looks.get(subject);
         let repo = self.repo_of(subject);
@@ -183,6 +185,7 @@ impl Workspace {
                 still,
             },
         );
+        crate::chat_trace::mark("push_view", json!({ "rows": view.rows.len() }));
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
         if reset {
@@ -214,7 +217,11 @@ impl Workspace {
         });
         (sent.key, sent.signature, sent.view) = (key, signature, Some(view));
         drop(sent);
-        self.web.chat_run(&format!("window.chat({patch})"));
+        let script = format!("window.chat({patch})");
+        let changed = patch["rows"].as_object().map_or(0, |rows| rows.len());
+        crate::chat_trace::mark("push_json", json!({ "bytes": script.len(), "changed": changed }));
+        self.web.chat_run(&script);
+        crate::chat_trace::mark("push_sent", json!({}));
     }
 
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
@@ -256,16 +263,21 @@ impl Workspace {
         }
         let page = self.web.chat_body()?;
         self.chat_page_push(subject);
+        // Prototype: each frame of the app's is one of the page's too.
+        self.web.chat_begin_frame();
         let send = |this: &mut Self, at, pointer, modifiers| {
             if this.input == Origin::User && this.model.annotated().is_none() {
-                this.web.chat_pointer(at, pointer, modifiers)
+                this.web.chat_pointer(at, pointer, modifiers);
+                this.web.chat_begin_frame();
             }
         };
         let rects = self.drawer.page.borrow().rects.clone();
         // As a web pane's (`web_body`): no page cursor while a click captures.
         let cursor = if self.model.annotated().is_none() { self.web.chat_cursor() } else { CursorStyle::Arrow };
         let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
-            send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
+            crate::chat_trace::mark("up", json!({}));
+            send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers);
+            crate::chat_trace::mark("up_sent", json!({}));
         };
         // The left button only: Chromium's menu (Reload, Inspect) has no place in the transcript.
         let left = MouseButton::Left;
@@ -299,6 +311,13 @@ impl Workspace {
                 }
             }))
             .child(page)
+            .child({
+                let seq = self.web.chat_seq();
+                let paint = move |_, _, _: &mut Window, _: &mut gpui::App| {
+                    crate::chat_trace::mark("chat_gpaint", json!({ "seq": seq }))
+                };
+                gpui::canvas(|_, _, _| {}, paint).absolute().size_0()
+            })
             .child(self.controls.marks(rects));
         Some(body.into_any_element())
     }
@@ -310,12 +329,19 @@ impl Workspace {
         if heard.is_empty() {
             return;
         }
+        crate::chat_trace::mark("heard", json!({ "n": heard.len() }));
         let subject = self.chat_page_subject();
         let key = subject.as_ref().map(crate::talk::key).unwrap_or_default();
         for message in heard {
             // Loaded (again), the drawer open or not: everything is sent anew.
             if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
                 *self.drawer.page.borrow_mut() = Sent { ready: true, ..Default::default() };
+                if crate::chat_trace::on() {
+                    self.web.chat_run("window.__trace = true");
+                    for _ in 0..20 {
+                        self.web.chat_run(&format!("window.__ping({})", crate::chat_trace::now_us()));
+                    }
+                }
                 continue;
             }
             let Some(subject) = subject.clone() else { continue };
@@ -325,7 +351,10 @@ impl Workspace {
             drop(sent);
             match asked {
                 Ok(Ask::Ready) => {}
-                Ok(Ask::Group(id)) => self.toggle_group(&subject, id, cx),
+                Ok(Ask::Group(id)) => {
+                    self.toggle_group(&subject, id, cx);
+                    crate::chat_trace::mark("toggled", json!({}));
+                }
                 Ok(Ask::Row(id)) => self.toggle_row(&subject, id, cx),
                 Ok(Ask::Link { id, n, cmd }) => {
                     let target = self.drawer.page.borrow().links.get(&id).and_then(|links| links.get(n).cloned());
@@ -338,6 +367,12 @@ impl Workspace {
                 Ok(Ask::Controls(rects)) => self.drawer.page.borrow_mut().rects = rects,
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
             }
+        }
+        // Prototype (F1): what the page asked changes the view now, not at the next frame.
+        if std::env::var_os("OTTOSPACE_CHAT_PUSH_NOW").is_some()
+            && let Some(subject) = self.chat_page_subject()
+        {
+            self.chat_page_push(&subject);
         }
         cx.notify();
     }

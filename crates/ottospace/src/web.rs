@@ -130,6 +130,12 @@ impl Pages {
 
     pub(crate) fn chat_run(&self, _script: &str) {}
 
+    pub(crate) fn chat_begin_frame(&self) {}
+
+    pub(crate) fn chat_seq(&self) -> u64 {
+        0
+    }
+
     pub(crate) fn chat_take(&self) -> Vec<String> {
         Vec::new()
     }
@@ -221,6 +227,9 @@ mod cef_pages {
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
+        /// Perf trace: paints so far, and whether this is the conversation's page.
+        seq: u64,
+        chat: bool,
     }
 
     struct Dragging {
@@ -424,6 +433,10 @@ mod cef_pages {
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
+                frame.seq += 1;
+                if frame.chat {
+                    crate::chat_trace::mark("cef_paint", serde_json::json!({ "seq": frame.seq }));
+                }
                 drop(frame);
                 super::PAINTED.ring();
             }
@@ -565,7 +578,13 @@ mod cef_pages {
                 _line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 let Some(message) = message.map(|m| m.to_string()).filter(|_| self.chat) else { return 0 };
+                if let Some(traced) = message.strip_prefix("ottospace-trace:") {
+                    crate::chat_trace::page(traced);
+                    return 1;
+                }
                 let Some(message) = message.strip_prefix(POSTED) else { return 0 };
+                let kind: String = message.chars().take(16).collect();
+                crate::chat_trace::mark("console_in", serde_json::json!({ "head": kind }));
                 let mut frame = self.painter.frame.borrow_mut();
                 // A page that never stops posting cannot grow this without end.
                 if frame.posted.len() < 256 {
@@ -1122,13 +1141,19 @@ mod cef_pages {
             }
             CHAT.with_borrow_mut(|chat| {
                 if chat.is_none() && open && shown {
+                    crate::chat_trace::mark("page_open", serde_json::json!({}));
                     *chat = open_ours(crate::chat_page::url(), true);
+                    crate::chat_trace::mark(
+                        "page_opened",
+                        serde_json::json!({ "bytes": crate::chat_page::url().len() }),
+                    );
                 }
                 if let Some(page) = chat.as_mut()
                     && page.hidden == shown
                     && let Some(host) = page.browser.host()
                 {
                     page.hidden = !shown;
+                    crate::chat_trace::mark("was_hidden", serde_json::json!({ "hidden": page.hidden }));
                     host.was_hidden(page.hidden.into());
                 }
             });
@@ -1141,6 +1166,24 @@ mod cef_pages {
                     frame.execute_java_script(Some(&script.into()), None, 0);
                 }
             });
+            self.chat_begin_frame();
+        }
+
+        /// Prototype: a frame of the conversation's page begins now (`OTTOSPACE_CHAT_EXT_BF`).
+        pub(crate) fn chat_begin_frame(&self) {
+            if !ext_bf() {
+                return;
+            }
+            CHAT.with_borrow(|chat| {
+                if let Some(host) = chat.as_ref().and_then(|page| page.browser.host()) {
+                    host.send_external_begin_frame();
+                }
+            });
+        }
+
+        /// Perf trace: the conversation page's paints so far.
+        pub(crate) fn chat_seq(&self) -> u64 {
+            CHAT.with_borrow(|chat| chat.as_ref().map_or(0, |page| page.frame.borrow().seq))
         }
 
         /// The conversation page's messages since the last take.
@@ -1167,6 +1210,11 @@ mod cef_pages {
         pub(crate) fn chat_cursor(&self) -> gpui::CursorStyle {
             CHAT.with_borrow(|chat| chat.as_ref().map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
         }
+    }
+
+    fn ext_bf() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("OTTOSPACE_CHAT_EXT_BF").is_some())
     }
 
     /// The pointer at `at` in the window, to `page`.
@@ -1494,7 +1542,9 @@ mod cef_pages {
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             PUMPING.set(true);
+            crate::chat_trace::mark("pump", serde_json::json!({}));
             do_message_loop_work();
+            crate::chat_trace::mark("pumped", serde_json::json!({}));
             PUMPING.set(false);
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
             // here, outside GPUI's updates, and the quit goes on.
@@ -1567,6 +1617,10 @@ mod cef_pages {
     /// The timer fires in `delay_ms` (none: at once), if that is sooner than it would: an ask
     /// never puts off another's. From any thread.
     fn schedule(delay_ms: i64) {
+        crate::chat_trace::mark(
+            "sched",
+            serde_json::json!({ "d": delay_ms, "pumping": PUMPING.try_with(|p| p.get()).unwrap_or(false) }),
+        );
         use core_foundation::{
             date::CFDate,
             runloop::{CFRunLoopTimerGetNextFireDate, CFRunLoopTimerSetNextFireDate},
@@ -1778,10 +1832,20 @@ mod cef_pages {
             posted: Vec::new(),
             scale: 2.,
             surface: None,
+            seq: 0,
+            chat,
         }));
-        let window_info =
-            WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
-        let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+        // Prototype (`OTTOSPACE_CHAT_EXT_BF`): the conversation page's frames begin when the app says.
+        let external = (chat && ext_bf()) as i32;
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            shared_texture_enabled: 1,
+            external_begin_frame_enabled: external,
+            ..Default::default()
+        };
+        // Prototype: the conversation page's OSR frame rate (`OTTOSPACE_CHAT_FPS`), 60 by default.
+        let fps = std::env::var("OTTOSPACE_CHAT_FPS").ok().and_then(|f| f.parse().ok()).filter(|_| chat).unwrap_or(60);
+        let settings = BrowserSettings { windowless_frame_rate: fps, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
