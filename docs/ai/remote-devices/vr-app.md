@@ -20,7 +20,7 @@ ottospace's four (CLAUDE.md), as they bind this app:
   the user asked for that.
 - **Out of the way.** A panel stays where the user put it. Nothing comes to the front, moves or
   takes the pointer for an event. The mic opens only while the user holds its control.
-- **Joy follows the user.** A reward marks an outcome the user just made (a decision answered),
+- **Joy follows the user.** A reward marks an outcome the user just made (a card answered),
   never activity, and never delays the next input. With the headset's reduce-motion setting on,
   it is at once.
 - **Wherever the conversation happens.** A session with no task (started in a terminal on the
