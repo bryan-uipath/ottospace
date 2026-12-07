@@ -147,6 +147,10 @@ impl Pages {
     pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
         None
     }
+
+    pub(crate) fn chat_seq(&self) -> u64 {
+        0
+    }
 }
 
 #[cfg(feature = "web")]
@@ -227,6 +231,9 @@ mod cef_pages {
         surface: Option<CVPixelBuffer>,
         /// When it came: an echo is timed to the first frame after the page drew it.
         painted: Option<std::time::Instant>,
+        /// Its paints so far, and whether it is the conversation's page (`chat_trace`).
+        seq: u64,
+        chat: bool,
     }
 
     struct Dragging {
@@ -430,6 +437,11 @@ mod cef_pages {
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
+                frame.seq += 1;
+                if frame.chat {
+                    let seq = frame.seq;
+                    crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
+                }
                 drop(frame);
                 super::PAINTED.ring();
             }
@@ -571,7 +583,14 @@ mod cef_pages {
                 _line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 let Some(message) = message.map(|m| m.to_string()).filter(|_| self.chat) else { return 0 };
+                if let Some(traced) = message.strip_prefix("ottospace-trace:") {
+                    crate::chat_trace::page(traced);
+                    return 1;
+                }
                 let Some(message) = message.strip_prefix(POSTED) else { return 0 };
+                crate::chat_trace::mark("console_in", || {
+                    serde_json::json!({ "head": message.chars().take(16).collect::<String>() })
+                });
                 let mut frame = self.painter.frame.borrow_mut();
                 // A page that never stops posting cannot grow this without end.
                 if frame.posted.len() < 256 {
@@ -1128,13 +1147,16 @@ mod cef_pages {
             }
             CHAT.with_borrow_mut(|chat| {
                 if chat.is_none() && open && shown {
+                    crate::chat_trace::mark("page_open", || serde_json::json!({}));
                     *chat = open_ours(crate::chat_page::url(), true);
+                    crate::chat_trace::mark("page_opened", || serde_json::json!({}));
                 }
                 if let Some(page) = chat.as_mut()
                     && page.hidden == shown
                     && let Some(host) = page.browser.host()
                 {
                     page.hidden = !shown;
+                    crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
                     host.was_hidden(page.hidden.into());
                 }
             });
@@ -1177,6 +1199,11 @@ mod cef_pages {
         /// When the conversation's page last painted a frame.
         pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
             CHAT.with_borrow(|chat| chat.as_ref().and_then(|page| page.frame.borrow().painted))
+        }
+
+        /// The conversation page's paints so far (`chat_trace`).
+        pub(crate) fn chat_seq(&self) -> u64 {
+            CHAT.with_borrow(|chat| chat.as_ref().map_or(0, |page| page.frame.borrow().seq))
         }
     }
 
@@ -1790,6 +1817,8 @@ mod cef_pages {
             painted: None,
             scale: 2.,
             surface: None,
+            seq: 0,
+            chat,
         }));
         let window_info =
             WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };

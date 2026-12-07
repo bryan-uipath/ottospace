@@ -845,6 +845,7 @@ impl Workspace {
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
+        crate::chat_trace::mark("key", || serde_json::json!({}));
         if self.transcript_escape(key, mods) {
             cx.notify();
             return cx.stop_propagation();
@@ -1033,6 +1034,7 @@ impl Workspace {
     /// Opens or closes the group with row `id`: every row's id kept, so it stays open when its
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
+        crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         let Some(chat) = self.model.chat(subject) else { return };
         let all: Vec<&Item> = chat.transcript.items().collect();
         let look = self.drawer.looks.entry(subject.clone()).or_default();
@@ -1041,6 +1043,7 @@ impl Workspace {
             return;
         };
         let ids: Vec<u64> = all[group.items.clone()].iter().map(|item| item.id).collect();
+        crate::chat_trace::mark("toggle_open", || serde_json::json!({ "open": !group.open }));
         if group.open {
             look.groups.retain(|id| !ids.contains(id));
             look.open.retain(|id| !ids.contains(id));

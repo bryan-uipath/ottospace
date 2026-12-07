@@ -4,6 +4,10 @@
 // is the app's: keys go to the app, which pushes the draft back; the page only draws it.
 "use strict";
 (() => {
+  // Measuring (`OTTOSPACE_CHAT_TRACE`: the app sets `__trace`): stages in epoch µs, the app's clock.
+  const T = () => (performance.timeOrigin + performance.now()) * 1000;
+  const trace = (ev, f) => { if (window.__trace) console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f })); };
+  window.__ping = r => trace("pong", { r });
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
@@ -473,6 +477,7 @@
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   window.chat = patch => {
+    const tin = T(), sent = window.__sent;
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
@@ -518,7 +523,12 @@
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
-    requestAnimationFrame(() => post({ t: "drew", serial }));
+    const dom = T();
+    requestAnimationFrame(() => {
+      post({ t: "drew", serial });
+      const raf = T();
+      setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), serial, sent }), 0);
+    });
   };
 
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
@@ -550,6 +560,7 @@
   // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
   // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
+    trace("p_click", {});
     const link = e.target.closest("a[data-link]");
     if (link) {
       e.preventDefault();
@@ -564,6 +575,7 @@
     const head = e.target.closest("summary");
     if (head) {
       const g = head.parentElement;
+      if (window.__trace) setTimeout(() => trace("p_toggled", { open: g.open, calls: g.querySelectorAll(".call").length }), 0);
       anchor = { id: g.dataset.group };
       post({ t: "group", id: +g.dataset.group });
       return;
