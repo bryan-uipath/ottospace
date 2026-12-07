@@ -217,7 +217,8 @@ impl Workspace {
         });
         (sent.key, sent.signature, sent.view) = (key, signature, Some(view));
         drop(sent);
-        let script = format!("window.chat({patch})");
+        // The send's time, stamped before it: the page's report pairs with it (clock bound).
+        let script = format!("window.__sent = {}; window.chat({patch})", crate::chat_trace::now_us());
         let changed = patch["rows"].as_object().map_or(0, |rows| rows.len());
         crate::chat_trace::mark("push_json", json!({ "bytes": script.len(), "changed": changed }));
         self.web.chat_run(&script);

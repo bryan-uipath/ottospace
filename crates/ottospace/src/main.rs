@@ -4751,9 +4751,11 @@ impl Workspace {
                 this.swap_origin(origin)
             });
             let mut made = true;
+            // Measurement: as real input, no draw forced around the events (`OTTOSPACE_INJECT_NO_DRAW`).
+            let draw = std::env::var_os("OTTOSPACE_INJECT_NO_DRAW").is_none();
             for event in events {
                 // An error: the window is gone, and `view` with it.
-                if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                if draw && cx.update(|window, cx| window.draw(cx).clear()).is_err() {
                     break;
                 }
                 made = unsafe { ottospace_mac::window::send_mouse(view, event) };
@@ -4761,7 +4763,9 @@ impl Workspace {
                     break;
                 }
             }
-            let _ = cx.update(|window, cx| window.draw(cx).clear());
+            if draw {
+                let _ = cx.update(|window, cx| window.draw(cx).clear());
+            }
             let _ = this.update(cx, |this, _| {
                 this.injected = false;
                 this.swap_origin(before.unwrap_or(Origin::User));

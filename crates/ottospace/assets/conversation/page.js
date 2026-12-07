@@ -190,7 +190,7 @@
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line.
   window.chat = patch => {
-    const tin = T();
+    const tin = T(), sent = window.__sent;
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
@@ -227,7 +227,7 @@
     report();
     if (window.__trace) {
       const dom = T();
-      requestAnimationFrame(() => { const raf = T(); setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), n: Object.keys(patch.rows).length }), 0); });
+      requestAnimationFrame(() => { const raf = T(); setTimeout(() => trace("p_chat", { in: tin, dom, raf, after: T(), n: Object.keys(patch.rows).length, sent }), 0); });
     }
   };
 

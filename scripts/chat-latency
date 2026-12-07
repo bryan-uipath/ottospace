@@ -80,13 +80,9 @@ def offset_of(events):
     (offset >= us - heard); a script the app ran was run after it was sent (offset <= in - sent):
     the middle of the tightest bounds, and their half-width."""
     low = max(e["us"] - e["heard"] for e in events if "heard" in e)
+    # Each push carries the app's time stamped before it was sent (`window.__sent`).
     highs = [e["us"] - e["r"] for e in events if e["ev"] == "pong"]
-    sent = [e["us"] for e in events if e["ev"] == "push_sent"]
-    for e in events:
-        if e["ev"] == "p_chat":
-            before = [s for s in sent if s <= e["heard"]]
-            if before:
-                highs.append(e["in"] - before[-1])
+    highs += [e["in"] - e["sent"] for e in events if e["ev"] == "p_chat" and e.get("sent")]
     high = min(highs)
     return (low + high) / 2, (high - low) / 2
 
@@ -149,7 +145,14 @@ def click_stages(events, ups, until):
             continue
         t0 = up["us"]
         ms = lambda us: (us - t0) / 1000
+        dir_ = get("toggle_open", heard["us"])
+        early = get("cef_paint")
+        early_gp = early and get("chat_gpaint", early["us"], lambda e: e["seq"] >= early["seq"])
+        early_fp = early_gp and get("frame_paint", early_gp["us"])
         rows.append({
+            "_open": bool(dir_ and dir_["open"]),
+            "first page frame after click: CEF paint": ms(early["us"]) if early else float("nan"),
+            "first page frame after click: on screen": ms(on_screen(events, early_fp["us"]) or float("nan")) if early_fp else float("nan"),
             "page click handler": ms(pclick["us"]),
             "message heard (browser)": ms(cin["us"]),
             "GPUI task took it": ms(heard["us"]),
@@ -182,9 +185,10 @@ def native_stages(events, toggles, until):
         span = [e for e in events if tog["us"] <= e["us"] < end]
         render = first(span, tog["us"], "render")
         fp = render and first(span, render["us"], "frame_paint")
+        dir_ = first(span, tog["us"], "toggle_open")
         if fp:
             vs = on_screen(events, fp["us"])
-            rows.append({"GPUI render began": (render["us"] - tog["us"]) / 1000,
+            rows.append({"_open": bool(dir_ and dir_["open"]), "GPUI render began": (render["us"] - tog["us"]) / 1000,
                          "GPUI frame painted": (fp["us"] - tog["us"]) / 1000,
                          "on screen (a refresh after present)": (vs - tog["us"]) / 1000 if vs else float("nan")})
     return rows
@@ -196,6 +200,8 @@ def table(title, rows):
         return {}
     out = {}
     for k in rows[0]:
+        if k == "_open":
+            continue
         vals = [r[k] for r in rows if r[k] == r[k]]
         out[k] = {"p50": pct(vals, 0.5), "p95": pct(vals, 0.95)}
         print(f"  {k:32} p50 {out[k]['p50']:8.2f}   p95 {out[k]['p95']:8.2f}")
@@ -207,17 +213,20 @@ def click(inst, x, y):
         inst.ok({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": 1, "as": "user"})
 
 
+GROUP = None
+
+
 def last_group(inst):
-    """The last group head on show, [x, y, w, h]: the same twice (nothing moving)."""
+    """The group head `--group` (else the last on show), [x, y, w, h]: the same twice (nothing moving)."""
     last = None
-    for _ in range(10):
+    for _ in range(40):
         heads = {int(k.rsplit(":", 1)[1]): v for k, v in inst.controls().items() if k.startswith("chat-group:1:")}
-        head = heads[max(heads)] if heads else None
+        head = heads.get(GROUP) if GROUP is not None else heads[max(heads)] if heads else None
         if head and head == last:
             return head
         last = head
         time.sleep(0.05)
-    raise shot.Failed("no group head on show")
+    raise shot.Failed(f"no group head {GROUP} on show: {sorted(heads)}")
 
 
 def clicks(inst, args):
@@ -261,13 +270,17 @@ def analyze(events):
         ps = first(events, po["us"], "p_script")
         rd = first(events, po["us"], "console_in", lambda e: "ready" in e.get("head", ""))
         pu = rd and first(events, rd["us"], "push_sent")
-        pc = pu and first(events, pu["us"], "cef_paint")
+        pch = pu and next((e for e in events if e["ev"] == "p_chat" and e["in"] >= rd["us"]), None)
+        pc = pch and first(events, pch["raf"], "cef_paint")
         gp = pc and first(events, pc["us"], "chat_gpaint", lambda e: e["seq"] >= pc["seq"])
+        blank = rd and first(events, rd["us"], "chat_gpaint")
         ms = lambda e: round((e["us"] - po["us"]) / 1000, 2) if e else None
         fp = {"settings written → page_open": round((po["us"] - flag_on) / 1000, 2),
-              "create_browser_sync returned": ms(ops), "page script ran": ms(ps),
-              "ready heard": ms(rd), "first push sent": ms(pu), "CEF paint after push": ms(pc),
-              "GPUI painted it": ms(gp), "document bytes": ops and ops.get("bytes")}
+              "open_ours returned": ms(ops), "page script ran": ms(ps),
+              "ready heard": ms(rd), "first push sent": ms(pu), "first IOSurface with its rows": ms(pc),
+              "GPUI painted it": ms(gp), "first DOM done": pch and round((pch["dom"] - po["us"]) / 1000, 2),
+              "page body drawn without its rows (ms)": blank and gp and round((gp["us"] - blank["us"]) / 1000, 2),
+              "document bytes": ops and ops.get("bytes")}
         result["first_paint"] = fp
         print("\nFirst paint (ms from page_open):")
         for k, v in fp.items():
@@ -285,13 +298,18 @@ def main():
     ap.add_argument("--long", type=int, default=0, help="a made-up turn of N replies and 3N calls (implies --idle)")
     ap.add_argument("--reopens", type=int, default=0)
     ap.add_argument("--env", action="append", default=[], help="K=V for the instance")
+    ap.add_argument("--group", type=int, default=9, help="the group head clicked, by id (-1: the last on show)")
     ap.add_argument("--analyze", help="a trace written by --out, with --windows: analyse it again")
     ap.add_argument("--out")
     ap.add_argument("--json")
     args = ap.parse_args()
     if args.analyze:
         return analyze(read(args.analyze))
-    env = {"OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WINDOW": "1024x674"}
+    global GROUP
+    GROUP = None if args.group < 0 else args.group
+    # No draw forced around injected events: as real input, drawn at the next refresh.
+    env = {"OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WINDOW": "1024x674",
+           "OTTOSPACE_INJECT_NO_DRAW": "1"}
     env.update(kv.split("=", 1) for kv in args.env)
     inst = shot.Instance(args.bin, "chat-page", env)
     trace = os.path.join(inst.root, "trace.jsonl")

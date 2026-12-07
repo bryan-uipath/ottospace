@@ -1026,6 +1026,7 @@ impl Workspace {
             return;
         };
         let ids: Vec<u64> = all[group.items.clone()].iter().map(|item| item.id).collect();
+        crate::chat_trace::mark("toggle_open", serde_json::json!({ "open": !group.open }));
         if group.open {
             look.groups.retain(|id| !ids.contains(id));
             look.open.retain(|id| !ids.contains(id));
