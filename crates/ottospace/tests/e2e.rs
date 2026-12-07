@@ -19379,7 +19379,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
     let reply = otto.user_key("r e n a m e - S E C R E T enter");
     assert_eq!(reply["state"]["mark_input"], Value::Null);
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
     assert_eq!(view(&reply, 2)["select"], Value::Null, "kept, the selection ends");
     // A second, further down; `[n` and `]n` select each.
     let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
@@ -19390,7 +19390,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(at("] n"), second);
     // `dc` deletes the one selected.
     let reply = otto.user_key("d c");
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
     drop(otto);
     // Off: `V` is no viewer's key.
@@ -19399,6 +19399,41 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     otto.call(json!({"cmd": "open_file", "path": path}));
     viewer_read(&otto, 2, 80);
     assert_eq!(view(&otto.user_key("shift-v"), 2)["select"], Value::Null);
+}
+
+/// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
+/// in the new-task box, as one message, and the tray empties.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
+    let dir = support::temp(&format!("ottospace-e2e-comment-tray-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let lines: Vec<String> = (1..=40).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let otto = Otto::launch_with("comment-tray", &[DIFF_COMMENTS]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, 40);
+    otto.user_key("2 j shift-v j c f i r s t - S E C R E T enter");
+    otto.user_key("1 0 j shift-v c s e c o n d enter");
+    let tray = |reply: &Value| reply["viewers"]["2"]["tray"].clone();
+    let comments = |reply: &Value| reply["state"]["diff_comments"].as_array().map_or(0, Vec::len);
+    let reply = otto.drawn();
+    assert_eq!(comments(&reply), 2);
+    // × discards both; Undo brings them back.
+    otto.user_click(centre(&tray(&reply)["discard"]));
+    let reply = otto.drawn();
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]["count"]), (0, &json!(2)));
+    otto.user_click(centre(&tray(&reply)["undo"]));
+    let reply = otto.drawn();
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]), (2, &Value::Null));
+    assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
+    // ⌘↵, no agent: one message in the new-task box, the tray empty.
+    let reply = otto.user_key("cmd-enter");
+    let text = reply["state"]["compose"].as_str().unwrap_or_default().to_string();
+    assert!(text.starts_with("Review comments (2):") && text.contains("first-SECRET"), "{text}");
+    assert_eq!(comments(&reply), 0);
 }
 
 #[test]

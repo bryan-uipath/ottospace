@@ -581,6 +581,23 @@ impl Model {
 
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
     /// (the box says so); the words stay where they are.
+    /// `text` to `subject`'s agent as the user's message, as ↵ in its composer sends it: now if it
+    /// is idle, else queued. False: not sent (the queue is full).
+    pub(super) fn send_message(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) -> bool {
+        let now = self.now;
+        let waits = !self.queue_of(subject).is_empty();
+        let Some(chat) = self.chat_mut(subject) else { return false };
+        if chat.transcript.busy() || waits {
+            let queued = self.enqueue(subject, text, Vec::new(), effects);
+            self.send_queued(subject, effects);
+            return queued;
+        }
+        chat.transcript.send(&text, now);
+        effects.push(sent(subject, text, Vec::new()));
+        self.chat_state(subject);
+        true
+    }
+
     fn enqueue(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
         let used: usize = self.queue_of(subject).iter().map(|queued| queued.text.chars().count()).sum();
         if used + text.chars().count() > MAX_QUEUE {

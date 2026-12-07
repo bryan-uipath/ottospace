@@ -24,6 +24,8 @@ pub enum Kind {
     Capture,
     /// ⌃G's editor on a message or on the new-task line.
     Editor,
+    /// A workspace's review comments (`diff_comments`), not sent.
+    Comments,
 }
 
 /// A draft quitting would lose.
@@ -47,6 +49,7 @@ impl Unsent {
             Kind::NewTask => "New task, not started",
             Kind::Capture => "Capture draft",
             Kind::Editor => "Message open in your editor",
+            Kind::Comments => "Review comments",
         };
         match self.place.is_empty() {
             true => what.into(),
@@ -143,6 +146,17 @@ impl Model {
                 };
                 row(Kind::Capture, place, None);
             }
+        }
+        // A workspace's comments: one row, by its name.
+        let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
+        for comment in &self.diff_comments {
+            if !spaces.contains(&&comment.space) {
+                spaces.push(&comment.space);
+            }
+        }
+        for space in spaces {
+            let of = space.task().map(Subject::Task);
+            row(Kind::Comments, self.space_title(space), of);
         }
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.named(subject), Some(subject.clone())),

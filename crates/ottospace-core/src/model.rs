@@ -1936,6 +1936,27 @@ pub enum Action {
     ChangesBase {
         base: Option<String>,
     },
+    /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
+    /// the file's lines they are, for the comment being written on them. The shell's alone.
+    DiffCommentQuote {
+        pane: PaneId,
+        rows: [u32; 2],
+        quote: Vec<String>,
+        lines: Option<[u32; 2]>,
+    },
+    /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
+    /// their quote, or outdated. The shell's alone.
+    DiffCommentsAnchored {
+        pane: PaneId,
+        moved: Vec<diff_comments::Anchored>,
+    },
+    /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
+    /// (queued while it works), else the new-task box with them. Only the user's.
+    DiffCommentsSend,
+    /// The tray's ×: the workspace's comments discarded, Undo offered a while. Only the user's.
+    DiffCommentsDiscard,
+    /// The tray's Undo: the discarded comments back. Only the user's.
+    DiffCommentsUndo,
     /// The shell read the uncommitted files of checkout `root` (none: git could not). The shell's alone.
     SetChanges {
         root: String,
@@ -3191,7 +3212,8 @@ impl Action {
             | Action::CloneOpen
             | Action::CloneMove { .. }
             | Action::CloneChoose { .. }
-            | Action::CloneClose { .. } => true,
+            | Action::CloneClose { .. }
+            | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
@@ -3585,6 +3607,10 @@ impl Action {
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3684,6 +3710,11 @@ impl Action {
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ChangesBase { .. } => Some(Feature::Changes),
+            Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -4376,6 +4407,15 @@ pub enum Effect {
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
+    },
+    /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
+    CommentQuote {
+        pane: PaneId,
+        rows: [u32; 2],
+    },
+    /// Viewer `pane`'s file was read again: find its comments' quotes in it, `Action::DiffCommentsAnchored`.
+    CommentsAnchor {
+        pane: PaneId,
     },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
@@ -5466,6 +5506,10 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    #[serde(skip)]
+    pub(crate) comment_quote: Option<diff_comments::Quote>,
+    /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
+    pub comments_discarded: Option<diff_comments::Discarded>,
     /// Each explorer pane's tree: names, never in the state (`explorer_shape` says its shape).
     #[serde(skip)]
     pub(crate) explorers: std::collections::BTreeMap<PaneId, crate::explorer::Explorer>,
@@ -5753,6 +5797,8 @@ impl Default for Model {
             viewers: Default::default(),
             diff_comments: Vec::new(),
             next_comment: 0,
+            comment_quote: None,
+            comments_discarded: None,
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
@@ -6244,6 +6290,14 @@ impl Model {
                 Some(web::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
+                Some(diff_comments::SHELLS_ALONE)
+            }
+            Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo
+                if origin != Origin::User =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
             Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
@@ -8912,7 +8966,15 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerRead { pane, path, read } => self.viewer_read(pane, &path, read),
+            Action::ViewerRead { pane, path, read } => {
+                self.viewer_read(pane, &path, read);
+                // Read again: its comments found again by what they quote.
+                if self.viewers.get(&pane).is_some_and(crate::viewer::Viewer::selectable)
+                    && !self.viewer_comments(pane).is_empty()
+                {
+                    effects.push(Effect::CommentsAnchor { pane });
+                }
+            }
             Action::ViewerEdit { pane } => self.viewer_edit(pane, effects),
             Action::ViewerZoom { pane, step, fit } => self.viewer_zoom(pane, step, fit),
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
@@ -8929,6 +8991,11 @@ impl Model {
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
+            Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
+            Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
+            Action::DiffCommentsSend => self.comments_send(effects),
+            Action::DiffCommentsDiscard => self.comments_discard(),
+            Action::DiffCommentsUndo => self.comments_undo(),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -14038,6 +14105,11 @@ mod tests {
         Action::ReviewClick { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
+        Action::DiffCommentQuote { .. },
+        Action::DiffCommentsAnchored { .. },
+        Action::DiffCommentsSend,
+        Action::DiffCommentsDiscard,
+        Action::DiffCommentsUndo,
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -14539,6 +14611,11 @@ mod tests {
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
+            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
+            Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
+            Action::DiffCommentsSend,
+            Action::DiffCommentsDiscard,
+            Action::DiffCommentsUndo,
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
@@ -15481,6 +15558,14 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(diff_comments::SHELLS_ALONE)
+                    }
+                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
+                        Some(diff_comments::USERS_ALONE)
+                    }
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -24065,6 +24150,14 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(diff_comments::SHELLS_ALONE)
+                    }
+                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
+                        Some(diff_comments::USERS_ALONE)
+                    }
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
