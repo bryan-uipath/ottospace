@@ -161,10 +161,10 @@ link began, a frame drawn outside it a refresh after the next. Native varies by 
 
 | | before (#817) | after | native |
 |---|---|---|---|
-| click on a group → on screen | 52.6 / 67.1 | 34.9 / 41.9 | 19.8–25.4 / 28.7–33.1 |
-| key echo, app's measure (key → frame) | 24.3 / 30.8 | 7.0 / 10.4 | 1.6–6.7 / 10.4–14.0 |
-| key → on screen | 40.7 / 47.2 | 38.0 / 40.4 | 22.8–26.5 / 31.0–31.5 |
-| first open (shown → page on screen) | 120.3 / 125.6 | 89.6 / 120.7 | |
+| click on a group → on screen | 52.6 / 67.1 | 36.5 / 41.6 | 19.8–25.4 / 24.3–33.1 |
+| key echo, app's measure (key → frame) | 24.3 / 30.8 | 11.4 / 15.5 | 0.6–6.7 / 3.4–14.0 |
+| key → on screen | 40.7 / 47.2 | 35.2 / 38.6 | 22.8–28.9 / 30.9–31.5 |
+| first open (shown → page on screen) | 120.3 / 125.6 | 97.4 / 108.6 | |
 | warm reopen (page on screen) | 16.6 / 16.6, its fresh paint 33.2 | 16.6 / 16.6, no repaint | |
 | at rest, per second | 2 renders, 0 paints | 2 renders, 0 paints, 0 begin frames | |
 
