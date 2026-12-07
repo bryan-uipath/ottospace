@@ -119,6 +119,9 @@
   .mini { background:var(--raised); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
   .mini .mh { padding:8px 12px; border-bottom:1px solid var(--border); font-weight:600; font-size:12px; }
   .mini .mb { padding:10px 12px; color:var(--muted); font-size:12px; min-height:90px; }
+  .status-note { max-width:900px; border:1px solid var(--border2); border-left:3px solid var(--primary); border-radius:6px;
+                 background:var(--raised); padding:4px 14px; margin:12px 0; color:var(--muted); }
+  .status-note b { color:var(--text); }
 </style>
 </head>
 <body>
@@ -129,6 +132,19 @@
   branch's pull request adds. Pick a different base, or a range of a PR stack. A row opens its diff in the
   viewer beside: the <code>review</code> flag's list and diff viewer, reached from the rail instead of a Repos
   right-click. Everything below is clickable.</p>
+
+  <div class="status-note">
+    <p><b>Shipped</b> in #806 (<code>changes</code> flag): the section at the rail's foot, ⌘⇧G and Show Changes;
+    Staged, Unstaged and Untracked groups, then <b>Pull request #n</b> or <b>Branch vs</b> its base; a grey count on
+    the cell; a row opens its diff in one viewer beside, ticked once opened; read-only. It differs from this mockup in
+    two ways. A staged or unstaged row shows the working tree's diff from <code>HEAD</code>, not the index's
+    alone. It has no checkout chip or scope switch: a line names the repository.</p>
+    <p><b>Planned</b>, as stacked pull requests: exact staged-only (<code>git diff --cached</code>) and unstaged-only
+    (<code>git diff</code>) diffs; the base picker (stack parent, last commit, any ref) and the stack strip; comments
+    on a diff's lines, made with the comment feature and sent to the workspace's agent as one message (not drawn
+    here).</p>
+    <p><b>Decided</b> (the questions at the end): a section, not a pane; no staging from the list; ⌘⇧G.</p>
+  </div>
 
   <div class="win" id="win">
     <div class="top">
