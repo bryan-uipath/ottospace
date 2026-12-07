@@ -114,7 +114,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place
-/src/(.*/)?(web|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane
+/src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane
 /src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty

@@ -171,6 +171,8 @@ mod ui;
 mod viewer;
 mod viewer_picture;
 mod web;
+#[cfg(feature = "web")]
+mod web_scheme;
 mod week_focus;
 mod words;
 mod workbook;
@@ -1432,7 +1434,7 @@ struct Workspace {
     link_opens: u32,
     /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
     report_opens: u32,
-    /// Each page's file as a `file:` URL (`web::local_url`), checked once: a report is written once.
+    /// Each page's file as an `ottospace:` URL (`web::local_url`), checked once: a report is written once.
     page_urls: RefCell<HashMap<ottospace_core::model::web::Page, Option<String>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
@@ -7672,7 +7674,7 @@ impl Workspace {
         self.dispatch(Action::SidebarResize { width: x - RAIL }, self.input, window, cx);
     }
 
-    /// Page `page`'s file as a `file:` URL, checked as the report's ▤ checks it, once a page.
+    /// Page `page`'s file as an `ottospace:` URL, checked as the report's ▤ checks it, once a page.
     fn page_url(&self, page: &ottospace_core::model::web::Page) -> Option<String> {
         if let Some(found) = self.page_urls.borrow().get(page) {
             return found.clone();
