@@ -19,6 +19,8 @@
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
+  // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
+  const thumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
   // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
@@ -253,8 +255,10 @@
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "stale") {
+      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
       txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
-      r.classList.add("still");
+      chev = b.open ? "▾" : "▴";
+      ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "failed") {
       txt.appendChild(el("i", null, "No brief"));
       chev = "↻";
@@ -281,9 +285,11 @@
         f.appendChild(a);
       });
       f.appendChild(el("span", "sp"));
-      const copy = ctl(el("span", "ib"), "talk:brief-copy"); copy.title = "Copy as Markdown"; copy.dataset.brief = "copy"; copy.appendChild(icon("copy", "ic"));
-      const again = ctl(el("span", "ib"), "talk:brief-refresh"); again.title = "Ask again"; again.dataset.brief = "refresh"; again.appendChild(icon("again", "ic"));
-      f.appendChild(copy); f.appendChild(again);
+      if (b.state === "ready") {
+        const copy = ctl(el("span", "ib"), "talk:brief-copy"); copy.title = "Copy as Markdown"; copy.dataset.brief = "copy"; copy.appendChild(icon("copy", "ic"));
+        const again = ctl(el("span", "ib"), "talk:brief-refresh"); again.title = "Ask again"; again.dataset.brief = "refresh"; again.appendChild(icon("again", "ic"));
+        f.appendChild(copy); f.appendChild(again);
+      }
       body.appendChild(f);
       box.appendChild(body);
     }
@@ -362,8 +368,11 @@
     if (f.images.length) {
       const imgs = el("div", "images");
       f.images.forEach((id, n) => {
-        const chip = el("span", "img", "Image " + (n + 1));
-        const x = ctl(el("span", "x", "×"), "talk-image:" + id); x.dataset.image = id; x.title = "Remove it";
+        const chip = el("span", "img");
+        // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
+        if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
+        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
         chip.appendChild(x); imgs.appendChild(chip);
       });
       c.appendChild(imgs);
@@ -521,6 +530,9 @@
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     workingEl = working ? think(working) : null;
     if (workingEl) { stream.appendChild(workingEl); tick(); }
+    for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    // A removed image's thumbnail forgotten, as the app forgets it.
+    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("foot" in patch) drawFoot(patch.foot);
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -638,7 +650,28 @@
     const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
     if (has !== selected) { selected = has; post({ t: "selection", has }); }
   });
-  window.chatCopy = serial => post({ t: "copied", serial, text: getSelection().toString() });
+  // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
+  // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
+  let copying = null;
+  window.chatCopy = serial => {
+    const text = getSelection().toString(), PART = 32768, MOST = 512, parts = [];
+    for (let at = 0; at < text.length;) {
+      let end = Math.min(at + PART, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      parts.push(text.slice(at, end)); at = end;
+    }
+    if (!parts.length) parts.push("");
+    copying = null;
+    if (parts.length > MOST) return post({ t: "copied", serial, part: 0, of: 0, text: "" });
+    copying = { serial, parts };
+    window.chatCopyPart(serial, 0);
+  };
+  window.chatCopyPart = (serial, n) => {
+    if (!copying || copying.serial !== serial || n >= copying.parts.length) return;
+    const of = copying.parts.length, text = copying.parts[n];
+    if (n === of - 1) copying = null;
+    post({ t: "copied", serial, part: n, of, text });
+  };
 
   // A scroll's frame times, once it settles: the app's measure of smooth scrolling.
   let frames = [], last = 0, settle = 0, counting = false;

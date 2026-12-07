@@ -227,9 +227,10 @@ impl Model {
         }
     }
 
-    /// Whether the user opened task `id`'s summary row (while it has a brief).
+    /// Whether the user opened task `id`'s summary row (while it has a brief, or the previous
+    /// reply's while the next is on its way: `brief_stale`).
     pub fn brief_open(&self, id: TaskId) -> bool {
-        self.briefs_open.contains(&id) && self.brief(id).is_some()
+        self.briefs_open.contains(&id) && (self.brief(id).is_some() || self.brief_stale(id).is_some())
     }
 
     /// Artifact `n`'s link in task `id`'s brief, if its host is still allowed (`summary::on_hosts`).
@@ -251,7 +252,8 @@ impl Model {
         let Some(row) = self.brief_row(id) else { return };
         match act {
             Act::Toggle if self.briefs_open.contains(&id) => self.briefs_open.retain(|open| *open != id),
-            Act::Toggle if matches!(row, Row::Ready(_)) => self.briefs_open.push(id),
+            // The previous reply's too, while the next's is on its way: the user asked to see it.
+            Act::Toggle if matches!(row, Row::Ready(_)) || self.brief_stale(id).is_some() => self.briefs_open.push(id),
             Act::Toggle => {}
             // Asked again at the next tick, as at the reply (one at a time: none while one is on its way).
             Act::Refresh if !matches!(row, Row::Pending) => {
@@ -722,6 +724,33 @@ mod tests {
         assert_eq!(stale, Some(("Done".into(), 7_200_000)));
         summarized(&mut m, id, next, r#"{"status":"Pushed","next":"Merge"}"#, &[], Origin::System);
         assert!(m.brief_stale(id).is_none(), "the new one read");
+    }
+
+    /// The stale row opens on the user's toggle: the previous brief shows until the next is read,
+    /// then the next in its place. Never by itself.
+    #[test]
+    fn the_stale_brief_opens_on_the_users_toggle() {
+        use crate::summary::Act;
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let act = |m: &mut Model, does: Act, origin: Origin| m.update(Action::Brief { id, does }.sent_by(origin));
+        let asked = |effects: &[Effect]| brief_asked(effects).into_iter().find(|(t, _, _)| *t == id).map(|(_, i, _)| i);
+        said(&mut m, id, "Done. Merge?");
+        let item = asked(&m.update(Action::Tick { now: 1_000 })).unwrap_or_default();
+        summarized(&mut m, id, item, r#"{"status":"Done","next":"Merge"}"#, &[], Origin::System);
+        said(&mut m, id, "Pushed. Merge now?");
+        let next = asked(&m.update(Action::Tick { now: 60_000 })).unwrap_or_default();
+        assert!(m.brief_stale(id).is_some() && !m.brief_open(id), "never open by itself");
+        act(&mut m, Act::Toggle, Origin::Socket);
+        assert!(!m.brief_open(id), "a client opens none");
+        act(&mut m, Act::Toggle, Origin::User);
+        assert!(m.brief_open(id), "the previous brief opened");
+        let foot = crate::chat_page::brief(&m, id).expect("its row");
+        assert_eq!((foot.state, foot.open, foot.status.as_str()), (crate::chat_page::BriefState::Stale, true, "Done"));
+        summarized(&mut m, id, next, r#"{"status":"Pushed","next":"Merge"}"#, &[], Origin::System);
+        assert!(m.brief_open(id), "the next in its place");
+        act(&mut m, Act::Toggle, Origin::User);
+        assert!(!m.brief_open(id));
     }
 
     /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.

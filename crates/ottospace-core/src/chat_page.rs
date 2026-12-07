@@ -510,7 +510,7 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
         next: brief.next.clone(),
         needs_you: brief.needs_you.clone(),
         age,
-        open: state == BriefState::Ready && m.brief_open(id),
+        open: matches!(state, BriefState::Ready | BriefState::Stale) && m.brief_open(id),
         links: links(brief, checked),
     };
     let blank = |state| Brief {
@@ -535,6 +535,8 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
 
 /// The most bytes of one message from the page.
 pub const MAX_ASK: usize = 256 << 10;
+/// The most parts one copy comes in (`Ask::Copied`): 512 of 32,768 UTF-16 units, 16M.
+pub const MAX_COPY_PARTS: usize = 512;
 /// The most control rects one message reports.
 pub const MAX_RECTS: usize = 2000;
 
@@ -614,9 +616,12 @@ pub enum Ask {
     },
     /// The transcript has a selection (⌘C copies it), or none.
     Selection(bool),
-    /// What the user selected, asked for by ⌘C (`serial`: the shell's ask).
+    /// What the user selected, asked for by ⌘C (`serial`: the shell's ask): part `part` of `of`,
+    /// each under `MAX_ASK` (a selection of any size copies whole). `of` 0: more than `MAX_COPY_PARTS`.
     Copied {
         serial: u64,
+        part: usize,
+        of: usize,
         text: String,
     },
     /// The draft drawn: its echo (`serial`: the push that carried it).
@@ -727,9 +732,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let state = brief.map(|brief| brief.state);
             let n = value["n"].as_u64().map(|n| n as usize);
             let act = match value["do"].as_str() {
-                Some("toggle") if state == Some(BriefState::Ready) => Act::Toggle,
+                Some("toggle") if matches!(state, Some(BriefState::Ready | BriefState::Stale)) => Act::Toggle,
                 Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
-                Some("copy") if brief.is_some_and(|brief| brief.open) => Act::Copy,
+                Some("copy") if brief.is_some_and(|brief| brief.open && brief.state == BriefState::Ready) => Act::Copy,
                 Some("open")
                     if brief.is_some_and(|b| b.open && n.is_some_and(|n| b.links.get(n).is_some_and(|l| l.linked))) =>
                 {
@@ -800,7 +805,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("copied") => {
             let serial = value["serial"].as_u64().ok_or("no serial")?;
             let text = value["text"].as_str().ok_or("no text")?;
-            Ok(Ask::Copied { serial, text: text.to_string() })
+            let part = value["part"].as_u64().ok_or("no part")? as usize;
+            let of = value["of"].as_u64().ok_or("no part count")? as usize;
+            if of > MAX_COPY_PARTS || (of > 0 && part >= of) {
+                return Err("no such part".into());
+            }
+            Ok(Ask::Copied { serial, part, of, text: text.to_string() })
         }
         Some("drew") => Ok(Ask::Drew(value["serial"].as_u64().ok_or("no serial")?)),
         Some("moving") => Ok(Ask::Moving(value["on"] == true)),
@@ -826,8 +836,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
                 }
-                if let Some(image) = name.strip_prefix("talk-image:") {
-                    return foot.filter(|foot| foot.images.iter().any(|i| i == image)).map(|_| ());
+                // An image chip's ×, by its place, as the native one's (`image_chips`).
+                if let Some(n) = name.strip_prefix("talk-image:") {
+                    let n: usize = n.parse().ok()?;
+                    return foot.filter(|foot| n < foot.images.len()).map(|_| ());
                 }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
@@ -873,9 +885,11 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
-        "brief-toggle" => brief.is_some_and(|b| b.state == BriefState::Ready),
-        "brief-refresh" => brief.is_some_and(|b| b.open || b.state == BriefState::Failed),
-        "brief-copy" => brief.is_some_and(|b| b.open),
+        "brief-toggle" => brief.is_some_and(|b| matches!(b.state, BriefState::Ready | BriefState::Stale)),
+        "brief-refresh" => {
+            brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
+        }
+        "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
         "chat-btw" => foot.btw,
         "talk-start" => foot.start.is_some(),
@@ -1146,6 +1160,13 @@ mod tests {
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
+        // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
+        let copied =
+            |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));
+        assert_eq!(copied(1, 2), Ok(Ask::Copied { serial: 3, part: 1, of: 2, text: "b".into() }));
+        assert!(copied(2, 2).is_err() && copied(0, MAX_COPY_PARTS as u64 + 1).is_err());
+        assert!(asked(json!({"t": "copied", "serial": 3, "part": 0, "text": "b"})).is_err(), "no count");
+        assert_eq!(copied(0, 0), Ok(Ask::Copied { serial: 3, part: 0, of: 0, text: "b".into() }));
         // Nothing of the composer while it is native.
         let native = |m: Value| ask(&m.to_string(), &bare, "1");
         for m in [

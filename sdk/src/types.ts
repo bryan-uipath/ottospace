@@ -1025,6 +1025,9 @@ export interface ChatPageFoot {
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;
+  /** Pasted images, and how many have their thumbnail sent. */
+  images: number;
+  thumbs: number;
 }
 
 /** Times, in ms: how many, the median, the 95th percentile, the most. */

@@ -14865,6 +14865,88 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page selection past one message's limit (256 KiB) copies whole, in parts: two made-up replies
+/// of 70 paragraphs each (a paragraph under `markdown::MAX_LINE`, a reply under an entry's cap),
+/// 270 KB, selected from the first's first line to the last's last by the user's click and ⇧-click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_selection_over_256_kib_copies_whole_from_the_page() {
+    let Some(bin) = web_bin() else { return };
+    let words: Vec<String> = (0..14000).map(|n| format!("made-up word {n:05}")).collect();
+    let paragraphs: Vec<String> = words.chunks(100).map(|words| words.join(" ")).collect();
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut turn: Vec<String> = paragraphs
+        .chunks(70)
+        .map(|reply| {
+            let block = json!({"type": "text", "text": reply.join("\n\n")});
+            format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+        })
+        .collect();
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
+    let fixtures = vec![("turn1.jsonl", turn.join("\n"))];
+    let (otto, root, _) = web_chat("page-copy-big", &bin, &fixtures, "web_conversation", &[]);
+    page_field(&otto);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    otto.wait_for("the replies drawn", |o| (page(o)["rows"]["says"] == 2).then_some(()));
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let mid = [body[0] + body[2] / 2., body[1] + body[3] / 2.];
+    let wheel = |dy: f64| {
+        for _ in 0..80 {
+            let at = json!({"cmd": "mouse", "action": "wheel", "x": mid[0], "y": mid[1], "dy": dy, "precise": true, "as": "user"});
+            otto.call(at);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    };
+    // From the top's first line to the last: a click, then a ⇧-click.
+    wheel(3000.);
+    otto.user_click([body[0] + 16., body[1] + 40.]);
+    wheel(-3000.);
+    let composer = otto.control("talk:composer");
+    let end = [composer[0] + composer[2] - 16., composer[1] - 30.];
+    for action in ["down", "up"] {
+        let shift =
+            json!({"cmd": "mouse", "action": action, "x": end[0], "y": end[1], "modifiers": ["shift"], "as": "user"});
+        otto.call(shift);
+    }
+    otto.wait_for("a selection", |o| (page(o)["selection"] == true).then_some(()));
+    otto.user_key("cmd-c");
+    let copied = otto.wait_for("copied whole", |o| {
+        let copied = o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string)?;
+        (copied.len() > 256 << 10).then_some(copied)
+    });
+    // Every word, none lost between parts.
+    let lost = (0..14000).find(|n| !copied.contains(&format!("made-up word {n:05}")));
+    assert!(lost.is_none(), "lost {lost:?}, {} bytes", copied.len());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An image pasted into the page's composer is a chip with its thumbnail, as the native chip; its
+/// × takes it off. The state counts them, never names them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_image_pasted_into_the_page_composer_shows_its_thumbnail() {
+    let Some(bin) = web_bin() else { return };
+    let picture = support::temp(&format!("ottospace-e2e-page-picture-{}", std::process::id()));
+    std::fs::create_dir_all(&picture).unwrap();
+    // A real PNG, as the clipboard would hold one.
+    let png = picture.join("made-up.png");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png"), &png).unwrap();
+    let extra = [("OTTOSPACE_CLIPBOARD_IMAGE".to_string(), png.to_str().unwrap().to_string())];
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let (otto, root, _) = web_chat("page-thumb", &bin, &fixtures, "web_conversation", &extra);
+    page_field(&otto);
+    otto.user_key("cmd-v");
+    let foot = otto.wait_for("its thumbnail", |o| Some(page_foot(o)).filter(|f| f["thumbs"] == 1));
+    assert_eq!(foot["images"], 1, "{foot}");
+    let x = otto.wait_for("its ×", |o| o.control_opt("talk-image:0"));
+    otto.user_click(at(x, 0.5, 0.5));
+    otto.wait_for("taken off", |o| (page_foot(o)["images"] == 0).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&picture);
+}
+
 /// Made-up stream-json for selecting: a reply of two paragraphs, then an `AskUserQuestion` call
 /// whose input is long JSON.
 fn select_fixtures() -> Vec<(&'static str, String)> {
@@ -15178,8 +15260,12 @@ fn the_dial_counts_calls_by_station_and_keeps_the_users_collapse() {
     // though its agent runs (open by default then).
     let layout =
         std::path::PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1).join("layout.json");
-    otto.wait_for("the layout written", |_| {
-        std::fs::read_to_string(&layout).ok().filter(|text| text.contains("\"dials\"")).map(|_| ())
+    // Written a second after the stop: an earlier write (the collapse's) still has it running, and
+    // the next run would go on with it by itself.
+    otto.wait_for("the layout written since the stop", |_| {
+        let text = std::fs::read_to_string(&layout).ok()?;
+        let drawer = &serde_json::from_str::<Value>(&text).ok()?["drawer"];
+        (drawer["dials"].is_array() && drawer.get("running").is_none()).then_some(())
     });
     drop(otto);
     let again = launch_env("dial-2", &env);

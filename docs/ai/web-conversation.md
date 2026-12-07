@@ -80,6 +80,19 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - Clicks carry the revision drawn; the core refuses one on an entry replaced since.
 - The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
 
+## Decided (Bryan, 2026-12-07, #817)
+
+- A page selection over 256 KiB copies in parts (`Ask::Copied`, 32 K characters each, at most
+  `MAX_COPY_PARTS`); past that, or a part lost, the error bar says so: never a silent miss
+  (`a_selection_over_256_kib_copies_whole_from_the_page`).
+- The stale brief row opens the previous brief (the mockup's ▴) on the user's toggle
+  (`Model::brief_act`, `the_stale_brief_opens_on_the_users_toggle`); no refresh or copy on it.
+- No folder in the foot: the drawer's header shows it.
+- Image chips carry their thumbnail, as the native chips (PNG, JPEG, WebP; none for a GIF)
+  (`an_image_pasted_into_the_page_composer_shows_its_thumbnail`).
+- An ended agent's "Show details" stays native under the page until slice 3.
+- Duplication between the core and native view-models stays until the web drawer is proven.
+
 ## Phasing
 
 1. **Slice 1 (this):** the transcript (everything above the composer) is the page: replies as
@@ -149,11 +162,11 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-details`, `chat-card-payload` | permission card | 3 | e2e |
 | `chat-ask*` (rows, tabs, send, decline, show all) | question card | 3 | e2e |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |
-| `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:`, `talk-start` done; attach, folder, editor to add | `the_page_composer_types_queues_and_sends_now` |
+| `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:` with thumbnails, `talk-start` done; attach, editor to add (no folder: the header shows it) | `the_page_composer_types_queues_and_sends_now`, `an_image_pasted_into_the_page_composer_shows_its_thumbnail` |
 | `talk-model`, mode and effort pickers | model, mode, effort | 2: model chip done (its picker native); mode, effort to add | `chat_page::ask` unit tests; e2e to add |
 | `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
 | `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
-| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked` (core) |
+| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `the_stale_brief_opens_on_the_users_toggle` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | stays native | as today |
@@ -168,7 +181,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | ↑ (empty draft) | edit the last queued | 2, core `queue_key` | `the_page_composer_types_queues_and_sends_now`; `up_on_an_empty_composer_edits_the_last_queued` |
 | esc, esc esc | leave; stop the turn | 2 | e2e |
 | ⌃G | draft in the editor (`EditorOpen`) | 2 | e2e |
-| ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done | `the_user_selects_across_the_pages_messages_and_copies_them` |
+| ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
 | ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
 | Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |

@@ -424,7 +424,7 @@ fn call_time(time: String) -> Div {
 }
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
-const MAX_PASTED: u64 = 5 << 20;
+pub(crate) const MAX_PASTED: u64 = 5 << 20;
 /// Its largest side, and most pixels: drawn as a thumbnail, it is decoded whole.
 const MAX_SIDE: u32 = 8000;
 const MAX_PIXELS: u64 = 25_000_000;

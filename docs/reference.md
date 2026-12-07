@@ -1010,6 +1010,7 @@ written a second after a change and at quit, readable by you alone.
   started ends when ottospace quits, and comes back as above. "Live in another terminal" is said only when the file is
   written after the start, or a live process has the session.
 - A tab whose task no longer exists comes back as a tab of no task, so nothing is lost.
+- At most 256 spaces besides Home are kept (workspaces and tasks'); past that, hidden ones are left out first, with their tabs.
 - A file that cannot be read is set aside as `layout.json.bad`, and ottospace starts empty and
   says so. A file a newer build wrote is left as it is and not written over. A pane of a kind
   this build does not know comes back empty.
@@ -2209,6 +2210,7 @@ first brainstorm:
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.
 - [web-sign-in-via-chrome.md](ai/web-sign-in-via-chrome.md): signing a web pane in through Chrome in a throwaway profile, then moving its cookies over. Proposed.
+- [web-conversation-perf.md](ai/web-conversation-perf.md): where the web conversation drawer's click latency goes, stage by stage, and the fixes ranked. Measured.
 - [multi-monitor.md](ai/1-initial-brainstorm/multi-monitor.md): options for more than one display, and a staged recommendation. Nothing measured yet.
 - `background/`: mockup images.
 

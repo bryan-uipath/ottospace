@@ -109,3 +109,4 @@ body.still .caret, body.still .led.run { animation: none; }
 .field .caret.hide { visibility: hidden; width: 0; margin: 0; }
 .offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
 .queue .rows { max-height: 30vh; overflow-y: auto; }
+.images .img .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
