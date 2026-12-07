@@ -37,7 +37,9 @@ Decided, and built:
 - **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
   read back it is the pane's again once a window of the same app fills it, whoever fills it. No
   offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
-  while its window is away.
+  while its window is away. Any free window of an app may fill any empty pane waiting for it (a title is
+  only a hint), so those panes take the strictest of their levels, an unpicked one beside a pick
+  too; a slot keeps its own (`wait_for_kept`, #820).
 - **`workspace` lists the rest** (`elsewhere`): every other workspace's app panes with their
   grants, so an agent with only the MCP tools can find a pane to read.
 - **Gone:** the offer (`AgentOfferAccept`, the header's "Let … see this?"), the level picked ahead
@@ -166,7 +168,7 @@ A small script printed the variable and tried to connect.
   workspace by a drag or Move Tab, the task done, dismissed or unbound) is Off, for the task there
   now. A pane in no task's workspace is Off for none and grants nothing; one where a task comes
   later stays Off. Over a restart only a level the user picked is kept: `layout.json` keeps it
-  on the pane's record (`"agent_mode": {"level", "task"}`, `AgentMode::kept`). Its window may come back in another pane of the same app (`layout.json` keeps no title), so those panes all take the strictest of their levels, the default for one unpicked (`wait_for_kept`, #820). **A persisted grant
+  on the pane's record (`"agent_mode": {"level", "task"}`, `AgentMode::kept`). **A persisted grant
   is an offer, not a grant**: agents run as the same user and can write `layout.json`, so a level
   read back never takes effect by itself (a security review, MEDIUM). Every restored pane starts
   at Off; once a window of the same app fills it, from no client, while that task works there,
