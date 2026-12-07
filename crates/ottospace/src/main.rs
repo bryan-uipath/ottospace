@@ -2288,6 +2288,7 @@ impl Workspace {
         this.web.start();
         if this.web.running() {
             cx.spawn_in(window, async move |this, cx| {
+                let mut chat_seen = 0;
                 loop {
                     web::PAINTED.rung().await;
                     // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
@@ -2296,11 +2297,20 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.chat_page_heard(window, cx);
-                        cx.notify()
+                        cx.notify();
+                        (this.web.chat_seq(), this.chat_page_shown())
                     });
-                    if told.is_err() {
-                        return;
+                    let Ok((seq, draw)) = told else { return };
+                    // The drawer page's new frame drawn at once, as a native key's echo is: not a
+                    // display-link wait (~8 ms). The draw takes 1-3 ms.
+                    if draw && seq != chat_seen {
+                        let t = Instant::now();
+                        if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                            return;
+                        }
+                        chat_trace::mark("forced_draw", || serde_json::json!({"ms": t.elapsed().as_secs_f64() * 1e3}));
                     }
+                    chat_seen = seq;
                 }
             })
             .detach();

@@ -801,7 +801,8 @@ impl Workspace {
     /// core has it, refused or not) and the page told it was read (`clicks`).
     fn chat_page_clicked(&self, message: &str) {
         let Ok(value) = serde_json::from_str::<Value>(message) else { return };
-        let (Some("group"), Some(id), Some(n)) = (value["t"].as_str(), value["id"].as_u64(), value["n"].as_u64()) else {
+        let (Some("group"), Some(id), Some(n)) = (value["t"].as_str(), value["id"].as_u64(), value["n"].as_u64())
+        else {
             return;
         };
         let mut sent = self.drawer.page.borrow_mut();

@@ -1329,7 +1329,8 @@ mod cef_pages {
     }
 
     /// The conversation page's frame timer (`pace_at`), made at its first ask.
-    static PACE: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+    static PACE: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
     /// The timer's turn: a begin frame while a change settles (`Frame::train`) or, on show,
     /// something moves; then the next a refresh on. Nothing to do: it waits for the next ask.
@@ -1358,7 +1359,8 @@ mod cef_pages {
         let mut timer = PACE.load(std::sync::atomic::Ordering::Acquire);
         if timer.is_null() {
             // Its own dates only (`CFRunLoopTimerSetNextFireDate`): an interval of a day.
-            let made = CFRunLoopTimer::new(CFDate::now().abs_time() + 86400., 86400., 0, 0, paced, std::ptr::null_mut());
+            let made =
+                CFRunLoopTimer::new(CFDate::now().abs_time() + 86400., 86400., 0, 0, paced, std::ptr::null_mut());
             // SAFETY: a constant of CoreFoundation's.
             CFRunLoop::get_main().add_timer(&made, unsafe { kCFRunLoopDefaultMode });
             timer = made.as_concrete_TypeRef().cast();
@@ -1653,6 +1655,12 @@ mod cef_pages {
                             frame.view = ns_view(window);
                         }
                         let scale = window.scale_factor();
+                        // The conversation's page off show (the drawer sliding out) keeps its size:
+                        // a reopen then shows its last frame at once, not a repaint.
+                        if frame.borrow().chat && CHAT.with_borrow(|chat| chat.as_ref().is_some_and(|page| page.hidden))
+                        {
+                            return;
+                        }
                         let changed = {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);

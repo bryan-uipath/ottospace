@@ -11,9 +11,9 @@ running (--busy). The user's clicks on group --group's head, opening and closing
 --gap ms: first on the native drawer, then with the flag on, on the page; then --keys keys typed into
 each composer, one at a time (the app times each key to the frame that shows its echo:
 `drawer.page.echo`); then --reopens closes and opens the drawer again. --first launches that many
-instances with the flag on from the start, each timing the conversation's first show: the user's Start
-in its drawer to the first frame that draws the page (and the frames without its rows before it). Prints p50 / p95
-per stage; --out keeps the raw trace, --json the numbers.
+instances with the flag on from the start, each timing the conversation's first show: the user's
+Start in its drawer to the first frame that draws the page (and the frames without its rows before
+it). Prints p50 / p95 per stage; --out keeps the raw trace, --json the numbers.
 """
 
 import argparse
@@ -105,9 +105,11 @@ def to_app_clock(events):
 
 
 def off_link(events, render):
-    """A frame drawn outside the display link: forced by an injected event, or at once by a key's
-    dispatch (GPUI draws then; it is presented at the next refresh)."""
+    """A frame drawn outside the display link: forced by an injected event or the drawer page's
+    paint (`forced_draw`), or at once by a key's dispatch (presented at the next refresh)."""
     if render.get("forced"):
+        return True
+    if any(e["ev"] == "forced_draw" and e["us"] - e["ms"] * 1000 <= render["us"] <= e["us"] for e in events):
         return True
     return any(e["ev"] == "key" and render["us"] - 1000 <= e["us"] <= render["us"] for e in events)
 
@@ -118,10 +120,11 @@ def on_screen(events, painted):
     renders = [e for e in events if e["ev"] == "render" and painted - 50e3 < e["us"] <= painted]
     if not renders:
         return float("nan")
-    near = [e for e in events if painted - 2e6 < e["us"] <= painted]
+    # A forced draw's mark lands after its paint.
+    near = [e for e in events if painted - 2e6 < e["us"] <= painted + 20e3]
     if not off_link(near, renders[-1]):
         return renders[-1]["us"] + PERIOD_US
-    grid = [e["us"] for e in near if e["ev"] == "render" and not off_link(near, e)]
+    grid = [e["us"] for e in near if e["ev"] == "render" and e["us"] <= painted and not off_link(near, e)]
     if not grid:
         return float("nan")
     k = -(-(painted - grid[-1]) // PERIOD_US)
@@ -436,13 +439,14 @@ def reopen_stages(events, opens):
             continue
         t0 = shown["us"]
         drawn = first(span, t0, "chat_gpaint")
-        cef = first(span, t0, "cef_paint")
+        # A fresh paint only when something changed while closed (none: its last frame stands).
+        cef = first(span, t0, "cef_paint", before=t0 + 200e3)
         _, fp, screen = shown_at(span, cef, end)
-        if drawn and fp:
-            fp0 = first(span, drawn["us"], "frame_paint")
-            rows.append({"page drawn (frame on screen)": (on_screen(events, fp0["us"]) - t0) / 1000 if fp0 else float("nan"),
-                         "fresh paint (IOSurface)": (cef["us"] - t0) / 1000,
-                         "fresh paint on screen": (screen - t0) / 1000})
+        fp0 = drawn and first(span, drawn["us"], "frame_paint")
+        if fp0:
+            rows.append({"page drawn (frame on screen)": (on_screen(events, fp0["us"]) - t0) / 1000,
+                         "fresh paint (IOSurface)": (cef["us"] - t0) / 1000 if cef else float("nan"),
+                         "fresh paint on screen": (screen - t0) / 1000 if fp else float("nan")})
     return rows
 
 
