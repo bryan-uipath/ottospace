@@ -52,7 +52,8 @@ device turned into text.
 
 ## 1. The listener
 
-- Turned on by the user in the app (the Devices tool, §8; the palette). The core refuses the action from
+- Turned on by the user in the Devices tool (§8) and nowhere else; the palette's command opens
+  that tool. The core refuses the action from
   any other origin, as `CaptureStart`. Whether it is on, the approved networks and the paired
   devices are not in `settings.json`: they are in the sealed file of §2.
 - **Wi-Fi only, IPv4 only, at first.** A wired network has no name or password to test.
@@ -73,7 +74,7 @@ device turned into text.
   interface or a VPN is refused. A peer with the Mac's own address is dropped too.
 - The network changes (a new Wi-Fi, a cable, sleep and wake, the gateway's address): the
   listener closes and **every open connection is closed with it**, then it opens again only if
-  the new network is a trusted one. Nothing asks the user; the status bar's line goes away.
+  the new network is a trusted one. Nothing asks the user; the status bar's line says closed.
 - Nothing is advertised (no Bonjour). A device learns the address at pairing. If the Mac's
   address changes, the device says it cannot find it and the Mac shows the address again
   (a QR code that carries no secret). A DHCP reservation on the router avoids this.
@@ -339,11 +340,16 @@ ScreenCaptureKit and the microphone's today).
 ## 8. The Devices tool
 
 The owner, 2026-12-07: "an additional 'tool' in the bottom right like a phone/mobile app to
-manage connectivity". One place for all of it, where the other tools are: a tool of the left
-rail's foot (`Section::tool`: Skills, Calendar, Marks and Changes today, then the transcript),
-with a phone for its icon. Behind a feature flag, `remote`, off by default: with it off there
-is no icon, no listener and no route. The tools are at the bottom left today, not the bottom
-right: open decision 5.
+manage connectivity". One place for all of it, beside the transcript's tool, wherever that is,
+with a phone for its icon: with tabs in panes (`pane_tabs`, on by default) the left rail's foot,
+after the tools there (`Section::tool`: Skills, Calendar, Marks, Changes); with them off the
+drawer's rail at the window's right, in its foot under the divider, which is the bottom right
+(open decision 5).
+
+Behind a feature flag, `remote`, off by default. **The flag only hides; it never opens.** Flags
+are in `settings.json`, which an agent can write. So turning the flag off also writes "off" in
+the sealed file, and turning it on shows the icon and nothing more: the listener opens only by
+the panel's switch.
 
 **The icon says the state**, with no words and no motion:
 
@@ -354,8 +360,12 @@ right: open decision 5.
 | In colour | Listening |
 | In colour, a number | That many devices connected |
 
-It changes when the user turns it on or off, or the network changes: never a toast, a sound or
-a badge that asks to be looked at. A device connecting needs nothing from the user.
+It is a readout, as the status bar's count of agents is: it changes when the user turns it on
+or off, the network changes, or a device comes or goes, and never with a toast, a sound or
+motion. A device connecting needs nothing from the user.
+
+A short window folds the rail's tools into one `…` cell. While that hides the phone, the `…`
+cell wears its state (the slash, the colour, the number), so rule 3 holds at any size.
 
 **A click shows its panel**: its section, shown as any tool's is; again hides it. Top to
 bottom:
@@ -367,22 +377,34 @@ bottom:
 2. **Devices**: a row each. Its name, a dot while connected, when it was last seen, its grants
    as switches (`read`, `answer`, `speak`, `start`, `control`), **Remove**.
 3. **Pair a device…**: the QR code and the time left; then, once a device has proved the secret,
-   its name and the four digits with **Pair** and **Cancel** (§2). Closing the panel cancels a
-   pairing under way.
+   its name and the four digits with **Pair** and **Cancel** (§2). A pairing ends by Cancel or
+   at its two minutes, never because the panel was hidden: the QR code is drawn only while the
+   panel shows, and is there again when it is shown again.
 4. **Trusted networks**: a row each, **Remove**. Removing the one in use closes the listener and
    every connection.
 5. **Show this Mac's address**: the QR code that carries no secret, for a device that lost it.
 
 - **Every control in it is the user's alone.** The core refuses each of its actions from any
   origin but `User`: a socket client's click or key on the panel does nothing, as on the quit
-  question. The user's own sneak labels work on it.
-- **The status bar's line** (rule 3) stays, short: a click on it shows the panel.
+  question.
+- **Only the user shows it.** The socket's `section` request opens any section today; for
+  Devices it is refused. A client can still show another section over it, which hides the
+  panel and changes nothing (a pairing goes on, above).
+- **No sneak labels on the panel.** A label is typed into a buffer a socket client's keys also
+  reach, so a client could change which control the user's last letter picks; and a labelled
+  control's id and place are in the state while labels show. The panel's controls take the
+  pointer and the panel's own keys only, and are never among `sneak.targets`.
+- **Never in a picture ottospace takes.** The bug reporter photographs the window: with the
+  panel on show it is masked in that picture, as a hosted app's pane is.
+- **The status bar's line** (rule 3) shows whenever remote is on: `Remote: 2 devices`, or
+  `Remote: closed` on a network that is not trusted. A click on it shows the panel.
 - **Not Settings.** Settings is `settings.json` in an editor, which an agent can write and
   `settings_propose` can change. None of this is a setting (§1, §2): the panel is the only place
   it is changed.
 - **Never in the state:** a device's name, an address, a network's name, the QR code, the
-  digits. The state's `remote` stays counts (Tests). Where the panel's controls are drawn is in
-  `remote_rects`, null outside a test run.
+  digits. The state's `remote` stays counts (Tests). The panel's controls have ids that name
+  nothing (`remote-device:2`, never a name). Where they are drawn is in `remote_rects`, null
+  outside a test run.
 - **Asks nothing by itself.** Pairing's confirm is in the panel the user opened to pair. A
   device whose key is no longer known is ended without a word on the Mac.
 
@@ -440,8 +462,11 @@ bottom:
   network (`OTTOSPACE_REMOTE_NETWORK`, read only under `OTTOSPACE_E2E`) and keys in the folder
   `OTTOSPACE_HOME` names, never the Keychain. A test client pairs, reads, follows events, answers
   a card, inserts into a terminal that asked for brackets and is refused by one that did not,
-  loses a grant and is disconnected, is removed. The tool's icon by state, its panel shown by
-  the user's click and unmoved by a client's, a pairing confirmed by the user's press alone. The made-up network changing closes its
+  loses a grant and is disconnected, is removed. The tool's icon by state, and the `…` cell's
+  in a short window; its panel shown by the user's click and refused to a client's `section`;
+  a pairing that goes on while another section shows, confirmed by the user's press alone; the
+  flag turned off and on again leaves the listener closed; with labels up no target is the
+  panel's, and the whole reply holds none of the fixture's names, address or code. The made-up network changing closes its
   connection. Speech in a test run is a fixture's words, never the recogniser. The state's
   `remote`: `on`, `trusted`, how many devices are paired and connected; never a key, a name or
   an address.
@@ -490,6 +515,7 @@ Open:
    device showing the command; until then words go in as said.
 4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
    Quest app cannot read its camera.
-5. **Where the Devices tool sits** (§8). Proposed: with the other tools, at the left rail's
-   foot. The owner said bottom right; a place of its own there would be the first thing at that
-   corner but toasts.
+5. **Where the Devices tool sits** (§8). Proposed: beside the transcript's tool, which is the
+   left rail's foot with tabs in panes and the right rail's foot (the bottom right the owner
+   named) without. A place of its own at the bottom right with tabs in panes would be a new
+   place: the status bar's agents are at that corner, and toasts over them.
