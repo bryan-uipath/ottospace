@@ -23,7 +23,8 @@ device turned into text.
 2. **The network test keeps strangers' networks out; the key keeps everyone out.** Someone who
    knows the Wi-Fi's password can fake the network (§1). What they reach gives nothing without a
    paired key. Safety never rests on the network test alone.
-3. **Shown while on.** The status bar says the listener is open and how many devices are connected.
+3. **Shown while on.** The Devices tool's icon and the status bar say the listener is open and
+   how many devices are connected (§8).
 4. **A device is its key.** Pairing gives each device a key pair; every later connection proves
    it. No password, cookie or bearer token crosses the network.
 5. **Everything after the handshake is encrypted.** Requests, replies, events and audio.
@@ -51,7 +52,7 @@ device turned into text.
 
 ## 1. The listener
 
-- Turned on by the user in the app (Settings, the palette). The core refuses the action from
+- Turned on by the user in the app (the Devices tool, §8; the palette). The core refuses the action from
   any other origin, as `CaptureStart`. Whether it is on, the approved networks and the paired
   devices are not in `settings.json`: they are in the sealed file of §2.
 - **Wi-Fi only, IPv4 only, at first.** A wired network has no name or password to test.
@@ -116,8 +117,8 @@ minutes.
   networks, the devices. It is sealed: a check value made with a key in the Keychain, tested at
   every read. A file that fails the test is not used: the listener stays closed and the status
   bar says why. The Mac's own private key is in the Keychain.
-- Settings lists paired devices: name, last seen, each grant a switch, **Remove**. Changing a
-  grant or removing a device **closes that device's connection at once**: its subscriptions and
+- The Devices tool (§8) lists paired devices: name, last seen, each grant a switch, **Remove**.
+  Changing a grant or removing a device **closes that device's connection at once**: its subscriptions and
   any speech stream end with it, and it connects again with what it now has.
 
 ## 3. The channel
@@ -335,6 +336,56 @@ The device's microphone, the Mac's recogniser. The Mac is the transcriber and no
 To check in slice 0: that the shim takes sound pushed to it from outside (it takes an app's from
 ScreenCaptureKit and the microphone's today).
 
+## 8. The Devices tool
+
+The owner, 2026-12-07: "an additional 'tool' in the bottom right like a phone/mobile app to
+manage connectivity". One place for all of it, where the other tools are: a tool of the left
+rail's foot (`Section::tool`: Skills, Calendar, Marks and Changes today, then the transcript),
+with a phone for its icon. Behind a feature flag, `remote`, off by default: with it off there
+is no icon, no listener and no route. The tools are at the bottom left today, not the bottom
+right: open decision 5.
+
+**The icon says the state**, with no words and no motion:
+
+| Icon | Means |
+|---|---|
+| Grey | Off |
+| Plain, a slash through it | On, but closed: this network is not trusted, or the file failed its seal |
+| In colour | Listening |
+| In colour, a number | That many devices connected |
+
+It changes when the user turns it on or off, or the network changes: never a toast, a sound or
+a badge that asks to be looked at. A device connecting needs nothing from the user.
+
+**A click shows its panel**: its section, shown as any tool's is; again hides it. Top to
+bottom:
+
+1. **Remote devices**, a switch: on or off. Under it one line of where things stand:
+   `Listening on <network> · <address>`, or `Closed: this network is not trusted` with **Trust
+   this network** (offered only on a password-protected Wi-Fi; an open or wired one says why
+   not), or `Closed: its file failed its check`.
+2. **Devices**: a row each. Its name, a dot while connected, when it was last seen, its grants
+   as switches (`read`, `answer`, `speak`, `start`, `control`), **Remove**.
+3. **Pair a device…**: the QR code and the time left; then, once a device has proved the secret,
+   its name and the four digits with **Pair** and **Cancel** (§2). Closing the panel cancels a
+   pairing under way.
+4. **Trusted networks**: a row each, **Remove**. Removing the one in use closes the listener and
+   every connection.
+5. **Show this Mac's address**: the QR code that carries no secret, for a device that lost it.
+
+- **Every control in it is the user's alone.** The core refuses each of its actions from any
+  origin but `User`: a socket client's click or key on the panel does nothing, as on the quit
+  question. The user's own sneak labels work on it.
+- **The status bar's line** (rule 3) stays, short: a click on it shows the panel.
+- **Not Settings.** Settings is `settings.json` in an editor, which an agent can write and
+  `settings_propose` can change. None of this is a setting (§1, §2): the panel is the only place
+  it is changed.
+- **Never in the state:** a device's name, an address, a network's name, the QR code, the
+  digits. The state's `remote` stays counts (Tests). Where the panel's controls are drawn is in
+  `remote_rects`, null outside a test run.
+- **Asks nothing by itself.** Pairing's confirm is in the panel the user opened to pair. A
+  device whose key is no longer known is ended without a word on the Mac.
+
 ## Limits
 
 - **At home, on Wi-Fi.** Away from home there is no path until a TLS carrier is added (the
@@ -376,7 +427,8 @@ ScreenCaptureKit and the microphone's today).
 - **Core.** `Origin::Remote`: each grant lets its actions through and no other; `RemoteInsert`,
   `RemoteKey` and `RemoteFollow` need their grants; a permission card needs `control`; a card
   answered with a ticket that is no longer the ask changes nothing; turning it on, pairing and
-  approving a network are refused from every origin but the user. The property test sends every
+  approving a network are refused from every origin but the user, as is every control of the
+  Devices tool's panel. The property test sends every
   action as a remote device with every set of grants.
 - **`ottospace-remote`.** Both handshakes against the patterns' test vectors; a candidate is not
   a device until its first message passes; a peer without the secret closes no window; an
@@ -388,7 +440,8 @@ ScreenCaptureKit and the microphone's today).
   network (`OTTOSPACE_REMOTE_NETWORK`, read only under `OTTOSPACE_E2E`) and keys in the folder
   `OTTOSPACE_HOME` names, never the Keychain. A test client pairs, reads, follows events, answers
   a card, inserts into a terminal that asked for brackets and is refused by one that did not,
-  loses a grant and is disconnected, is removed. The made-up network changing closes its
+  loses a grant and is disconnected, is removed. The tool's icon by state, its panel shown by
+  the user's click and unmoved by a client's, a pairing confirmed by the user's press alone. The made-up network changing closes its
   connection. Speech in a test run is a fixture's words, never the recogniser. The state's
   `remote`: `on`, `trusted`, how many devices are paired and connected; never a key, a name or
   an address.
@@ -400,8 +453,8 @@ ScreenCaptureKit and the microphone's today).
    stream. The speech shim taking pushed sound.
 1. **The rules.** `Origin::Remote(Grants)` in the core with its tests; `ottospace-remote`:
    messages, handshakes, pairing rules, routes. No listener.
-2. **Listen, pair, read.** Turning it on, trusted networks, the sealed file, the status bar's
-   line, the device list, the `read` routes and `/v1/events`. First client: a command-line test
+2. **Listen, pair, read.** The Devices tool: turning it on, trusted networks, the sealed file,
+   its icon and the status bar's line, the device list, the `read` routes and `/v1/events`. First client: a command-line test
    client, then the Quest app.
 3. **Answer.** Cards and replies; the grants.
 4. **Speech, and starting a task.** With slices 2 and 3 this is the whole loop from the headset
@@ -437,3 +490,6 @@ Open:
    device showing the command; until then words go in as said.
 4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
    Quest app cannot read its camera.
+5. **Where the Devices tool sits** (§8). Proposed: with the other tools, at the left rail's
+   foot. The owner said bottom right; a place of its own there would be the first thing at that
+   corner but toasts.
