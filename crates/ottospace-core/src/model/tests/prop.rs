@@ -5190,8 +5190,8 @@ impl Run {
         // Each listed workspace by its uid.
         let listed = |m: &Model| -> Vec<String> { m.workbooks.listed().map(|b| b.uid.clone()).collect() };
         let listed_before = listed(m);
-        let free_before: Vec<(String, workbook::WorkbookId)> =
-            m.workbooks.listed().filter(|b| b.task.is_none()).map(|b| (b.uid.clone(), b.id)).collect();
+        let books_listed_before: Vec<(String, workbook::WorkbookId, Option<TaskId>)> =
+            m.workbooks.listed().map(|b| (b.uid.clone(), b.id, b.task)).collect();
         let closing_before: Vec<workbook::WorkbookId> =
             m.workbooks.list.iter().filter(|book| book.closing.is_some()).map(|book| book.id).collect();
         let until = |m: &Model| -> Vec<(workbook::WorkbookId, Option<u64>)> {
@@ -5989,13 +5989,16 @@ impl Run {
             ensure!(read || follows, "{origin:?}'s {action:?} moved task {id} to {worktree:?}");
         }
         // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
-        // but one of no task it left with no tab, which nothing could show again.
+        // but one it left with no task (none before, or its task gone: seed 959) and no tab, which
+        // nothing could show again.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
             let stranded = |uid: &String| {
-                free_before
-                    .iter()
-                    .any(|(was, id)| was == uid && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id: *id }))
+                books_listed_before.iter().any(|(was, id, task)| {
+                    was == uid
+                        && task.is_none_or(|task| m.tasks.live(task).is_none())
+                        && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id: *id })
+                })
             };
             let gone: Vec<&String> = listed_before.iter().filter(|uid| !now.contains(uid) && !stranded(uid)).collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
@@ -12414,6 +12417,21 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::CloseTab { index: None }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 959: a task's workspace, its last tab closed, lost its task to a restore and went, as one
+/// left with no task and no tab does; the check took that for a client closing it.
+#[test]
+fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
+    replay(&[
+        Action::NewTab.sent_by(Origin::User),
+        Action::TaskFromLine { line: "fix #Ottospace".into(), known: Known::default(), open: true }
+            .sent_by(Origin::User),
+        Action::CloseTabAsked { index: None, running: vec![Running { pane: 1, program: None, background: false }] }
+            .sent_by(Origin::User),
+        restore_tasks("[]", 0).sent_by(Origin::Socket),
     ])
     .unwrap();
 }
