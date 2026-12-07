@@ -1142,11 +1142,12 @@ impl Transcript {
         }
     }
 
-    /// The user's answer to the first card: its ticket, or `None` (no card; Allow on a cut card
-    /// not yet expanded). A card is answered once: it is gone after.
-    pub fn answer(&mut self, allow: bool) -> Option<u64> {
+    /// The user's answer to the first card, at `at` (0: unknown): its ticket, or `None` (no card;
+    /// Allow on a cut card not yet expanded). A card is answered once: it is gone after.
+    pub fn answer(&mut self, allow: bool, at: u64) -> Option<u64> {
         let card = self.cards.front().filter(|card| !allow || card.allowable())?.clone();
         self.cards.pop_front();
+        self.prompts_answered((at > 0).then_some(at));
         let (tool, label) = (card.tool, card.label);
         let notice = match (allow, card.ask.is_some()) {
             (_, true) => Notice::Declined,
@@ -1157,6 +1158,13 @@ impl Transcript {
         Some(card.ticket)
     }
 
+    /// The last card gone: the user's wait on prompts ends (`Spent::answered`).
+    fn prompts_answered(&mut self, at: Option<u64>) {
+        if self.cards.is_empty() {
+            self.spent.answered(at);
+        }
+    }
+
     /// The first card's question form, to move or pick in.
     pub fn form_mut(&mut self) -> Option<&mut Form> {
         self.cards.front_mut()?.ask.as_mut()
@@ -1164,9 +1172,10 @@ impl Transcript {
 
     /// ↵ on the first card, a question card: its ticket and the answers, once each question has
     /// one; it is gone after. Else `None`, and the cursor on the question unanswered.
-    pub fn reply(&mut self) -> Option<(u64, Vec<Chosen>)> {
+    pub fn reply(&mut self, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let chosen = self.form_mut()?.submit()?;
         let card = self.cards.pop_front()?;
+        self.prompts_answered((at > 0).then_some(at));
         let form = card.ask.as_ref()?;
         // The card folds to a line: how many were answered, and the answers (drawn only).
         let note = NoteKind::Answered { answered: form.answers(), of: form.questions.len() };
@@ -1365,9 +1374,13 @@ impl Transcript {
                     self.settle();
                     let ask = Form::new(questions);
                     self.cards.push_back(Card { ticket, tool, label, detail, len, cut, claim, expanded: false, ask });
+                    self.spent.ask(self.time(at));
                 }
             }
-            Event::PermissionClosed { ticket } => self.cards.retain(|card| card.ticket != ticket),
+            Event::PermissionClosed { ticket } => {
+                self.cards.retain(|card| card.ticket != ticket);
+                self.prompts_answered(self.time(at));
+            }
             Event::AutoDenied { tool, label, reason, detail } => {
                 self.push(Entry::AutoDenied { tool, label, reason, detail })
             }
@@ -2246,18 +2259,34 @@ mod tests {
     /// A cut request is not allowed until opened in full; each is answered once; a second
     /// request queues behind the first; a withdrawn one goes.
     #[test]
+    fn the_time_a_card_waits_is_the_users_in_where_the_time_went() {
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(permission(8, false), 1_000);
+        t.fold(permission(9, false), 2_000);
+        // The first answered at 30 s: the second still waits; the last at 41 s.
+        assert_eq!(t.answer(true, 30_000), Some(8));
+        assert_eq!(t.answer(true, 41_000), Some(9));
+        let w = t.spent.view(50_000, None, false).unwrap_or_else(|| panic!("a wait"));
+        let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
+        assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
+        // The model 0–1 s and 41–50 s, of 50 s.
+        assert_eq!((w.total.as_deref(), w.model), (Some("50s"), Some(20)));
+    }
+
+    #[test]
     fn cards_are_answered_once_in_order_and_a_cut_one_only_once_expanded() {
         let mut t = Transcript::default();
         t.fold(permission(7, true), 1);
         t.fold(permission(8, false), 2);
         t.fold(permission(7, true), 3);
         assert_eq!(t.cards.len(), 2, "the same request twice is one card");
-        assert_eq!(t.answer(true), None, "cut and not opened: no Allow");
+        assert_eq!(t.answer(true, 0), None, "cut and not opened: no Allow");
         t.expand();
-        assert_eq!(t.answer(true), Some(7));
+        assert_eq!(t.answer(true, 0), Some(7));
         assert_eq!(t.cards.front().map(|c| c.ticket), Some(8));
-        assert_eq!(t.answer(false), Some(8));
-        assert_eq!((t.answer(false), t.answer(true)), (None, None), "nothing left to answer");
+        assert_eq!(t.answer(false, 0), Some(8));
+        assert_eq!((t.answer(false, 0), t.answer(true, 0)), (None, None), "nothing left to answer");
         t.fold(permission(9, false), 4);
         t.fold(Event::PermissionClosed { ticket: 9 }, 5);
         assert!(t.cards.is_empty());
