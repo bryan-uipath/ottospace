@@ -184,7 +184,9 @@ import type {
   SkillsBar,
   SkillRow,
   ChangesBar,
+  ChangesBase,
   ChangeRow,
+  StackChip,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -1919,6 +1921,26 @@ function changesBar(value: unknown, at: string): ChangesBar {
     pr: bool(o.pr, `${at}.pr`),
     branch: orNull(branch)(o.branch, `${at}.branch`),
     rows: list(changeRow)(o.rows, `${at}.rows`),
+    base: changesBase(o.base, `${at}.base`),
+    stack: list(stackChip)(o.stack, `${at}.stack`),
+  };
+}
+
+function changesBase(value: unknown, at: string): ChangesBase {
+  const o = fields(value, at);
+  return {
+    picked: bool(o.picked, `${at}.picked`),
+    gone: bool(o.gone, `${at}.gone`),
+    choices: num(o.choices, `${at}.choices`),
+    button: orNull(rect)(o.button, `${at}.button`),
+  };
+}
+
+function stackChip(value: unknown, at: string): StackChip {
+  const o = fields(value, at);
+  return {
+    place: oneOf(["root", "parent", "me", "child"] as const, "a stack chip's place")(o.place, `${at}.place`),
+    rect: orNull(rect)(o.rect, `${at}.rect`),
   };
 }
 
@@ -2348,7 +2370,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "skills", "calendar", "marks", "transcript",
+      "terminal_here", "open_link", "copy_link", "model", "base", "skills", "calendar", "marks", "transcript",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);

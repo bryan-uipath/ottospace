@@ -23797,6 +23797,85 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    // main › store (#683) › store-new (#684) › feature (#685, checked out) › docs (#686): a file each.
+    let root = support::temp(&format!("ottospace-e2e-changes-stack-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |file: &str| {
+        std::fs::write(app.join(file), "made-up\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    commit("a.rs");
+    for (branch, file) in [("store", "s1.rs"), ("store-new", "s2.rs"), ("feature", "s3.rs")] {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        commit(file);
+    }
+    let pr = |n: u32, head: &str, base: &str| {
+        json!({"number": n, "title": format!("Secret title {n}"), "headRefName": head, "baseRefName": base,
+            "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false})
+    };
+    let answer = json!([
+        pr(683, "store", "main"),
+        pr(684, "store-new", "store"),
+        pr(685, "feature", "store-new"),
+        pr(686, "docs", "feature")
+    ]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app_s),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        CHANGES,
+    ];
+    let otto = Otto::launch_with("changes-stack", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    // The branch group read from n files, its strip drawn.
+    let branch = |o: &Otto, n: usize, picked: bool| {
+        let s = o.drawn();
+        let bar = s["changes_bar"].clone();
+        let rows = bar["rows"].as_array()?.iter().filter(|r| r["area"] == "branch").count();
+        let drawn = bar["stack"].as_array()?.iter().all(|c| !c["rect"].is_null());
+        (bar["branch"] == "read" && rows == n && bar["base"]["picked"] == picked && drawn).then_some(s)
+    };
+    // This pull request alone, from its parent's branch: s3.rs.
+    let state = otto.wait_for("the pull request's own change", |o| branch(o, 1, false));
+    let places: Vec<&Value> = state["changes_bar"]["stack"].as_array().unwrap().iter().map(|c| &c["place"]).collect();
+    assert_eq!(places, [&json!("root"), &json!("parent"), &json!("parent"), &json!("me"), &json!("child")]);
+    assert_eq!(state["changes_bar"]["base"]["choices"], 4);
+    assert!(!state.to_string().contains("store-new") && !state.to_string().contains("Secret"), "no name in the state");
+    // `b`: the menu, its words drawn, never in the state (`Model::menu_label`); the whole stack: s1–s3.
+    let menu = otto.user_key("b")["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+    assert_eq!((labels, &menu["selected"]), (vec!["Base"; 4], &json!(0)));
+    otto.user_key("down down enter");
+    otto.wait_for("the whole stack's change", |o| branch(o, 3, true));
+    // A click on #683's chip: with #684, s2 and s3.
+    let state = otto.wait_for("the strip", |o| branch(o, 3, true));
+    otto.user_click(at(rect(&state["changes_bar"]["stack"][1]["rect"]), 0.5, 0.5));
+    let state = otto.wait_for("with its parent", |o| branch(o, 2, true));
+    // #684's chip is the default: no pick. #686's, on this one, does nothing.
+    otto.user_click(at(rect(&state["changes_bar"]["stack"][2]["rect"]), 0.5, 0.5));
+    let state = otto.wait_for("back to the default", |o| branch(o, 1, false));
+    otto.user_click(at(rect(&state["changes_bar"]["stack"][4]["rect"]), 0.5, 0.5));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(branch(&otto, 1, false).is_some(), "a child's chip picks nothing");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     // A made-up routine due every second, run by the agents crate's stand-in `claude`, whose
     // first turn asks: the run waits on the user, so later seconds pass over it.

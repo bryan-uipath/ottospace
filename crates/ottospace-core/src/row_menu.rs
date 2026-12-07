@@ -67,6 +67,9 @@ pub enum Item {
     CopyLink,
     /// The shown conversation's agent on another model: the runner's listed model at this place.
     Model(u8),
+    /// The Changes section's branch group read from another base: the choice at this place
+    /// (`Model::changes_choices`).
+    Base(u8),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
@@ -110,6 +113,7 @@ impl Item {
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
+            Item::Base(_) => "base",
             Item::Tool(section) => section.name(),
             Item::TranscriptShow => "transcript",
         }
@@ -145,6 +149,7 @@ impl Item {
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
+            Item::Base(_) => "Base",
             Item::Tool(section) => section.label(),
             Item::TranscriptShow => "Transcript",
         }
@@ -172,6 +177,8 @@ pub enum MenuOf {
     Model(crate::talk::Subject),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
+    /// The base button of the Changes section's branch group (`b` in list mode).
+    ChangesBase,
 }
 
 impl From<ListRow> for MenuOf {
@@ -251,6 +258,10 @@ impl Model {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
             }
+            MenuOf::ChangesBase => {
+                let count = self.changes_choices().len().min(u8::MAX.into());
+                return (0..count as u8).map(Item::Base).collect();
+            }
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -313,6 +324,15 @@ impl Model {
                 let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
                 if on { format!("✓ {short}") } else { short }
             }
+            // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
+            Item::Base(at) => {
+                let Some(choice) = self.changes_choices().into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
+                let on = self.changes_bar.pick.as_ref().map(|pick| &pick.base) == choice.base.as_ref();
+                let check = if on { "✓ " } else { "" };
+                format!("{check}{} · {}", choice.label, choice.why)
+            }
             item => item.label().into(),
         }
     }
@@ -328,6 +348,7 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::ChangesBase => self.sidebar == Some(Section::Changes) && self.changes_root().is_some(),
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show.
@@ -392,6 +413,10 @@ impl Model {
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
                 return Some(Action::TalkModel { model });
+            }
+            (MenuOf::ChangesBase, Item::Base(at)) => {
+                let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
+                return Some(Action::ChangesBase { base });
             }
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
@@ -474,6 +499,7 @@ impl Model {
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
+            Action::ChangesBase { base } => self.changes_base(base),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),

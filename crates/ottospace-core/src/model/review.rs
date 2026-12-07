@@ -63,8 +63,12 @@ impl Model {
         files: Option<Vec<File>>,
         cut: bool,
     ) {
-        let Some(change) = self.changes.get_mut(&root).filter(|change| change.asked == asked) else { return };
         let base = base.filter(|base| asked.contains(base));
+        // The Changes section's own read, from the base the user picked.
+        let own = self.changes_bar.own.as_mut().filter(|own| own.asked == asked);
+        let own = own.filter(|_| self.changes_bar.root.as_deref() == Some(root.as_str()));
+        let shared = self.changes.get_mut(&root).filter(|change| change.asked == asked);
+        let Some(change) = own.or(shared) else { return };
         let listing = match (base, files) {
             (None, _) => Listing::NoBase,
             (Some(_), None) => Listing::Unread,
@@ -157,7 +161,9 @@ impl Model {
     /// Each change asked, by its checkout, with its bases and its ask's number: the shell reads one
     /// again when the number moves.
     pub fn changes_asked(&self) -> Vec<(&str, &[String], u64)> {
-        self.changes.iter().map(|(root, change)| (root.as_str(), change.asked.as_slice(), change.asking)).collect()
+        let own = self.changes_bar.root.as_deref().zip(self.changes_bar.own.as_deref());
+        let all = self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(own);
+        all.map(|(root, change)| (root, change.asked.as_slice(), change.asking)).collect()
     }
 
     /// The checkouts whose change is wanted: each review list's, with the code city each city's on
@@ -186,6 +192,7 @@ impl Model {
     /// (`Model::changes_asked`); one review for each review
     /// pane, holding its checkout's change, its cursor on a file of it.
     pub(super) fn settle_reviews(&mut self) {
+        self.settle_changes_base();
         let wanted = self.changes_wanted();
         self.changes.retain(|root, _| wanted.contains(root));
         for root in wanted {
