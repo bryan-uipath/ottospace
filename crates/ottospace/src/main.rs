@@ -78,6 +78,7 @@ mod bug;
 mod calendar;
 mod caps_return;
 mod changes;
+mod chat_page;
 mod chat_select;
 mod child;
 mod city;
@@ -2293,6 +2294,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.chat_page_heard(window, cx);
                         cx.notify()
                     });
                     if told.is_err() {
@@ -10962,6 +10964,9 @@ impl Render for Workspace {
             pages.iter().map(|(id, page)| (*id, self.page_url(page), shown.contains(id), keyboard == Some(*id)));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        // The conversation's page, kept warm once opened, painting only while on show.
+        let chat_shown = self.chat_page_subject().is_some();
+        self.web.chat_sync(self.chat_page_on(), chat_shown);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

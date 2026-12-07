@@ -206,6 +206,7 @@ export type Feature =
   | "place_box"
   | "skills"
   | "suggested_reply"
+  | "web_conversation"
   | "changes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
@@ -996,6 +997,14 @@ export interface MenuRow {
   detail: string;
   /** The characters of `name`, by index, that match what is typed. */
   matched: number[];
+}
+
+/** The conversation's page (`drawer.page`): counts only. */
+export interface ChatPage {
+  on: boolean;
+  ready: boolean;
+  rows: { groups: number; open: number; calls: number; says: number; working: boolean } | null;
+  controls: number;
 }
 
 /** The dropdown that finishes the tag at the cursor of the new-task box. */
@@ -2761,6 +2770,12 @@ export interface Snapshot {
      * kinds of link the user opened (a test run opens none).
      */
     native: { chats: Record<string, NativeChat>; opened: ("web" | "file")[] };
+    /**
+     * The transcript as a page (`web_conversation`, the web build): `on` (the flag on, Chromium
+     * running), `ready` (the page loaded), its rows' counts once sent, and how many controls it
+     * reported. Never a word.
+     */
+    page: ChatPage;
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the

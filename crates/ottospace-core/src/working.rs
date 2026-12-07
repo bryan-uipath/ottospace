@@ -52,7 +52,7 @@ pub fn line(tool: Option<&str>, since: u64, now: u64, calm: bool) -> String {
 
 /// A token count as Claude Code says it: `999`, `1.2k`, `12k`, `1.2M`. Rounded down: never more
 /// than was spent.
-fn tokens(n: u64) -> String {
+pub(crate) fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..10_000 => format!("{}.{}k", n / 1_000, n % 1_000 / 100),

@@ -5233,6 +5233,7 @@ impl Run {
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
         let paned_was = m.paned_talk();
+        let tabs_were = m.tools_left();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -5289,7 +5290,9 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref());
+            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421).
+            let undrawn = tabs_were && !m.tools_left() && m.welcome_shown();
+            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
@@ -12192,6 +12195,17 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
     replay(&[
         set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes turned off by the settings file: the welcome, which had no drawer, is in it again.
+/// That is the flag's own undoing, not a client opening the drawer over the user's work.
+#[test]
+fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
+    replay(&[
+        set_features(&["ax_mode", "task_names", "pane_tabs", "skills", "web_conversation"]).sent_by(Origin::System),
+        set_features(&["place_box", "task_names", "suggested_reply", "web_conversation"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
