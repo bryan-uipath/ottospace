@@ -562,10 +562,11 @@ pub struct Group {
 }
 
 impl Group {
-    /// Its first call's start to its last call's end, or `now` while one runs, ms (`items` as
-    /// given to `groups`). `None`: a call's time unknown.
+    /// Its first own call's start to its last one's end, or `now` while one runs, ms (`items` as
+    /// given to `groups`): the calls its `calls` counts. `None`: a call's time unknown.
     pub fn took(&self, items: &[&Item], now: u64) -> Option<u64> {
-        let calls = items[self.items.clone()].iter().filter(|item| matches!(item.entry, Entry::Tool { .. }));
+        let calls =
+            items[self.items.clone()].iter().filter(|item| matches!(item.entry, Entry::Tool { parent: None, .. }));
         let (mut first, mut last) = (u64::MAX, 0);
         for item in calls {
             let Entry::Tool { since: Some(since), .. } = item.entry else { return None };
@@ -1217,6 +1218,17 @@ impl Transcript {
                         *kept = Some(output);
                     }
                 }
+                // A watched file's Agent call is two rows of one id (its call, its sub-agent): its
+                // end ends both, or the first would run, and count, for ever.
+                let older = self.items.iter_mut().rev().filter_map(|item| match &mut item.entry {
+                    Entry::Tool { id: of, state: state @ Call::Running, ended, .. } if *of == id => {
+                        Some((state, ended))
+                    }
+                    _ => None,
+                });
+                for (state, ended) in older {
+                    (*state, *ended) = (if failed { Call::Failed } else { Call::Done }, (*ended).max(when));
+                }
                 if grew > 0 {
                     self.bytes += grew;
                     self.trim();
@@ -1386,11 +1398,12 @@ impl Transcript {
         }
     }
 
-    /// Calls still running when their turn ends never finished: shown as failed, ended `when`.
+    /// Calls still running when their turn ends never finished: shown as failed, ended `when`
+    /// (a task's end, already there, stays: its row shows the task).
     fn end_calls(&mut self, when: Option<u64>) {
         for item in &mut self.items {
             if let Entry::Tool { state: state @ Call::Running, ended, .. } = &mut item.entry {
-                (*state, *ended) = (Call::Failed, when);
+                (*state, *ended) = (Call::Failed, ended.or(when));
             }
         }
     }
@@ -1770,6 +1783,38 @@ mod tests {
     }
 
     #[test]
+    fn a_watched_agent_calls_two_rows_end_together() {
+        let mut t = Transcript::default();
+        let agent = |parent: Option<&str>| Event::ToolStart {
+            id: "g".into(),
+            parent: parent.map(str::to_string),
+            tool: "Agent".into(),
+            station: crate::activity::Station::Agents,
+            label: "Explore".into(),
+            detail: Text::default(),
+            diff: None,
+            gist: None,
+        };
+        t.fold(Event::Recorded { at: 1_000 }, 0);
+        t.fold(agent(None), 0);
+        t.fold(agent(Some("")), 0);
+        t.fold(Event::Recorded { at: 61_000 }, 0);
+        t.fold(call_end("g"), 0);
+        assert_eq!(took(&t, 999_999), [Some((60_000, false)), Some((60_000, false))]);
+    }
+
+    #[test]
+    fn a_tasks_end_stays_when_its_turn_ends_before_its_call() {
+        let mut t = Transcript::default();
+        t.fold(call_start("a"), 2);
+        t.fold(Event::Subtask { id: Some("a".into()), description: text("x") }, 2);
+        let ended = Event::SubtaskEnded { id: Some("a".into()), status: Status::Completed, summary: text("ok") };
+        t.fold(ended, 4);
+        t.fold(Event::TurnFinished { outcome: Outcome::Interrupted }, 5);
+        assert_eq!(took(&t, 9)[0], Some((2, false)));
+    }
+
+    #[test]
     fn a_groups_time_is_its_first_start_to_its_last_end_or_now() {
         let mut t = Transcript::default();
         t.fold(call_start("a"), 0);
@@ -1783,6 +1828,20 @@ mod tests {
         let items: Vec<&Item> = t.items().collect();
         assert_eq!(group.took(&items, 99_000), Some(48_000));
         assert_eq!(t.summary().groups[0].took_ms, Some(48_000));
+        // A sub-agent's call still running: its calls are not the group's, as its count's are not.
+        let sub = Event::ToolStart {
+            id: "c".into(),
+            parent: Some("b".into()),
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: "ls".into(),
+            detail: text("ls"),
+            diff: None,
+            gist: None,
+        };
+        t.fold(sub, 50_000);
+        let items: Vec<&Item> = t.items().collect();
+        assert_eq!(groups(&items, |_| false)[0].took(&items, 99_000), Some(48_000));
         // One call's time unknown: the group's too.
         let mut t = Transcript::default();
         for (at, event) in [(1, Event::Recorded { at: 0 }), (1, call_start("a")), (2, call_end("a"))] {

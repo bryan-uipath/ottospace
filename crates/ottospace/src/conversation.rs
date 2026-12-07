@@ -1436,7 +1436,10 @@ impl Workspace {
             }
             Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
                 let mark = self.call_mark(subject, state.with(*task));
-                let time = item.entry.took(crate::now_ms()).map(ottospace_core::transcript::call_time);
+                // A running clock ticks on the spinner's frames: none while it is still, so no time then.
+                let ticks = !self.working_still(subject);
+                let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
+                let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
                 let row = match gist {
                     Some(gist) => {
@@ -1594,7 +1597,8 @@ impl Workspace {
         let count = |state| group.calls.iter().filter(|call| **call == state).count();
         let (done, failed, n) = (count(Call::Done), count(Call::Failed), group.calls.len());
         // `6 calls · 48s`: its first call's start to its last's end, or now while one runs.
-        let calls = match group.took(all, crate::now_ms()) {
+        let ticks = count(Call::Running) == 0 || !self.working_still(subject);
+        let calls = match group.took(all, crate::now_ms()).filter(|_| ticks) {
             Some(ms) => format!("{n} calls · {}", ottospace_core::transcript::lasted(ms)),
             None => format!("{n} calls"),
         };
