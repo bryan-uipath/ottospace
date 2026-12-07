@@ -13,7 +13,9 @@ each composer, one at a time (the app times each key to the frame that shows its
 `drawer.page.echo`); then --reopens closes and opens the drawer again. --first launches that many
 instances with the flag on from the start, each timing the conversation's first show: the user's
 Start in its drawer to the first frame that draws the page (and the frames without its rows before
-it). Prints p50 / p95 per stage; --out keeps the raw trace, --json the numbers.
+it). Prints p50 / p95 per stage; --out keeps the raw trace, --json the numbers. --record films the
+window (ScreenCaptureKit, `record_start`) over the clicks and keys, and times each to the first frame
+the window server showed with a pixel changed (`shown_us`): measured, not modelled.
 """
 
 import argparse
@@ -337,13 +339,58 @@ def mark(trace, ev):
         f.write(json.dumps({"us": time.time() * 1e6, "ev": ev}) + "\n")
 
 
+def recorded(frames_dir):
+    """The recording's frames, each `(shown_us, n)`, by when the window server showed it."""
+    rows = []
+    with open(os.path.join(frames_dir, "frames.jsonl")) as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("shown_us"):
+                rows.append((row["shown_us"], row["n"]))
+    return sorted(rows)
+
+
+def shown_after(frames_dir, frames, at):
+    """When the first frame shown after `at` with a pixel unlike the one on show at `at` showed
+    (µs), or NaN."""
+    pixels = lambda n: open(os.path.join(frames_dir, f"{n}.bgra"), "rb").read()
+    before = [n for us, n in frames if us <= at]
+    if not before:
+        return float("nan")
+    was = pixels(before[-1])
+    for us, n in frames:
+        if us > at and us < at + 500e3 and pixels(n) != was:
+            return us
+    return float("nan")
+
+
+def measured(events, frames_dir, spans):
+    """Each event kind in each window `(title, ev, from, to)` to its first changed frame shown."""
+    frames = recorded(frames_dir)
+    out = {}
+    for title, ev, a, b in spans:
+        if not a:
+            continue
+        times = [e["us"] for e in events if e["ev"] == ev and a <= e["us"] < b]
+        rows = [{"→ SHOWN (measured)": (shown_after(frames_dir, frames, t) - t) / 1000} for t in times]
+        out[title] = table(f"{title}, filmed", rows, "events")
+    return out
+
+
 def session(args, result):
     """Clicks, keys and reopens in one instance: native first, then the page."""
     inst = shot.Instance(args.bin, "chat-page", env_of(args))
     trace = os.path.join(inst.root, "trace.jsonl")
+    frames_dir = os.path.join(inst.root, "recording")
     try:
         setup(inst, args)
         inst.settle(1000)
+        if args.record:
+            inst.ok({"cmd": "record_start", "dir": frames_dir})
+            inst.wait("the recording's first frame", lambda: bool(recorded(frames_dir)), timeout=10)
         mark(trace, "x_native")
         clicks(inst, args)
         if args.keys:
@@ -367,6 +414,8 @@ def session(args, result):
             result["keys_page"] = type_keys(inst, args.keys, args.key_gap)
             mark(trace, "x_keys_end")
             inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
+        if args.record:
+            inst.ok({"cmd": "record_stop"})
         if args.reopens:
             mark(trace, "x_reopen")
             for _ in range(args.reopens):
@@ -382,13 +431,24 @@ def session(args, result):
             time.sleep(args.idle_s)
             mark(trace, "x_rest_end")
         time.sleep(0.3)
-        result.update(analyze(read(trace), args))
+        events = read(trace)
+        result.update(analyze(events, args))
+        if args.record:
+            w = lambda a, b: window(events, a, b)
+            result["filmed"] = measured(events, frames_dir, [
+                ("Native drawer: click", "toggle", *w("x_native", "x_flag")),
+                ("Native field: key", "key", *w("x_nkeys", "x_nkeys_end")),
+                ("Page: click", "up", *w("x_page", "x_page_end")),
+                ("Page: key", "key", *w("x_keys", "x_keys_end")),
+            ])
         for side in ("keys_native", "keys_page"):
             if side in result:
                 print(f"  echo, {side} (the app's, key to the frame that shows it): {result[side]}")
     finally:
         if args.out and os.path.exists(trace):
             shutil.copy(trace, args.out)
+        if args.out and os.path.isdir(frames_dir):
+            shutil.copytree(frames_dir, f"{args.out}.frames", dirs_exist_ok=True)
         inst.close()
 
 
@@ -510,6 +570,7 @@ def main():
     ap.add_argument("--long", type=int, default=0, help="a made-up turn of N replies and 3N calls")
     ap.add_argument("--group", type=int, default=9, help="the group head clicked, by id (-1: the last on show)")
     ap.add_argument("--env", action="append", default=[], help="K=V for the instance")
+    ap.add_argument("--record", action="store_true", help="film the window: clicks and keys to the frame shown")
     ap.add_argument("--out")
     ap.add_argument("--json")
     args = ap.parse_args()

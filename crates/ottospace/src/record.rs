@@ -1,7 +1,8 @@
 //! A test run's recording of its own window (`record_start`, `record_stop`), for
 //! `scripts/shot --record`. ScreenCaptureKit streams the window, all of it though only a sliver
 //! is on screen, at up to 60 frames a second; each frame it sends (one per change) is written
-//! as raw BGRA, `<n>.bgra`, with a line in `frames.jsonl`: `{"n":0,"ms":..,"w":1400,"h":900}`.
+//! as raw BGRA, `<n>.bgra`, with a line in `frames.jsonl`: `{"n":0,"ms":..,"w":1400,"h":900}`,
+//! and `shown_us`: when the window server showed it, µs since the epoch (`scripts/chat-latency`).
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -41,12 +42,26 @@ impl SCStreamOutputTrait for Writer {
         if fs::write(self.dir.join(format!("{n}.bgra")), pixels).is_err() {
             return;
         }
-        let line = serde_json::json!({ "n": n, "ms": crate::now_ms(), "w": w, "h": h });
+        let shown_us = sample.display_time().map(epoch_us);
+        let line = serde_json::json!({ "n": n, "ms": crate::now_ms(), "w": w, "h": h, "shown_us": shown_us });
         // One write a line: a reader never sees half of one.
         if let Ok(mut index) = self.index.lock() {
             let _ = index.write_all(format!("{line}\n").as_bytes());
         }
     }
+}
+
+/// Host time `mach` (`mach_absolute_time`'s ticks) as µs since the epoch, by its distance from now.
+// libc points these at the `mach2` crate, not a dependency; they still work.
+#[allow(deprecated)]
+fn epoch_us(mach: u64) -> f64 {
+    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+    // SAFETY: fills the struct it is given.
+    unsafe { libc::mach_timebase_info(&mut base) };
+    // SAFETY: no arguments.
+    let now = unsafe { libc::mach_absolute_time() };
+    let ago_ns = (now as f64 - mach as f64) * f64::from(base.numer) / f64::from(base.denom.max(1));
+    crate::chat_trace::now_us() - ago_ns / 1000.
 }
 
 /// Starts recording window `id`, `size` points, at one pixel a point, into the folder `dir`.
