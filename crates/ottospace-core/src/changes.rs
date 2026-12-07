@@ -151,9 +151,8 @@ pub struct Chip {
 /// e.g. #685 on #684's branch, #684 on main: `main › #684 › #685`.
 pub fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
     let own = |pr: &&crate::prs::Pr| !pr.is_cross_repository && pr.number != me.number;
-    let chip = |place, pr: &crate::prs::Pr| {
-        Some(Chip { place, number: Some(pr.number), name: pr.head_ref_name.clone()? })
-    };
+    let chip =
+        |place, pr: &crate::prs::Pr| Some(Chip { place, number: Some(pr.number), name: pr.head_ref_name.clone()? });
     let mut parents = Vec::new();
     let mut base = me.base_ref_name.clone();
     while let Some(name) = base.take() {
@@ -170,7 +169,8 @@ pub fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
             }
         }
     }
-    let children = prs.iter().filter(own).filter(|pr| pr.base_ref_name.is_some() && pr.base_ref_name == me.head_ref_name);
+    let children =
+        prs.iter().filter(own).filter(|pr| pr.base_ref_name.is_some() && pr.base_ref_name == me.head_ref_name);
     parents.reverse();
     parents.into_iter().chain(chip(Place::Me, me)).chain(children.filter_map(|pr| chip(Place::Child, pr))).collect()
 }
@@ -201,7 +201,11 @@ pub fn choices(stack: &[Chip]) -> Vec<Choice> {
                 } else {
                     format!("{}–{}", number(&stack[from + 1]), number(&stack[me - 1]))
                 };
-                all.push(choice(Some(&stack[from].name), format!("With {with}"), format!("vs {}", number(&stack[from]))));
+                all.push(choice(
+                    Some(&stack[from].name),
+                    format!("With {with}"),
+                    format!("vs {}", number(&stack[from])),
+                ));
             }
             if me > 1 {
                 let why = format!("{}–{} vs {}", number(&stack[1]), number(&stack[me]), stack[0].name);

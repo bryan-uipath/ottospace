@@ -68,7 +68,9 @@ fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Opti
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(has) else { return (None, None, false) };
+    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(has) else {
+        return (None, None, false);
+    };
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
@@ -89,7 +91,8 @@ impl Workspace {
         let asked = self.model.changes_asked();
         let reader = &mut self.review_reader;
         reader.sent.retain(|sent| asked.iter().any(|(_, _, at)| at == sent));
-        let fresh: Vec<(&str, &[String], u64)> = asked.into_iter().filter(|(_, _, at)| !reader.sent.contains(at)).collect();
+        let fresh: Vec<(&str, &[String], u64)> =
+            asked.into_iter().filter(|(_, _, at)| !reader.sent.contains(at)).collect();
         if !fresh.is_empty() {
             let roots = self.model.checkout_roots();
             for (root, bases, at) in fresh {

@@ -23818,7 +23818,12 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
         json!({"number": n, "title": format!("Secret title {n}"), "headRefName": head, "baseRefName": base,
             "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false})
     };
-    let answer = json!([pr(683, "store", "main"), pr(684, "store-new", "store"), pr(685, "feature", "store-new"), pr(686, "docs", "feature")]);
+    let answer = json!([
+        pr(683, "store", "main"),
+        pr(684, "store-new", "store"),
+        pr(685, "feature", "store-new"),
+        pr(686, "docs", "feature")
+    ]);
     std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
     let gh = root.join("gh");
     let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());

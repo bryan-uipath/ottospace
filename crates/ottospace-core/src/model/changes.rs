@@ -41,16 +41,17 @@ impl Model {
         self.changes_bar.pick.as_ref().map(|pick| pick.base.clone()).or(pr)
     }
 
-    /// The base's words on its button: the pick's (`vs #683`, `vs main · whole stack`, `vs last
-    /// commit`), else the pull request's parent or the base read (`vs main`).
+    /// The base's words on its button: a parent's number (`vs #683`), `vs last commit`, else the
+    /// branch (`vs main`: the whole stack's lit on its strip).
     pub fn changes_base_label(&self) -> String {
         let stack = self.changes_stack();
         let base = self.changes_base_ref();
-        let chip = stack.iter().find(|chip| chip.place != crate::changes::Place::Me && Some(&chip.name) == base.as_ref());
+        let chip =
+            stack.iter().find(|chip| chip.place != crate::changes::Place::Me && Some(&chip.name) == base.as_ref());
         match (base.as_deref(), chip) {
             (Some(crate::review::LAST_COMMIT), _) => "vs last commit".into(),
             (_, Some(Chip { number: Some(n), .. })) => format!("vs #{n}"),
-            (_, Some(root)) if self.changes_bar.pick.is_some() => format!("vs {} · whole stack", root.name),
+            (_, Some(root)) => format!("vs {}", root.name),
             _ => match self.changes_branch().map(|c| &c.listing) {
                 Some(crate::review::Listing::Read { base, .. }) => format!("vs {base}"),
                 _ => base.map_or("vs the default branch".into(), |base| format!("vs {base}")),
@@ -437,9 +438,13 @@ mod tests {
         let chips: Vec<(crate::changes::Place, Option<u32>)> =
             m.changes_stack().iter().map(|c| (c.place, c.number)).collect();
         use crate::changes::Place::*;
-        assert_eq!(chips, [(Root, None), (Parent, Some(683)), (Parent, Some(684)), (Me, Some(685)), (Child, Some(686))]);
+        assert_eq!(
+            chips,
+            [(Root, None), (Parent, Some(683)), (Parent, Some(684)), (Me, Some(685)), (Child, Some(686))]
+        );
         let choices = m.changes_choices();
-        let choices: Vec<(Option<&str>, &str)> = choices.iter().map(|c| (c.base.as_deref(), c.label.as_str())).collect();
+        let choices: Vec<(Option<&str>, &str)> =
+            choices.iter().map(|c| (c.base.as_deref(), c.label.as_str())).collect();
         assert_eq!(
             choices,
             [
@@ -451,7 +456,10 @@ mod tests {
         );
         assert_eq!(m.changes_base_label(), "vs #684");
         let mut alone = opened();
-        assert_eq!(alone.changes_choices().iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["The default branch", "The last commit"]);
+        assert_eq!(
+            alone.changes_choices().iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["The default branch", "The last commit"]
+        );
         prs(&mut alone, "feature", &[(9, "feature", "main"), (9, "feature", "main")]);
         assert!(alone.changes_stack().is_empty(), "two of one branch: none is surely its");
     }
@@ -477,8 +485,15 @@ mod tests {
         assert!(m.changes_asked().iter().any(|(root, bases, _)| *root == ROOT && *bases == asked.as_slice()));
         assert_eq!(m.changes.get(ROOT).map(|c| c.asked.clone()), Some(shared), "review lists keep theirs");
         assert_eq!(m.changes_rows().iter().filter(|r| r.area == Area::Branch).count(), 0, "reading");
-        assert_eq!(m.changes_base_label(), "vs main · whole stack");
-        let file = |path: &str| File { path: path.into(), from: None, status: Status::Added, added: 1, removed: 0, binary: false };
+        assert_eq!(m.changes_base_label(), "vs main");
+        let file = |path: &str| File {
+            path: path.into(),
+            from: None,
+            status: Status::Added,
+            added: 1,
+            removed: 0,
+            binary: false,
+        };
         let read = Action::ReviewListed {
             root: ROOT.into(),
             asked,
@@ -513,7 +528,11 @@ mod tests {
         assert_eq!(m.changes_base_label(), "vs last commit");
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
-        assert_eq!((m.changes_bar.pick.clone(), m.changes_bar.gone), (None, false), "another branch: quietly the default");
+        assert_eq!(
+            (m.changes_bar.pick.clone(), m.changes_bar.gone),
+            (None, false),
+            "another branch: quietly the default"
+        );
     }
 
     /// `b`'s menu: the choices, the one read checked; taking one picks it.

@@ -2060,7 +2060,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
-    |g| Action::ChangesBase { base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from) },
+    |g| Action::ChangesBase {
+        base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
+    },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;

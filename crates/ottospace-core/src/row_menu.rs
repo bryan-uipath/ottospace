@@ -326,7 +326,9 @@ impl Model {
             }
             // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
             Item::Base(at) => {
-                let Some(choice) = self.changes_choices().into_iter().nth(usize::from(at)) else { return String::new() };
+                let Some(choice) = self.changes_choices().into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
                 let on = self.changes_bar.pick.as_ref().map(|pick| &pick.base) == choice.base.as_ref();
                 let check = if on { "✓ " } else { "" };
                 format!("{check}{} · {}", choice.label, choice.why)

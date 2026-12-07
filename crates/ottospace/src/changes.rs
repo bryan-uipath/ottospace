@@ -207,7 +207,7 @@ impl Workspace {
         let base = div()
             .id("changes-base")
             .ml_auto()
-            .flex_none()
+            .flex_shrink()
             .flex()
             .gap_1()
             .px_1()
@@ -217,12 +217,16 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(colour))
             .cursor_pointer()
-            .child(format!("{} ▾", self.model.changes_base_label()))
+            .min_w_0()
+            .max_w(px(150.))
+            .child(cut_text(self.model.changes_base_label()).min_w_0())
+            .child(div().flex_none().child("▾"))
             .child(self.controls.mark("changes:base"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
             }));
-        let mut all = vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
+        let mut all =
+            vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
         all.extend(self.stack_strip(cx));
         if self.model.changes_bar.gone {
             let note = "The base picked is gone: back to the default";
