@@ -5480,9 +5480,9 @@ pub struct Model {
     /// The slot dialog, while open. In the state: its pane and what is ticked, never the
     /// window's title or identifier.
     pub slot_dialog: Option<slots::Dialog>,
-    /// A slot that waits the user's ⌘E pick is for: it ends when the pick opens there.
+    /// A slot that waits the user's ⌘E pick is for, and what was picked: it ends when that opens there.
     #[serde(skip)]
-    slot_pick: Option<PaneId>,
+    slot_pick: Option<(PaneId, slots::Pick)>,
     /// App panes a client or the app itself filled: their window closing closes them. The
     /// user's own stay, waiting as a slot (`slots::window_gone`).
     #[serde(skip)]
@@ -8287,6 +8287,7 @@ impl Model {
             }
             Action::NewWindowFailed { text } => {
                 if self.new_window.take().is_some() {
+                    self.slot_pick = None;
                     effects.push(Effect::Failed { text });
                 }
             }
@@ -8333,7 +8334,11 @@ impl Model {
                 let into_slot = self.focused.filter(|id| {
                     self.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Slot { .. })) && !picker.new_tab
                 });
-                self.slot_pick = into_slot.filter(|_| self.by_user && choice.is_some());
+                let pick = choice.as_ref().and_then(slots::Pick::of);
+                // A second "New window" while one is on its way is refused: the first keeps its pick.
+                if !(matches!(choice, Some(PickItem::NewWindow { .. })) && self.new_window.is_some()) {
+                    self.slot_pick = into_slot.filter(|_| self.by_user).zip(pick);
+                }
                 match choice {
                     // Same rule as an app: fill the focused pane if it is empty, else split it.
                     Some(PickItem::Terminal) => {
@@ -12521,8 +12526,11 @@ impl Model {
         self.leave_visual(effects);
         let target = beside.or(self.focused);
         // What the user picked into a slot that waits: its pane takes it, and the slot ends unless
-        // it is a window of the slot's own app. One filled meanwhile waits no more: the pick is stale.
-        let pick = self.slot_pick.take().filter(|slot| self.by_user && target == Some(*slot));
+        // it is a window of the slot's own app. One filled meanwhile waits no more, and another
+        // open is not the pick: either way the pick is stale.
+        let pick =
+            self.slot_pick.take().filter(|(slot, pick)| self.by_user && target == Some(*slot) && pick.takes(&kind));
+        let pick = pick.map(|(slot, _)| slot);
         if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }

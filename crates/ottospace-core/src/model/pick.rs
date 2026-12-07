@@ -98,6 +98,7 @@ impl Model {
     pub(super) fn new_window_came(&mut self, kind: Kind, effects: &mut Vec<Effect>) {
         let Some(wait) = self.new_window.take() else { return };
         if !matches!(kind, Kind::App { .. }) {
+            self.slot_pick = None;
             return;
         }
         let id = match (wait.tab_of, self.tabs.iter().position(|tab| tab.id == wait.tab)) {
@@ -126,6 +127,8 @@ impl Model {
                 self.open(kind, wait.axis, beside, effects)
             }
         };
+        // Opened in a background tab, it took no pick: the pick ends with it (#776).
+        self.slot_pick = None;
         // A slot owns no window: one given back, and the next it holds, stay open when it closes.
         let slot = self.slots.contains_key(&id);
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id && !slot) {
@@ -176,6 +179,7 @@ impl Model {
     /// No window came in time: a toast says so, and one that comes later stays outside.
     pub(super) fn new_window_late(&mut self, now: u64, effects: &mut Vec<Effect>) {
         if let Some(wait) = self.new_window.take_if(|wait| wait.since + new_window::WAIT_MS <= now) {
+            self.slot_pick = None;
             effects.push(Effect::Failed { text: new_window::late(&wait.app) });
         }
     }

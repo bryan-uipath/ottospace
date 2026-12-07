@@ -6,9 +6,44 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::{Action, Effect, Kind, Model, PaneId};
+use super::{Action, Effect, Kind, Model, PaneId, PickItem};
 use crate::marks::same_app;
 use crate::slot::{self, Look, Matching, Seen, Slot, Status, Test};
+
+/// What the user's ⌘E picked into a waiting slot: only an open of it ends the slot (#776).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Pick {
+    Terminal,
+    Web,
+    File,
+    Window(u32),
+    /// An app launched or a new window asked for: its window, whatever its name (`Code` for
+    /// Visual Studio Code).
+    App,
+}
+
+impl Pick {
+    /// What choosing `item` will open; none for a second step (an app's windows) or a sound.
+    pub(super) fn of(item: &PickItem) -> Option<Pick> {
+        match item {
+            PickItem::Terminal => Some(Pick::Terminal),
+            PickItem::Web => Some(Pick::Web),
+            PickItem::File => Some(Pick::File),
+            PickItem::Window { window, .. } => Some(Pick::Window(*window)),
+            PickItem::NewWindow { .. } | PickItem::Closed { .. } => Some(Pick::App),
+            PickItem::App { .. } | PickItem::Sound { .. } => None,
+        }
+    }
+
+    pub(super) fn takes(self, kind: &Kind) -> bool {
+        match (self, kind) {
+            (Pick::Terminal, Kind::Terminal) | (Pick::Web, Kind::Web { .. }) | (Pick::File, Kind::File { .. }) => true,
+            (Pick::Window(picked), Kind::App { window, .. }) => picked == *window,
+            (Pick::App, Kind::App { .. }) => true,
+            _ => false,
+        }
+    }
+}
 
 /// A slot as the model runs it. In the state: its status, how many windows match and its
 /// matching. What it selects, the windows it offers and passes over: never.
@@ -2490,5 +2525,53 @@ mod tests {
         m.update(Action::Open { kind: meetings(11, "Incident a"), axis: Right, beside: None });
         pick_into(&mut m, 2, "Meetings", meetings(11, "Incident a"));
         assert!(matches!(m.pane(2).map(|p| &p.kind), Some(Kind::Slot { .. })));
+    }
+
+    /// #776: a pick that opened nothing leaves the slot waiting at the user's next open.
+    fn still_waits(m: &mut Model) {
+        m.update(Action::Focus { pane: 2 });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        assert!(matches!(m.pane(2).map(|p| &p.kind), Some(Kind::Slot { .. })), "{:?}", m.pane(2));
+        assert!(m.slots.contains_key(&2));
+    }
+
+    #[test]
+    fn a_cancelled_file_pick_does_not_end_the_slot_at_the_next_open() {
+        let mut m = waiting(Matching::Manual);
+        m.update(Action::Focus { pane: 2 });
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![crate::model::PickItem::File] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        still_waits(&mut m);
+    }
+
+    #[test]
+    fn a_window_that_failed_to_host_does_not_end_the_slot_at_the_next_open() {
+        let mut m = waiting(Matching::Manual);
+        let pick = crate::model::PickItem::Window {
+            app: "Meetings".into(),
+            window: 11,
+            title: "x".into(),
+            pane: None,
+            frame: Default::default(),
+            subrole: String::new(),
+        };
+        m.update(Action::Focus { pane: 2 });
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![pick] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        still_waits(&mut m);
+    }
+
+    #[test]
+    fn a_new_window_that_came_in_a_background_tab_does_not_end_the_slot_at_the_next_open() {
+        let mut m = waiting(Matching::Manual);
+        m.update(Action::Focus { pane: 2 });
+        let new =
+            crate::model::PickItem::NewWindow { app: "Meetings".into(), bundle: Some(BUNDLE.into()), menu_item: true };
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![new] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        m.update(Action::NewTab);
+        m.update(Action::NewWindowCame { kind: meetings(40, "Incident new") });
+        m.update(Action::SelectTab { index: 0 });
+        still_waits(&mut m);
     }
 }
