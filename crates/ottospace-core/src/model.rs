@@ -5267,9 +5267,10 @@ pub struct Model {
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
     #[serde(skip)]
     ended: Vec<(String, String, u64)>,
-    /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
+    /// The sessions of the tasks read at start, each with when its agent ended (`None`: it ran at
+    /// the quit), and the first `now` after it (`settle_links`).
     #[serde(skip)]
-    left: (Vec<(String, String)>, Option<u64>),
+    left: (Vec<(String, String, Option<u64>)>, Option<u64>),
     /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
     #[serde(skip)]
     pub(crate) resume_left: Vec<crate::tasks::TaskId>,
@@ -9095,6 +9096,10 @@ impl Model {
                     let now = self.now;
                     self.ended.retain(|(r, i, at)| (r, i) != (&runner, &id) && now.saturating_sub(*at) <= ENDED_MS);
                     self.ended.push((runner, id, now));
+                    // Kept with the task: so after a restart too.
+                    if let Some(task) = subject.task() {
+                        self.tasks.ended(task, now);
+                    }
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
@@ -9715,13 +9720,21 @@ impl Model {
     }
 
     /// At start no agent of ours runs. A link kept as running is the last run's word: its task is
-    /// the user's to look at, and follows its session again. What any restored task's session file
-    /// shows from before this run is no work of now (`ours_at`), also one whose agent the user
-    /// stopped just before the quit; a process that holds it still counts.
+    /// the user's to look at, and follows its session again. What such a session's file shows
+    /// from before this run is no work of now (`ours_at`), nor what a stopped agent's shows from
+    /// before it ended (`Task::ended_at`); a process that holds it still counts.
     fn settle_links(&mut self) {
         let idle = |task: &&Task| !self.agent_runs(&Subject::Task(task.id));
-        let left = self.tasks.list.iter().filter(idle).filter_map(|task| task.session.as_ref());
-        let left: Vec<_> = left.map(|link| (link.runner.clone(), link.id.clone())).collect();
+        // Up to when its file's writes are ours: this run's start (`None`), or its agent's end.
+        let until = |task: &Task| {
+            let link = task.session.as_ref()?;
+            let until = match link.state {
+                Some(State::Running) => None,
+                _ => Some(task.ended_at?),
+            };
+            Some((link.runner.clone(), link.id.clone(), until))
+        };
+        let left: Vec<_> = self.tasks.list.iter().filter(idle).filter_map(until).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
         let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
         let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
@@ -9757,9 +9770,11 @@ impl Model {
 
     /// `ours`, of a session by runner and id whose file last changed at `last`.
     fn ours_at(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
-        // A restored task's session, not written since this run began: our agent ended with the app.
-        let before = self.left.1.is_some_and(|began| last.is_none_or(|last| last <= began));
-        if before && self.left.0.iter().any(|(r, i)| (r.as_str(), i.as_str()) == (runner, id)) {
+        // A restored task's session, not written since this run began (our agent ended with the
+        // app) or since its agent ended.
+        let left = self.left.0.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
+        let until = left.and_then(|(.., until)| until.map(|at| at + ENDED_GRACE_MS).or(self.left.1));
+        if self.left.1.is_some() && until.is_some_and(|until| last.is_none_or(|last| last <= until)) {
             return true;
         }
         self.ended.iter().any(|(r, i, at)| {
@@ -20622,14 +20637,16 @@ mod tests {
         assert_eq!(m.watch_target(), None);
     }
 
-    /// The user stopped a task's agent, then quit: its link was kept as needs you. Its file, written
-    /// by our agent a moment before the next start, is no other terminal's work: it is gone on with.
+    /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its
+    /// agent ended. Its file's writes up to then are ours after a restart: it is gone on with.
+    /// One written after (another terminal took it over, the app closed) is not.
     #[test]
     fn a_task_whose_agent_was_stopped_before_the_quit_is_gone_on_with_after_a_restart() {
+        const ENDED: u64 = 8_000_000;
         const NOW: u64 = 9_000_000;
         let kept = format!(
-            r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,
-                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+            r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,"ended_at":{ENDED},
+                "session":{{"runner":"codex","id":"{IDLE}","state":"needs_you"}}}}"#
         );
         let restored = |found: Found| {
             let mut m = Model::default();
@@ -20642,15 +20659,25 @@ mod tests {
             m
         };
         let states = |m: &Model| m.tasks.get(7).map(|task| (task.state, task.session.as_ref().and_then(|l| l.state)));
-        let idle = session("claude", IDLE, "/code/app/crates/core", false, 1_000);
-        let ours = Found { repo: "/code/app".into(), active: true, last_activity: Some(NOW - 1_000), ..idle };
+        let idle = session("codex", IDLE, "/code/app/crates/core", false, 1_000);
+        // Our agent's last write, a moment before it ended. A runner that records no process (Codex).
+        let ours = Found { repo: "/code/app".into(), active: true, last_activity: Some(ENDED - 1_000), ..idle };
         let mut m = restored(ours.clone());
         assert_eq!((states(&m), m.talk_note()), (Some((State::NeedsYou, Some(State::NeedsYou))), None));
-        assert_eq!(m.update(Action::TalkStart), [resumed(Subject::Task(7), "claude", IDLE, "/code/app/crates/core")]);
-        // Written since: another terminal is on it.
-        let m = restored(Found { last_activity: Some(NOW + 1), ..ours });
-        assert_eq!(states(&m), Some((State::Running, Some(State::Running))));
-        assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
+        assert_eq!(m.update(Action::TalkStart), [resumed(Subject::Task(7), "codex", IDLE, "/code/app/crates/core")]);
+        // That agent ends in turn: when is kept with its task.
+        let task = Subject::Task(7);
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: NOW }.sent_by(Origin::System));
+        m.update(Action::Tick { now: NOW + 5_000 });
+        m.update(Action::AgentExited { task }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(7).and_then(|task| task.ended_at), Some(NOW + 5_000));
+        // Written after it ended, before this start, or since: another terminal is on it.
+        for last in [NOW - 1_000, NOW + 1] {
+            let mut m = restored(Found { last_activity: Some(last), ..ours.clone() });
+            assert_eq!(states(&m), Some((State::Running, Some(State::Running))), "{last}");
+            assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")), "{last}");
+            assert_eq!(m.update(Action::TalkStart), [], "{last}");
+        }
     }
 
     #[test]
