@@ -384,7 +384,13 @@ impl Workspace {
         let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return };
         let mut kept = self.drawer.kept.borrow_mut();
         if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
-            std::mem::swap(&mut *self.drawer.page.borrow_mut(), sent);
+            let mut page = self.drawer.page.borrow_mut();
+            std::mem::swap(&mut *page, sent);
+            // Each shows once it painted its next push, which adds or drops the composer: never a
+            // frame of the other's (the native drawer covers the shown one, the ground the kept one).
+            for sent in [&mut *page, sent] {
+                sent.began = sent.serial + 1;
+            }
             self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
         }
     }
@@ -452,8 +458,12 @@ impl Workspace {
 
     /// The page draws `subject`'s task header (mockup §7), from its first push: it holds the
     /// composer too, its own conversation (not a sub-agent's), not under the editor, not a watched
-    /// session's (its banner stays native, over the transcript). A kept pane's page draws its own.
+    /// session's (its banner stays native, over the transcript). A kept pane's page always draws its
+    /// own: no native header is drawn there.
     fn chat_page_heads_held(&self, host: ChatHost, subject: &Subject) -> bool {
+        if host != ChatHost::Talk {
+            return self.model.chat(subject).is_some();
+        }
         let chat = self.model.chat(subject);
         // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
         let own = chat.is_some_and(|chat| {
@@ -461,7 +471,7 @@ impl Workspace {
                 && !(chat.transcript.watched && !chat.transcript.live)
                 && chat.transcript.faces(None).is_empty()
         });
-        own && !self.model.editor_shown() && (host != ChatHost::Talk || self.chat_page_held().as_ref() == Some(subject))
+        own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
     }
 
     /// The drawer lays `subject` out with the page's header: the page is drawn (`chat_page_body`),
@@ -779,9 +789,11 @@ impl Workspace {
         });
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
-        sent.thumbs.retain(|id, _| chat.images.iter().any(|image| image.id() == id));
+        // No composer (a kept pane's page): the page forgets them all, so they are sent again with one.
+        let images = if foot_json.is_null() { &[][..] } else { &chat.images[..] };
+        sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
         let mut thumbs = serde_json::Map::new();
-        for image in &chat.images {
+        for image in images {
             if !sent.thumbs.contains_key(image.id()) {
                 let thumb = image_thumb(image);
                 sent.thumbs.insert(image.id().to_string(), thumb.is_some());
@@ -985,8 +997,8 @@ impl Workspace {
     }
 
     /// A kept conversation pane's page (`chat_kept_sync`): its transcript and header, to read; a
-    /// press focuses the pane, making it the shown conversation. Until it painted, the pane's ground
-    /// over it; None until it loaded.
+    /// press focuses the pane, making it the shown conversation. Until it painted, the pane's ground;
+    /// None for a pane with no page.
     pub(crate) fn chat_page_kept_body(
         &self,
         pane: PaneId,
@@ -994,10 +1006,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let host = ChatHost::Pane(pane);
-        if !self.sent_at(host)?.ready {
-            return None;
-        }
-        let page = self.web.chat_body(host)?;
+        // Loading: the pane's ground.
+        let ready = self.sent_at(host)?.ready;
+        let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
+            return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());
+        };
         let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
@@ -1052,10 +1065,9 @@ impl Workspace {
     /// What the page said since the last look, each read against what it shows (`chat_page::ask`)
     /// and carried out as the user's: only the user's hand reaches it.
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.chat_kept_heard(window, cx);
         let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
-            return;
+            return self.chat_kept_heard(window, cx);
         }
         crate::chat_trace::mark("heard", || json!({ "n": heard.len() }));
         // Its messages are about the conversation it holds, open or warm; clicks come only on show.
@@ -1123,6 +1135,8 @@ impl Workspace {
         if self.chat_page_subject().is_some() {
             cx.notify();
         }
+        // After the shown one's: a key's echo first.
+        self.chat_kept_heard(window, cx);
     }
 
     /// What each kept pane's page said: its loading, where it drew, and what only changes how it reads
@@ -1161,7 +1175,9 @@ impl Workspace {
                         | Ask::Row(_)
                         | Ask::Link { .. }
                         | Ask::Picture { .. }
-                        | Ask::DiffPath { .. })
+                        | Ask::DiffPath { .. }
+                        // A copy begun before its pane was left: its next parts.
+                        | Ask::Copied { .. })
                 );
                 match asked {
                     Ok(ask) if reads => {

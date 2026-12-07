@@ -44,7 +44,6 @@ pub(crate) enum WebEdit {
     Redo,
 }
 
-/// Rung as a page paints, from Chromium's work: the workspace draws again.
 /// Where a conversation page is drawn: the shown conversation's place (the drawer, or its pane), or
 /// another conversation pane on show (`pane_tabs`), each its own page.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -53,6 +52,7 @@ pub(crate) enum ChatHost {
     Pane(PaneId),
 }
 
+/// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
 /// Why a web pane shows no page.
