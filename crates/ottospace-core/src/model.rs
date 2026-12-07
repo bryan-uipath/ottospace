@@ -17293,6 +17293,30 @@ mod tests {
         assert_eq!(m.workbooks.list.len(), 2);
     }
 
+    /// #785: a workspace closed by its last tab closing or moving away has no space left; the
+    /// user's Repos click on its checkout during its Undo did nothing. It brings it back.
+    #[test]
+    fn a_repos_click_brings_back_a_workspace_closed_with_its_last_tab() {
+        let click = Action::RepoClick { path: "/code/app-2".into(), axis: Right };
+        let away = Action::TabPlace { tab: None, at: TabAt::End(Owner::Workbook { id: 2 }) };
+        for action in [away, Action::CloseTab { index: None }] {
+            let mut m = Model::default();
+            m.update(Action::SetRepos { repos: listed() });
+            m.update(click.clone());
+            m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+            m.update(click.clone());
+            m.update(action.clone());
+            let gone = !m.spaces.iter().any(|space| space.of == WORKSPACE);
+            assert_eq!((m.workbooks.closing(1), gone), (true, true), "{action:?}");
+            m.update(click.clone());
+            assert_eq!(
+                (m.space(), m.workbooks.closing(1), m.workbooks.offered()),
+                (&WORKSPACE, false, None),
+                "{action:?}"
+            );
+        }
+    }
+
     /// Of several workspaces for a checkout, the one whose default it is, then the one
     /// selected last; a task's space is chosen only when no default matches.
     #[test]
