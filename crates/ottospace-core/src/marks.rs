@@ -547,7 +547,9 @@ impl Mark {
     /// `old`'s live panes, while this records the same pane ids: a file read again keeps them.
     fn panes_of(&self, old: &Mark) -> Vec<(u32, PaneId)> {
         let ids = |mark: &Mark| match &mark.target {
-            Target::Tab(record) => Some(record.panes.iter().map(|pane| pane.id).collect::<Vec<_>>()),
+            Target::Tab(record) => {
+                Some(record.panes.iter().map(|pane| pane.id).collect::<std::collections::BTreeSet<_>>())
+            }
             Target::Pane(_) => None,
         };
         if ids(self).is_some() && ids(self) == ids(old) { old.panes.clone() } else { Vec::new() }

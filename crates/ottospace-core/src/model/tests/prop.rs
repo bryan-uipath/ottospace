@@ -1872,7 +1872,8 @@ const MAKERS: &[Make] = &[
             saved.marks = vec![layout_file::MarkLink {
                 id: g.name(UIDS),
                 pane: g.rng.coin().then(|| g.stray()),
-                panes: Vec::new(),
+                // Made-up record and layout ids, a pair twice at times (`restored_panes`).
+                panes: (0..g.rng.pick(&[0, 1, 3])).map(|_| (g.stray(), g.stray())).collect(),
             }];
         }
         // Tabs in panes edited by hand: a stack of one, twice a pane, none shown, a pane not listed.

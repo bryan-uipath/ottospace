@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::marks::{self, Extra, RecordKind, TabRecord, Target};
+use crate::marks::{self, Extra, PaneRecord, RecordKind, TabRecord, Target};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
 use crate::sidebar;
 use crate::talk::{self, Talk};
@@ -213,6 +213,39 @@ pub struct MarkLink {
     /// without: none, its levels kept only once the mark is opened again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<(u32, u32)>,
+}
+
+/// A restored tab mark's `Mark::panes`: by its link's `panes` (a file without: by place, the
+/// apps matching). `live`: the panes rebuilt from `saved`, in `held` order. The file keeps no
+/// window titles, so two windows of one app are not told apart: neither is mapped (#592).
+fn restored_panes(mark: &TabRecord, saved: &TabRecord, link: &[(u32, u32)], live: &[PaneId]) -> Vec<(u32, PaneId)> {
+    let (held, kept) = (saved.held(), mark.held());
+    let pane_of = |id: u32| held.iter().position(|pane| pane.id == id).and_then(|at| live.get(at).copied());
+    let app = |pane: &PaneRecord| match &pane.kind {
+        RecordKind::App { bundle, name, .. } => Some((bundle.clone(), name.clone())),
+        _ => None,
+    };
+    let same = |a: &PaneRecord, b: &PaneRecord| match (app(a), app(b)) {
+        (Some(a), Some(b)) => marks::same_app((a.0.as_deref(), &a.1), (b.0.as_deref(), &b.1)),
+        _ => false,
+    };
+    let pairs: Vec<(u32, PaneId)> = match link.is_empty() {
+        false => link.iter().filter_map(|(id, pane)| Some((*id, pane_of(*pane)?))).collect(),
+        true if held.len() == kept.len() => (kept.iter().zip(&held).zip(live))
+            .filter(|((a, b), _)| same(a, b))
+            .map(|((a, _), pane)| (a.id, *pane))
+            .collect(),
+        true => Vec::new(),
+    };
+    let recorded = |id: u32| mark.panes.iter().find(|pane| pane.id == id);
+    let alone = |pane: &PaneRecord| mark.panes.iter().filter(|other| same(pane, other)).count() == 1;
+    let once = |pairs: &[(u32, PaneId)], (id, pane): (u32, PaneId)| {
+        pairs.iter().filter(|(other, now)| *other == id || *now == pane).count() == 1
+    };
+    (pairs.iter().copied())
+        .filter(|(id, _)| recorded(*id).is_some_and(alone))
+        .filter(|pair| once(&pairs, *pair))
+        .collect()
 }
 
 /// Why a file is not read.
@@ -771,7 +804,10 @@ impl Model {
                 };
                 if let Some(live) = live {
                     let id = mark.id;
-                    let panes = (link.panes.iter()).filter_map(|(at, pane)| Some((*at, pane_of(*pane)?))).collect();
+                    let panes = match &mark.target {
+                        Target::Tab(record) => restored_panes(record, &saved.tab, &link.panes, panes),
+                        Target::Pane(_) => Vec::new(),
+                    };
                     self.marks.bind(id, live);
                     self.marks.bind_panes(id, panes);
                 }
@@ -1736,48 +1772,48 @@ mod tests {
         assert_eq!(open, [(true, None), (true, Some(2))]);
     }
 
-    /// A tab mark's panes, swapped, stay their own records over a restart: a level picked after it
-    /// is kept on its window's record (#592).
+    /// A tab mark's panes stay their own records over a restart, swapped too: a level picked
+    /// after it is kept on its window's record. A file of an older build maps them by place. Two
+    /// windows of one app, which the file cannot tell apart, keep none (#592).
     #[test]
     fn a_tab_marks_panes_stay_their_records_over_a_restart() {
         use crate::agent_mode::{KEY, Level};
-        let mut m = Model::default();
-        let mail = |window, title: &str| Kind::App {
+        let app = |window, title: &str, name: &str| Kind::App {
             window,
             title: title.into(),
-            bundle: Some("com.apple.mail".into()),
-            name: "Mail".into(),
+            bundle: None,
+            name: name.into(),
         };
-        m.update(Action::Open { kind: mail(1, "Private"), axis: Right, beside: None });
-        m.update(Action::Open { kind: mail(2, "Work"), axis: Right, beside: None });
-        let add = Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid: "m1".into(), cwds: Vec::new() };
-        m.update(add);
-        m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
-        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-        let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
-        let mut fresh = Model::default();
-        fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
-        // The file keeps no titles: each pane gets the window at its place before the restart.
-        let title = |m: &Model, pane: PaneId| match m.pane(pane).map(|open| &open.kind) {
-            Some(Kind::App { title, .. }) => title.clone(),
-            _ => String::new(),
-        };
-        let titles: Vec<String> = m.tab_leaves()[0].iter().map(|pane| title(&m, *pane)).collect();
-        assert_eq!(titles, ["Work", "Private"], "swapped");
-        fresh.update(restore(file).sent_by(Origin::System));
-        let leaves = fresh.tab_leaves().swap_remove(0);
-        for (pane, title) in leaves.iter().zip(&titles) {
-            fresh.update(Action::Fill { pane: *pane, kind: mail(10 + *pane, title) }.sent_by(Origin::Socket));
+        // (swapped, an older build's file): whether Slack's record keeps the level.
+        for (swapped, older, slack) in [(true, false, true), (true, true, false), (false, true, true)] {
+            let mut m = Model::default();
+            for (window, title, name) in [(1, "Private", "Mail"), (2, "Work", "Mail"), (3, "general", "Slack")] {
+                m.update(Action::Open { kind: app(window, title, name), axis: Right, beside: None });
+            }
+            let uid = "m1".into();
+            m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid, cwds: Vec::new() });
+            if swapped {
+                m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
+            }
+            let mut file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+            if older {
+                file.tabs.iter_mut().flat_map(|saved| &mut saved.marks).for_each(|link| link.panes.clear());
+            }
+            let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
+            let mut fresh = Model::default();
+            fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
+            fresh.update(restore(file).sent_by(Origin::System));
+            // Each pane gets the window at its place before the restart, and is set Off.
+            let before = m.tab_leaves().swap_remove(0);
+            for (pane, was) in fresh.tab_leaves().swap_remove(0).into_iter().zip(before) {
+                let kind = m.pane(was).map(|open| open.kind.clone()).unwrap_or(Kind::Empty);
+                fresh.update(Action::Fill { pane, kind }.sent_by(Origin::Socket));
+                fresh.update(Action::AgentLevel { pane: Some(pane), level: Level::Off });
+            }
+            let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
+            let kept: Vec<bool> = record.panes.iter().map(|pane| pane.extra.contains_key(KEY)).collect();
+            assert_eq!(kept, [false, false, slack], "swapped {swapped}, older {older}");
         }
-        fresh.update(Action::AgentLevel { pane: leaves.get(1).copied(), level: Level::Off });
-        let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
-        let kept: Vec<(String, bool)> = (record.panes.iter())
-            .filter_map(|pane| match &pane.kind {
-                RecordKind::App { title, .. } => Some((title.clone(), pane.extra.contains_key(KEY))),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(kept, [("Private".to_string(), true), ("Work".to_string(), false)]);
     }
 
     /// Over a restart only a level the user picked is kept, and read back it is the pane's again
