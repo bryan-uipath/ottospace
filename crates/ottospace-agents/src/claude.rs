@@ -214,16 +214,22 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        if matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true) {
+        let starts =
+            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
             self.after_steer = false;
             emit.push(Event::TurnStarted);
-            // The CLI runs a message sent before a stop after it (races 1 and 3): stopped here.
-            if let Some(between) = self.held.take() {
-                out.replies.push(self.interrupt());
-                emit.push(Event::Race(Race::StopCarried { between }));
-            }
+        }
+        // The CLI runs a message sent before a stop after it (races 1 and 3): stopped as its turn
+        // starts, at its `init` (2.1.337 says one each turn) or its first output.
+        let init = kind == Some("system") && record["subtype"] == "init";
+        if (starts || init)
+            && let Some(between) = self.held.take()
+        {
+            out.replies.push(self.interrupt());
+            emit.push(Event::Race(Race::StopCarried { between }));
         }
         if let Some(output) = self.tally.read(record) {
             emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
@@ -647,9 +653,9 @@ impl Wire for Claude {
                 });
                 let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
                 let content: Vec<Value> = text.into_iter().chain(images).collect();
-                if self.pending > 0 {
-                    self.steered = true;
-                } else if self.after_steer {
+                // Behind a message not run yet, or a steer's turn that may be starting: either may run first.
+                self.steered |= self.pending > 0 || self.after_steer;
+                if self.after_steer {
                     self.noted.push(Event::Race(Race::QueueEarly));
                 }
                 // A new message after a stop: its turn is wanted.
@@ -1015,6 +1021,25 @@ mod tests {
         let next = claude.read(output);
         assert_eq!(next.events, [Event::TurnStarted, Event::Race(Race::StopCarried { between: true })]);
         assert_eq!(next.replies.len(), 1);
+        // Stopped at the steer's `init`, before any output; once.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        let init = claude.read(r#"{"type":"system","subtype":"init"}"#);
+        assert_eq!(init.replies.len(), 1);
+        assert!(init.events.contains(&Event::Race(Race::StopCarried { between: false })));
+        assert_eq!(claude.read(output).replies, Vec::<String>::new());
+        // A message written after the turn's `result`, before the steer's turn: also before the
+        // stop asked as the steer's turn runs, so its own turn is stopped too.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        claude.read(output);
+        assert_eq!(claude.write(Input::Interrupt).unwrap().len(), 1);
+        claude.read(aborted);
+        assert_eq!(claude.read(output).replies.len(), 1);
         // A message sent after the stop: its turn runs.
         let mut claude = Claude::new();
         steered(&mut claude);
@@ -1049,7 +1074,11 @@ mod tests {
         claude.write(send()).unwrap();
         claude.read(done);
         claude.write(send()).unwrap();
-        assert_eq!(claude.read(output).events, [Event::Race(Race::QueueEarly), Event::TurnStarted]);
+        claude.write(send()).unwrap();
+        let early = Event::Race(Race::QueueEarly);
+        assert_eq!(claude.read(output).events, [early.clone(), early, Event::TurnStarted], "each");
+        claude.read(done);
+        claude.read(output);
         claude.read(done);
         claude.write(send()).unwrap();
         assert_eq!(claude.read(output).events, [Event::TurnStarted], "said once");

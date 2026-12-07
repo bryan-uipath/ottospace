@@ -169,6 +169,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         "host_failed" | "give_back_failed" => &["window"],
+        // A steering race of #525 (`conversation::race_fields`): its number, whose.
+        "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
         // The calendar's fetch: never its link, a title or curl's words.

@@ -445,8 +445,9 @@ each held by code named here:
   `sleep` again. An interrupt written just after a `result`, before the steer's turn says
   anything, stops that turn. A line written there (`send_queued`'s moment) got a turn of its
   own, not folded (one run). So the wire holds a stop asked while a steer waits, during the turn
-  (race 3) or after its `result` (race 1), and sends it as the steer's turn starts, unless a
-  message was sent after the stop. Logged (`event_log`, ids only): `steer_stop_carried` (`race`
+  (race 3) or after its `result` (race 1), and sends it as the steer's turn starts (its `init`
+  or first output), unless a message was sent after the stop. A message written after a steered
+  turn's `result`, before the next turn, counts as a steer too. Logged (`event_log`, ids only): `steer_stop_carried` (`race`
   1 or 3) when a held stop is sent; `steer_queue_early` (race 2) when a message is written after
   a steered turn's `result` before another turn starts: the moment a fold could happen, also
   after a steer that folded in.
