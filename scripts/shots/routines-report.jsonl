@@ -1,0 +1,16 @@
+# Routines' reports (`routines` flag): a made-up routine's run, whose stand-in agent writes a
+# made-up verdict and Markdown report. Its row shows ▤; a click opens the report in a viewer.
+{"env":{"OTTOSPACE_FEATURES":"routines","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT_MD":"{ROOT}/fixtures/report.md"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"markdown"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"shot":"row"}
+{"click":"routine-report:0"}
+{"settle":800}
+{"shot":"viewer"}

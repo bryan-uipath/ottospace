@@ -13,9 +13,9 @@ pub const MAX_WHY: usize = 160;
 pub const MAX_VALUE: usize = 400;
 
 /// The keys an agent may propose: how things look and group. Never one that grants, starts or
-/// points somewhere (`features`, `agent_mode`, `capture`, a folder, `repos`, `apps`, `windows`,
+/// points somewhere (`features`, `agent_mode`, `capture`, a folder, `repos`, `windows`,
 /// `developer`, the runners' commands and models, keys): an agent's reason could talk the user into it.
-pub const PROPOSABLE: [&str; 17] = [
+pub const PROPOSABLE: [&str; 16] = [
     "terminal",
     "opacity",
     "tasks_view",
@@ -23,7 +23,6 @@ pub const PROPOSABLE: [&str; 17] = [
     "session_quiet_minutes",
     "conversation_view",
     "workbook_scrollback_lines",
-    "suggest_dock_apps",
     "wheel_to_apps",
     "calendar_workday",
     "calendar_refresh_minutes",

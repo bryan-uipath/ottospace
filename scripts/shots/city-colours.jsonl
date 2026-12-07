@@ -4,7 +4,6 @@
 # changed, then `city_folder_colors` naming `notes` teal; a made-up tree of 2,000 (`big`, its
 # top-level folders each their own colour), glass and opaque. Each a repository's tab, the
 # new-task drawer folded (⌘⇧R).
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/big", "files": 2000}
 {"cmd": "repo_add", "path": "{ROOT}/repos/big"}
 {"until": "repos_bar.1"}

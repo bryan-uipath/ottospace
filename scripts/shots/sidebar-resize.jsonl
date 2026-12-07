@@ -1,0 +1,13 @@
+# The sidebar's right edge drags its width: a long task title cut at 260 points shows whole.
+# Made-up task titles and terminal lines.
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo build log\r"}
+{"cmd":"task_add","title":"Move the login retry loop behind the session refresh","state":"running"}
+{"cmd":"task_add","title":"Tidy the flaky upload test"}
+{"section":"tasks"}
+{"settle":500}
+{"shot":"open"}
+{"drag":{"rect":"overlays.sidebar"},"at":[1,0.5],"by":[160,0]}
+{"settle":500}
+{"shot":"wider"}

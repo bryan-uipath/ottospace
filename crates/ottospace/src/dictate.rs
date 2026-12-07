@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
 use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
-use ottospace_core::features::Feature;
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
 use ottospace_mac::right_option::Change;
@@ -246,7 +245,7 @@ impl Workspace {
 
     /// The mic for `id` opened, or why not. Kept only while its dictation still listens.
     fn dictate_opened(&mut self, id: String, opened: Result<LiveMic, String>, window: &Window, cx: &mut Context<Self>) {
-        // Let go of already (the flag turned off): closed, nothing waits for it.
+        // Let go of already: closed, nothing waits for it.
         if !matches!(&self.dictate_sound, Some(Sound::Starting(starting, _)) if *starting == id) {
             if let Ok(live) = opened {
                 drop(live.close(cx));
@@ -328,21 +327,6 @@ impl Workspace {
         }
     }
 
-    /// The flag turned off (`SetFeatures`, no window): the core let go of the dictation; its mic
-    /// closes, nothing waits for its words.
-    pub(crate) fn dictate_flag_off(&mut self, effects: &[Effect], cx: &gpui::App) {
-        for effect in effects {
-            let Effect::MicClose { id } = effect else { continue };
-            self.dictate_feed.take_if(|feed| feed.id == *id);
-            match self.dictate_sound.take() {
-                Some(Sound::Open(live)) => drop(live.close(cx)),
-                Some(Sound::Starting(_, stop)) => stop.store(true, Ordering::Relaxed),
-                _ => {}
-            }
-            self.dictate_ears = None;
-        }
-    }
-
     /// `action` as the shell's, after the effects of this step: never inside a dispatch.
     fn dictate_later(&mut self, action: Action, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -392,7 +376,7 @@ impl Workspace {
         let starts =
             self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
         let state = if on { ui::State::Pressed } else { ui::State::Rest };
-        ((on || starts) && self.model.features.on(Feature::Dictation)).then(|| {
+        (on || starts).then(|| {
             ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
                 .child(self.controls.mark("dictate-mic"))
                 .tooltip(tip("Dictate · Right ⌥"))

@@ -269,7 +269,11 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
         Some(rel) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            git_diff(&top, &["-M", "--merge-base", &base.base, "HEAD"], &rels, path)
+            let revs: &[&str] = match base.base.as_str() {
+                review::WORKING_TREE => &["-M", "HEAD"],
+                _ => &["-M", "--merge-base", &base.base, "HEAD"],
+            };
+            git_diff(&top, revs, &rels, path)
         }
         None => (Read::Unreadable, None),
     }
@@ -1112,7 +1116,7 @@ impl Workspace {
 
     /// The viewer whose picture is under `at`, in the main window (the one pinches are read in).
     pub(crate) fn picture_at(&self, at: Point<Pixels>) -> Option<PaneId> {
-        let main = self.model.tree_at(self.model.main_at());
+        let main = self.model.layout.as_ref();
         let shown = main.map(|tree| tree.leaves()).unwrap_or_default();
         self.viewers.iter().find_map(|(id, view)| {
             let over = matches!(view.body, Body::Picture(_)) && view.area.get().contains(&at);
@@ -1224,5 +1228,12 @@ mod tests {
         let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
         assert_eq!(counts(gone), Some((0, 2)));
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
+        // The working tree's change from `HEAD`: a file removed since, a rename staged as it was.
+        fs::remove_file(top.join("new.rs")).expect("a removal");
+        git(&["mv", "main/x", "main/y"]);
+        let local = |from: Option<&str>| review::Base { base: review::WORKING_TREE.into(), ..base(from) };
+        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &local(None), &roots).0), Some((0, 30)));
+        assert_eq!(read_base_diff(&format!("{root}/main/y"), &local(Some("main/x")), &roots).0, Read::NoChange);
+        assert_eq!(counts(read_base_diff(&format!("{root}/main/y"), &local(None), &roots).0), Some((1, 0)));
     }
 }

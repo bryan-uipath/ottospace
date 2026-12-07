@@ -1,4 +1,4 @@
-//! Web panes (`web_panes`): Chromium (CEF) renders each page offscreen and the pane draws its
+//! Web panes: Chromium (CEF) renders each page offscreen and the pane draws its
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
@@ -74,7 +74,13 @@ impl Pages {
 
     pub(crate) fn start(&mut self) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {}
+    pub(crate) fn sync(
+        &mut self,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+        _tools: Vec<Tools>,
+        _local: Vec<Local>,
+    ) {
+    }
 
     pub(crate) fn profiles(&self) -> Vec<String> {
         Vec::new()
@@ -124,6 +130,36 @@ impl Pages {
 #[cfg(feature = "web")]
 pub(crate) use cef_pages::Pages;
 
+/// A DevTools pane: its pane, the web pane it inspects, on show, focused.
+pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
+
+/// A page of ottospace's own (`Kind::Page`): its pane, its file's `file:` URL (the only address it
+/// loads, `local_url`; None: its file is not there), on show, focused.
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<String>, bool, bool);
+
+/// `path` as the `file:` URL Chromium writes for it: each byte but letters, digits, `-._~/`
+/// escaped (`/a b/r.html` → `file:///a%20b/r.html`), so the one it loads compares equal.
+pub(crate) fn local_url(path: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut url = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => url.push(b as char),
+            _ => url.push_str(&format!("%{b:02X}")),
+        }
+    }
+    url
+}
+
+/// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
+/// else, so a report reaches no network and no other file.
+// Read by Chromium's side, a build with `--features web`, alone; and the tests.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
+    let own = url.split('#').next() == Some(allowed);
+    own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
 /// A DevTools method's result, as JSON, once the page answers; None: it failed.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
 
@@ -148,8 +184,7 @@ mod cef_pages {
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
         origin: Point<Pixels>,
-        /// The `NSView` of the window that draws it (the main one, or a tab out's): a right-click's
-        /// menu opens there.
+        /// The `NSView` of the window that draws it: a right-click's menu opens there.
         view: *mut std::ffi::c_void,
         /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
         wheel: (f32, f32),
@@ -191,11 +226,18 @@ mod cef_pages {
         tools: Option<Live<Registration>>,
         /// Its DevTools asks not answered yet, by id: dropped with the page, which wakes their askers.
         asked: Vec<i32>,
+        /// A DevTools pane's: the browser of the page it inspects, by its identifier. It closes with it.
+        inspects: Option<i32>,
+        /// A page of ottospace's own (`Kind::Page`): the one address it loads.
+        local: Option<String>,
+        /// A DevTools pane's tie to that page (`devtools_bridge`), its connection last heard, and its
+        /// listener there: the page's events and this link's answers, to its DevTools.
+        relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
 
     #[derive(Default)]
     pub(crate) enum Pages {
-        /// Not started: `web_panes` was off as the app started.
+        /// Not started yet.
         #[default]
         Idle,
         /// Why no page is drawn: a test run, or no framework beside the app.
@@ -377,6 +419,12 @@ mod cef_pages {
         static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Chromium has shut down: a release of one of its objects would reach freed state.
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
+        static BRIDGE: RefCell<Option<crate::devtools_bridge::Bridge>> = const { RefCell::new(None) };
+        /// A DevTools page's message ids as sent to the page it inspects, each to its link, its
+        /// connection and its own id: a page's DevTools number one sequence for every sender (agent
+        /// mode's asks too).
+        static RELAYED: RefCell<HashMap<i64, (crate::devtools_bridge::Link, u64, String)>> = RefCell::new(HashMap::new());
     }
 
     /// One of Chromium's objects, let go only while Chromium runs: GPUI drops the workspace (its
@@ -406,7 +454,7 @@ mod cef_pages {
     }
 
     wrap_life_span_handler! {
-        struct Lives { host: Host }
+        struct Lives { host: Host, tools: bool, local: bool }
 
         impl LifeSpanHandler {
             // A page's new window (`target=_blank`, `window.open`) opens in its pane instead: a
@@ -420,7 +468,7 @@ mod cef_pages {
                 target_url: Option<&CefString>,
                 _target_frame_name: Option<&CefString>,
                 target_disposition: WindowOpenDisposition,
-                _user_gesture: ::std::os::raw::c_int,
+                user_gesture: ::std::os::raw::c_int,
                 _popup_features: Option<&PopupFeatures>,
                 _window_info: Option<&mut WindowInfo>,
                 _client: Option<&mut Option<Client>>,
@@ -428,8 +476,20 @@ mod cef_pages {
                 _extra_info: Option<&mut Option<DictionaryValue>>,
                 _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
+                // DevTools' own links (a source's site) open nothing.
+                if self.tools {
+                    return 1;
+                }
                 let url = target_url.map(|url| url.to_string()).unwrap_or_default();
                 let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
+                // A page of ours loads nothing more: its links open in the browser, on a click only
+                // (a script's `window.open` carries nothing out).
+                if self.local {
+                    if web && user_gesture != 0 {
+                        drop(ottospace_mac::meeting::open_url(&url));
+                    }
+                    return 1;
+                }
                 let background = *target_disposition.as_ref() == sys::cef_window_open_disposition_t::CEF_WOD_NEW_BACKGROUND_TAB;
                 if web && !background && let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
                     frame.load_url(Some(&url.as_str().into()));
@@ -619,6 +679,78 @@ mod cef_pages {
         }
     }
 
+    /// The first id a DevTools page's message is sent as: far above agent mode's (`ASK`).
+    static RELAY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1 << 30);
+
+    /// What a DevTools page may have left on in the page's one DevTools session: a paused script,
+    /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
+    /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
+    /// Agent mode's asks need none of it on.
+    const LEFT_ON: [(&str, &str); 14] = [
+        ("Debugger.disable", "{}"),
+        ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
+        ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
+        ("Overlay.hideHighlight", "{}"),
+        ("Overlay.disable", "{}"),
+        ("Network.setCacheDisabled", r#"{"cacheDisabled":false}"#),
+        ("Network.setBlockedURLs", r#"{"urls":[]}"#),
+        (
+            "Network.emulateNetworkConditions",
+            r#"{"offline":false,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}"#,
+        ),
+        ("Fetch.disable", "{}"),
+        ("Emulation.clearDeviceMetricsOverride", "{}"),
+        ("Emulation.setCPUThrottlingRate", r#"{"rate":1}"#),
+        ("CSS.disable", "{}"),
+        ("DOM.disable", "{}"),
+        ("Runtime.disable", "{}"),
+    ];
+
+    /// `LEFT_ON` to the page `host` holds.
+    fn left_off(host: &BrowserHost) {
+        for (method, params) in LEFT_ON {
+            let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let message = format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
+    }
+
+    wrap_dev_tools_message_observer! {
+        struct Relay { link: crate::devtools_bridge::Link }
+
+        impl DevToolsMessageObserver {
+            // The page's every DevTools message: its events and this link's answers, to its DevTools.
+            fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> ::std::os::raw::c_int {
+                let Some(mut text) = message.and_then(|m| std::str::from_utf8(m).ok()).map(str::to_string) else {
+                    return 0;
+                };
+                let mut to = None;
+                if let Some((at, id)) = crate::devtools_bridge::top_id(&text) {
+                    let own = RELAYED.with_borrow_mut(|relayed| match relayed.get(&id) {
+                        Some((link, ..)) if *link == self.link => relayed.remove(&id),
+                        _ => None,
+                    });
+                    // Another sender's answer.
+                    let Some((_, number, own)) = own else { return 0 };
+                    text.replace_range(at, &own);
+                    to = Some(number);
+                }
+                bridge(false, |bridge| bridge.send(self.link, to, text));
+                1
+            }
+        }
+    }
+
+    /// `f` on the bridge; `start`: started if it is not (it may have failed before).
+    fn bridge<T>(start: bool, f: impl FnOnce(&crate::devtools_bridge::Bridge) -> T) -> Option<T> {
+        BRIDGE.with_borrow_mut(|bridge| {
+            if start && bridge.is_none() {
+                *bridge = crate::devtools_bridge::Bridge::start(|| super::PAINTED.ring());
+            }
+            bridge.as_ref().map(f)
+        })
+    }
+
     wrap_keyboard_handler! {
         struct Keys { host: Host }
 
@@ -632,6 +764,63 @@ mod cef_pages {
         }
     }
 
+    wrap_resource_request_handler! {
+        struct Shut { allowed: String }
+
+        impl ResourceRequestHandler {
+            // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread.
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                _callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
+                if super::local_allows(&self.allowed, &url) { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
+            }
+        }
+    }
+
+    wrap_request_handler! {
+        struct Local { allowed: String }
+
+        impl RequestHandler {
+            // A link the user followed out of a page of ours opens in the browser; the page stays.
+            fn on_before_browse(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                user_gesture: ::std::os::raw::c_int,
+                _is_redirect: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
+                if super::local_allows(&self.allowed, &url) {
+                    return 0;
+                }
+                let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
+                if web && user_gesture != 0 {
+                    drop(ottospace_mac::meeting::open_url(&url));
+                }
+                1
+            }
+
+            fn resource_request_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _request: Option<&mut Request>,
+                _is_navigation: ::std::os::raw::c_int,
+                _is_download: ::std::os::raw::c_int,
+                _request_initiator: Option<&CefString>,
+                _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+            ) -> Option<ResourceRequestHandler> {
+                Some(Shut::new(self.allowed.clone()))
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -639,6 +828,7 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
+            request_handler: Option<RequestHandler>,
         }
 
         impl Client {
@@ -660,6 +850,10 @@ mod cef_pages {
 
             fn keyboard_handler(&self) -> Option<KeyboardHandler> {
                 Some(self.keyboard_handler.clone())
+            }
+
+            fn request_handler(&self) -> Option<RequestHandler> {
+                self.request_handler.clone()
             }
         }
     }
@@ -731,10 +925,24 @@ mod cef_pages {
         /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {
+        /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
+        pub(crate) fn sync(
+            &mut self,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+            tools: Vec<super::Tools>,
+            local: Vec<super::Local>,
+        ) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
-                let kept = panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref());
+                // A DevTools page is judged below, once the pages it inspects are.
+                if page.inspects.is_some() {
+                    return true;
+                }
+                // A page of ours: kept while its pane is there on the same file.
+                let kept = match &page.local {
+                    Some(url) => local.iter().any(|(id, of, ..)| id == pane && of.as_ref() == Some(url)),
+                    None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
+                };
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
@@ -743,17 +951,99 @@ mod cef_pages {
                 }
                 kept
             });
-            for (pane, url, profile, shown, focused) in panes {
+            for (pane, url, profile, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site.
-                if !pages.contains_key(&pane)
+                if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && shown
-                    && let Some(page) = open(url, profile)
+                    && *shown
+                    && let Some(page) = open(url, *profile, false)
                 {
-                    pages.insert(pane, page);
+                    pages.insert(*pane, page);
                 }
+            }
+            for (pane, url, shown, _) in &local {
+                if !pages.contains_key(pane)
+                    && *shown
+                    && let Some(url) = url
+                    && let Some(page) = open_local(url)
+                {
+                    pages.insert(*pane, page);
+                }
+            }
+            // Each page's browser, by pane: DevTools are kept while the one they inspect is open.
+            let inspected: HashMap<PaneId, (i32, Option<BrowserHost>)> = pages
+                .iter()
+                .filter(|(_, p)| p.inspects.is_none())
+                .map(|(id, p)| (*id, (p.browser.identifier(), p.browser.host())))
+                .collect();
+            let host_of =
+                |inspects: i32| inspected.values().find(|(id, _)| *id == inspects).and_then(|(_, h)| h.clone());
+            pages.retain(|pane, page| {
+                let Some(inspects) = page.inspects else { return true };
+                let kept = tools
+                    .iter()
+                    .any(|(id, of, ..)| id == pane && inspected.get(of).map(|(id, _)| *id) == Some(inspects));
+                if kept {
+                    return true;
+                }
+                if let Some(host) = page.browser.host() {
+                    host.close_browser(1);
+                }
+                if let Some((link, ..)) = page.relay.take() {
+                    bridge(false, |bridge| bridge.forget(link));
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
+                }
+                // Its page lives on: what DevTools turned on goes off.
+                if let Some(host) = host_of(inspects) {
+                    left_off(&host);
+                }
+                false
+            });
+            // DevTools on show, its page open: Chromium's DevTools page, linked to it.
+            for (pane, of, shown, _) in &tools {
+                if !*shown || pages.contains_key(pane) || QUIT.get().is_some() {
+                    continue;
+                }
+                let Some((inspects, Some(host))) = inspected.get(of).cloned() else { continue };
+                let Some(Some((link, address))) = bridge(true, |bridge| bridge.link()) else { continue };
+                let url = format!("devtools://devtools/bundled/devtools_app.html?ws={address}");
+                let Some(mut page) = open(&url, None, true) else {
+                    bridge(false, |bridge| bridge.forget(link));
+                    continue;
+                };
+                page.inspects = Some(inspects);
+                let listener = host.add_dev_tools_message_observer(Some(&mut Relay::new(link))).map(Live::new);
+                page.relay = Some((link, 0, listener));
+                pages.insert(*pane, page);
+            }
+            // What each DevTools page sent: to the page it inspects while still linked, its id one of ours.
+            for (link, number, mut text) in bridge(false, |bridge| bridge.take()).unwrap_or_default() {
+                let page = pages.values_mut().find(|p| p.relay.as_ref().is_some_and(|(of, ..)| *of == link));
+                let Some(page) = page else { continue };
+                let Some(host) = page.inspects.and_then(host_of) else { continue };
+                // A new connection (DevTools reloaded): the session as if none had been, and the
+                // older one's answers dropped.
+                if let Some((_, heard, _)) = page.relay.as_mut()
+                    && *heard != number
+                {
+                    *heard = number;
+                    left_off(&host);
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
+                }
+                let Some((at, _)) = crate::devtools_bridge::top_id(&text) else { continue };
+                let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                RELAYED
+                    .with_borrow_mut(|relayed| relayed.insert(id.into(), (link, number, text[at.clone()].to_string())));
+                text.replace_range(at, &id.to_string());
+                host.send_dev_tools_message(Some(text.as_bytes()));
+            }
+            let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)));
+            for (pane, shown, focused) in
+                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
+            {
                 if let Some(page) = pages.get_mut(&pane)
                     && page.hidden == shown
                     && let Some(host) = page.browser.host()
@@ -897,7 +1187,11 @@ mod cef_pages {
         /// Where each page went since the last look.
         pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            pages.iter().filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?))).collect()
+            pages
+                .iter()
+                .filter(|(_, page)| page.inspects.is_none())
+                .filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?)))
+                .collect()
         }
 
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
@@ -1284,6 +1578,8 @@ mod cef_pages {
     thread_local! {
         /// Each profile's request context (its cookies and storage), made once.
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
+        /// The context of ottospace's own pages, in memory, made once.
+        static LOCAL: RefCell<Option<Live<RequestContext>>> = const { RefCell::new(None) };
     }
 
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
@@ -1303,15 +1599,50 @@ mod cef_pages {
         Some(made)
     }
 
-    fn open(url: &str, profile: Option<&str>) -> Option<Page> {
+    /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
+    /// in memory: no logins, no cookies of any web page, nothing written.
+    fn open_local(url: &str) -> Option<Page> {
+        let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
+            Some(made) => made,
+            None => {
+                let settings = RequestContextSettings {
+                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+                    ..Default::default()
+                };
+                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
+                LOCAL.with_borrow_mut(|local| *local = Some(Live::new(Clone::clone(&made))));
+                made
+            }
+        };
+        open_in(url, Some(context), None, Opened::Local(url.to_string()))
+    }
+
+    /// What a page is opened as.
+    enum Opened {
+        /// A web page; `true`: a DevTools pane's, whose links open nothing.
+        Web(bool),
+        /// A page of ours, loading its URL alone.
+        Local(String),
+    }
+
+    /// A page of `url`; `tools`: a DevTools pane's, whose links open nothing.
+    fn open(url: &str, profile: Option<&str>, tools: bool) -> Option<Page> {
+        // A profile's own context, or no page: never the default one's logins under its name.
+        let context = match profile {
+            Some(name) => Some(context(name)?),
+            None => None,
+        };
+        open_in(url, context, profile, Opened::Web(tools))
+    }
+
+    fn open_in(url: &str, mut context: Option<RequestContext>, profile: Option<&str>, opened: Opened) -> Option<Page> {
         // Quitting: no new page.
         if QUIT.get().is_some() {
             return None;
         }
-        // A profile's own context, or no page: never the default one's logins under its name.
-        let mut context = match profile {
-            Some(name) => Some(context(name)?),
-            None => None,
+        let (tools, local) = match opened {
+            Opened::Web(tools) => (tools, None),
+            Opened::Local(url) => (false, Some(url)),
         };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
@@ -1331,10 +1662,11 @@ mod cef_pages {
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
-            Lives::new(Host),
+            Lives::new(Host, tools, local.is_some()),
             Shapes::new(painter.clone()),
             Menus::new(painter),
             Keys::new(Host),
+            local.clone().map(Local::new),
         );
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
@@ -1354,6 +1686,26 @@ mod cef_pages {
             profile,
             tools: None,
             asked: Vec::new(),
+            inspects: None,
+            relay: None,
+            local,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_page_loads_its_own_file_and_data_alone() {
+        let own = local_url(std::path::Path::new("/Users/me/My Notes/runs/3-1/report.html"));
+        assert_eq!(own, "file:///Users/me/My%20Notes/runs/3-1/report.html");
+        assert!(local_allows(&own, &own));
+        assert!(local_allows(&own, &format!("{own}#section")));
+        assert!(local_allows(&own, "data:image/png;base64,AAAA"));
+        for refused in ["https://example.com/x.png", "file:///etc/passwd", &format!("{own}?x=1"), "javascript:1"] {
+            assert!(!local_allows(&own, refused), "{refused}");
+        }
     }
 }

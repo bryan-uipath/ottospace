@@ -1,8 +1,8 @@
 # Routines and agents
 
 Refines #3 of `docs/ideas/1-initial-brainstorm.md` ("The 'routines' ottobot could be subsumed by
-this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1 and 2 of the revised
-plan (below) are built (#653, #666); the rest is a plan. Sections 1 to 8 are the first note's: its
+this tool") and open question 2 of `1-initial-brainstorm/plan.md`. Slices 1, 2, 3a and 3b of the revised
+plan (below) are built (#653, #666, #698, and `bypassPermissions` with arms a run cannot use); the rest is a plan. Sections 1 to 8 are the first note's: its
 stages 1, 2b and 3 are replaced by the revised plan; the format, trust rules, overlaps and tray
 still hold.
 
@@ -58,8 +58,15 @@ Slices, each behind the `routines` flag, each shippable:
 |---|---|---|
 | 1. Read-only section | Built | #653 |
 | 2. Run now | Built | #666 |
-| 3. Arming and scheduled fires | Next | |
-| 4. Verdicts and reports | Planned | |
+| 3a. Arming and scheduled fires | Built | |
+| 3b. `bypassPermissions` honoured, arms written back | Built | |
+| 3c. Pause all, Stop | Built | |
+| 4a. Verdicts | Built | |
+| 4b-1. Reports opened: Markdown in a viewer, HTML in the browser | Built | |
+| 4b-2. Incident keys, a higher level back | Built | |
+| 4b-3a. Five open runs listed, the rest folded | Built | |
+| 4b-3b. HTML reports in a page pane | Built | |
+| 4c. New routine: + opens the box as a routine's line; an agent writes the file | Built | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
 ### As built
@@ -83,7 +90,7 @@ routines folder (absolute), its body ottospace's preamble then the file's body
 
 | Rule | As built |
 |---|---|
-| Agent | `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. Only built-in tags: never a saved agent's name from a file |
+| Agent | `agent:` (a saved agent, `~/.ottospace/agents/<name>.md`, or any `@agent` tag), else `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. A saved agent's `model:` reads the same (`agents::model_tag`) |
 | Permissions | Every run asks, `bypassPermissions` or not: a prompt makes its task need you. Honoured from slice 3 |
 | ottobot's files | `$OTTO_REPORT`, `$OTTO_REPORT_MD`, `$OTTO_VERDICT`, `$OTTO_MEMORY`, `$OTTO_LEDGER` are not set; the preamble asks the agent to say what it would have written |
 | One at a time | While any of the routine's tasks has an agent at work or starting, ▶ shows that run. The latest run, if its agent never started (its start failed), is started again rather than filed twice. A run whose agent finished (it needs you) does not hold ▶: ▶ means run now |
@@ -102,6 +109,56 @@ Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `
 `the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none` (the agents
 crate's stand-in `claude`); shots `routines` and `routines-run`.
 
+**Slice 3a: arming and scheduled fires.** A cron row's ○ (`Action::RoutineArm`, the user's alone)
+arms the routine as its file is now: `routines::Arm` keeps its name, the whole file's SHA-256
+(`ottospace-routines`, `sha2`), when, and the last scheduled time used, in `<home>/routines.json`
+(`Effect::SaveRoutineArms`; read at start, `SetRoutineArms`, which a client may not send). The row
+says ● armed, ◐ changed since (fires nothing; a click disarms it, never arms the unread file; arming
+again keeps its last fire), ○ off.
+Event and watch triggers are not armed.
+
+| Rule | As built |
+|---|---|
+| Who fires | Only ottospace's own clock: a `Tick` of `Origin::System` (`Model::routine_fires`, after the tick's other work). A client's or the user's tick fires nothing |
+| Due | `Routines::due`: armed and unchanged, the `last_due` of a read taken after that time (so the file run and its hash are no older than the time; a fire is up to a read late), at or after the arming, after the last fire, at most 2 minutes ago (`GRACE_MS`). `Model::due` asks the shell's loop for the tick. A cron more often than the reads fires at most once a read |
+| Once | The time used is recorded and its write comes before any start: a time never fires twice, also after a restart (a write that fails says so) |
+| At work | A run of it starting, or in a turn (also asking the user): the time is passed over, recorded as used. A run whose turn ended, its process idle, does not hold it. A run whose start failed is started again, not filed twice |
+| Missed | A time more than its grace late (ottospace closed or asleep) is used as missed (`Arm::missed`): never made up, also after a clock change, and the row says `missed` until the next time is used |
+| Shown | Never: the run is filed and started in place (`launch`), no space, tab or drawer changes. Its needs-you asks for the user, as any task's |
+| Reads | The folder is read every 30 s while the section is closed and a routine is armed (`routines::read_due`), so a fire runs, and checks the hash of, a file at most that old |
+| Permissions | Every run still asks, armed or not (3b: see below) |
+
+The instructions say who started a run: `the user` or `its schedule`. The state's
+`routines_bar.rows[]` gains `armed` and `missed`.
+
+Tests: core unit (`an_armed_routine_is_due_once_…`, `…missed_not_made_up`,
+`only_the_user_arms_and_only_ottospaces_clock_fires_…`) and property tests (makers for
+`RoutineArm`, `SetRoutineArms`; a `StartAgent` from a System `Tick` only for an armed routine's run;
+`routines.json` written only for the user's arming or a fire); e2e
+`an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it`.
+
+**Slice 3b: `bypassPermissions`, and arms a run cannot use.** Decided (Bryan, 2026-12-04): runs
+must work unattended in repositories (open pull requests), so they cannot all ask; no Keychain
+entry for now.
+
+| Rule | As built |
+|---|---|
+| Who asks nothing | A run (▶ or a fire) ottospace filed this session (`Routines::filed`, never kept) of a routine armed, its file unchanged, asking for `bypassPermissions`, still as filed: title, body, agent and folder the routine's own, no skills or images, no worktree moved into (`Model::routine_bypasses`, read in `agent_start`). A task file edited to name a routine, or a run filed before a restart, asks |
+| How | `agents::Launch::bypass`; each runner's spec says its flags (`Terminal::bypass`): Claude `--permission-mode bypassPermissions`, Codex `-c approval_policy="never" -c sandbox_mode="danger-full-access"`. Both the terminal and the structured launch |
+| The arms' record | ottospace's memory. `routines.json` is read once, at start, and never again while it runs |
+| Written by something else | The shell keeps the bytes it last read or wrote. Unlike them when it reads the folder, before a write, or at quit: `Action::RoutineArmsChanged` (the shell's alone) writes the memory's arms back and files one task, `routines.json was changed outside ottospace`, that needs the user (at quit: written back, logged only: no task) |
+| Two instances on one home | Only the one holding `<home>/routines.lock` (taken at its first look, kept until it exits) lists, fires and writes `routines.json`; another has no Routines section until it starts again |
+
+Known limits, accepted (no Keychain for now):
+
+- The guard holds only while ottospace runs. `routines.json` written while it is closed (or before
+  a crash, after its last check) is trusted at the next start: a run's agent can arm a file of its
+  own that way. Only a key it cannot read (the Keychain) closes that.
+- A run that asks nothing has the user's rights: it can do whatever the user can, as ottobot's
+  runs do by default (Codex's also runs with no sandbox). 3b keeps it from arming routines,
+  nothing more: agent configs it could write (`~/.claude/settings.json`, `~/.codex/config.toml`)
+  are not watched.
+
 Known gaps, none blocking:
 
 - ottobot's model aliases (`config.json` `models`) are not read.
@@ -110,24 +167,72 @@ Known gaps, none blocking:
 - The shell's folder reader repeats the Projects section's shape; a shared reader is a refactor of
   its own.
 
-### Next: slice 3, arming and scheduled fires
+**Slice 3c: Pause all, Stop.**
 
-- **Arming** is the user's act, per routine, from its row. It records the file's hash (whole file:
-  a body change counts, as a run may edit its own instructions). The row shows armed, disarmed,
-  or changed since armed; a changed or new file fires nothing until armed again. Kept beside the
-  tasks, never in the routine file.
-- **Fires** are decided in the core: the shell passes each armed routine's next fire time and the
-  clock (`Tick`); a due routine fires once per scheduled time (the dedupe key: routine and the fire
-  time), never while a run of it is at work, and never twice after a restart (the last fired time
-  is kept). A fire missed while ottospace was closed is not made up; the row says it was missed.
-- **The one exception** to "only the user starts a task's agent": a fire of an armed routine,
-  `Origin::System`, starts its run as Run now does. Nothing else a client or a file can send does.
-- **`bypassPermissions`** is honoured only for an armed routine whose hash still matches, and the
-  row says so before arming.
-- **Pause all**: one key and a rail-cell state that stop every fire; runs at work go on. **Stop** a
-  run from its row.
-- Open: whether a fire opens its run's tab (proposed: no; it is a task like any other, and its
-  needs-you is what asks for the user), and the menu-bar item's place (the tray, below).
+| Rule | As built |
+|---|---|
+| Pause all | `Action::RoutinesPause { on, now }` (the user's alone; `now` the click's time, not the last tick's; refused in effect by an instance with no routines folder, which another holds the lock for): the header's Pause/Resume, and the command "Pause or Resume Routines" (View menu, palette). `Routines::paused`: `fresh` gives no time, so nothing fires and `Model::due` asks for no tick; runs at work go on |
+| Kept | In `routines.json`, now `{"paused", "resumed", "arms"}` (`routines::Kept`; a plain list from 3a/3b reads as not paused), so the write-back guard covers it: a run's agent cannot unpause by writing the file while ottospace runs |
+| Resume | `Routines::resumed`, kept: a time before it never fires, after a restart too, so a time passed while paused is not made up |
+| Shown | Armed rows say `paused` (`paused · needs you` over a run's state), their hover too; the rail's cell shows ⏸; the state's `routines_bar.paused` |
+| Stop | `Action::RoutineStop { name }` (the user's alone): `TaskStop` for each of its runs (an agent's end, or a resume still on its way); the task stays. The row's ▶ is ■ while `Model::routine_stoppable` (an agent runs or resumes), so after a Stop ▶ is back. Sneak labels: `bar:pause`, `routine-stop:<row>` |
+
+**Slice 4a: verdicts.**
+
+| Rule | As built |
+|---|---|
+| Files | A routine run's agent (both launches: native and terminal) gets `$OTTO_VERDICT`, `$OTTO_REPORT`, `$OTTO_REPORT_MD` in `<home>/runs/<routines::run_folder>` (task number and filing time; 0700). A new session removes what an earlier start left; a resume keeps them. The preamble (`Routine::instructions`) asks for them in ottobot's words |
+| Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, where its turn's end is known (its native agent idle, no card or sub-agent waiting; or no agent of it running), gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link (its folder and `runs` not links either), removes the file (each turn's end reads its own), and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
+| Parse | `routines::Verdict::read`, ottobot's `Verdict::parse`: `level` (or `severity`, `verdict`), nulls as missing, the summary's first sentence for a missing headline (79 characters, then …), `immediate` with no evidence is `critical`. Kept on the task (`Task::verdict`) |
+| What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open, the run on the rail as done until the user moves on). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
+| Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
+| Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
+
+**Slice 4b-1: reports opened.**
+
+| Rule | As built |
+|---|---|
+| Found | With the verdict (`RoutineVerdictRead`), the shell looks for `report.html`, then `report.md`, in the run's folder: a plain file with something in it, no link (`routines::report_found`), and answers it in `RoutineVerdict { report }`. Kept on the task (`Task::report`); the state's `routines_bar.rows[].run.report` |
+| Opened | The row's ▤ (sneak label `routine-report:<row>`) while a run of it has one: `Action::RoutineReport { name }` (the user's alone) opens the latest run's that wrote one (`Model::routine_report`: a run at work hides none), done or not, taking nothing up again; `Effect::OpenReport`, its path checked again. Markdown: a viewer beside the focused pane, the same one again on the next ▤ (`OpenFile` with `reuse`, as the user's). HTML: the default browser, not the app for `.html` files (`open_in_browser`); a test run opens none and counts it (`counts.report_opens`) |
+
+**Slice 4b-2: incident keys.**
+
+| Rule | As built |
+|---|---|
+| One open a key | A verdict with an `incident_key` (`Model::open_incident`): the oldest open run of its routine on that key (not done or cleaned; put away counts) says it: it takes the new verdict (headline, priority) at the highest level since, and this run is done (`verdict_done`). Its put-away state (snoozed, dismissed, held, Later) is the user's and stays. Another key, or none, stands apart. ▤ opens the newest report either way |
+| Higher | A level above the open run's (`Level::rank`: normal, unassessed, critical, immediate) brings it back (`Model::bring_back`): no longer snoozed, dismissed, held or Later; an undo of the user's put-away goes. A dip and back is not higher: the level kept is the highest |
+| Cleared | `normal` on the key: every open run on it done too, but one the user is at work in (its agent runs, or a start or resume is on its way) |
+| Later turns | A turn that wrote no verdict file (a reply to the user) keeps the run's verdict and key; only a run with none yet is `unassessed` |
+
+**Slice 4b-3a: five open runs listed.**
+
+| Rule | As built |
+|---|---|
+| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes. Routines off: none folded |
+| Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
+| Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
+
+**Slice 4b-3b: HTML reports in a page pane.**
+
+| Rule | As built |
+|---|---|
+| Kind | `Kind::Page { page: web::Page }`, a page of ottospace's own drawn by Chromium. `Page` is a source the shell resolves (`Report { task }` now); a bespoke page later is another variant. Never made from an action's kind; a mark keeps it as empty |
+| Opened | ▤ on an HTML report, in a build whose Chromium runs (`Pages::running`): `Effect::OpenReport` answered with `Action::PageOpen` (the user's alone), which opens it beside the focused pane, or focuses the pane showing it (`Model::page_pane`; ▤ again does the same). Without Chromium: the browser, as 4b-1 |
+| Shut | The shell resolves the run's `report.html` as ▤ checks it (`routines::report_path`), kept once found, to a `file:` URL (`web::local_url`). Its page loads that URL and `data:` alone (`web::local_allows`, every request on Chromium's IO thread): no other file, no request through Chromium's loader. Not shut: a script's WebSocket, WebRTC (STUN) and a `preconnect` go around the request handlers (seen with a probe); a context's network preferences would shut them, but `set_preference` fails in cef 158's binding. A link the user clicks, or a new window the user's click opens, opens in the browser; a script's opens nothing. Its context is in memory: no logins, nothing written. JavaScript on |
+| Header | `report · <routine>` (`Model::page_title`), never an address |
+
+**Slice 4c: a new routine.** Bryan (2026-12-06): the empty state is a +; a form like the new-task
+box says the trigger, skill or task; an agent writes the skill, given extra context.
+
+| Rule | As built |
+|---|---|
+| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, `routines` flag, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
+| Filed | ↵ files a task with `routine_draft`, in the routines folder unless its line names a repository or folder; no worktree |
+| Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md`, a name not taken, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
+| Safe | Nothing fires until the user's ○: arming is the user's alone (3a) |
+
+- Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
+  for the user. Open: the menu-bar item's place (the tray, below).
 
 ## Words
 

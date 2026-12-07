@@ -1,4 +1,4 @@
-# Native chat: a long draft wraps in the composer; a message queued while a turn runs; Stop while a turn runs, the agent stopped, then Resume. The stand-in `claude`
+# Native chat: a long draft wraps in the composer; two messages queued while a turn runs, one hovered; Stop while a turn runs, the agent stopped, then Resume. The stand-in `claude`
 # writes its session file so the stop can be gone on with; its resume prints hook lines.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
@@ -19,8 +19,12 @@
 {"settle":700}
 {"shot":"turn-sweep"}
 {"cmd":"key","keys":"a l s o space c h e c k space t h e space d o c s enter","as":"user"}
+{"cmd":"key","keys":"a n d space t h e space t e s t s enter","as":"user"}
 {"settle":300}
 {"shot":"queued"}
+{"hover":"talk:queue-edit:2"}
+{"settle":300}
+{"shot":"queued-hover"}
 {"cmd":"key","keys":"cmd-shift-p","as":"user"}
 {"cmd":"key","keys":"s t o p space t h e space a g e n t","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}

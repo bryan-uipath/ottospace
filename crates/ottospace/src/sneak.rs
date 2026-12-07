@@ -337,11 +337,16 @@ impl Workspace {
             return;
         }
         let action = match (kind, name) {
+            ("rail", "transcript") => return self.rail_transcript(window, cx),
+            ("rail", "more") => {
+                return self.open_row_menu(ottospace_core::row_menu::MenuOf::RailTools, true, window, cx);
+            }
             ("rail", _) => {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
             }
             ("bar", "close") => Some(Action::CloseSidebar),
+            ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
             ("zoom-tidy", _) => Some(Action::ZoomTidy),
@@ -372,10 +377,18 @@ impl Workspace {
                 }
                 None
             }
+            ("bar", "pause") => {
+                self.routines_pause(window, cx);
+                None
+            }
             ("bar", "add") => {
                 if let Some(section) = self.model.sidebar {
                     self.bar_add(section, window, cx);
                 }
+                None
+            }
+            ("routines-empty", "add") => {
+                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("repos-empty", "add") => {
@@ -388,18 +401,6 @@ impl Workspace {
             }
             ("repo-remove", _) => {
                 self.remove_repo(name, window, cx);
-                None
-            }
-            ("app", _) => {
-                let _ = self.open_app(name, Axis::Right, false, window, cx);
-                None
-            }
-            ("closed-app" | "app-pin" | "app-hide", _) => {
-                self.click_app_control(kind, name, Axis::Right, window, cx);
-                None
-            }
-            ("apps-more" | "apps-all" | "apps-filter" | "apps-undo", _) => {
-                self.click_apps_control(kind, window, cx);
                 None
             }
             ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
@@ -428,7 +429,7 @@ impl Workspace {
                 }
                 None
             }
-            ("top", "new_workspace") | ("workbook-new", _) => {
+            ("top", "new_workspace") => {
                 self.new_workspace(window, cx);
                 None
             }
@@ -442,6 +443,16 @@ impl Workspace {
             ("routine-run", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineRun { name })
+            }
+            // Its ■, by its row's place: Stop, the user's own act.
+            ("routine-stop", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineStop { name })
+            }
+            // Its ▤, by its row's place: its last report opens, the user's own act.
+            ("routine-report", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineReport { name })
             }
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
@@ -460,6 +471,7 @@ impl Workspace {
                 self.click_project(project, kind == "project-done", window, cx);
                 None
             }
+            ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);
@@ -510,31 +522,11 @@ impl Workspace {
                 None
             }
             ("mark-undo", _) => Some(Action::MarkUndo),
-            ("workbook" | "workbook-fold" | "workbook-menu", _) => {
-                if let Some(id) = number {
-                    self.click_workbook(kind, id, None, window, cx);
-                }
-                None
-            }
-            ("workbook-reopen", _) => {
-                if let Some(id) = number {
-                    self.reopen_workbook(id, window, cx);
-                }
-                None
-            }
-            // A tab of a workbook: `workbook-tab-menu:3:1`.
-            ("workbook-tab" | "workbook-tab-menu", _) => {
-                let place = name.split_once(':').and_then(|(id, at)| Some((id.parse().ok()?, at.parse().ok()?)));
-                if let Some((id, at)) = place {
-                    self.click_workbook(kind, id, Some(at), window, cx);
-                }
-                None
-            }
             ("row-menu", _) => {
                 self.click_row_menu(name, window, cx);
                 None
             }
-            ("top", "fill") => Some(Action::FillWindow { out: None }),
+            ("top", "fill") => Some(Action::FillDisplay),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();
@@ -576,10 +568,10 @@ impl Workspace {
                 match (kind, number) {
                     ("tab", Some(tab)) => self.select_tab(tab, window, cx),
                     ("tab-close", Some(tab)) => self.close_tab(tab, window, cx),
-                    ("tab-in", Some(tab)) => {
-                        drop(self.dispatch(Action::TabIn { tab: Some(tab) }, self.input, window, cx))
-                    }
                     ("close", Some(pane)) => self.close_pane(pane, window, cx),
+                    // A pane's tab (`pane_tabs`): shown, or closed.
+                    ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
+                    ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),

@@ -11,6 +11,7 @@ pub mod codex;
 pub mod driver;
 pub mod lines;
 pub mod payload;
+pub mod summarize;
 pub mod translate;
 
 use std::fmt;
@@ -353,11 +354,13 @@ pub enum Event {
     PermissionClosed {
         ticket: Ticket,
     },
-    /// Tokens in the context now, the context window and the session's cost so far, when known.
+    /// Tokens in the context now, the context window, the session's cost so far and the running
+    /// turn's output tokens so far (sub-agents' too), when known.
     Usage {
         context: Option<u64>,
         window: Option<u64>,
         cost_micro_usd: Option<u64>,
+        output: Option<u64>,
     },
     Compaction,
     TurnFinished {

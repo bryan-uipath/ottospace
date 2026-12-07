@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::{Action, Effect, Kind, Model, PaneId};
-use crate::features::Feature;
-use crate::marks::{Extra, PaneRecord, RecordKind, Unfilled, same_app};
+use crate::marks::same_app;
 use crate::slot::{self, Look, Matching, Seen, Slot, Status, Test};
 
 /// A slot as the model runs it. In the state: its status, how many windows match and its
@@ -433,7 +432,7 @@ impl Model {
     pub fn enter_accepts(&self) -> Option<PaneId> {
         let id = self.focused.filter(|_| self.mode() == super::Mode::Normal && !self.keys)?;
         let offers = self.slots.get(&id).is_some_and(|run| run.status == Status::Offered && run.offered.is_some());
-        (offers && self.slot_dialog.is_none() && self.features.on(Feature::Slots)).then_some(id)
+        (offers && self.slot_dialog.is_none()).then_some(id)
     }
 
     /// True if a slot that waits selects `window`: a restored app pane passes over it
@@ -493,8 +492,8 @@ impl Model {
         let crate::marks::RecordKind::App { bundle, name, extra, .. } = record else { return false };
         let Some(value) = extra.get("slot") else { return false };
         let slot = serde_json::from_value::<Slot>(value.clone()).ok();
-        // With the flag off, or written by a newer build: a plain app pane that keeps it as it was.
-        let Some(slot) = slot.filter(|_| self.features.on(Feature::Slots)) else {
+        // Written by a newer build: a plain app pane that keeps it as it was.
+        let Some(slot) = slot else {
             self.slot_dormant.insert(id, (bundle.clone(), name.clone(), value.clone()));
             return false;
         };
@@ -643,7 +642,7 @@ impl Model {
     /// with no id), and its kind if a dialog or panel; else any window of the app; the largest. Never
     /// its title: a meeting's changes. None: not the user's, or a window no slot holds (one ignored).
     fn kept_place(&self, pane: PaneId, was: Option<Seen>) -> Option<(i32, Slot)> {
-        let placed = self.features.on(Feature::Slots) && !self.not_placed.contains(&pane);
+        let placed = !self.not_placed.contains(&pane);
         let Some(Kind::App { window, .. }) = self.pane(pane).map(|p| &p.kind).filter(|_| placed) else { return None };
         // The shell's facts, else what a look listed.
         let listed = self.slot_looks.iter().flat_map(|look| &look.windows).find(|seen| seen.window == *window);
@@ -680,6 +679,12 @@ impl Model {
     ) {
         // The shell's alone: the user's key or click reports no window gone.
         if self.by_user {
+            return;
+        }
+        // Only an app's pane, or a slot's, has a window to lose: a report of another closes no
+        // conversation (seed 1977).
+        let app = self.pane(pane).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
+        if !app && !self.slots.contains_key(&pane) {
             return;
         }
         // A slot that waits already: a late or second report changes nothing.
@@ -1226,11 +1231,10 @@ impl Model {
     pub(super) fn settle_slots(&mut self, effects: &mut Vec<Effect>) {
         let panes = &self.panes;
         self.slots.retain(|id, _| panes.iter().any(|pane| pane.id == *id));
-        // The dialog goes with its pane (or what it holds: a slot cleared to empty), and with the flag.
-        let on = self.features.on(Feature::Slots);
+        // The dialog goes with its pane (or what it holds: a slot cleared to empty).
         let dialog_on = |d: &Dialog| {
             let kind = panes.iter().find(|pane| pane.id == d.pane).map(|pane| &pane.kind);
-            on && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
+            matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
         };
         // A picker or the palette over it takes the keyboard: the dialog closes.
         let over = self.picker.is_some() || self.palette.is_some();
@@ -1243,25 +1247,6 @@ impl Model {
                 _ => false,
             })
         });
-        if !self.features.on(Feature::Slots) && !self.slots.is_empty() {
-            for (id, run) in std::mem::take(&mut self.slots) {
-                // Each keeps its slot on its record for the flag's return: a filled one stays an app
-                // pane, one that waits is a plain app pane waiting, as a restore with the flag off.
-                let slot = serde_json::to_value(&run.slot).ok();
-                self.slot_dormant.extend(slot.map(|slot| (id, (run.bundle.clone(), run.name.clone(), slot))));
-                if !self.slot_filled(id) {
-                    let kind = RecordKind::App {
-                        bundle: run.bundle,
-                        name: run.name,
-                        title: String::new(),
-                        extra: Extra::new(),
-                    };
-                    let record = PaneRecord { id, kind, cwd: None, extra: Extra::new() };
-                    self.marks.unfilled.push(Unfilled { pane: id, record, why: "not opened yet".into() });
-                }
-                self.slot_emptied(id);
-            }
-        }
         let shown = self.layout.as_ref().map(super::Node::leaves).unwrap_or_default();
         let filled: BTreeSet<PaneId> =
             self.panes.iter().filter(|pane| matches!(pane.kind, Kind::App { .. })).map(|pane| pane.id).collect();
@@ -1616,7 +1601,7 @@ mod tests {
     }
 
     /// Not the user's place: a pane a client opened, or a window the app opened itself, closes with
-    /// its window; so does every app pane with `slots` off.
+    /// its window.
     #[test]
     fn a_window_a_client_or_the_app_put_in_a_pane_closing_closes_it() {
         let gone = |pane, was| system(Action::WindowGone { pane, app_running: true, at: 0, was });
@@ -1629,12 +1614,6 @@ mod tests {
         assert!(matches!(m.pane(adopted).map(|p| &p.kind), Some(Kind::App { .. })));
         m.update(gone(adopted, None));
         assert!(m.panes.is_empty(), "the app's own");
-
-        let mut m = Model::default();
-        m.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        m.update(Action::Open { kind: meetings(1, "a"), axis: Right, beside: None });
-        m.update(gone(m.focused.unwrap_or_default(), None));
-        assert!(m.panes.is_empty(), "slots off");
     }
 
     #[test]
@@ -1802,40 +1781,6 @@ mod tests {
         let gone = Look { bundle: Some(BUNDLE.into()), name: "Meetings".into(), ..Default::default() };
         assert!(host(&quit.update(system(Action::SlotWindows { look: gone }))));
         assert_eq!(quit.slots.values().map(|run| run.status).collect::<Vec<_>>(), [Status::Absent]);
-        // With the flag off it is a plain app pane, as an older build reads it.
-        let mut off = Model::default();
-        off.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        restore(file.clone(), &mut off);
-        assert!(off.slots.is_empty() && off.panes.iter().all(|p| !matches!(p.kind, Kind::Slot { .. })));
-        // Hosted as a plain pane, it keeps its slot on the record for the flag's return.
-        let kept = off.slot_dormant.keys().next().copied().unwrap_or_default();
-        off.update(system(Action::Fill { pane: kept, kind: meetings(1, "Incident review") }));
-        let text = crate::layout_file::write(&off.layout_file(&[], &[], 0));
-        assert!(text.contains(r#""slot": {"#) && text.contains("*incident*"), "{text}");
-        // Another app put in its place takes no slot of Meetings with it.
-        let mut other = Model::default();
-        other.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        restore(file.clone(), &mut other);
-        let kind = Kind::App { window: 9, title: "x".into(), bundle: Some("com.slack".into()), name: "Slack".into() };
-        other.update(Action::Fill { pane: kept, kind });
-        let text = crate::layout_file::write(&other.layout_file(&[], &[], 0));
-        assert!(!text.contains("*incident*"), "{text}");
-        // Turned off mid-run, a filled slot keeps it too, and so does one that waits.
-        let mut m = kept_slot_turned_off();
-        let text = crate::layout_file::write(&m.layout_file(&[], &[], 0));
-        assert!(m.slots.is_empty() && text.contains(r#""slot": {"#), "{text}");
-        let mut w = waiting(Matching::Manual);
-        w.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        let text = crate::layout_file::write(&w.layout_file(&[], &[], 0));
-        assert!(w.slots.is_empty() && text.contains("*incident*") && text.contains("Meetings"), "{text}");
-        m.update(Action::Close { pane: Some(2) });
-        assert!(m.slot_dormant.is_empty());
-    }
-
-    fn kept_slot_turned_off() -> Model {
-        let mut m = kept(Matching::Manual);
-        m.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        m
     }
 
     #[test]
@@ -1955,11 +1900,6 @@ mod tests {
         let effects = m.update(new_window(3, 7, 6, "Incident review"));
         assert_eq!(placed(&effects), Some(Placed::SlotReturn { slot: 2 }));
         assert_eq!(hosts(&effects), [(2, 6)]);
-        // With the flag off: the chip, as with no slot.
-        let mut m = waiting(Matching::Manual);
-        m.update(Action::Open { kind: meetings(8, "Lunch"), axis: Right, beside: None });
-        m.update(system(Action::SetFeatures { features: crate::features::Features::default() }));
-        assert_eq!(placed(&m.update(new_window(3, 7, 4, "Incident review"))), Some(Placed::Offer));
     }
 
     /// The owner's call: "biggest pane gets biggest window, next biggest pane gets next biggest

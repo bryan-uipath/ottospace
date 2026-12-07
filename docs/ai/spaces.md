@@ -431,7 +431,7 @@ shows, a column at its right edge, replacing the strip.
   waveform: grey while idle, in the accent while one is on, a red dot while it records. The
   selected item is lifted with an accent edge (none while collapsed); the one list mode's keys
   are on is ringed. Always shown (the owner, 2026-11-17: "we should always have the right rail
-  visible now"): beside the transcript, a conversation, the new-task box, a brief, a capture's
+  visible now"): beside the transcript, a conversation, the new-task box, a capture's
   draft or the inspector, and alone while the drawer is collapsed; on Home and in an empty
   workspace too, with only +. A click on an item beside the inspector closes it, beside the
   new-task box puts its line aside (`compose_kept`); beside a capture's draft the draft stays
@@ -463,7 +463,7 @@ icon"; "for both the left pane and right pane we should have a <- and -> slide i
 should have shortcut keys visible there"; "we should always have the right rail visible now".
 
 - **Collapsed is closed.** The drawer is collapsed (`Model::drawer_collapsed`) when nothing is in
-  its place: no transcript shown, no open conversation, no new-task box, brief, capture's draft
+  its place: no transcript shown, no open conversation, no new-task box, capture's draft
   or inspector. There is no other closed state: the rail stays. The transcript records on, the
   agents work on, each rail item keeps its dot. Panes widen by the drawer's width less the rail's.
 - **The arrows**, one button for both sides (`slide.rs`), its key in its tooltip only (the owner:

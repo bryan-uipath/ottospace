@@ -51,20 +51,22 @@ and its own identity.
 
 ```sh
 brew install cmake ninja
-scripts/web-bundle      # first run downloads CEF 156 (~135 MB) into ~/.cache/ottospace/cef-156
+scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
 open target/web/ottospace.app
 ```
 
-`CEF_PATH` names another folder of CEF 156's binaries (an Intel Mac needs one: the download is
-Apple silicon's). Quit an installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
+`CEF_PATH` names another folder of CEF 158's binaries (an Intel Mac needs one: the download is
+Apple silicon's); one whose `include/cef_version.h` names no or another version is refused. Quit an
+installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
-A dev build with `--features web`: Chromium (CEF) draws web panes (`web_panes` flag). Its framework
+A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
 cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
-with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days.
-`osi install main --web` installs it (`docs/install.md`).
+with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
+of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
+`osi install main` installs it (`docs/install.md`).
 
 `scripts/icon.sh` regenerates the icon from `crates/ottospace/assets/icon.svg`, and from
 `icon-small.svg` (heavier lines) for the 16 and 32 pixel sizes. It needs Google Chrome.
@@ -102,8 +104,14 @@ Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
 - `scripts/e2e-for [<base>]` (default `origin/main`) lists the e2e tests your change can affect,
   each with why it was picked; `--run` runs them one at a time under nextest, `--ci-size` at CI's
   window (`OTTOSPACE_E2E_WINDOW=1024x674`; CI's screen is 1024 wide). A path its table
-  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead. Before a pull
-  request merges on local evidence, run `scripts/e2e-for --run --ci-size` and paste its summary.
+  (`scripts/e2e-for.areas`) does not know gives the full-suite command instead, and `--run` runs
+  the full suite; a change no test reads (docs alone) picks none, and its summary says so. `--run`
+  builds first, then holds the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`,
+  shared by every checkout) for the tests; it exits 2 on a taken slot, a locked screen or an e2e
+  run started without it. `--wait` waits in line instead (smallest selection first; after 20
+  minutes waiting, by arrival), one line saying for what. A pull request merges on the smoke set,
+  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run and the nightly
+  one catch the rest. For a risky change, drop `--smoke`.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,
   the slowest tests and the slowest waits (`--apps` for `cargo e2e-apps`, which takes the
@@ -268,6 +276,9 @@ whether the regression is real and accepted.
   prerelease. `osi install pr <n>` adds the label.
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
+- `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
+  is not `type(area): summary` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`,
+  `chore`; see `AGENTS.md`). Not a required check.
 - `.github/workflows/duped.yml`, on pull requests (not docs-only ones) and `merge_group`, on Linux:
   `duped check --base origin/<base>` (a merge group: its `base_sha`) fails when the change adds a helper identical to one
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in

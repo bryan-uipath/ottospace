@@ -85,7 +85,7 @@ fn words(text: &str) -> bool {
 
 impl Model {
     /// A conversation's name: its task's title, else its session's.
-    fn named(&self, subject: &Subject) -> String {
+    pub fn named(&self, subject: &Subject) -> String {
         match subject {
             Subject::Task(id) => self.tasks.get(*id).map(|task| task.title.clone()).unwrap_or_default(),
             Subject::Session { runner, id } => self.session_title(runner, id),
@@ -134,7 +134,7 @@ impl Model {
             if titled || !bar.materials.is_empty() {
                 let from = |n: usize| match &bar.materials[n].source {
                     Source::App { .. } => bar.materials[n].source.name(),
-                    Source::Terminal { .. } => format!("pane {}", bar.materials[n].pane),
+                    Source::Terminal { .. } => format!("pane {}", bar.materials[n].pane.unwrap_or_default()),
                 };
                 let place = match bar.materials.len() {
                     0 => String::new(),

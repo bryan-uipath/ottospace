@@ -114,15 +114,15 @@ pub(crate) fn shell_run(
     Ok((script, argv, path))
 }
 
-/// What a resume adds: a task's `run_args` (its server, or with none its guidance again), nothing
-/// for a session that is no task's.
+/// What a resume adds: a task's `run_args` (its server, or with none its guidance again, and its
+/// saved agent's `instructions` again), nothing for a session that is no task's.
 pub(crate) fn resumed(
     task: bool,
+    instructions: Option<&str>,
     runner: ottospace_core::runner::RunnerId,
-    see: bool,
     server: Option<&agents::McpServer>,
 ) -> Vec<String> {
-    if task { agents::run_args(runner, see, server) } else { Vec::new() }
+    if task { agents::run_args(runner, server, instructions) } else { Vec::new() }
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
@@ -182,7 +182,7 @@ impl Workspace {
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
-                let command = launch.command(&session, brief, self.see_apps(), server.as_ref());
+                let command = launch.command(&session, brief, server.as_ref());
                 let command = command.ok_or("no command for this agent")?;
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
@@ -198,7 +198,12 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
-                        resumed(task.is_some(), *runner, self.see_apps(), server.as_ref()),
+                        resumed(
+                            task.is_some(),
+                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
+                            *runner,
+                            server.as_ref(),
+                        ),
                     )
                     .ok_or("no command for this session")?,
                     None,
@@ -209,6 +214,7 @@ impl Workspace {
         let Command { program: name, args } = command;
         let mut vars: Vec<(&str, String)> = task.map(|id| ("OTTOSPACE_TASK", id.to_string())).into_iter().collect();
         vars.extend(pass.as_ref().map(|pass| (crate::pass::VAR, pass.file().to_string_lossy().into_owned())));
+        vars.extend(self.run_vars(task, matches!(start, Start::New(_))));
         let (script, argv, path) = shell_run(name, &args, command_text)?;
         vars.extend(path);
         // No repository: the home folder, as the core says, not wherever ottospace was started.
@@ -220,11 +226,6 @@ impl Workspace {
         let agent = Agent { terminal, since: Instant::now(), model, told: false, session: given, cwd, pass };
         self.drawer.agents.insert(subject.clone(), agent);
         Ok(session)
-    }
-
-    /// Agent mode is on: a task's agent is told it may be granted app panes (`agents::prompt`).
-    pub(crate) fn see_apps(&self) -> bool {
-        self.model.features.on(ottospace_core::features::Feature::AgentMode)
     }
 
     /// Whose a request's pass is: a task's agent that runs, or nobody's. The pass of a stopped
@@ -241,7 +242,9 @@ impl Workspace {
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
     /// run, the routines folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
-        let routine = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.routine.is_some());
+        // A run, or a routine's draft: both work in the routines folder.
+        let task = task.and_then(|id| self.model.tasks.get(id));
+        let routine = task.is_some_and(|task| task.routine.is_some() || task.routine_draft);
         let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
         let real = std::fs::canonicalize(dir).ok();
         match (routine, routines, real) {
@@ -411,13 +414,36 @@ impl Workspace {
             }
             return true;
         }
-        if kind == "chat-row" {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
+        if kind == "chat-row" || kind == "chat-group" {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
-                self.toggle_row(subject, id, cx);
+                match kind {
+                    "chat-row" => self.toggle_row(subject, id, cx),
+                    _ => self.toggle_group(subject, id, cx),
+                }
             }
+            return true;
+        }
+        // The summary row's, as their clicks.
+        let brief = |does| task.map(|id| Action::Brief { id, does });
+        let briefed = match (kind, name) {
+            ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
+            ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
+            ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
+            ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
+            }
+            ("talk", link) => link
+                .strip_prefix("brief-link:")
+                .and_then(|n| n.parse().ok())
+                .and_then(|n| brief(ottospace_core::summary::Act::Open(n))),
+            _ => None,
+        };
+        if let Some(action) = briefed {
+            self.dispatch(action, self.input, window, cx);
             return true;
         }
         let action = match (kind, name, task) {
@@ -426,8 +452,6 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-start", _) => Action::TalkStart,
-            ("talk", "talk-brief", Some(id)) if self.model.brief == Some(id) => Action::BriefClose,
-            ("talk", "talk-brief", Some(id)) => Action::BriefShow { id },
             ("talk", "talk-stop", _) => match shown {
                 Some(id) => Action::TaskStop { id },
                 None => return true,
@@ -538,6 +562,7 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-snooze" | "offer-snooze", Some(id)) => Action::TaskAwait { id },
+            ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
@@ -776,7 +801,7 @@ impl Workspace {
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
-    fn agent_foot(&self, subject: &Subject, width: f32, cx: &mut Context<Self>) -> Option<Div> {
+    fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -788,7 +813,7 @@ impl Workspace {
             Some(short) => text[..text.len() - short.len()].trim_end_matches(" · ").to_string(),
             None => text,
         };
-        let foot = div().id("talk-foot").flex_none().px_3().pb_1().w(px(width)).text_xs().text_color(rgb(color));
+        let foot = div().id("talk-foot").flex_none().px_3().pb_1().w_full().text_xs().text_color(rgb(color));
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = !self.model.talk_models(subject).is_empty();
@@ -826,16 +851,26 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
+    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
+    /// workspace selected.
+    fn header_says_where(&self, subject: &Subject) -> bool {
+        let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
+        task.is_some() && self.header_checkout().is_some()
+    }
+
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
     /// quiet; the folder gives way first, each part whole on hover. Then its checkout's pull request.
+    /// Repository › worktree and the pull request go while the header says them (`header_says_where`).
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
-        let pr = self.chat_checkout(subject).and_then(|checkout| self.pr_marker("talk-pr", &checkout, cx));
+        let said = self.header_says_where(subject);
+        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
         let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
-        let names = [place.repo, place.worktree].into_iter().flatten().map(|name| div().flex_none().child(name));
+        let names = [place.repo, place.worktree].into_iter().flatten().filter(|_| !said);
+        let names = names.map(|name| div().flex_none().child(name));
         let mut parts: Vec<AnyElement> = Vec::new();
         for part in names
             .map(IntoElement::into_any_element)
@@ -846,11 +881,15 @@ impl Workspace {
             }
             parts.push(part);
         }
+        let watch = self.watch_chip(subject);
+        if parts.is_empty() && pr.is_none() && watch.is_none() {
+            return None;
+        }
         let row = div().id("talk-where").h(px(18.)).flex().items_center().gap_1().min_w_0().text_xs();
         let pr = pr.map(|(marker, _)| marker.flex_none());
         // The place gives way to the pull request: a long branch never pushes it out of sight.
         let place = div().min_w_0().overflow_hidden().flex().items_center().gap_1().children(parts);
-        let row = row.text_color(rgb(theme::MUTED)).child(place).children(pr).children(self.watch_chip(subject));
+        let row = row.text_color(rgb(theme::MUTED)).child(place).children(pr).children(watch);
         Some(row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))))
     }
 
@@ -877,18 +916,6 @@ impl Workspace {
         let line = self.agent_line(subject);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
-        let brief = shown.filter(|task| !task.materials.is_empty()).map(|task| {
-            let (task, on) = (task.id, self.model.brief == Some(task.id));
-            // What it was filed with, in the conversation's place.
-            let (label, tip) = match on {
-                true => ("Agent", "Back to the conversation"),
-                false => ("Brief", "Show this task's captures and brief"),
-            };
-            self.talk_action("talk-brief", label, tip).on_click(cx.listener(move |this, _, window, cx| {
-                let action = if on { Action::BriefClose } else { Action::BriefShow { id: task } };
-                this.dispatch(action, this.input, window, cx);
-            }))
-        });
         // A session's: Adopt makes it a task, its conversation and all.
         let adopt = match subject {
             // Only a listed session can be adopted: not with the Tasks section closed, nor hidden.
@@ -941,8 +968,8 @@ impl Workspace {
             false => format!("{title}\n{facts}").into(),
         };
         // The lights' row has the picture; without it, the badge leads the title.
-        // Not over the brief or the editor: they take the conversation's place.
-        let covered = self.model.editor_shown() || (self.model.brief.is_some() && self.model.brief == subject.task());
+        // Not over the editor: it takes the conversation's place.
+        let covered = self.model.editor_shown();
         let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
         let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
             Some(badge) => badge,
@@ -976,7 +1003,6 @@ impl Workspace {
             .gap_2()
             .children(self.view_switch(subject, cx))
             .child(div().flex_1())
-            .children(brief)
             .children(adopt)
             .children(hide)
             .children(finish)
@@ -1133,48 +1159,43 @@ impl Workspace {
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
-    /// keyboard. The brief shows in place of the agent while it is asked for.
-    pub(crate) fn render_talk(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// keyboard. No width: drawn in its pane (`pane_tabs`), which gives the keyboard itself.
+    pub(crate) fn render_talk(&self, width: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
         let header = self.talk_header(&talk.task, cx)?;
-        let brief = self.model.brief.is_some() && self.model.brief == talk.task.task();
         let editor = self.model.editor_shown();
-        // Not the brief or the editor: a fold drops them, the conversation would show in their place.
-        if !brief && !editor {
+        // Not the editor: a fold drops it, the conversation would show in its place.
+        if !editor {
             self.slides.kept.set(Some(Kept::Talk));
         }
         // The btw column, left of the conversation: the drawer widened for it (`btw::WIDTH`).
         let btw = self.btw_column(cx);
-        let whole = width;
-        let width = if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width };
+        let whole = width.unwrap_or_default();
+        let width = width.map(|width| if btw.is_some() { (width - crate::btw::WIDTH).max(0.) } else { width });
         // The user's editor takes the conversation's place while it has its draft.
-        let body = match brief {
-            _ if editor => self.editor_body(cx),
-            true => self.brief_content(theme::BACKGROUND, cx).unwrap_or_else(|| div().into_any_element()),
+        let body = match editor {
+            true => self.editor_body(cx),
             false => self.talk_body(&talk.task, cx),
         };
         // The watch banner over the transcript says it already: one line, not two.
-        let watched = !brief
-            && !editor
+        let watched = !editor
             && self.is_native(&talk.task)
             && self.model.chat(&talk.task).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
-        let drawer = div()
-            .id("talk")
-            .relative()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::BACKGROUND))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
+        let drawer = div().id("talk").relative().h_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
+        let drawer = match width {
+            Some(width) => drawer.flex_none().w(px(width)).border_l_1().border_color(rgb(theme::BORDER)),
+            None => drawer.w_full(),
+        };
+        let drawer = drawer
             .child(self.controls.mark("talk"))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    if width.is_none() {
+                        return;
+                    }
                     this.dispatch(Action::Leave, this.input, window, cx);
                     this.dispatch(Action::TalkKeys { on: true }, this.input, window, cx);
                     // A press in the conversation takes the keyboard from the btw's input.
@@ -1191,14 +1212,19 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, width, cx));
+            .children(self.agent_foot(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
+        // In its pane: the btw column, then the conversation in the rest.
+        if width.is_none() {
+            let drawer = div().flex_1().min_w_0().h_full().child(drawer);
+            return Some(div().size_full().flex().child(btw).child(drawer).into_any_element());
+        }
         let row = div().flex_none().w(px(whole)).h_full().flex().bg(rgb(theme::BACKGROUND)).border_l_1();
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())
     }
 
     /// The drawer, if it shows: the new task being written (or, with nothing open yet, the one
-    /// to write), else the conversation, else a task's brief beside its tabs. Its left edge
+    /// to write), else the conversation. Its left edge
     /// drags to set its width.
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
@@ -1210,8 +1236,11 @@ impl Workspace {
             self.render_compose_editor(width, cx)
         } else if self.model.compose.is_some() || self.model.welcome_shown() {
             self.render_new_task(width, cx).into_any_element()
+        } else if self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some()) {
+            // With tabs in panes it is drawn in its pane.
+            return None;
         } else {
-            self.render_talk(width, cx).or_else(|| self.render_brief(cx))?
+            self.render_talk(Some(width), cx)?
         };
         let edge = div().id("drawer-edge").absolute().top_0().bottom_0().left(px(-3.)).w(px(6.));
         let edge = edge.cursor(CursorStyle::ResizeLeftRight).on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| EmptyView));
@@ -1314,6 +1343,8 @@ impl Workspace {
             "width": self.drawer.width,
             // Folded into its rail: nothing in its place (`Model::drawer_collapsed`).
             "collapsed": self.model.drawer_collapsed(),
+            // With tabs in panes: the transcript over the panes from the left rail (`transcript_left`).
+            "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).

@@ -163,7 +163,6 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "apps" => self.apps_field.clone(),
             "mark" | "workbook" | "tab" | "worktree" | "address" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
@@ -197,9 +196,7 @@ impl Workspace {
 
     /// A field opened, closed or lost the keyboard: a drag begun before is over.
     pub fn field_changed_hands(&mut self) {
-        for of in
-            ["compose", "note", "picker", "apps", "mark", "workbook", "tab", "worktree", "address", "inspector", "slot"]
-        {
+        for of in ["compose", "note", "picker", "mark", "workbook", "tab", "worktree", "address", "inspector", "slot"] {
             self.drawn_of(of).borrow_mut().selecting = false;
         }
         // The new-task box closed: its panel is nowhere, and nothing is pointed at.
@@ -303,6 +300,16 @@ impl Workspace {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.render_field_with(of, placeholder.into(), cx)
+    }
+
+    /// `render_field_of` with a placeholder made at the time: a suggested reply's ghost text.
+    pub fn render_field_with(
+        &self,
+        of: &'static str,
+        placeholder: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
         // The new-task line shows which of its tags are understood.
         let spans = if of == "compose" { self.model.compose_spans() } else { Vec::new() };
@@ -338,7 +345,7 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder: placeholder.into(),
+                placeholder,
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
@@ -565,7 +572,8 @@ impl Element for FieldElement {
         // Only its first `rows` lines are shaped: each is a row at least.
         let text_style = window.text_style();
         let (font, font_size) = (text_style.font(), text_style.font_size.to_pixels(window.rem_size()));
-        let text = if self.text.is_empty() { &self.placeholder } else { &self.text };
+        let empty = self.text.is_empty();
+        let text = if empty { &self.placeholder } else { &self.text };
         let cap = self.rows;
         let head: SharedString = text.split_inclusive('\n').take(cap).collect::<String>().into();
         let measure = move |known: gpui::Size<Option<Pixels>>,
@@ -584,6 +592,8 @@ impl Element for FieldElement {
                 underline: None,
                 strikethrough: None,
             };
+            // A placeholder is painted right of the caret (`paint_rows`): measured at that width.
+            let width = width.map(|width| width - px(if empty { PLACEHOLDER_GAP } else { 0. }));
             let lines = wrapped(&head, font_size, &[run], width, window);
             let rows = lines.iter().map(|(_, line)| line.wrap_boundaries.len() + 1).sum::<usize>();
             size(width.unwrap_or(px(0.)), line_height * rows.clamp(1, cap) as f32)
