@@ -157,15 +157,14 @@ property test checks that for every action.
 |---|---|---|
 | `read` | List and follow tasks, sessions, cards, workspaces, routines, repositories; a terminal pane's text | On |
 | `answer` | Answer a card's question; reply to a conversation at its turn | On |
-| `approve` | Answer a card that is a permission prompt | On (decided 2026-12-07) |
 | `speak` | Send audio to be turned into text (§7) | On |
 | `start` | Start a task (slice 4) | On |
-| `type` | Insert text into a terminal and press its keys (slice 5) | On (decided 2026-12-07); a switch on the Mac turns it off |
+| `control` | Answer a card that is a permission prompt; insert text into a terminal and press its keys (slice 5) | On (decided 2026-12-07); a switch on the Mac turns it off |
 
-- **`type` is control of a terminal, and so holds the others.** A device that can press keys in
-  a terminal can answer an agent's prompt there, approve it, or start anything a shell can. A
-  device with `type` on and `approve` off is not kept from approving: it is only kept from the
-  card. To withhold approving, withhold `type`.
+- **Approving and typing are one grant** (the owner, 2026-12-07: "keep it simple and not
+  differentiate typing and approve"). A device that can press keys in a terminal can approve an
+  agent's prompt there, so two switches would withhold nothing. `control` is as strong as a
+  shell as the user.
 - **Typing goes through the core.** Today the socket's `type` and `capture` never become an
   `Action`: the shell writes to and reads the terminal itself. For a device they are actions
   (`RemoteInsert`, `RemoteKey`, `RemoteFollow`) that the core checks against the grants and
@@ -208,7 +207,7 @@ Answers to the owner's sketch:
   those are wired (`agent-runners.md`). A card is one ask: a form of one or more questions,
   each with one or several choices.
 - **A session in a terminal that waits has no card.** Its runner draws its own prompt in the
-  terminal: the device sees `waits_for`, opens the pane's text, and answers there with `type`.
+  terminal: the device sees `waits_for`, opens the pane's text, and answers there with `control`.
 - **A filed decision is read-only here.** Answering one from a device is later: some of its
   options act on the Mac (`open_link`, `go_to_pane`), which a device must never set off, and
   one starts a task, which needs `start`.
@@ -243,14 +242,14 @@ the same routes are served as real HTTP, with `SUBSCRIBE` as server-sent events.
 | `GET /v1/cards`, `/v1/cards/{id}` | `read` | The queue in the order ⌘J gives; one card with its form |
 | `GET /v1/filed`, `/v1/filed/{id}` | `read` | Filed decisions; one with its words |
 | `GET /v1/workspaces`, `/v1/routines`, `/v1/repositories` | `read` | As §5 |
-| `POST /v1/cards/{id}/answer` `{"ticket":41,"answers":[[1],[0,2]]}` | `answer`; `approve` for a permission | Answers the form: the chosen options of each question. `409` if the task's ask is no longer that ticket |
+| `POST /v1/cards/{id}/answer` `{"ticket":41,"answers":[[1],[0,2]]}` | `answer`; `control` for a permission | Answers the form: the chosen options of each question. `409` if the task's ask is no longer that ticket |
 | `POST /v1/sessions/{id}/reply` `{"turn":9,"text":"…"}` | `answer` | A reply at the turn it names. `409` if the session has moved on from that turn |
 | `POST /v1/tasks` `{"text":"…","repository":"…"}` | `start` | Starts a task, as the new-task box does |
 | `SUBSCRIBE /v1/events` `{"since":412,"epoch":"k3f9"}` | `read` | What changed (below) |
 | `SUBSCRIBE /v1/sessions/{id}/events` | `read` | That conversation as it happens |
 | `SUBSCRIBE /v1/panes/{id}/text` | `read` | A terminal pane's screen as text, as it changes (below) |
-| `POST /v1/panes/{id}/insert` `{"text":"…"}` | `type` | Text into the terminal as one paste (below) |
-| `POST /v1/panes/{id}/key` `{"key":"enter"}` | `type` | One key of a closed list: `enter`, `escape`, `tab`, `backspace`, the arrows, `ctrl-c`. A key is live: the program in front decides what it does |
+| `POST /v1/panes/{id}/insert` `{"text":"…"}` | `control` | Text into the terminal as one paste (below) |
+| `POST /v1/panes/{id}/key` `{"key":"enter"}` | `control` | One key of a closed list: `enter`, `escape`, `tab`, `backspace`, the arrows, `ctrl-c`. A key is live: the program in front decides what it does |
 | `OPEN /v1/speech` | `speak` | Audio in, words out (§7) |
 
 Errors are HTTP's: `403` a grant the device lacks, `404` a path not in the table, `409` stale,
@@ -357,7 +356,7 @@ ScreenCaptureKit and the microphone's today).
 - A paired device that is stolen: Remove ends it. Its grants bound what it did meanwhile; the
   defaults let it read, answer, approve, start a task and control a terminal: keep the
   headset's own lock on.
-- With `type`, the pairing key and the channel are what stand between the Wi-Fi and a shell as
+- With `control`, the pairing key and the channel are what stand between the Wi-Fi and a shell as
   the user. That is why a device is its key, nothing is served to a stranger, and each grant can
   be turned off on the Mac, for one device.
 - **An agent on the Mac.** One held to the control socket or to ottospace's MCP tools cannot
@@ -375,7 +374,7 @@ ScreenCaptureKit and the microphone's today).
 ## Tests
 
 - **Core.** `Origin::Remote`: each grant lets its actions through and no other; `RemoteInsert`,
-  `RemoteKey` and `RemoteFollow` need their grants; a permission card needs `approve`; a card
+  `RemoteKey` and `RemoteFollow` need their grants; a permission card needs `control`; a card
   answered with a ticket that is no longer the ask changes nothing; turning it on, pairing and
   approving a network are refused from every origin but the user. The property test sends every
   action as a remote device with every set of grants.
@@ -416,11 +415,13 @@ ScreenCaptureKit and the microphone's today).
 
 Decided, 2026-12-07:
 
-- **An installed app may approve** permission prompts and decisions whose option acts. (Cards
-  now; a filed decision's acting options with slice 6.)
-- **A device may type into a terminal**, by dictation, on by default: "as long as we can disable
-  on the mac later that's ok, it's only in the local wifi anyway". Each grant is a switch on
-  the Mac.
+- **A device may approve and may type into a terminal**, by dictation, on by default: "as long
+  as we can disable on the mac later that's ok, it's only in the local wifi anyway". One grant
+  for both, `control`. Each grant is a switch on the Mac. (A filed decision's acting options
+  come with slice 6.)
+- **A fake of the home network by someone with its password is accepted** (§1): the key still
+  keeps them out, and "i can set a private wifi later if needed". Nothing asks the user after a
+  network change.
 - **API only for now.** The phone's browser page is dropped; an installed iOS app needs a paid
   Apple developer account, so the phone waits.
 
@@ -436,8 +437,3 @@ Open:
    device showing the command; until then words go in as said.
 4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
    Quest app cannot read its camera.
-5. **`type` on by default holds `approve`** (§4). Decided on; said here because the review
-   found the two are not separate: a device with `type` can approve through the terminal.
-6. **A fake of the home network by someone with its password** opens the listener to them (§1).
-   Proposed: accept it, since the key still keeps them out. The stricter choice asks the user on
-   the Mac after every network change, which is an interruption each time the Mac wakes.
