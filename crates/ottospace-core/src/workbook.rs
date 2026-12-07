@@ -322,11 +322,18 @@ impl Workbooks {
         (0..).zip(&mut self.list).for_each(|(at, book)| book.order = Some(at));
     }
 
-    /// The list in the order of `ids` (the row a restart read), the user's if not by name: the
-    /// row is laid out in the list's order (`settle_space_order`).
-    pub(crate) fn arrange(&mut self, ids: &[WorkbookId]) {
+    /// The list as a restart read it: `row`, the row's workspaces with their kept places. By
+    /// those places if any (#787: even one by name), else in the row's order, the user's if not
+    /// by name. The row is laid out in the list's order (`settle_space_order`).
+    pub(crate) fn arrange(&mut self, row: &[(WorkbookId, Option<u32>)]) {
         let by_name: Vec<WorkbookId> = self.list.iter().map(|book| book.id).collect();
-        self.list.sort_by_key(|book| ids.iter().position(|id| *id == book.id));
+        let at = |id: WorkbookId| row.iter().position(|(other, _)| *other == id);
+        let kept = |id: WorkbookId| at(id).and_then(|at| row[at].1);
+        if row.iter().any(|(_, order)| order.is_some()) {
+            self.list.sort_by_key(|book| (kept(book.id).unwrap_or(u32::MAX), at(book.id)));
+            return self.renumber();
+        }
+        self.list.sort_by_key(|book| at(book.id));
         if self.list.iter().map(|book| book.id).ne(by_name) {
             self.renumber();
         }

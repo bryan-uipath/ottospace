@@ -4379,10 +4379,12 @@ fn check(m: &Model) -> Result<(), String> {
         let named = layout.spaces.iter().any(|space| space.workbook.as_deref() == Some(book.uid.as_str()));
         ensure!(!named, "closing workspace {:?} is in layout.json", book.name);
     }
-    // `layout.json` alone keeps a workspace: it names each as it is, its name and default worktree.
+    // `layout.json` alone keeps a workspace: it names each as it is, its name, default worktree and place.
     for space in layout.spaces.iter().filter(|space| space.workbook.is_some()) {
         let book = books.iter().find(|book| Some(book.uid.as_str()) == space.workbook.as_deref());
-        let kept = |book: &&Workbook| space.name.as_ref() == Some(&book.name) && space.worktree == book.worktree;
+        let kept = |book: &&Workbook| {
+            space.name.as_ref() == Some(&book.name) && space.worktree == book.worktree && space.order == book.order
+        };
         ensure!(book.is_some_and(|book| kept(&book)), "layout.json names a workspace as it is not");
     }
     let waiting: Vec<PaneId> = m.marks.unfilled().iter().map(|empty| empty.pane).collect();

@@ -195,6 +195,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout_file::Layout;
     use crate::model::{Action, Origin};
 
     #[test]
@@ -251,6 +252,39 @@ mod tests {
         m.workbook_rename(id(&m, "Zoom"), "Zed");
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         assert_eq!(names(&m), ["Zed", "Arima", "Slack", "Workspace 2"]);
+    }
+
+    /// A dragged order that happens to be by name stays the user's after a restart (#787).
+    #[test]
+    fn a_dragged_order_by_name_stays_the_users_after_a_restart() {
+        let mut m = books(&["Arima", "Slack", "Zoom"]);
+        drag(&mut m, "Zoom", 0);
+        drag(&mut m, "Zoom", 2);
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
+        let file = m.layout_file(&[], &[], 0);
+        let restarted = |file: &Layout| {
+            let layout = Box::new(file.clone());
+            let mut r = Model::default();
+            r.update(
+                Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+            );
+            r
+        };
+        let mut r = restarted(&file);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Yak", "Slack", "Zoom"]);
+        // An older build's file keeps no places: by name, it stays by name.
+        let mut old = file.clone();
+        old.spaces.iter_mut().for_each(|space| space.order = None);
+        let mut r = restarted(&old);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Slack", "Yak", "Zoom"]);
+        // The list's order, not the row's: a hidden one keeps its place on the row.
+        let index = row(&m).iter().position(|of| *of == Owner::Workbook { id: id(&m, "Zoom") });
+        m.update(Action::SpaceHide { index }.sent_by(Origin::System));
+        m.update(Action::WorkbookNew { uid: UIDS[3].into() });
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom", "Workspace 2"]);
+        assert_eq!(names(&restarted(&m.layout_file(&[], &[], 0))), names(&m));
     }
 
     #[test]
