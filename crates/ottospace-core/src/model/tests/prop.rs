@@ -2077,6 +2077,7 @@ const MAKERS: &[Make] = &[
                 area: areas[g.rng.below(areas.len())],
                 status: statuses[g.rng.below(statuses.len())],
                 from: g.rng.coin().then(|| paths[g.rng.below(paths.len())].to_string()),
+                conflict: g.rng.coin(),
             })
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }

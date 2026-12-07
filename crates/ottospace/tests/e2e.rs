@@ -23710,9 +23710,10 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     git(&app, &["checkout", "-q", "-b", "feature"]);
     std::fs::write(app.join("src/lib.rs"), "made-up SECRET-BRANCH\n").unwrap();
     commit("the branch");
-    // Staged a.rs, unstaged b.rs, untracked notes.md.
+    // Staged a.rs, changed again since; unstaged b.rs, untracked notes.md.
     std::fs::write(app.join("src/a.rs"), "made-up SECRET-STAGED\n").unwrap();
     git(&app, &["add", "src/a.rs"]);
+    std::fs::write(app.join("src/a.rs"), "made-up SECRET-STAGED\nmade-up SECRET-AGAIN\nmade-up 3\n").unwrap();
     std::fs::write(app.join("src/b.rs"), "made-up SECRET-UNSTAGED\n").unwrap();
     std::fs::write(app.join("notes.md"), "made-up SECRET-NOTE\n").unwrap();
     let app = app.canonicalize().unwrap();
@@ -23726,12 +23727,14 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     let drawn = |o: &Otto| {
         let bar = bar(o);
         let rows = bar["rows"].as_array()?.clone();
-        (rows.len() == 4 && bar["branch"] == "read" && rows.iter().all(|r| !r["row"].is_null())).then_some(rows)
+        (rows.len() == 5 && bar["branch"] == "read" && rows.iter().all(|r| !r["row"].is_null())).then_some(rows)
     };
-    let rows = otto.wait_for("four changes drawn", drawn);
+    let rows = otto.wait_for("five changes drawn", drawn);
     let kinds: Vec<(&str, &str)> =
         rows.iter().map(|r| (r["area"].as_str().unwrap(), r["status"].as_str().unwrap())).collect();
-    assert_eq!(kinds, [("staged", "modified"), ("unstaged", "modified"), ("untracked", "added"), ("branch", "added")]);
+    let local = [("staged", "modified"), ("unstaged", "modified"), ("unstaged", "modified"), ("untracked", "added")];
+    assert_eq!(kinds[..4], local);
+    assert_eq!(kinds[4], ("branch", "added"));
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["state"]["sidebar"], "changes");
     assert!(!state.to_string().contains("SECRET") && !state.to_string().contains("notes.md"), "no path or line");
@@ -23763,13 +23766,19 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     };
     let rows = reopen(&otto);
     assert_eq!(rows[0]["read"], true);
+    // a.rs unstaged: what changed since it was staged, alone.
+    otto.user_click(at(rect(&rows[1]["row"]), 0.5, 0.5));
+    let unstaged = |o: &Otto| opened(o, "src/a.rs").filter(|(_, v, _)| v["read"]["added"] == json!(2));
+    let (_, view, _) = otto.wait_for("a.rs's unstaged diff", unstaged);
+    assert_eq!(view["read"]["removed"], json!(0), "{view}");
     // The branch's file: its diff from main's merge base.
-    otto.user_click(at(rect(&rows[3]["row"]), 0.5, 0.5));
+    let rows = reopen(&otto);
+    otto.user_click(at(rect(&rows[4]["row"]), 0.5, 0.5));
     let (_, view, _) = otto.wait_for("lib.rs's diff", |o| opened(o, "src/lib.rs"));
     assert_eq!((&view["read"]["status"], &view["read"]["added"]), (&json!("diff"), &json!(1)), "{view}");
     // The untracked file: as it is.
     let rows = reopen(&otto);
-    otto.user_click(at(rect(&rows[2]["row"]), 0.5, 0.5));
+    otto.user_click(at(rect(&rows[3]["row"]), 0.5, 0.5));
     let (_, view, state) = otto.wait_for("notes.md shown", |o| opened(o, "notes.md"));
     assert_ne!(view["read"]["status"], "diff", "{view}");
     assert!(!state.to_string().contains("SECRET"), "no line in the state");

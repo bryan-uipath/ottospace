@@ -266,16 +266,20 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     let plain = |rel: &&str| rel.split('/').all(ottospace_core::explorer::listable);
     // A rename across both its paths, as a rename (`-M`); its old path plain too.
     let from = base.from.as_deref().filter(plain);
-    match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
-        Some(rel) => {
+    // A conflict's from `HEAD`: from the index it is a combined diff (`@@@`), no rows.
+    let revs: Option<&[&str]> = match base.base.as_str() {
+        review::STAGED => Some(&["-M", "--cached", "HEAD"]),
+        review::UNSTAGED => Some(&["-M"]),
+        review::CONFLICTED => Some(&["-M", "HEAD"]),
+        name if review::ref_name(name) => Some(&["-M", "--merge-base", name, "HEAD"]),
+        _ => None,
+    };
+    match (rel.filter(plain), revs) {
+        (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            let revs: &[&str] = match base.base.as_str() {
-                review::WORKING_TREE => &["-M", "HEAD"],
-                _ => &["-M", "--merge-base", &base.base, "HEAD"],
-            };
             git_diff(&top, revs, &rels, path)
         }
-        None => (Read::Unreadable, None),
+        _ => (Read::Unreadable, None),
     }
 }
 
@@ -333,9 +337,13 @@ fn line_count(text: &str) -> u32 {
 /// A diff view's stamp: its file's, and its checkout's `HEAD` log (`repos::head_log`), so a
 /// commit with the file untouched reads its diff again.
 fn diff_stamp(path: &str) -> Stamp {
-    let head =
-        Path::new(path).parent().and_then(crate::repos::checkout_of).and_then(|(top, _)| crate::repos::head_log(&top));
-    stamp(path).map(|(at, len, ino)| (at, len ^ head.unwrap_or(0).rotate_left(32), ino))
+    let top = Path::new(path).parent().and_then(crate::repos::checkout_of).map(|(top, _)| top);
+    let head = top.as_deref().and_then(crate::repos::head_log).unwrap_or(0);
+    // The index too: `git add` changes a staged or unstaged diff, never the file.
+    let index = top.as_deref().and_then(crate::repos::index_stamp).unwrap_or(0);
+    let mix = head.rotate_left(32) ^ index;
+    // A removed file's diff changes with them too.
+    Some(stamp(path).map_or((std::time::UNIX_EPOCH, mix, 0), |(at, len, ino)| (at, len ^ mix, ino)))
 }
 
 fn stamp(path: &str) -> Stamp {
@@ -670,7 +678,15 @@ impl Workspace {
                 ));
             }
             Read::Broken => return said("This picture could not be read".into()),
-            Read::NoChange => return said("No line changed since the last commit".into()),
+            Read::NoChange => {
+                let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
+                let text = match base {
+                    Some(review::STAGED) => "No line staged",
+                    Some(review::UNSTAGED) => "No line changed since it was staged",
+                    _ => "No line changed since the last commit",
+                };
+                return said(text.into());
+            }
             Read::Shown { .. } | Read::Diff { .. } => view.map(|view| &view.body),
             Read::Picture { .. } => match view {
                 Some(view) => return self.picture_body(id, view, cx),
@@ -1186,6 +1202,42 @@ mod tests {
 
     /// A review's diff from its base: a renamed file read across both paths is a rename, its one
     /// edit only; a removed file's lines removed; a base that is also a folder's name still the base.
+    /// A conflict's unstaged diff is a combined one, no rows: from `HEAD` it shows the markers.
+    #[test]
+    fn a_conflict_reads_from_head() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("resolved");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .expect("git runs")
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(top.join("c.rs"), "made-up\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "other"]);
+        fs::write(top.join("c.rs"), "made-up other\n").expect("an edit");
+        git(&["commit", "-qam", "other"]);
+        git(&["checkout", "-q", "main"]);
+        fs::write(top.join("c.rs"), "made-up main\n").expect("an edit");
+        git(&["commit", "-qam", "main"]);
+        assert!(!git(&["merge", "-q", "other"]).status.success(), "a conflict");
+        let root = top.to_string_lossy().into_owned();
+        let roots = vec![root.clone()];
+        let base = |name: &str| review::Base { root: root.clone(), base: name.into(), from: None };
+        let path = format!("{root}/c.rs");
+        assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots).0, Read::NoChange, "combined: no rows");
+        let read = read_base_diff(&path, &base(review::CONFLICTED), &roots).0;
+        assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+    }
+
     #[test]
     fn a_base_diff_reads_a_rename_as_one_and_a_removed_file() {
         let dir = dir();
@@ -1228,12 +1280,28 @@ mod tests {
         let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
         assert_eq!(counts(gone), Some((0, 2)));
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
-        // The working tree's change from `HEAD`: a file removed since, a rename staged as it was.
+        // Staged and unstaged apart: a file removed since, a rename staged as it was, a file staged
+        // and changed again.
         fs::remove_file(top.join("new.rs")).expect("a removal");
         git(&["mv", "main/x", "main/y"]);
-        let local = |from: Option<&str>| review::Base { base: review::WORKING_TREE.into(), ..base(from) };
-        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &local(None), &roots).0), Some((0, 30)));
-        assert_eq!(read_base_diff(&format!("{root}/main/y"), &local(Some("main/x")), &roots).0, Read::NoChange);
-        assert_eq!(counts(read_base_diff(&format!("{root}/main/y"), &local(None), &roots).0), Some((1, 0)));
+        let at = |name: &'static str| move |from: Option<&str>| review::Base { base: name.into(), ..base(from) };
+        let (staged, unstaged) = (at(review::STAGED), at(review::UNSTAGED));
+        let read = |path: &str, base: review::Base| read_base_diff(&format!("{root}/{path}"), &base, &roots).0;
+        assert_eq!(counts(read("new.rs", unstaged(None))), Some((0, 30)));
+        assert_eq!(read("new.rs", staged(None)), Read::NoChange, "nothing of it staged");
+        assert_eq!(read("main/y", staged(Some("main/x"))), Read::NoChange);
+        assert_eq!(counts(read("main/y", staged(None))), Some((1, 0)));
+        fs::write(top.join("c.rs"), "a\n").expect("a file");
+        git(&["add", "c.rs"]);
+        git(&["commit", "-q", "-m", "three", "c.rs"]);
+        fs::write(top.join("c.rs"), "a\nstaged\n").expect("an edit");
+        git(&["add", "c.rs"]);
+        fs::write(top.join("c.rs"), "b\nstaged\n").expect("an edit");
+        assert_eq!(counts(read("c.rs", staged(None))), Some((1, 0)), "the index's line alone");
+        assert_eq!(counts(read("c.rs", unstaged(None))), Some((1, 1)), "the working tree's alone");
+        // `git add` moves an open diff's stamp, the file unchanged: it is read again.
+        let before = diff_stamp(&format!("{root}/c.rs"));
+        git(&["add", "c.rs"]);
+        assert_ne!(diff_stamp(&format!("{root}/c.rs")), before);
     }
 }
