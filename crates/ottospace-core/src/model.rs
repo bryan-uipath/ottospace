@@ -11414,6 +11414,7 @@ impl Model {
             }
         }
         for (from, to) in unbound {
+            Self::rename_comments(&mut self.diff_comments, &from, &to);
             Self::rename_space(&mut self.spaces, &from, to);
         }
         self.unlinked.retain(|(id, ..)| tasks.get(*id).is_some());
@@ -11431,6 +11432,7 @@ impl Model {
                 && self.tabs.iter().any(|tab| tab.space == Owner::Task { id })
             {
                 self.workbooks.bind(book, Some(id));
+                Self::rename_comments(&mut self.diff_comments, &home, &Owner::Task { id });
                 Self::rename_space(&mut self.spaces, &home, Owner::Task { id });
             }
         }
@@ -11545,6 +11547,7 @@ impl Model {
                     tab.space = to.clone();
                 }
                 self.workbooks.bind(book, Some(id));
+                Self::rename_comments(&mut self.diff_comments, &from, &to);
                 Self::rename_space(&mut self.spaces, &from, to);
                 self.regroup();
             }
@@ -11565,6 +11568,13 @@ impl Model {
         }
         if let Some(space) = spaces.iter_mut().find(|space| space.of == *from) {
             space.of = to;
+        }
+    }
+
+    /// A workspace renamed in place (`rename_space`): its comments go with it.
+    fn rename_comments(comments: &mut [diff_comments::DiffComment], from: &Owner, to: &Owner) {
+        for comment in comments.iter_mut().filter(|c| c.space == *from) {
+            comment.space = to.clone();
         }
     }
 

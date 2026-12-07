@@ -207,7 +207,8 @@ export type Feature =
   | "skills"
   | "suggested_reply"
   | "web_conversation"
-  | "changes";
+  | "changes"
+  | "diff_comments";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1426,7 +1427,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot";
+  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */

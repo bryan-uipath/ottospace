@@ -197,6 +197,8 @@ impl Model {
         let Some(id) = self.keyboard_viewer() else { return };
         let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        // `d` waits for `c` alone: any other key drops it.
+        view.delete &= key == "c";
         if view.diff || (comments && view.selectable()) {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {

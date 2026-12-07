@@ -707,7 +707,7 @@ const SPACE_TABS: f32 = 30.;
 /// Height of the status bar, at the window's foot.
 const STATUS_BAR: f32 = 24.;
 /// Every word the status bar's mode says (`render_status`): its slot is as wide as the widest.
-const MODE_WORDS: [&str; 5] = ["APP", "LIST", "SELECT", "GO TO", "LETTER"];
+const MODE_WORDS: [&str; 6] = ["APP", "LIST", "SELECT", "GO TO", "LETTER", "COMMENT"];
 /// What the mode's slot says, dimmed, in normal mode.
 const RESTING_MODE: &str = "NORMAL";
 /// How narrow a space of the top row gets before the row clips, and how wide.

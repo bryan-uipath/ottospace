@@ -2051,7 +2051,7 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
     throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
@@ -2101,7 +2101,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
   if (value === "routines" || value === "place_box" || value === "web_conversation") return value;
   throw wrong(at, "a feature", value);
 }
@@ -2480,7 +2480,8 @@ function model(value: unknown, at: string): Model {
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
     slot_dialog: orNull(slotDialog)(o.slot_dialog, `${at}.slot_dialog`),
     viewers: map(viewer)(o.viewers, `${at}.viewers`),
-    diff_comments: list(diffComment)(o.diff_comments, `${at}.diff_comments`),
+    // Absent from an older build's reply: none.
+    diff_comments: o.diff_comments === undefined ? [] : list(diffComment)(o.diff_comments, `${at}.diff_comments`),
     // Absent from an older build's reply: none open.
     decisions: o.decisions === undefined ? null : orNull(decisions)(o.decisions, `${at}.decisions`),
     // Absent from an older build's reply: not open.

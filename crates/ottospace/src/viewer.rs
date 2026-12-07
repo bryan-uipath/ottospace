@@ -728,13 +728,14 @@ impl Workspace {
                     noted.borrow_mut().remove(&crate::Mark::ViewerMarked(id));
                 }
                 let notes = self.row_notes(id);
+                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
-                    lines.len(),
+                    lines.len() + spare,
                     move |range, _, _| {
                         range
                             .map(|at| {
-                                let line = &lines[at];
+                                let Some(line) = lines.get(at) else { return div().h(px(LINE)) };
                                 let line: String = line.chars().take(MAX_DRAWN).collect();
                                 // Runs past what is drawn of a long line are cut with it.
                                 let runs = match &colours {
@@ -790,7 +791,8 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let list = diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id))
+                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let list = diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id), spare)
                     .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                     .size_full()
                     .px_2()
@@ -815,13 +817,24 @@ impl Workspace {
         RowNotes { picked, noted: Rc::new(self.model.viewer_comments(id).iter().map(|c| c.rows).collect()) }
     }
 
+    /// The comment foot shows: a comment typed, or a selection or a comment where its keys work
+    /// (not rendered markdown).
+    fn comment_foot_shows(&self, id: PaneId) -> bool {
+        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        let view = self.model.viewer(id).filter(|view| view.selectable());
+        typing || view.is_some_and(|view| view.select.is_some() || !self.model.viewer_comments(id).is_empty())
+    }
+
     /// Over the viewer's foot: the comment being typed, else the one the selection is on, else
     /// how many the file has. Over its last rows, never moving them.
     fn comment_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        if !self.comment_foot_shows(id) {
+            return None;
+        }
         let comments = self.model.viewer_comments(id);
         let picked = self.model.viewer(id).and_then(|view| view.selected());
-        let on = picked.and_then(|[first, last]| comments.iter().find(|c| c.rows[0] <= last && first <= c.rows[1]));
+        let on = self.model.selected_comment(id);
         let said: gpui::AnyElement = if typing {
             div()
                 .flex_1()
@@ -925,6 +938,9 @@ impl Workspace {
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines folded before it; a line
 /// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
+/// Blank rows after a viewer's last, while the comment foot is over them: it covers no line.
+const FOOT_ROWS: usize = 3;
+
 /// A viewer's rows' comment marks: the selection, tinted; commented rows, a bar at their left.
 #[derive(Clone)]
 struct RowNotes {
@@ -946,7 +962,13 @@ impl RowNotes {
     }
 }
 
-fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>, notes: RowNotes) -> gpui::UniformList {
+fn diff_rows(
+    id: PaneId,
+    patch: Rc<review::Patch>,
+    marks: Rc<Vec<Vec<Mark>>>,
+    notes: RowNotes,
+    spare: usize,
+) -> gpui::UniformList {
     let most = (patch.rows.iter())
         .filter_map(|row| match row {
             review::Row::Line { old, new, .. } => (*old).max(*new),
@@ -956,12 +978,13 @@ fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>, no
         .unwrap_or(1);
     let width = px(most.to_string().len() as f32 * 7. + 8.);
     // A cut patch ends with a row that says so.
-    let count = patch.rows.len() + usize::from(patch.cut);
+    let count = patch.rows.len() + usize::from(patch.cut) + spare;
     uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
         range
             .map(|at| {
                 notes.on(
                     match patch.rows.get(at) {
+                        None if at > patch.rows.len() || !patch.cut => div().h(px(LINE)),
                         None => div().h(px(LINE)).px_2().text_color(rgb(theme::MUTED)).child(format!(
                             "Cut at {} rows: open the file in a terminal for the rest",
                             review::MAX_ROWS

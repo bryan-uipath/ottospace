@@ -56,10 +56,25 @@ impl Model {
         else {
             return Vec::new();
         };
-        let space = self.space();
+        let Some(space) = self.pane_space(pane) else { return Vec::new() };
         let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.of(space, path, view)).collect();
         on.sort_by_key(|c| c.rows);
         on
+    }
+
+    /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
+    /// overlaps. What the foot shows, `c` writes again and `dc` deletes.
+    pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
+        let rows = self.viewers.get(&pane)?.selected()?;
+        let comments = self.viewer_comments(pane);
+        let exact = comments.iter().find(|c| c.rows == rows);
+        exact.or_else(|| comments.iter().find(|c| overlaps(c.rows, rows))).copied()
+    }
+
+    /// The workspace of the tab that holds `pane`.
+    fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
+        let tab = self.tab_of(pane)?;
+        self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
     }
 
     /// A key of the focused viewer `id` while comments are on: `V`, a move of its selection, Esc,
@@ -68,11 +83,9 @@ impl Model {
         let view = self.viewers.get_mut(&id).filter(|view| view.selectable())?;
         let last = view.rows().saturating_sub(1);
         if std::mem::take(&mut view.delete) && key == "c" {
-            let rows = view.selected()?;
-            let path = self.file_path(id)?;
-            let (space, view) = (self.space().clone(), self.viewers.get_mut(&id)?);
-            self.diff_comments.retain(|c| !(c.of(&space, &path, view) && overlaps(c.rows, rows)));
-            view.select = None;
+            let gone = self.selected_comment(id).map(|c| c.id);
+            self.diff_comments.retain(|c| Some(c.id) != gone);
+            self.viewers.get_mut(&id)?.select = None;
             return Some(Vec::new());
         }
         let mut effects = Vec::new();
@@ -82,7 +95,7 @@ impl Model {
                 let at = view.top.min(last);
                 (view.select, view.pending) = (Some([at, at]), vim::Keys::default());
             }
-            ("escape", Some(_)) if view.pending.pending().is_none() => view.select = None,
+            ("escape", Some(_)) => (view.select, view.pending) = (None, vim::Keys::default()),
             ("d", Some(_)) => view.delete = true,
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
@@ -126,8 +139,7 @@ impl Model {
 
     /// `c` over a selection: a field for its comment, the one it overlaps written again.
     fn comment_open(&mut self, id: PaneId) {
-        let Some(rows) = self.viewers.get(&id).and_then(Viewer::selected) else { return };
-        let old = self.viewer_comments(id).into_iter().find(|c| overlaps(c.rows, rows));
+        let old = self.selected_comment(id);
         let (comment, words) = old.map_or((None, ""), |c| (Some(c.id), c.text.as_str()));
         let text = Field::new(words, MAX_COMMENT);
         if self.mark_input_may_start() {
@@ -152,7 +164,7 @@ impl Model {
         }
         self.next_comment += 1;
         let (diff, base) = (view.diff, base(view));
-        let space = self.space().clone();
+        let Some(space) = self.pane_space(pane).cloned() else { return };
         let id = comment.unwrap_or(self.next_comment);
         self.diff_comments.push(DiffComment { id, space, path, diff, base, rows, text: text.into() });
     }
@@ -162,7 +174,9 @@ impl Model {
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
         let from = view.selected().map(|[first, _]| (first, true)).unwrap_or((view.top, false));
-        let comments = self.viewer_comments(id);
+        let rows = view.rows();
+        // One past the file's end since a read: not stepped to (part 2 anchors it again).
+        let comments: Vec<_> = self.viewer_comments(id).into_iter().filter(|c| c.rows[1] < rows).collect();
         let to = match forward {
             true => comments.iter().find(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
             false => comments.iter().rev().find(|c| c.rows[0] < from.0),
@@ -194,14 +208,18 @@ impl Model {
             if !on || !view.selectable() || view.select.is_some_and(|[a, b]| a.max(b) >= rows) {
                 (view.select, view.delete) = (None, false);
             }
+            // A file's `]` waits only for `n`.
+            if !on && !view.diff {
+                view.bracket = None;
+            }
         }
         if let Some(MarkInput::Comment { pane, .. }) = &self.mark_input
-            && self.viewers.get(pane).is_none_or(|view| view.select.is_none())
+            && (self.pane(*pane).is_none() || self.viewers.get(pane).is_none_or(|view| view.select.is_none()))
         {
             self.mark_input = None;
         }
-        let spaces: Vec<Owner> = self.spaces.iter().map(|space| space.of.clone()).collect();
-        self.diff_comments.retain(|c| on && spaces.contains(&c.space));
+        let spaces = &self.spaces;
+        self.diff_comments.retain(|c| on && spaces.iter().any(|space| space.of == c.space));
     }
 }
 
@@ -253,8 +271,8 @@ mod tests {
         assert_eq!((m.viewers[&pane].select, m.viewers[&pane].top), (Some([0, 15]), 6));
         keys(&mut m, &["o", "3", "j"]);
         assert_eq!(m.viewers[&pane].selected(), Some([3, 15]), "o: the start moves");
-        keys(&mut m, &["escape"]);
-        assert_eq!(m.viewers[&pane].select, None);
+        keys(&mut m, &["3", "escape"]);
+        assert_eq!(m.viewers[&pane].select, None, "with a count typed too");
     }
 
     #[test]
@@ -277,6 +295,22 @@ mod tests {
     }
 
     #[test]
+    fn dc_deletes_only_the_comment_selected_and_a_step_between_drops_the_d() {
+        let (mut m, pane) = diff();
+        for at in [2, 5] {
+            m.viewers.get_mut(&pane).map(|view| view.select = Some([at, at]));
+            keys(&mut m, &["c"]);
+            write(&mut m, "x");
+        }
+        m.viewers.get_mut(&pane).map(|view| view.select = Some([2, 5]));
+        keys(&mut m, &["d", "c"]);
+        assert_eq!(m.viewer_comments(pane).iter().map(|c| c.rows).collect::<Vec<_>>(), [[5, 5]]);
+        keys(&mut m, &["]", "n", "d", "[", "n", "c"]);
+        assert!(m.field().is_some_and(|(of, _)| of == "comment"), "d dropped: c writes");
+        assert_eq!(m.viewer_comments(pane).len(), 1);
+    }
+
+    #[test]
     fn c_on_a_comment_writes_it_again_and_no_words_delete_it() {
         let (mut m, pane) = diff();
         keys(&mut m, &["V", "c"]);
@@ -290,6 +324,23 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Cut });
         m.update(Action::MarkSubmit);
         assert!(m.viewer_comments(pane).is_empty());
+    }
+
+    #[test]
+    fn a_comment_goes_with_its_workspace_when_a_task_starts_in_it() {
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let pane = m.focused.unwrap_or_default();
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        keys(&mut m, &["V", "c"]);
+        write(&mut m, "kept");
+        assert_eq!(m.viewer_comments(pane).len(), 1);
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::ComposeEnter);
+        assert!(m.space().task().is_some(), "the workspace is the task's: {:?}", m.space());
+        assert_eq!(m.viewer_comments(pane).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["kept"]);
     }
 
     #[test]
