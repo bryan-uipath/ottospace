@@ -209,6 +209,10 @@ pub struct MarkLink {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<u32>,
+    /// A tab mark's `Mark::panes`: each its record's pane id and the tab's record's. A file
+    /// without: none, its levels kept only once the mark is opened again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<(u32, u32)>,
 }
 
 /// Why a file is not read.
@@ -434,7 +438,8 @@ impl Model {
                     },
                     _ => continue,
                 };
-                marked.push(MarkLink { id: mark.uid.clone(), pane });
+                let panes = (mark.panes.iter()).filter_map(|(id, now)| Some((*id, new_id(*now)?))).collect();
+                marked.push(MarkLink { id: mark.uid.clone(), pane, panes });
             }
             marked.truncate(MAX_LINKS);
             let settings = self.settings_pane.and_then(new_id);
@@ -766,7 +771,9 @@ impl Model {
                 };
                 if let Some(live) = live {
                     let id = mark.id;
+                    let panes = (link.panes.iter()).filter_map(|(at, pane)| Some((*at, pane_of(*pane)?))).collect();
                     self.marks.bind(id, live);
+                    self.marks.bind_panes(id, panes);
                 }
             }
         }
@@ -1727,6 +1734,50 @@ mod tests {
         fresh.update(restore(file).sent_by(Origin::System));
         let open: Vec<(bool, Option<PaneId>)> = fresh.mark_rows().iter().map(|row| (row.open, row.pane)).collect();
         assert_eq!(open, [(true, None), (true, Some(2))]);
+    }
+
+    /// A tab mark's panes, swapped, stay their own records over a restart: a level picked after it
+    /// is kept on its window's record (#592).
+    #[test]
+    fn a_tab_marks_panes_stay_their_records_over_a_restart() {
+        use crate::agent_mode::{KEY, Level};
+        let mut m = Model::default();
+        let mail = |window, title: &str| Kind::App {
+            window,
+            title: title.into(),
+            bundle: Some("com.apple.mail".into()),
+            name: "Mail".into(),
+        };
+        m.update(Action::Open { kind: mail(1, "Private"), axis: Right, beside: None });
+        m.update(Action::Open { kind: mail(2, "Work"), axis: Right, beside: None });
+        let add = Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid: "m1".into(), cwds: Vec::new() };
+        m.update(add);
+        m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
+        let mut fresh = Model::default();
+        fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
+        // The file keeps no titles: each pane gets the window at its place before the restart.
+        let title = |m: &Model, pane: PaneId| match m.pane(pane).map(|open| &open.kind) {
+            Some(Kind::App { title, .. }) => title.clone(),
+            _ => String::new(),
+        };
+        let titles: Vec<String> = m.tab_leaves()[0].iter().map(|pane| title(&m, *pane)).collect();
+        assert_eq!(titles, ["Work", "Private"], "swapped");
+        fresh.update(restore(file).sent_by(Origin::System));
+        let leaves = fresh.tab_leaves().swap_remove(0);
+        for (pane, title) in leaves.iter().zip(&titles) {
+            fresh.update(Action::Fill { pane: *pane, kind: mail(10 + *pane, title) }.sent_by(Origin::Socket));
+        }
+        fresh.update(Action::AgentLevel { pane: leaves.get(1).copied(), level: Level::Off });
+        let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
+        let kept: Vec<(String, bool)> = (record.panes.iter())
+            .filter_map(|pane| match &pane.kind {
+                RecordKind::App { title, .. } => Some((title.clone(), pane.extra.contains_key(KEY))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept, [("Private".to_string(), true), ("Work".to_string(), false)]);
     }
 
     /// Over a restart only a level the user picked is kept, and read back it is the pane's again

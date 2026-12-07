@@ -1005,7 +1005,16 @@ impl Gen<'_> {
             })
         };
         let key = self.rng.maybe(|rng| rng.pick(&['a', 'b', 'Z', '1', 'é']));
-        Mark { id: 0, uid: self.name(UIDS), name: self.name(WORDS), key, target, live: None, extra: self.extra() }
+        Mark {
+            id: 0,
+            uid: self.name(UIDS),
+            name: self.name(WORDS),
+            key,
+            target,
+            live: None,
+            panes: Vec::new(),
+            extra: self.extra(),
+        }
     }
 
     fn mark_ref(&mut self) -> MarkRef {
@@ -1859,7 +1868,11 @@ const MAKERS: &[Make] = &[
         layout.version = g.rng.pick(&[layout_file::VERSION, layout_file::VERSION, 0, 2]);
         if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
             saved.tab.panes.iter_mut().for_each(|pane| pane.cwd = Some(g.name(DIRS)));
-            saved.marks = vec![layout_file::MarkLink { id: g.name(UIDS), pane: g.rng.coin().then(|| g.stray()) }];
+            saved.marks = vec![layout_file::MarkLink {
+                id: g.name(UIDS),
+                pane: g.rng.coin().then(|| g.stray()),
+                panes: Vec::new(),
+            }];
         }
         // Tabs in panes edited by hand: a stack of one, twice a pane, none shown, a pane not listed.
         if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
@@ -4234,6 +4247,18 @@ fn check(m: &Model) -> Result<(), String> {
             }
             _ => false,
         };
+        // A tab mark's live panes: each of one record of its own, one pane each (#592).
+        let (recorded, now): (Vec<u32>, Vec<PaneId>) = mark.panes.iter().copied().unzip();
+        let ids: Vec<u32> = match &mark.target {
+            marks::Target::Tab(record) => record.panes.iter().map(|pane| pane.id).collect(),
+            marks::Target::Pane(_) => Vec::new(),
+        };
+        ensure!(
+            unique(&recorded) && unique(&now) && recorded.iter().all(|id| ids.contains(id)),
+            "mark {:?}'s panes {:?} are not its record's {ids:?}, one each",
+            mark.name,
+            mark.panes
+        );
         match (&mark.target, mark.live) {
             (_, None) => {}
             (marks::Target::Tab(_), Some(tab)) => {

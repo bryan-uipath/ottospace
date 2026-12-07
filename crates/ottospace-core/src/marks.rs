@@ -143,6 +143,10 @@ pub struct Mark {
     /// The pane or tab id it stood for last, this run. Only a hint for "is it open now".
     #[serde(skip)]
     pub live: Option<u32>,
+    /// A tab mark's recorded panes, by `PaneRecord::id`, and the pane each is now, this run: a
+    /// pane swapped since is still its own record's (#592).
+    #[serde(skip)]
+    pub panes: Vec<(u32, PaneId)>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -540,6 +544,15 @@ impl Mark {
         }
     }
 
+    /// `old`'s live panes, while this records the same pane ids: a file read again keeps them.
+    fn panes_of(&self, old: &Mark) -> Vec<(u32, PaneId)> {
+        let ids = |mark: &Mark| match &mark.target {
+            Target::Tab(record) => Some(record.panes.iter().map(|pane| pane.id).collect::<Vec<_>>()),
+            Target::Pane(_) => None,
+        };
+        if ids(self).is_some() && ids(self) == ids(old) { old.panes.clone() } else { Vec::new() }
+    }
+
     /// The records it opens: its pane, or the panes its tab shows.
     fn records(&self) -> Vec<&PaneRecord> {
         match &self.target {
@@ -632,7 +645,9 @@ pub fn merge(base: &[Mark], ours: &[Mark], theirs: &[Mark]) -> Vec<Mark> {
         match (find(base, &mark.uid), find(ours, &mark.uid)) {
             (Some(_), None) => {}
             (Some(was), Some(mine)) if !same(&was, &mine) => merged.push(mine),
-            (_, Some(mine)) => merged.push(Mark { live: mine.live, id: mine.id, ..mark.clone() }),
+            (_, Some(mine)) => {
+                merged.push(Mark { live: mine.live, id: mine.id, panes: mark.panes_of(&mine), ..mark.clone() })
+            }
             (None, None) => merged.push(mark.clone()),
         }
     }
@@ -698,6 +713,7 @@ impl Marks {
             // says nothing of tabs. (`Model::restore_marks` then asks if the pane is of its kind.)
             let same = |old: &&Mark| std::mem::discriminant(&old.target) == std::mem::discriminant(&mark.target);
             mark.live = mark.live.or(was.filter(same).and_then(|old| old.live));
+            mark.panes = was.map(|old| mark.panes_of(old)).unwrap_or_default();
             mark.id = was.map_or(0, |old| old.id);
             self.add(mark);
         }
@@ -811,11 +827,12 @@ impl Marks {
         marks.filter(|mark| mark.live == Some(live)).for_each(|mark| mark.live = None);
     }
 
-    /// The records of the tab marks that stand for `tab`, the removed one too (`undo_remove`).
-    pub(crate) fn tab_records(&mut self, tab: u32) -> impl Iterator<Item = &mut TabRecord> {
+    /// The records of the tab marks that stand for `tab`, with their panes now (`Mark::panes`),
+    /// the removed one too (`undo_remove`).
+    pub(crate) fn tab_records(&mut self, tab: u32) -> impl Iterator<Item = (&[(u32, PaneId)], &mut TabRecord)> {
         let marks = self.list.iter_mut().chain(self.removed.as_mut().map(|(_, mark)| mark));
         marks.filter(move |mark| mark.live == Some(tab)).filter_map(|mark| match &mut mark.target {
-            Target::Tab(record) => Some(record),
+            Target::Tab(record) => Some((mark.panes.as_slice(), record)),
             Target::Pane(_) => None,
         })
     }
@@ -823,6 +840,13 @@ impl Marks {
     pub(crate) fn bind(&mut self, id: MarkId, live: u32) {
         if let Some(mark) = self.get_mut(id) {
             mark.live = Some(live);
+        }
+    }
+
+    /// A tab mark's recorded panes are these panes now (`Mark::panes`).
+    pub(crate) fn bind_panes(&mut self, id: MarkId, panes: Vec<(u32, PaneId)>) {
+        if let Some(mark) = self.get_mut(id) {
+            mark.panes = panes;
         }
     }
 
@@ -1083,7 +1107,13 @@ impl Model {
             None => {
                 let Ok((target, default, live)) = self.mark_target(of, cwds) else { return };
                 let name = name.unwrap_or(default);
-                self.marks.add(Mark { id: 0, uid, name, key: None, target, live: Some(live), extra: Extra::new() })
+                // A tab's panes are recorded by their ids now.
+                let panes = match &target {
+                    Target::Tab(record) => record.panes.iter().map(|pane| (pane.id, pane.id)).collect(),
+                    Target::Pane(_) => Vec::new(),
+                };
+                let extra = Extra::new();
+                self.marks.add(Mark { id: 0, uid, name, key: None, target, live: Some(live), panes, extra })
             }
         };
         if key.is_some() {
@@ -1196,7 +1226,9 @@ impl Model {
                 let tab = self.rebuild_tab(record, of, effects);
                 let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
                 self.wait_for_kept(&panes, record);
+                let held = record.held().iter().map(|pane| pane.id).zip(panes).collect();
                 self.marks.bind(id, tab);
+                self.marks.bind_panes(id, held);
             }
         }
     }
@@ -1917,8 +1949,8 @@ mod tests {
         assert!(m.agent.restored.is_empty() && m.agent.chosen.is_empty(), "the default is never kept");
     }
 
-    /// A level follows the pane's app into the mark, never another's: after a swap it is not
-    /// kept on the pane now at its place. A removed mark keeps in step too, for its undo.
+    /// A level follows its pane into the mark, never another's: after a swap it is kept on its
+    /// own record, not the one now at its place. A removed mark keeps in step too, for its undo.
     #[test]
     fn a_tab_marks_level_stays_with_its_app() {
         use crate::agent_mode::{KEY, Level};
@@ -1935,10 +1967,10 @@ mod tests {
             let Target::Tab(record) = &m.marks.list[0].target else { panic!("a tab mark") };
             record.panes.iter().map(|pane| pane.extra.get(KEY).is_some()).collect::<Vec<_>>()
         };
-        // Swapped: Slack's level is not put on Mail's record.
+        // Swapped: Slack's level is put on Slack's record, not Mail's.
         m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
-        assert_eq!(levels(&m), [false, false]);
+        assert_eq!(levels(&m), [true, false]);
         // Back in place: on Slack's.
         m.update(Action::SwapDir { dir: crate::layout::Dir::Right });
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Act });
@@ -1948,6 +1980,44 @@ mod tests {
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
         m.update(Action::MarkUndo);
         assert_eq!(levels(&m), [true, false]);
+    }
+
+    /// Two windows of one app, swapped: a level follows its pane into the mark, never the other
+    /// window's record (#592).
+    #[test]
+    fn a_tab_marks_level_follows_its_window_after_a_swap() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let assign = Default::default();
+        m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
+        m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        let mail = |window: u32, title: &str| Kind::App {
+            window,
+            title: title.into(),
+            bundle: Some("com.apple.mail".into()),
+            name: "Mail".into(),
+        };
+        let private = open(&mut m, mail(7, "Private"));
+        open(&mut m, mail(8, "Work"));
+        mark(&mut m, MarkOf::Tab(None), &[]);
+        // Swapped: Private is at place 1, set Off.
+        m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
+        m.update(Action::AgentLevel { pane: Some(private), level: Level::Off });
+        // Reopened: each window takes its own level back.
+        m.update(Action::CloseTab { index: None });
+        let into: Vec<(PaneId, String)> = (go(&mut m, "fix zoom").iter())
+            .filter_map(|effect| match effect {
+                Effect::HostWindow { into: Some(pane), title, .. } => Some((*pane, title.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(into.len(), 2);
+        for (pane, title) in &into {
+            m.update(Action::Fill { pane: *pane, kind: mail(9 + *pane, title) }.sent_by(Origin::Socket));
+        }
+        let level =
+            |m: &Model, title: &str| into.iter().find(|(_, t)| t == title).map(|(pane, _)| m.agent.level(*pane));
+        assert_eq!((level(&m, "Private"), level(&m, "Work")), (Some(Level::Off), Some(Level::Act)));
     }
 
     /// A level the user picked is kept on a tab mark's record and, rebuilt, is the pane's again
@@ -2269,7 +2339,7 @@ mod tests {
         let record =
             PaneRecord { id: 0, kind: RecordKind::Terminal, cwd: Some(format!("/{name}")), extra: Extra::new() };
         let (target, extra) = (Target::Pane(record), Extra::new());
-        Mark { id: 0, uid: uid.into(), name: name.into(), key: None, target, live: None, extra }
+        Mark { id: 0, uid: uid.into(), name: name.into(), key: None, target, live: None, panes: Vec::new(), extra }
     }
 
     #[test]
