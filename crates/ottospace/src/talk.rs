@@ -74,6 +74,8 @@ pub struct Drawer {
     pub editor: Option<crate::editor::Editor>,
     /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
     pub texts: crate::chat_select::Texts,
+    /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
+    pub page: std::cell::RefCell<crate::chat_page::Sent>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -1347,6 +1349,8 @@ impl Workspace {
             "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
+            // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
+            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),

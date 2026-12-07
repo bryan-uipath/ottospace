@@ -1,0 +1,73 @@
+name: E2E web
+
+# The e2e tests that need the web bundle (Chromium inside, `scripts/web-bundle`), by label:
+# `pr-e2e-web` builds it and runs them with `OTTOSPACE_E2E_WEB_BIN` naming its binary. `cargo e2e`
+# elsewhere is the lite build, where they skip. Without the label no Mac is taken. Not a required check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+
+# pull_request, never pull_request_target: a fork's run gets a read-only token and no secrets.
+permissions: {}
+
+# As e2e.yml: a run that tests nothing gets a group of its own, so it cannot cancel one that does.
+concurrency:
+  group: e2e-web-${{ github.event.pull_request.number }}${{ (!contains(github.event.pull_request.labels.*.name, 'pr-e2e-web') || (github.event.action == 'labeled' && github.event.label.name != 'pr-e2e-web')) && format('-skip-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  e2e-web:
+    # With the label only. Adding another label tests nothing.
+    if: contains(github.event.pull_request.labels.*.name, 'pr-e2e-web') && (github.event.action != 'labeled' || github.event.label.name == 'pr-e2e-web')
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      # CMake and Ninja build CEF's C++ wrapper.
+      - name: CMake and Ninja
+        run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
+      # macos.yml's dev build cache (build-web.yml's is a release build): restored, never saved.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: e2e
+          save-if: false
+      - name: CEF cache key
+        id: cef
+        run: echo "key=cef-$(sed -n 's/^sha1="\(.*\)"$/\1/p' scripts/web-bundle)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ottospace/cef-158
+          key: ${{ steps.cef.outputs.key }}
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.149
+      - name: Web bundle
+        run: scripts/web-bundle
+      # The tests that read OTTOSPACE_E2E_WEB_BIN, at CI's window.
+      - name: E2E (web)
+        env:
+          OTTOSPACE_E2E_WINDOW: 1024x674
+          OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
+        run: |
+          export OTTOSPACE_E2E_WEB_BIN="$PWD/target/web/ottospace.app/Contents/MacOS/ottospace"
+          cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked \
+            -E 'test(/web_conversation|conversation_page/)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-web-failures
+          path: ${{ runner.temp }}/e2e/failures
+          if-no-files-found: ignore

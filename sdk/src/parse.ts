@@ -3,6 +3,7 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
+  ChatPage,
   CopyAsk,
   ExplorerShape,
   ReviewRow,
@@ -180,6 +181,8 @@ import type {
   RoutinesBar,
   SkillsBar,
   SkillRow,
+  ChangesBar,
+  ChangeRow,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -321,7 +324,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills") return value;
+  if (value === "skills" || value === "changes") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -1488,6 +1491,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
       calls: num(g.calls, `${at}.calls`),
       running: num(g.running, `${at}.running`),
       failed: num(g.failed, `${at}.failed`),
+      took_ms: orNull(num)(g.took_ms, `${at}.took_ms`),
       expanded: bool(g.expanded, `${at}.expanded`),
     };
   };
@@ -1720,9 +1724,30 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     transcript_left: bool(o.transcript_left, `${at}.transcript_left`),
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
+    page: chatPage(o.page, `${at}.page`),
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),
+  };
+}
+
+function chatPage(value: unknown, at: string): ChatPage {
+  const o = fields(value, at);
+  const rows = (value: unknown, at: string) => {
+    const r = fields(value, at);
+    return {
+      groups: num(r.groups, `${at}.groups`),
+      open: num(r.open, `${at}.open`),
+      calls: num(r.calls, `${at}.calls`),
+      says: num(r.says, `${at}.says`),
+      working: bool(r.working, `${at}.working`),
+    };
+  };
+  return {
+    on: bool(o.on, `${at}.on`),
+    ready: bool(o.ready, `${at}.ready`),
+    rows: orNull(rows)(o.rows, `${at}.rows`),
+    controls: num(o.controls, `${at}.controls`),
   };
 }
 
@@ -1852,6 +1877,28 @@ function skillsBar(value: unknown, at: string): SkillsBar {
     on: bool(o.on, `${at}.on`),
     workspace: bool(o.workspace, `${at}.workspace`),
     rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function changesBar(value: unknown, at: string): ChangesBar {
+  const o = fields(value, at);
+  const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
+  return {
+    on: bool(o.on, `${at}.on`),
+    checkout: bool(o.checkout, `${at}.checkout`),
+    pr: bool(o.pr, `${at}.pr`),
+    branch: orNull(branch)(o.branch, `${at}.branch`),
+    rows: list(changeRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function changeRow(value: unknown, at: string): ChangeRow {
+  const o = fields(value, at);
+  return {
+    area: oneOf(["staged", "unstaged", "untracked", "branch"] as const, "a change's area")(o.area, `${at}.area`),
+    status: oneOf(CHANGE_STATUSES, "a change's status")(o.status, `${at}.status`),
+    read: bool(o.read, `${at}.read`),
+    row: orNull(rect)(o.row, `${at}.row`),
   };
 }
 
@@ -1995,8 +2042,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
-  if (value === "routines" || value === "place_box") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes") return value;
+  if (value === "routines" || value === "place_box" || value === "web_conversation") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3115,6 +3162,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
     // Null from an older build with `decision_sources` off; absent from an older one still: no focus.

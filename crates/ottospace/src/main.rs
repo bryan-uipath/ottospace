@@ -77,6 +77,8 @@ mod btw;
 mod bug;
 mod calendar;
 mod caps_return;
+mod changes;
+mod chat_page;
 mod chat_select;
 mod child;
 mod city;
@@ -618,6 +620,7 @@ impl AssetSource for Assets {
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
+            "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -771,7 +774,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 7] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -779,6 +782,7 @@ const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
+    (Section::Changes, "icons/changes.svg", "Changes"),
 ];
 
 /// A small label shown when the pointer rests on a rail icon.
@@ -829,6 +833,8 @@ enum Mark {
     Routine(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A row of the Changes section, by its place in the list.
+    Change(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -1073,6 +1079,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
+        KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -1378,6 +1385,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
+    /// Reads the workspace checkout's `git status` for the Changes section.
+    changes: changes::Reader,
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
@@ -1942,6 +1951,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_changes(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
                         }
@@ -2170,6 +2180,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
+            changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
             space_pulse_frames: Cell::default(),
@@ -2285,6 +2296,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.chat_page_heard(window, cx);
                         cx.notify()
                     });
                     if told.is_err() {
@@ -5061,6 +5073,9 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
+            // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
+            "changes_bar": self.changes_bar(),
             // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
             // triage, status, revision, times and counts of options and evidence. Never its words:
             // `decision` gives those, labelled untrusted.
@@ -6714,6 +6729,7 @@ impl Workspace {
                 let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
                 return Some(at + headings);
             }
+            Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
         // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
@@ -7352,6 +7368,7 @@ impl Workspace {
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
+            .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
             .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -7638,6 +7655,7 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
+            Section::Changes => self.render_changes_section(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
         div()
@@ -10846,6 +10864,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
             }))
@@ -10944,6 +10965,9 @@ impl Render for Workspace {
             pages.iter().map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id)));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        // The conversation's page, kept warm once opened, painting only while on show.
+        let chat_shown = self.chat_page_subject().is_some();
+        self.web.chat_sync(self.chat_page_on(), chat_shown);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

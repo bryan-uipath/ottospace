@@ -238,6 +238,11 @@ pub enum Event {
     /// A watched session's file read to its end for the first time: what came before was its
     /// history (no clock, nothing to play), what comes after happens now.
     CaughtUp,
+    /// The events after it are a session file's record of `at` (ms since 1970; 0: none): a call's
+    /// time is the record's, not the read's. Folding a file's lines at once would time them all 0s.
+    Recorded {
+        at: u64,
+    },
 }
 
 impl Event {
@@ -257,6 +262,7 @@ impl Event {
                 | Event::Text { .. }
                 | Event::WatchFromStart
                 | Event::CaughtUp
+                | Event::Recorded { .. }
         )
     }
 }
@@ -454,6 +460,7 @@ pub enum Entry {
     },
     /// `parent`: the sub-agent call it ran under, if a sub-agent made it. `gist`: what its row
     /// shows; `output`: a command's. `task`: the subtask it started; its row shows `state.with(task)`.
+    /// `since`, `ended`: when it started and ended (its task's end, if later), ms; `None`: unknown.
     Tool {
         id: String,
         parent: Option<String>,
@@ -465,6 +472,8 @@ pub enum Entry {
         diff: Option<Diff>,
         gist: Option<Gist>,
         output: Option<Text>,
+        since: Option<u64>,
+        ended: Option<u64>,
     },
     /// A compact muted row of what the CLI said: a subtask, how it ended, a notification.
     Note {
@@ -494,25 +503,56 @@ impl Entry {
             Entry::Notice(_) => 32,
         }
     }
+
+    /// A call's time: how long it took, ms, or with `true` how long it has run by `now`. `None`:
+    /// not a call, or a time unknown (a file with no record times, a call cut by a quit).
+    pub fn took(&self, now: u64) -> Option<(u64, bool)> {
+        let Entry::Tool { state, task, since: Some(since), ended, .. } = self else { return None };
+        match state.with(*task) {
+            Call::Running => Some((now.saturating_sub(*since), true)),
+            _ => Some((ended.as_ref()?.saturating_sub(*since), false)),
+        }
+    }
+}
+
+/// How long something took, as a call's row and a group's head say it: `0s`, `48s`, `1m 12s`,
+/// `1h 02m`.
+pub fn lasted(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+    }
+}
+
+/// A call's time on its row (`Entry::took`): `41s`, running its clock, `0:41`.
+pub fn call_time((ms, running): (u64, bool)) -> String {
+    if running { crate::activity::clock(ms) } else { lasted(ms) }
 }
 
 /// An entry and its number: the shell's key for what it laid out of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: u64,
+    /// The transcript's revision when its content last changed (`Transcript::revision`).
+    pub rev: u64,
+    /// The revision it was added at: a later one under the same id is another entry (a watched
+    /// file read anew).
+    pub born: u64,
     pub entry: Entry,
 }
 
 impl Item {
-    /// What its row shows, in short: its bytes, a call's state, a reply still streaming. A row
-    /// standing in whose look changed is drawn again (`shown_rows`).
-    pub fn look(&self) -> (usize, Option<Call>, bool) {
+    /// What its row shows, in short: its revision, its bytes, a call's state, a reply still
+    /// streaming. A row standing in whose look changed is drawn again (`shown_rows`).
+    pub fn look(&self) -> (u64, usize, Option<Call>, bool) {
         let (state, streaming) = match &self.entry {
             Entry::Tool { state, task, .. } => (Some(state.with(*task)), false),
             Entry::Assistant { streaming, .. } => (None, *streaming),
             _ => (None, false),
         };
-        (self.entry.bytes(), state, streaming)
+        (self.rev, self.entry.bytes(), state, streaming)
     }
 }
 
@@ -526,16 +566,39 @@ pub struct Group {
     pub open: bool,
 }
 
+impl Group {
+    /// Its first own call's start to its last one's end, or `now` while one runs, ms (`items` as
+    /// given to `groups`): the calls its `calls` counts. `None`: a call's time unknown.
+    pub fn took(&self, items: &[&Item], now: u64) -> Option<u64> {
+        let calls =
+            items[self.items.clone()].iter().filter(|item| matches!(item.entry, Entry::Tool { parent: None, .. }));
+        let (mut first, mut last) = (u64::MAX, 0);
+        for item in calls {
+            let Entry::Tool { since: Some(since), .. } = item.entry else { return None };
+            let (ms, _) = item.entry.took(now)?;
+            (first, last) = (first.min(since), last.max(since + ms));
+        }
+        (first <= last).then(|| last - first)
+    }
+}
+
 /// Each run of two or more calls of the agent's own, with only calls between: one group. A
 /// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
 /// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
-/// never by itself.
+/// never by itself. Its title: the first sentence of the agent's prose just before it (`lead`),
+/// else its first call's description; none, its count says it.
 pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut out = Vec::new();
     let mut close = |run: Option<Group>, end: usize| {
         if let Some(group) = run.filter(|group| group.calls.len() > 1) {
             let open = items[group.items.start..end].iter().any(|item| opened(item.id));
-            out.push(Group { items: group.items.start..end, open, ..group });
+            let before = group.items.start.checked_sub(1).map(|n| &items[n].entry);
+            let said = match before {
+                Some(Entry::Assistant { text, .. }) => lead(text.text()),
+                _ => None,
+            };
+            let title = said.or(group.title);
+            out.push(Group { items: group.items.start..end, open, title, ..group });
         }
     };
     let mut run: Option<Group> = None;
@@ -556,6 +619,57 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     }
     close(run, items.len());
     out
+}
+
+/// The most characters of a group's title taken from prose.
+const MAX_LEAD: usize = 72;
+
+/// The first sentence of `prose`, plain and on one line, cut at a word past `MAX_LEAD` (`…`), its
+/// end's `.` or `:` dropped: "Let me run the tests:" is `Let me run the tests`. None: no words.
+fn lead(prose: &str) -> Option<String> {
+    // Its first paragraph, its lines joined: markdown's soft breaks are spaces.
+    let mut lines = prose.lines().map(str::trim).skip_while(|line| line.is_empty());
+    // A block's start is not a soft break: a list item (`- a`, `2. b`; `**b**` is not one), a
+    // fence, heading, quote or table.
+    let block = |line: &&str| {
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let numbered = digits.len() < line.len() && (digits.starts_with(". ") || digits.starts_with(") "));
+        let item = ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+        let fence = line.starts_with("```") || line.starts_with("~~~");
+        item || numbered || fence || line.starts_with(['#', '>', '|'])
+    };
+    let first = lines.next()?;
+    let rest = lines.take_while(|line| !line.is_empty() && !block(line));
+    let line = std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" ");
+    // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code. `_`
+    // stays: it is in names (`user_id`) more than around words.
+    // A fence opens code, not prose: no title from it.
+    if line.starts_with("```") || line.starts_with("~~~") {
+        return None;
+    }
+    let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
+    // A numbered list's mark: `1. ` or `1) `.
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let line = match line[digits..].strip_prefix(['.', ')']) {
+        Some(rest) if digits > 0 && rest.starts_with(' ') => rest.trim_start(),
+        _ => line,
+    };
+    let plain: String = clean(line).chars().filter(|c| !matches!(c, '*' | '`')).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A sentence ends at `.`, `!` or `?` before a space; a dot inside a word (`e2e.rs`) does not.
+    let end =
+        words.char_indices().find(|&(n, c)| matches!(c, '.' | '!' | '?') && words[n + c.len_utf8()..].starts_with(' '));
+    let sentence = end.map_or(words.as_str(), |(n, c)| &words[..n + c.len_utf8()]);
+    let sentence = sentence.trim_end_matches(['.', ':']);
+    if sentence.is_empty() {
+        return None;
+    }
+    if sentence.chars().count() <= MAX_LEAD {
+        return Some(sentence.to_string());
+    }
+    let cut: String = sentence.chars().take(MAX_LEAD).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).trim_end_matches([',', ';', ':']);
+    Some(format!("{cut}…"))
 }
 
 /// Braille cells of `n` dots, eight to a cell, filled in reading order: `dots(10)` is `⣿⠃`.
@@ -620,6 +734,9 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
+    /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
+    revision: u64,
     bytes: usize,
     /// Entries dropped from memory, oldest first: the session's file still has them.
     pub dropped: usize,
@@ -660,6 +777,9 @@ pub struct Transcript {
     open: Vec<String>,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
+    /// The time of the session file's record being folded (`Event::Recorded`; 0: none): its
+    /// calls' times are its records'. `None`: a live stream's, timed as folded.
+    recorded: Option<u64>,
 }
 
 /// The most sub-agent calls kept.
@@ -698,6 +818,17 @@ impl Transcript {
         self.items.iter()
     }
 
+    /// The newest of its entries' revisions (`Item::rev`).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The next revision, for an entry whose content changes now.
+    fn stamp(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
+    }
+
     /// A turn runs or a request waits: nothing is sent, and the view does not switch.
     pub fn busy(&self) -> bool {
         self.turn.is_some() || !self.cards.is_empty()
@@ -710,7 +841,8 @@ impl Transcript {
 
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
-        self.items.push_back(Item { id: self.next, entry });
+        let rev = self.stamp();
+        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
         self.next += 1;
         self.trim();
     }
@@ -722,14 +854,6 @@ impl Transcript {
                 self.bytes = self.bytes.saturating_sub(gone.entry.bytes());
                 self.dropped += 1;
             }
-        }
-    }
-
-    /// The live reply block, if one is being written.
-    fn streaming(&mut self) -> Option<&mut Text> {
-        match self.items.back_mut().map(|item| &mut item.entry) {
-            Some(Entry::Assistant { text, streaming: true }) => Some(text),
-            _ => None,
         }
     }
 
@@ -745,8 +869,11 @@ impl Transcript {
     }
 
     fn settle(&mut self) {
-        if let Some(Item { entry: Entry::Assistant { streaming, .. }, .. }) = self.items.back_mut() {
-            *streaming = false;
+        let rev = self.revision + 1;
+        if let Some(Item { rev: at, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
+            self.items.back_mut()
+        {
+            (*streaming, *at, self.revision) = (false, rev, rev);
         }
     }
 
@@ -967,12 +1094,14 @@ impl Transcript {
     pub fn started(&mut self, resumed: bool) {
         // Calls its file never ended (cut at a quit) ended with the process that ran them.
         if self.past {
-            self.end_calls();
+            self.end_calls(None);
         }
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
+        // Its stream's events are timed as they come, no longer by its file's records.
+        self.recorded = None;
         // Subtasks a past process started end with it.
         self.open.clear();
-        self.stop_tasks();
+        self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
         if !resumed {
@@ -1077,19 +1206,27 @@ impl Transcript {
                 }
                 self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
             }
-            Event::TextDelta { text } => match self.streaming() {
-                Some(live) => {
+            Event::TextDelta { text } => match self.items.back_mut() {
+                // The live reply block: it goes on.
+                Some(Item { rev, entry: Entry::Assistant { text: live, streaming: true }, .. }) => {
                     let before = live.len();
                     live.push(text.text());
-                    self.bytes += live.len() - before;
+                    // Changed only if it grew: past `MAX_TEXT` a delta keeps nothing.
+                    let grew = live.len() - before;
+                    if grew > 0 {
+                        self.revision += 1;
+                        *rev = self.revision;
+                    }
+                    self.bytes += grew;
                     self.trim();
                 }
-                None => self.push(Entry::Assistant { text, streaming: true }),
+                _ => self.push(Entry::Assistant { text, streaming: true }),
             },
             Event::Text { text } => match self.items.back_mut() {
-                Some(Item { entry: Entry::Assistant { text: live, streaming: streaming @ true }, .. }) => {
+                Some(Item { rev, entry: Entry::Assistant { text: live, streaming: streaming @ true }, .. }) => {
                     self.bytes = (self.bytes + text.len()).saturating_sub(live.len());
-                    (*live, *streaming) = (text, false);
+                    self.revision += 1;
+                    (*live, *streaming, *rev) = (text, false, self.revision);
                     self.trim();
                 }
                 _ => self.push(Entry::Assistant { text, streaming: false }),
@@ -1121,8 +1258,21 @@ impl Transcript {
                 if let Some(turn) = &mut self.turn {
                     turn.tool = Some(label.clone());
                 }
-                let state = Call::Running;
-                self.push(Entry::Tool { id, parent, tool, label, detail, state, task: None, diff, gist, output: None });
+                let (state, since) = (Call::Running, self.time(at));
+                self.push(Entry::Tool {
+                    id,
+                    parent,
+                    tool,
+                    label,
+                    detail,
+                    state,
+                    task: None,
+                    diff,
+                    gist,
+                    output: None,
+                    since,
+                    ended: None,
+                });
             }
             Event::ToolEnd { id, failed, output } => {
                 self.activity.end(&id, failed, at);
@@ -1131,19 +1281,37 @@ impl Transcript {
                 if let Some(face) = self.subs.iter_mut().find(|face| face.id == id) {
                     face.ended = Some(at);
                 }
+                let rev = self.revision + 1;
+                let when = self.time(at);
                 let call = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-                    Entry::Tool { id: of, state, gist, output, .. } if *of == id => Some((state, gist, output)),
+                    Entry::Tool { id: of, state, gist, output, ended, .. } if *of == id => {
+                        Some((&mut item.rev, state, gist, output, ended))
+                    }
                     _ => None,
                 });
                 let mut grew = 0;
-                if let Some((state, gist, kept)) = call {
+                if let Some((at, state, gist, kept, ended)) = call {
+                    (*at, self.revision) = (rev, rev);
                     *state = if failed { Call::Failed } else { Call::Done };
+                    *ended = (*ended).max(when);
                     // Only a command's row opens on what it printed.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
                     if let Some(output) = output.filter(|output| command && !output.is_empty() && kept.is_none()) {
                         grew = output.len();
                         *kept = Some(output);
                     }
+                }
+                // A watched file's Agent call is two rows of one id (its call, its sub-agent): its
+                // end ends both, or the first would run, and count, for ever.
+                let older = self.items.iter_mut().rev().filter_map(|item| match &mut item.entry {
+                    Entry::Tool { id: of, state: state @ Call::Running, ended, .. } if *of == id => {
+                        Some((&mut item.rev, state, ended))
+                    }
+                    _ => None,
+                });
+                for (at, state, ended) in older {
+                    (*state, *ended) = (if failed { Call::Failed } else { Call::Done }, (*ended).max(when));
+                    (*at, self.revision) = (rev, rev);
                 }
                 if grew > 0 {
                     self.bytes += grew;
@@ -1162,14 +1330,15 @@ impl Transcript {
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
-                if !self.task(id.as_deref(), Task::Runs) {
+                if !self.task(id.as_deref(), Task::Runs, None) {
                     self.aside(Entry::Note { note: NoteKind::Subtask, text: description });
                 }
             }
             Event::SubtaskEnded { id, status, summary } => {
                 self.open.retain(|open| Some(open) != id.as_ref());
                 // Only a completed one says nothing more: a failure or a stop keeps its why.
-                if !self.task(id.as_deref(), Task::Ended(status)) || status != Status::Completed {
+                let when = self.time(at);
+                if !self.task(id.as_deref(), Task::Ended(status), when) || status != Status::Completed {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
             }
@@ -1206,7 +1375,7 @@ impl Transcript {
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
             Event::TurnFinished { outcome } => {
                 self.settle();
-                self.end_calls();
+                self.end_calls(self.time(at));
                 (self.turn, self.cards) = (None, VecDeque::new());
                 let failed = match &outcome {
                     Outcome::Failed { kind } => Some(kind.clone()),
@@ -1226,11 +1395,12 @@ impl Transcript {
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }
             Event::Exited { code, signal, details } => {
+                let when = self.time(at);
                 self.settle();
-                self.end_calls();
+                self.end_calls(when);
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
                 self.open.clear();
-                self.stop_tasks();
+                self.stop_tasks(when);
                 let by_user = std::mem::take(&mut self.stopping);
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
@@ -1250,7 +1420,8 @@ impl Transcript {
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
             Event::WatchFromStart if !self.live => {
-                *self = Transcript { watched: !self.past, past: self.past, ..Transcript::default() }
+                let (watched, past, revision) = (!self.past, self.past, self.revision);
+                *self = Transcript { watched, past, revision, ..Transcript::default() }
             }
             Event::WatchFromStart => {}
             // Its history played nothing: glances and holds start from here.
@@ -1260,6 +1431,7 @@ impl Transcript {
                 self.activity.clear_holds();
             }
             Event::Hook => self.activity.hook(at),
+            Event::Recorded { at } => self.recorded = Some(at),
             Event::MessageElsewhere => {
                 self.message_there(at);
                 self.push(Entry::Notice(if self.past { Notice::MessageBefore } else { Notice::MessageElsewhere }));
@@ -1271,6 +1443,15 @@ impl Transcript {
         }
     }
 
+    /// When an event folded at `at` happened: its file record's time, else `at`.
+    fn time(&self, at: u64) -> Option<u64> {
+        match self.recorded {
+            Some(0) => None,
+            Some(recorded) => Some(recorded),
+            None => Some(at),
+        }
+    }
+
     /// A new message in a watched session's file: its calls before it are over.
     fn message_there(&mut self, at: u64) {
         self.activity.settle(None, at);
@@ -1278,30 +1459,40 @@ impl Transcript {
         self.settle();
     }
 
-    /// Sets the task of the call `id`'s row; false if no row has that id.
-    fn task(&mut self, id: Option<&str>, to: Task) -> bool {
+    /// Sets the task of the call `id`'s row, and its end `when` it ended; false if no row has that id.
+    fn task(&mut self, id: Option<&str>, to: Task, when: Option<u64>) -> bool {
         // The newest row with that id, as `ToolEnd` finds it.
+        let rev = self.revision + 1;
         let row = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-            Entry::Tool { id: of, task, .. } if Some(of.as_str()) == id => Some(task),
+            Entry::Tool { id: of, task, ended, .. } if Some(of.as_str()) == id => Some((&mut item.rev, task, ended)),
             _ => None,
         });
-        row.map(|task| *task = Some(to)).is_some()
+        let Some((at, task, ended)) = row else { return false };
+        (*task, *at, self.revision) = (Some(to), rev, rev);
+        *ended = (*ended).max(when);
+        true
     }
 
-    /// Tasks still running when their process ends never finished: failed, as `end_calls`'s calls.
-    fn stop_tasks(&mut self) {
+    /// Tasks still running when their process ends never finished: failed, as `end_calls`'s calls,
+    /// ended `when` (`None`: unknown).
+    fn stop_tasks(&mut self, when: Option<u64>) {
+        let rev = self.revision + 1;
         for item in &mut self.items {
-            if let Entry::Tool { task: task @ Some(Task::Runs), .. } = &mut item.entry {
-                *task = Some(Task::Ended(Status::Failed));
+            if let Entry::Tool { task: task @ Some(Task::Runs), ended, .. } = &mut item.entry {
+                (*task, *ended) = (Some(Task::Ended(Status::Failed)), when);
+                (item.rev, self.revision) = (rev, rev);
             }
         }
     }
 
-    /// Calls still running when their turn ends never finished: shown as failed.
-    fn end_calls(&mut self) {
+    /// Calls still running when their turn ends never finished: shown as failed, ended `when`
+    /// (a task's end, already there, stays: its row shows the task).
+    fn end_calls(&mut self, when: Option<u64>) {
+        let rev = self.revision + 1;
         for item in &mut self.items {
-            if let Entry::Tool { state: state @ Call::Running, .. } = &mut item.entry {
-                *state = Call::Failed;
+            if let Entry::Tool { state: state @ Call::Running, ended, .. } = &mut item.entry {
+                (*state, *ended) = (Call::Failed, ended.or(when));
+                (item.rev, self.revision) = (rev, rev);
             }
         }
     }
@@ -1310,12 +1501,16 @@ impl Transcript {
     pub fn summary(&self) -> Summary {
         let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
         let items: Vec<&Item> = self.items.iter().collect();
-        let groups = groups(&items, |_| false).into_iter().map(|group| GroupShape {
-            at: group.items.start,
-            entries: group.items.len(),
-            calls: group.calls.len(),
-            running: group.calls.iter().filter(|call| **call == Call::Running).count(),
-            failed: group.calls.iter().filter(|call| **call == Call::Failed).count(),
+        let groups = groups(&items, |_| false).into_iter().map(|group| {
+            let running = group.calls.iter().filter(|call| **call == Call::Running).count();
+            GroupShape {
+                at: group.items.start,
+                entries: group.items.len(),
+                calls: group.calls.len(),
+                running,
+                failed: group.calls.iter().filter(|call| **call == Call::Failed).count(),
+                took_ms: group.took(&items, 0).filter(|_| running == 0),
+            }
         });
         let cards = self.cards.iter().map(|card| CardShape {
             tool: card.tool.clone(),
@@ -1375,6 +1570,7 @@ pub enum Shape {
         streaming: bool,
     },
     /// `summary`: what its row shows, by kind and lines (`gist::Shape`), never its words.
+    /// `took_ms`: how long it took, once ended and known.
     Tool {
         tool: String,
         label: String,
@@ -1382,6 +1578,7 @@ pub enum Shape {
         sub: bool,
         diff: Option<DiffShape>,
         summary: Option<gist::Shape>,
+        took_ms: Option<u64>,
     },
     Note {
         #[serde(flatten)]
@@ -1408,6 +1605,7 @@ impl Shape {
                 sub: parent.is_some(),
                 diff: diff.as_ref().map(Diff::shape),
                 summary: gist.as_ref().map(Gist::shape),
+                took_ms: entry.took(0).filter(|(_, running)| !running).map(|(ms, _)| ms),
             },
             Entry::Note { note, text } => Shape::Note { note: *note, bytes: text.len() },
             Entry::AutoDenied { tool, label, reason, .. } => {
@@ -1418,8 +1616,8 @@ impl Shape {
     }
 }
 
-/// A group as the state has it: its first entry (in `entries`), how many entries and calls, and
-/// of the calls how many run and how many failed.
+/// A group as the state has it: its first entry (in `entries`), how many entries and calls, of
+/// the calls how many run and how many failed, and how long it took once none runs, if known.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GroupShape {
     pub at: usize,
@@ -1427,6 +1625,7 @@ pub struct GroupShape {
     pub calls: usize,
     pub running: usize,
     pub failed: usize,
+    pub took_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1446,6 +1645,8 @@ mod tests {
     fn an_items_look_changes_when_a_call_ends_or_a_reply_grows() {
         let call = |state| Item {
             id: 1,
+            rev: 0,
+            born: 0,
             entry: Entry::Tool {
                 id: "t".into(),
                 parent: None,
@@ -1457,11 +1658,17 @@ mod tests {
                 diff: None,
                 gist: None,
                 output: None,
+                since: None,
+                ended: None,
             },
         };
         assert_ne!(call(Call::Running).look(), call(Call::Done).look());
-        let reply =
-            |text: &str, streaming| Item { id: 2, entry: Entry::Assistant { text: Text::new(text), streaming } };
+        let reply = |text: &str, streaming| Item {
+            id: 2,
+            rev: 0,
+            born: 0,
+            entry: Entry::Assistant { text: Text::new(text), streaming },
+        };
         assert_ne!(reply("a", true).look(), reply("ab", true).look());
         assert_ne!(reply("ab", true).look(), reply("ab", false).look());
         assert_eq!(reply("ab", false).look(), reply("ab", false).look());
@@ -1480,6 +1687,8 @@ mod tests {
             diff: None,
             gist: gist::claude("Bash", &serde_json::json!({"command": "ls", "description": format!("Look {n}")})),
             output: None,
+            since: None,
+            ended: None,
         };
         let entry = |(n, c): (usize, char)| match c {
             'c' => call(n, None, Call::Done),
@@ -1488,7 +1697,7 @@ mod tests {
             's' => call(n, Some("t0"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, entry: entry((n, c)) }).collect()
+        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -1515,18 +1724,47 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_title_is_its_first_calls_description_and_its_calls_their_states() {
-        let items = run("txrc");
-        let items: Vec<&Item> = items.iter().collect();
-        let group = groups(&items, |_| false).remove(0);
-        assert_eq!(group.title.as_deref(), Some("Look 1"));
+    fn a_groups_title_is_the_prose_before_it_else_its_first_calls_description() {
+        // The prose just before: its first sentence.
+        let mut items = run("txrc");
+        items[0].entry = Entry::Assistant { text: Text::new("Now the tests. They take long."), streaming: false };
+        let refs: Vec<&Item> = items.iter().collect();
+        let group = groups(&refs, |_| false).remove(0);
+        assert_eq!(group.title.as_deref(), Some("Now the tests"));
         assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
+        // No prose just before (a call ends the run before it): the first call's description.
+        let items = run("xrc");
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Look 0"));
         let mut items = run("cc");
         if let Entry::Tool { gist, .. } = &mut items[0].entry {
             *gist = None;
         }
         let items: Vec<&Item> = items.iter().collect();
         assert_eq!(groups(&items, |_| false)[0].title, None, "no description: the shell says how many");
+    }
+
+    #[test]
+    fn a_lead_is_the_first_sentence_plain_and_cut_at_a_word() {
+        assert_eq!(lead("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
+        assert_eq!(lead("1. Run the tests\n2. Fix").as_deref(), Some("Run the tests"));
+        assert_eq!(lead("```bash\nls\n```"), None);
+        // A block after it, with no blank line between, is not its words; emphasis is.
+        assert_eq!(lead("Let me check:\n```bash\nls -la\n```").as_deref(), Some("Let me check"));
+        assert_eq!(lead("Done\n## Plan").as_deref(), Some("Done"));
+        assert_eq!(lead("I'll check\n**both** paths.").as_deref(), Some("I'll check both paths"));
+        // A soft break is a space; a name keeps its `_`.
+        assert_eq!(lead("I'll check\n`user_id` first. Then rerun.").as_deref(), Some("I'll check user_id first"));
+        assert_eq!(lead("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
+        assert_eq!(lead("Done!  Next"), Some("Done!".into()));
+        assert_eq!(lead("  \n\n"), None);
+        assert_eq!(lead("..."), None);
+        let long = "I'll record the before and after shots of the task fill, then build the PR's pictures from them.";
+        let said = lead(long).unwrap_or_default();
+        assert_eq!(said, "I'll record the before and after shots of the task fill, then build the…");
+        assert!(said.chars().count() <= MAX_LEAD + 1);
+        // Control characters out, as every drawn text.
+        assert_eq!(lead("a\u{1b}[31mred").as_deref(), Some("ared"));
     }
 
     #[test]
@@ -1578,9 +1816,166 @@ mod tests {
         let summary = serde_json::to_value(t.summary()).unwrap();
         assert_eq!(
             summary["groups"],
-            serde_json::json!([{"at": 0, "entries": 2, "calls": 2, "running": 0, "failed": 1}])
+            serde_json::json!([{"at": 0, "entries": 2, "calls": 2, "running": 0, "failed": 1, "took_ms": 1}])
         );
+        assert_eq!(summary["entries"][0]["took_ms"], 0);
         assert!(!summary.to_string().contains("Secret"));
+    }
+
+    fn call_start(id: &str) -> Event {
+        Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: "ls".into(),
+            detail: text("ls"),
+            diff: None,
+            gist: None,
+        }
+    }
+
+    fn call_end(id: &str) -> Event {
+        Event::ToolEnd { id: id.into(), failed: false, output: None }
+    }
+
+    fn took(t: &Transcript, now: u64) -> Vec<Option<(u64, bool)>> {
+        t.items().map(|item| item.entry.took(now)).collect()
+    }
+
+    #[test]
+    fn a_time_reads_in_seconds_then_minutes_then_hours() {
+        let said = [0, 999, 9_400, 48_000, 72_000, 65_000, 3_599_000, 3_720_000].map(lasted);
+        assert_eq!(said, ["0s", "0s", "9s", "48s", "1m 12s", "1m 05s", "59m 59s", "1h 02m"]);
+        assert_eq!(call_time((41_000, false)), "41s");
+        assert_eq!(call_time((41_000, true)), "0:41", "running: its clock");
+    }
+
+    #[test]
+    fn a_call_takes_its_start_to_its_end_and_runs_until_then() {
+        let mut t = Transcript::default();
+        t.fold(call_start("a"), 1_000);
+        assert_eq!(took(&t, 42_000), [Some((41_000, true))]);
+        t.fold(call_end("a"), 42_000);
+        assert_eq!(took(&t, 99_000), [Some((41_000, false))], "ended: no longer counts");
+        // Cut by its turn's end: failed, ended then.
+        t.fold(call_start("b"), 50_000);
+        t.fold(Event::TurnFinished { outcome: Outcome::Interrupted }, 53_000);
+        assert_eq!(took(&t, 99_000)[1], Some((3_000, false)));
+    }
+
+    #[test]
+    fn a_background_call_runs_until_its_task_ends() {
+        let mut t = Transcript::default();
+        t.fold(call_start("a"), 0);
+        t.fold(Event::Subtask { id: Some("a".into()), description: text("tests") }, 100);
+        t.fold(call_end("a"), 1_000);
+        assert_eq!(took(&t, 5_000), [Some((5_000, true))]);
+        let ended = Event::SubtaskEnded { id: Some("a".into()), status: Status::Completed, summary: text("ok") };
+        t.fold(ended, 9_000);
+        assert_eq!(took(&t, 20_000), [Some((9_000, false))]);
+        // One its process outlived ends with it.
+        t.fold(call_start("b"), 10_000);
+        t.fold(Event::Subtask { id: Some("b".into()), description: text("tail") }, 10_000);
+        t.fold(call_end("b"), 10_000);
+        t.fold(Event::Exited { code: Some(0), signal: None, details: false }, 12_000);
+        assert_eq!(took(&t, 20_000)[1], Some((2_000, false)));
+    }
+
+    #[test]
+    fn a_files_calls_take_their_records_times_and_none_without() {
+        let mut t = Transcript::default();
+        // Read at once at 900_000: the records say when.
+        t.fold(Event::Recorded { at: 100 }, 900_000);
+        t.fold(call_start("a"), 900_000);
+        t.fold(Event::Recorded { at: 2_100 }, 900_000);
+        t.fold(call_end("a"), 900_000);
+        assert_eq!(took(&t, 900_000), [Some((2_000, false))]);
+        // A record with no time: no time shown, never a made-up one.
+        t.fold(Event::Recorded { at: 0 }, 900_000);
+        t.fold(call_start("b"), 900_000);
+        t.fold(call_end("b"), 900_000);
+        assert_eq!(took(&t, 900_000)[1], None);
+        // Resumed live: its stream's calls are timed as they come; the file's cut one has no end.
+        t.fold(call_start("c"), 900_000);
+        t.past = true;
+        t.started(true);
+        t.fold(call_start("d"), 1_000_000);
+        t.fold(call_end("d"), 1_004_000);
+        let times: Vec<_> = took(&t, 2_000_000).into_iter().filter(Option::is_some).collect();
+        assert_eq!(times, [Some((2_000, false)), Some((4_000, false))]);
+    }
+
+    #[test]
+    fn a_watched_agent_calls_two_rows_end_together() {
+        let mut t = Transcript::default();
+        let agent = |parent: Option<&str>| Event::ToolStart {
+            id: "g".into(),
+            parent: parent.map(str::to_string),
+            tool: "Agent".into(),
+            station: crate::activity::Station::Agents,
+            label: "Explore".into(),
+            detail: Text::default(),
+            diff: None,
+            gist: None,
+        };
+        t.fold(Event::Recorded { at: 1_000 }, 0);
+        t.fold(agent(None), 0);
+        t.fold(agent(Some("")), 0);
+        t.fold(Event::Recorded { at: 61_000 }, 0);
+        t.fold(call_end("g"), 0);
+        assert_eq!(took(&t, 999_999), [Some((60_000, false)), Some((60_000, false))]);
+    }
+
+    #[test]
+    fn a_tasks_end_stays_when_its_turn_ends_before_its_call() {
+        let mut t = Transcript::default();
+        t.fold(call_start("a"), 2);
+        t.fold(Event::Subtask { id: Some("a".into()), description: text("x") }, 2);
+        let ended = Event::SubtaskEnded { id: Some("a".into()), status: Status::Completed, summary: text("ok") };
+        t.fold(ended, 4);
+        t.fold(Event::TurnFinished { outcome: Outcome::Interrupted }, 5);
+        assert_eq!(took(&t, 9)[0], Some((2, false)));
+    }
+
+    #[test]
+    fn a_groups_time_is_its_first_start_to_its_last_end_or_now() {
+        let mut t = Transcript::default();
+        t.fold(call_start("a"), 0);
+        t.fold(call_end("a"), 1_000);
+        t.fold(call_start("b"), 3_000);
+        let items: Vec<&Item> = t.items().collect();
+        let group = groups(&items, |_| false).remove(0);
+        assert_eq!(group.took(&items, 10_000), Some(10_000), "running: until now");
+        assert_eq!(t.summary().groups[0].took_ms, None, "the state's: once none runs");
+        t.fold(call_end("b"), 48_000);
+        let items: Vec<&Item> = t.items().collect();
+        assert_eq!(group.took(&items, 99_000), Some(48_000));
+        assert_eq!(t.summary().groups[0].took_ms, Some(48_000));
+        // A sub-agent's call still running: its calls are not the group's, as its count's are not.
+        let sub = Event::ToolStart {
+            id: "c".into(),
+            parent: Some("b".into()),
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: "ls".into(),
+            detail: text("ls"),
+            diff: None,
+            gist: None,
+        };
+        t.fold(sub, 50_000);
+        let items: Vec<&Item> = t.items().collect();
+        assert_eq!(groups(&items, |_| false)[0].took(&items, 99_000), Some(48_000));
+        // One call's time unknown: the group's too.
+        let mut t = Transcript::default();
+        for (at, event) in [(1, Event::Recorded { at: 0 }), (1, call_start("a")), (2, call_end("a"))] {
+            t.fold(event, at);
+        }
+        t.fold(Event::Recorded { at: 5 }, 9);
+        t.fold(call_start("b"), 9);
+        t.fold(call_end("b"), 9);
+        let items: Vec<&Item> = t.items().collect();
+        assert_eq!(groups(&items, |_| false)[0].took(&items, 9), None);
     }
 
     use super::*;

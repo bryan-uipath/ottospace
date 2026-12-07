@@ -33,6 +33,8 @@ pub enum ListRow {
     RoutineFile(String),
     /// A skill of the Skills section, by its folder as listed (`Skill::at`).
     Skill(String),
+    /// A changed file of the Changes section, by where it is and its path.
+    Change(crate::changes::Area, String),
 }
 
 /// What a key does in list mode.

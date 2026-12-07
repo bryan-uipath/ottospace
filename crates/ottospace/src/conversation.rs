@@ -33,9 +33,7 @@ use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
-use ottospace_core::transcript::{
-    By, Call, Entry, Event, Group, Item, MAX_CARDS, NoteKind, Notice, Status, Text, View, clean,
-};
+use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -95,9 +93,9 @@ pub struct Look {
     open: HashSet<u64>,
     /// Groups of calls the user opened, by their first row's id (`transcript::groups`).
     groups: HashSet<u64>,
-    /// Each reply's blocks, by entry, with the length of text they were made from and the
+    /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
-    parsed: HashMap<u64, ((usize, usize), Rc<Vec<Block>>)>,
+    parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
     /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
     details: bool,
     unread: bool,
@@ -116,8 +114,18 @@ pub struct Look {
 
 impl Look {
     /// The user opened row `id`, or a group holding it (`transcript::groups`).
-    fn opened(&self, id: u64) -> bool {
+    pub(crate) fn opened(&self, id: u64) -> bool {
         self.open.contains(&id) || self.groups.contains(&id)
+    }
+
+    /// The user opened row `id` itself.
+    pub(crate) fn row_open(&self, id: u64) -> bool {
+        self.open.contains(&id)
+    }
+
+    /// Reply `id`'s blocks as laid out, if they were.
+    pub(crate) fn blocks(&self, id: u64) -> Option<Rc<Vec<Block>>> {
+        self.parsed.get(&id).map(|(_, blocks)| blocks.clone())
     }
 }
 
@@ -131,7 +139,7 @@ struct Rows {
     drilled: Option<String>,
 }
 
-type RowLook = ((usize, Option<ottospace_core::transcript::Call>, bool), bool);
+type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -364,7 +372,7 @@ impl Drop for Watch {
 /// user's and the model's words too. Untrusted text, drawn only: never in the state or a log.
 fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
     use ottospace_sessions::What;
-    match &event.what {
+    let said = match &event.what {
         What::UserMessage => vec![Event::MessageElsewhere],
         What::Words { user: true, text } => vec![Event::UserText { text: text.clone() }],
         What::Words { user: false, text } => vec![Event::Text { text: text.clone() }],
@@ -403,7 +411,16 @@ fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
         What::Cwd { .. } => Vec::new(),
-    }
+    };
+    // A call is timed by its record, not by when the file was read (0: the record has no time).
+    let call = said.iter().any(|said| matches!(said, Event::ToolStart { .. } | Event::ToolEnd { .. }));
+    let recorded = call.then_some(Event::Recorded { at: event.at });
+    recorded.into_iter().chain(said).collect()
+}
+
+/// A call's time at its row's right: dim, mono (`41s`, running `0:41`).
+fn call_time(time: String) -> Div {
+    div().flex_none().font_family(crate::terminal::font_family()).text_size(px(11.)).opacity(0.7).child(time)
 }
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
@@ -712,11 +729,12 @@ impl Workspace {
             look.parsed.retain(|id, _| ids.contains(id));
             for item in chat.transcript.items() {
                 let Entry::Assistant { text, .. } = &item.entry else { continue };
-                let made = (text.len(), crate::syntax::built());
+                // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
+                let made = (item.rev, crate::syntax::built());
                 if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
-                recoloured |= look.parsed.get(&item.id).is_some_and(|((len, _), _)| *len == text.len());
+                recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
@@ -856,7 +874,14 @@ impl Workspace {
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
     /// resolved, so a symlink cannot lead out of the folder.
-    fn open_link(&mut self, of: &Links, target: &Target, cmd: bool, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_link(
+        &mut self,
+        of: &Links,
+        target: &Target,
+        cmd: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.input != Origin::User {
             self.error = Some("only the user's click opens a link".into());
             return;
@@ -1024,6 +1049,21 @@ impl Workspace {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
+        if let Some(page) = self.chat_page_body(subject, cx) {
+            // What ottospace added stays native, over the page, and the offer and unread lines under
+            // it: slice 1's page draws neither.
+            let drilled = chat.drilled().is_some();
+            let context =
+                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
+            let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
+            let foot = (offer.is_some() || unread.is_some())
+                .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
+            let over = context.map(|dot| div().px_3().pt_2().child(dot).into_any_element());
+            let under = foot.map(IntoElement::into_any_element);
+            return self.chat_frame(subject, chat, over, page, under.into_iter().collect(), cx);
+        }
         self.drawer.texts.begin(subject);
         let look = self.drawer.looks.get(subject);
         let scroll = look.map(|look| look.scroll.clone()).unwrap_or_default();
@@ -1080,14 +1120,20 @@ impl Workspace {
         let (mut children, mut placed) = (Vec::new(), Vec::new());
         for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
             if let Some((group, rows)) = card.take_if(|(group, _)| !group.items.contains(n)) {
-                children.push(self.group_card(subject, &key, all[group.items.start].id, group, rows, cx));
+                children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
             }
             while let Some(group) = heads.next_if(|group| group.items.start <= *n) {
                 match group.open {
                     true => card = Some((group, Vec::new())),
-                    false => {
-                        children.push(self.group_card(subject, &key, all[group.items.start].id, group, vec![], cx))
-                    }
+                    false => children.push(self.group_card(
+                        subject,
+                        &key,
+                        all[group.items.start].id,
+                        group,
+                        &all,
+                        vec![],
+                        cx,
+                    )),
                 }
             }
             if let Some((_, rows)) = card.as_mut() {
@@ -1111,10 +1157,10 @@ impl Workspace {
             }
         }
         if let Some((group, rows)) = card {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, rows, cx));
+            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
         }
         for group in heads {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, vec![], cx));
+            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, vec![], cx));
         }
         if let Some(look) = look {
             look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
@@ -1171,15 +1217,34 @@ impl Workspace {
             !away,
             moved,
         );
-        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
-        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list =
-            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).children(brief);
         let latest = away.then(|| {
             let subject = subject.clone();
             self.talk_button("chat-latest", "↓ Jump to latest", "Back to the newest message")
                 .on_click(cx.listener(move |this, _, _, cx| this.chat_latest(&subject, cx)))
         });
+        let latest = latest.map(|button| div().flex().justify_center().py_0p5().child(button).into_any_element());
+        let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+        let rows =
+            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
+        self.chat_frame(subject, chat, None, rows, latest.into_iter().chain(working).collect(), cx)
+    }
+
+    /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
+    /// above, the opened brief floating over its foot, `under` below it, then the summary, the
+    /// card, the ended line and the composer. One place: both renderers get every part.
+    fn chat_frame(
+        &self,
+        subject: &Subject,
+        chat: &chat::Chat,
+        over: Option<AnyElement>,
+        rows: AnyElement,
+        under: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = &chat.transcript;
+        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
+        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
+        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows).children(brief);
         let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // As wide as the drawer, never wider: text wraps, code scrolls sideways.
         div()
@@ -1191,9 +1256,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .children(watching)
+            .children(over)
             .child(list)
-            .children(latest.map(|button| div().flex().justify_center().py_0p5().child(button)))
-            .children(self.chat_working(subject, chat))
+            .children(under)
             .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
@@ -1421,6 +1486,10 @@ impl Workspace {
             }
             Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
                 let mark = self.call_mark(subject, state.with(*task));
+                // A running clock ticks on the spinner's frames: none while it is still, so no time then.
+                let ticks = !self.working_still(subject);
+                let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
+                let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
                 let row = match gist {
                     Some(gist) => {
@@ -1466,11 +1535,11 @@ impl Workspace {
                                 .id(ElementId::Name(format!("chat-row-body:{key}:{id}").into()))
                                 .child(self.tool_part(subject, key, id, Part::Input, detail.text(), cx)),
                         });
-                        self.gist_row(subject, key, id, mark, head, body, cx)
+                        self.gist_row(subject, key, id, mark, head, body, time, cx)
                     }
                     None => {
-                        let line = format!("{tool} · {label}");
-                        self.row(subject, key, id, mark, line, detail.text(), cx)
+                        let line = ottospace_core::chat_page::tool_line(tool, label);
+                        self.row(subject, key, id, mark, line, detail.text(), time, cx)
                     }
                 };
                 // A sub-agent's calls sit under the row that started it.
@@ -1485,19 +1554,8 @@ impl Workspace {
             }
             Entry::Note { note, text } => {
                 // Untrusted words on one line, after fixed ones.
-                let words = clean(text.text()).split_whitespace().collect::<Vec<_>>().join(" ");
-                let lead = match note {
-                    NoteKind::Subtask => "Started a subtask:".into(),
-                    NoteKind::Ended { status: Status::Completed } => "Subtask done:".into(),
-                    NoteKind::Ended { status: Status::Failed } => "Subtask failed:".into(),
-                    NoteKind::Ended { status: Status::Stopped } => "Subtask stopped:".into(),
-                    NoteKind::Ended { status: Status::Other } => "Subtask ended:".into(),
-                    NoteKind::Notification => "Claude Code:".into(),
-                    NoteKind::Answered { answered, of } if words.is_empty() => {
-                        format!("You answered {answered} of {of}.")
-                    }
-                    NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
-                };
+                let words = ottospace_core::chat_page::note_words(text.text());
+                let lead = ottospace_core::chat_page::note_lead(*note, words.is_empty());
                 div()
                     .id(ElementId::Name(format!("chat-note:{key}:{id}").into()))
                     .flex()
@@ -1510,8 +1568,9 @@ impl Workspace {
                     .into_any_element()
             }
             Entry::AutoDenied { tool, label, reason, detail } => {
-                let line = format!("Denied without asking ({reason}): {tool} · {label}");
-                self.row(subject, key, id, div().text_color(rgb(theme::ERROR)).child("✕"), line, detail.text(), cx)
+                let line = ottospace_core::chat_page::denied_line(reason, tool, label);
+                let mark = div().text_color(rgb(theme::ERROR)).child("✕");
+                self.row(subject, key, id, mark, line, detail.text(), None, cx)
             }
             Entry::Notice(notice) => match divider(notice) {
                 Some((word, tip)) => {
@@ -1563,18 +1622,25 @@ impl Workspace {
     /// A group as a raised card: its head, its title (else its count), at the right a dot a call
     /// (`transcript::dots`; done green, failed red, a spinner while one runs) beside the count;
     /// open, its rows under a rule. Only the user's click or label opens it.
+    #[allow(clippy::too_many_arguments)]
     fn group_card(
         &self,
         subject: &Subject,
         key: &str,
         id: u64,
         group: &Group,
+        all: &[&Item],
         rows: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = |state| group.calls.iter().filter(|call| **call == state).count();
         let (done, failed, n) = (count(Call::Done), count(Call::Failed), group.calls.len());
-        let calls = format!("{n} calls");
+        // `6 calls · 48s`: its first call's start to its last's end, or now while one runs.
+        let ticks = count(Call::Running) == 0 || !self.working_still(subject);
+        let calls = match group.took(all, crate::now_ms()).filter(|_| ticks) {
+            Some(ms) => format!("{n} calls · {}", ottospace_core::transcript::lasted(ms)),
+            None => format!("{n} calls"),
+        };
         let (title, meta) = match &group.title {
             Some(title) => (title.clone(), Some(calls)),
             None => (calls, None),
@@ -1639,6 +1705,7 @@ impl Workspace {
         mark: Div,
         head: Div,
         body: Option<gpui::Stateful<Div>>,
+        time: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subject = subject.clone();
@@ -1661,6 +1728,7 @@ impl Workspace {
                     .text_color(rgb(theme::MUTED))
                     .child(mark.flex_none())
                     .child(head.flex_1())
+                    .children(time.map(call_time))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
                             this.toggle_row(&subject, id, cx)
@@ -1681,6 +1749,7 @@ impl Workspace {
         mark: Div,
         line: String,
         detail: &str,
+        time: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
@@ -1703,7 +1772,8 @@ impl Workspace {
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
                     .child(mark)
-                    .child(div().truncate().child(clean(&line)))
+                    .child(div().flex_1().truncate().child(clean(&line)))
+                    .children(time.map(call_time))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         if !crate::chat_select::dragged(e) {
                             this.toggle_row(&who, id, cx)
@@ -2361,7 +2431,7 @@ impl Workspace {
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
-    fn working_still(&self, subject: &Subject) -> bool {
+    pub(crate) fn working_still(&self, subject: &Subject) -> bool {
         crate::dial::calm() || !self.model.working_sweeps(subject)
     }
 
@@ -3558,7 +3628,7 @@ pub(crate) fn shape(blocks: &[Block]) -> serde_json::Value {
 
 /// A notice drawn as a thin rule with a word, not a sentence: the user's stop, and a resume
 /// with the turns above it. The word, and how it ended, for the hover.
-fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)> {
+pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)> {
     match notice {
         Notice::Ended { by_user: true, code, signal, .. } => Some(("stopped", how(*code, *signal))),
         Notice::Resumed { here: true, ended: Some(end) } if end.by_user => {
@@ -3583,15 +3653,17 @@ fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
 }
 
 /// The fixed words a notice says.
-fn notice_text(notice: &Notice) -> String {
+pub(crate) fn notice_text(notice: &Notice) -> String {
     match notice {
         Notice::Interrupted => "Stopped. The session goes on.".into(),
         Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
-        Notice::Allowed { tool, label } => format!("You allowed {tool} · {label}."),
-        Notice::Denied { tool, label } => format!("You denied {tool} · {label}."),
+        Notice::Allowed { tool, label } => {
+            format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
+        }
+        Notice::Denied { tool, label } => format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label)),
         Notice::Declined => "You declined to answer.".into(),
         Notice::DeniedBy { tool, by } => {
             let by = match by {

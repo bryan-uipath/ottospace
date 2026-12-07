@@ -105,6 +105,10 @@ impl Model {
             }
             (None, _) => self.focus_talk_pane(id, effects),
         }
+        // Visual mode is the focused terminal's: focus moved off it, it ends (seed 107).
+        if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
+            self.leave_visual(effects);
+        }
         // Its agent's first start, this step, or once its new worktree is made: a new task, which the
         // shell grows into its pane.
         let started =
