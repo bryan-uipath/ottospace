@@ -575,6 +575,8 @@ export interface Task {
   /** When its agent first started, and when it was last done (milliseconds since 1970). Absent: not known. */
   started_at?: number;
   finished_at?: number;
+  /** When its agent last ended (milliseconds since 1970). Absent: not known. */
+  ended_at?: number;
   /** What its agent's sessions did, the newest last. Absent: nothing yet. */
   work?: Work[];
   /** Its identity colour: an index into the app's palette of 8, kept on the task. Absent: none yet. */

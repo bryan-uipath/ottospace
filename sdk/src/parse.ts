@@ -801,6 +801,7 @@ function task(value: unknown, at: string): Task {
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
     ...(o.finished_at === undefined ? {} : { finished_at: num(o.finished_at, `${at}.finished_at`) }),
+    ...(o.ended_at === undefined ? {} : { ended_at: num(o.ended_at, `${at}.ended_at`) }),
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
