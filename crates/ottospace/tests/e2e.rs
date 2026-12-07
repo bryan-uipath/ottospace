@@ -14568,6 +14568,14 @@ fn page_foot(o: &Otto) -> Value {
 }
 
 /// The user's click on the page's composer, at its start (not on the ⇥ tip): the keys are the field's.
+/// Where the page's transcript starts: under its header and strip (`drawer.page.head.rects`), else
+/// the drawer body's top.
+fn page_top(o: &Otto, body: [f64; 4]) -> f64 {
+    let rects = o.call(json!({"cmd": "state"}))["drawer"]["page"]["head"]["rects"].clone();
+    let bottom = |k: &str| rects[k].is_array().then(|| rect(&rects[k])).map(|r| r[1] + r[3]);
+    bottom("strip").or_else(|| bottom("head")).unwrap_or(body[1])
+}
+
 fn page_field(o: &Otto) {
     let field = o.wait_for("the page's field", |o| {
         (page_foot(o)["draft"] == true).then(|| o.control_opt("talk:field")).flatten()
@@ -14772,10 +14780,11 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
     let (otto, root, _) = web_chat("page-select", &bin, &fixtures, "web_conversation", &[]);
     page_field(&otto);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-    // From the drawer body's top to just over the composer: every message between.
+    // From the transcript's top to just over the composer: every message between.
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let composer = otto.control("talk:composer");
-    otto.user_drag([body[0] + 12., body[1] + 40.], [composer[0] + composer[2] - 12., composer[1] - 30.]);
+    let top = page_top(&otto, body);
+    otto.user_drag([body[0] + 12., top + 40.], [composer[0] + composer[2] - 12., composer[1] - 30.]);
     otto.wait_for("a selection", |o| (page(o)["selection"] == true).then_some(()));
     let refused = otto.call(json!({"cmd": "key", "keys": "cmd-c"}));
     assert!(refused["copied"].is_null(), "a client's ⌘C: {}", refused["copied"]);
@@ -14900,7 +14909,7 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
     };
     // From the top's first line to the last: a click, then a ⇧-click.
     wheel(3000.);
-    otto.user_click([body[0] + 16., body[1] + 40.]);
+    otto.user_click([body[0] + 16., page_top(&otto, body) + 40.]);
     wheel(-3000.);
     let composer = otto.control("talk:composer");
     let end = [composer[0] + composer[2] - 16., composer[1] - 30.];
