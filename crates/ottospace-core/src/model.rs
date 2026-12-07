@@ -640,7 +640,7 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Tasks,
@@ -663,6 +663,32 @@ impl Section {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+        }
+    }
+
+    /// Its name in the state: `skills`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Repos => "repos",
+            Section::Projects => "projects",
+            Section::Tasks => "tasks",
+            Section::Routines => "routines",
+            Section::Skills => "skills",
+            Section::Calendar => "calendar",
+            Section::Marks => "marks",
+        }
+    }
+
+    /// Its words, as its cell's tooltip: `Skills`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Repos => "Repos",
+            Section::Projects => "Projects",
+            Section::Tasks => "Tasks",
+            Section::Routines => "Routines",
+            Section::Skills => "Skills",
+            Section::Calendar => "Calendar",
+            Section::Marks => "Marks",
         }
     }
 
@@ -781,6 +807,11 @@ pub enum Action {
     /// Open a rail section in the secondary bar. The open section's own button closes the bar.
     ToggleSection {
         section: Section,
+    },
+    /// How many rail cells the left rail holds under its divider, as the shell laid it out: too
+    /// few, its tools fold into one … (`Model::rail_folded`).
+    RailRoom {
+        cells: usize,
     },
     CloseSidebar,
     /// Open the pane picker. `items` is what the shell can offer right now. With `new_tab`,
@@ -3394,6 +3425,7 @@ impl Action {
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
@@ -4037,6 +4069,7 @@ impl Action {
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -4965,6 +4998,9 @@ pub struct Model {
     pub list: Option<usize>,
     /// A rail that has the keyboard (`zones`). In list mode, as the section list.
     pub rail_focus: Option<zones::RailFocus>,
+    /// The left rail's room in cells (`Action::RailRoom`); none until drawn.
+    #[serde(skip)]
+    rail_room: Option<usize>,
     /// The row a section's list was left on.
     #[serde(skip)]
     list_kept: zones::KeptRow,
@@ -5499,6 +5535,7 @@ impl Default for Model {
             compose: None,
             list: None,
             rail_focus: None,
+            rail_room: None,
             list_kept: zones::KeptRow::default(),
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
@@ -6728,6 +6765,8 @@ impl Model {
         let finished: Vec<TaskId> =
             fronts_were.into_iter().filter(|id| origin == Origin::User && !was_done(id)).collect();
         self.settle_tasks(undo && origin == Origin::User, &finished);
+        // A workspace its dismissed task let go of, with no tab left, goes too.
+        self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
@@ -7243,7 +7282,7 @@ impl Model {
         }
     }
 
-    fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
@@ -9236,6 +9275,7 @@ impl Model {
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
+            Action::RailRoom { cells } => self.rail_room = Some(cells),
             Action::SidebarPin => self.sidebar_pinned = !self.sidebar_pinned,
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
@@ -13639,6 +13679,7 @@ mod tests {
         Action::Enter { .. },
         Action::Leave,
         Action::ToggleSection { .. },
+        Action::RailRoom { .. },
         Action::CloseSidebar,
         Action::OpenPicker { .. },
         Action::NewTab,
@@ -14125,6 +14166,7 @@ mod tests {
             Action::Enter { pane: 1 },
             Action::Leave,
             Action::ToggleSection { section: Section::Tasks },
+            Action::RailRoom { cells: 3 },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,

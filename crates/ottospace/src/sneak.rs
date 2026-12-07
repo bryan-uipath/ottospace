@@ -338,6 +338,9 @@ impl Workspace {
         }
         let action = match (kind, name) {
             ("rail", "transcript") => return self.rail_transcript(window, cx),
+            ("rail", "more") => {
+                return self.open_row_menu(ottospace_core::row_menu::MenuOf::RailTools, true, window, cx);
+            }
             ("rail", _) => {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
