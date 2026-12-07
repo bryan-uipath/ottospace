@@ -15260,8 +15260,12 @@ fn the_dial_counts_calls_by_station_and_keeps_the_users_collapse() {
     // though its agent runs (open by default then).
     let layout =
         std::path::PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1).join("layout.json");
-    otto.wait_for("the layout written", |_| {
-        std::fs::read_to_string(&layout).ok().filter(|text| text.contains("\"dials\"")).map(|_| ())
+    // Written a second after the stop: an earlier write (the collapse's) still has it running, and
+    // the next run would go on with it by itself.
+    otto.wait_for("the layout written since the stop", |_| {
+        let text = std::fs::read_to_string(&layout).ok()?;
+        let drawer = &serde_json::from_str::<Value>(&text).ok()?["drawer"];
+        (drawer["dials"].is_array() && drawer.get("running").is_none()).then_some(())
     });
     drop(otto);
     let again = launch_env("dial-2", &env);
