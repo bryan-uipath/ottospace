@@ -111,6 +111,115 @@ pub struct Changes {
     pub locals: Locals,
     /// Rows opened, by area and path: dimmed and ticked.
     pub read: std::collections::BTreeSet<(Area, String)>,
+    /// The base the user picked for the branch group (`Model::changes_choices`), while its branch
+    /// is checked out; the change read from it, the section's own (review lists keep theirs).
+    pub pick: Option<Picked>,
+    pub own: Option<std::sync::Arc<crate::review::Change>>,
+    /// The base picked went (its parent merged): the default again, said in the section.
+    pub gone: bool,
+}
+
+/// A picked base: its ref (`HEAD~1`: `review::LAST_COMMIT`), and the branch it was picked on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub base: String,
+    pub branch: Option<String>,
+}
+
+/// A chip of the stack strip: the stack's base branch, a parent pull request, this checkout's, or
+/// one stacked on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Root,
+    Parent,
+    Me,
+    Child,
+}
+
+/// A chip: its place, its pull request's number (none: the root), its branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub place: Place,
+    pub number: Option<u32>,
+    pub name: String,
+}
+
+/// `me`'s stack among `prs` (the repository's open ones; a fork's is none of it): the root branch,
+/// the parents farthest first, `me`, then those based on it. A parent is the one pull request whose
+/// branch is the base; two, or a loop, end the walk.
+/// e.g. #685 on #684's branch, #684 on main: `main › #684 › #685`.
+pub fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
+    let own = |pr: &&crate::prs::Pr| !pr.is_cross_repository && pr.number != me.number;
+    let chip = |place, pr: &crate::prs::Pr| {
+        Some(Chip { place, number: Some(pr.number), name: pr.head_ref_name.clone()? })
+    };
+    let mut parents = Vec::new();
+    let mut base = me.base_ref_name.clone();
+    while let Some(name) = base.take() {
+        let on: Vec<&crate::prs::Pr> =
+            prs.iter().filter(own).filter(|pr| pr.head_ref_name.as_deref() == Some(name.as_str())).collect();
+        match on[..] {
+            [parent] if !parents.iter().any(|p: &Chip| p.number == Some(parent.number)) => {
+                parents.extend(chip(Place::Parent, parent));
+                base = parent.base_ref_name.clone();
+            }
+            _ => {
+                parents.push(Chip { place: Place::Root, number: None, name });
+                break;
+            }
+        }
+    }
+    let children = prs.iter().filter(own).filter(|pr| pr.base_ref_name.is_some() && pr.base_ref_name == me.head_ref_name);
+    parents.reverse();
+    parents.into_iter().chain(chip(Place::Me, me)).chain(children.filter_map(|pr| chip(Place::Child, pr))).collect()
+}
+
+/// A base the branch group may be read from: its ref (none: the default, the pull request's base
+/// or the default branch), its words, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub base: Option<String>,
+    pub label: String,
+    pub why: String,
+}
+
+/// The bases a branch may be read from, the default first. With a pull request (`stack`): it alone,
+/// with each parent in turn, the whole stack; then the last commit. With none, the default branch.
+pub fn choices(stack: &[Chip]) -> Vec<Choice> {
+    let choice = |base: Option<&str>, label: String, why: String| Choice { base: base.map(String::from), label, why };
+    let mut all = Vec::new();
+    let me = stack.iter().position(|chip| chip.place == Place::Me);
+    let number = |chip: &Chip| chip.number.map_or(chip.name.clone(), |n| format!("#{n}"));
+    match me {
+        Some(me) if me > 0 => {
+            all.push(choice(None, "This pull request".into(), format!("vs {} · default", number(&stack[me - 1]))));
+            // With the nearest parent, then down to each farther one: vs that one's base.
+            for from in (1..me - 1).rev() {
+                let with = if from + 1 == me - 1 {
+                    number(&stack[from + 1])
+                } else {
+                    format!("{}–{}", number(&stack[from + 1]), number(&stack[me - 1]))
+                };
+                all.push(choice(Some(&stack[from].name), format!("With {with}"), format!("vs {}", number(&stack[from]))));
+            }
+            if me > 1 {
+                let why = format!("{}–{} vs {}", number(&stack[1]), number(&stack[me]), stack[0].name);
+                all.push(choice(Some(&stack[0].name), "The whole stack".into(), why));
+            }
+        }
+        _ => all.push(choice(None, "The default branch".into(), "default".into())),
+    }
+    all.push(choice(Some(crate::review::LAST_COMMIT), "The last commit".into(), crate::review::LAST_COMMIT.into()));
+    all
+}
+
+/// What a picked base is read from: the last commit, or a branch, `origin`'s first.
+pub fn pick_bases(base: &str) -> Vec<String> {
+    if base == crate::review::LAST_COMMIT {
+        return vec![base.into()];
+    }
+    vec![format!("origin/{base}"), base.into()]
 }
 
 /// A row of the section: a file, by area and path.

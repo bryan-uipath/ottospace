@@ -2,7 +2,7 @@
 //! and a row opened. Pure parts in `crate::changes`.
 
 use super::{Action, Effect, Model, PaneId};
-use crate::changes::{Area, Changes, Local, Locals, MAX_LOCAL, Row, StateRow};
+use crate::changes::{Area, Changes, Chip, Choice, Local, Locals, MAX_LOCAL, Picked, Row, StateRow};
 use crate::explorer::{listable, natural};
 use crate::review::{Base, Listing, Status};
 
@@ -13,9 +13,95 @@ impl Model {
         self.workspace_folder().filter(|root| crate::viewer::sound(root) && self.repo_listed(root))
     }
 
-    /// The branch's change of the section's checkout, from its base, if read.
+    /// The branch's change of the section's checkout, from its base (the one picked, else the
+    /// shared one review lists read), if read.
     pub fn changes_branch(&self) -> Option<&crate::review::Change> {
-        self.changes.get(self.changes_root()?).map(|change| &**change)
+        let root = self.changes_root()?;
+        let own = self.changes_bar.own.as_deref().filter(|_| self.changes_bar.root.as_deref() == Some(root));
+        own.or_else(|| self.changes.get(root).map(|change| &**change))
+    }
+
+    /// The stack of the section's checkout's pull request (`changes::stack`); none without one.
+    pub fn changes_stack(&self) -> Vec<Chip> {
+        let Some(root) = self.changes_root() else { return Vec::new() };
+        let Some(me) = self.checkout_pr(root) else { return Vec::new() };
+        let prs = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root));
+        crate::changes::stack(prs.map_or(&[][..], |(_, prs, _)| prs.as_slice()), me)
+    }
+
+    /// The bases the branch group may be read from, the default first (`changes::choices`).
+    pub fn changes_choices(&self) -> Vec<Choice> {
+        crate::changes::choices(&self.changes_stack())
+    }
+
+    /// The base the branch group is read from, by its ref: the one picked, else the pull
+    /// request's base (none: the default branch).
+    pub fn changes_base_ref(&self) -> Option<String> {
+        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone());
+        self.changes_bar.pick.as_ref().map(|pick| pick.base.clone()).or(pr)
+    }
+
+    /// The base's words on its button: the pick's (`vs #683`, `vs main · whole stack`, `vs last
+    /// commit`), else the pull request's parent or the base read (`vs main`).
+    pub fn changes_base_label(&self) -> String {
+        let stack = self.changes_stack();
+        let base = self.changes_base_ref();
+        let chip = stack.iter().find(|chip| chip.place != crate::changes::Place::Me && Some(&chip.name) == base.as_ref());
+        match (base.as_deref(), chip) {
+            (Some(crate::review::LAST_COMMIT), _) => "vs last commit".into(),
+            (_, Some(Chip { number: Some(n), .. })) => format!("vs #{n}"),
+            (_, Some(root)) if self.changes_bar.pick.is_some() => format!("vs {} · whole stack", root.name),
+            _ => match self.changes_branch().map(|c| &c.listing) {
+                Some(crate::review::Listing::Read { base, .. }) => format!("vs {base}"),
+                _ => base.map_or("vs the default branch".into(), |base| format!("vs {base}")),
+            },
+        }
+    }
+
+    /// The user picked a base: one of the choices, kept while its branch is checked out; the
+    /// default (none, or the pull request's own base) drops the pick.
+    pub(crate) fn changes_base(&mut self, base: Option<String>) {
+        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone());
+        let base = base.filter(|base| Some(base) != pr.as_ref());
+        let chosen = |choice: &Choice| choice.base == base;
+        if self.changes_root().is_none() || !self.changes_choices().iter().any(chosen) {
+            return;
+        }
+        let branch = self.changes_root().and_then(|root| self.checkout_branch_name(root));
+        self.changes_bar.pick = base.map(|base| Picked { base, branch });
+        self.changes_bar.gone = false;
+    }
+
+    /// The branch checked out at `root` now, as Repos lists it.
+    fn checkout_branch_name(&self, root: &str) -> Option<String> {
+        self.repos.iter().flat_map(crate::model::Repo::checkouts).find(|c| c.path == root).map(|c| c.branch)
+    }
+
+    /// After every step, before the changes are asked: a pick lasts while its branch is checked
+    /// out and it is still a choice (a parent merged: the default, said once); its read asked.
+    pub(super) fn settle_changes_base(&mut self) {
+        let root = self.changes_root().map(str::to_string);
+        if let Some(pick) = &self.changes_bar.pick {
+            let branch = root.as_deref().and_then(|root| self.checkout_branch_name(root));
+            let there = self.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
+            if pick.branch != branch || !there {
+                self.changes_bar.gone = pick.branch == branch;
+                self.changes_bar.pick = None;
+            }
+        }
+        let on = self.features.on(crate::features::Feature::Changes) && root == self.changes_bar.root;
+        let asked = self.changes_bar.pick.as_ref().filter(|_| on).map(|pick| crate::changes::pick_bases(&pick.base));
+        let Some(asked) = asked else {
+            self.changes_bar.own = None;
+            return;
+        };
+        if self.changes_bar.own.as_ref().is_some_and(|own| own.asked == asked) {
+            return;
+        }
+        self.change_asks += 1;
+        let listing = crate::review::Listing::Reading;
+        let change = crate::review::Change { listing, asked, pr: false, asking: self.change_asks };
+        self.changes_bar.own = Some(std::sync::Arc::new(change));
     }
 
     /// The section's files, in order: staged, unstaged, untracked (each by name), then the branch's
@@ -73,6 +159,9 @@ impl Model {
         let Some(root) = self.changes_root().map(str::to_string) else { return };
         if let Some(change) = self.changes.get_mut(&root) {
             std::sync::Arc::make_mut(change).asked.clear();
+        }
+        if let Some(own) = self.changes_bar.own.as_mut() {
+            std::sync::Arc::make_mut(own).asked.clear();
         }
     }
 
@@ -312,5 +401,134 @@ mod tests {
         m.update(Action::ChangesOpen { row: 0 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base.map(|b| b.base), Some(crate::review::CONFLICTED.to_string()));
+    }
+
+    /// Open pull requests of `o/app`, by number, branch and base.
+    fn prs(m: &mut Model, branch: &str, prs: &[(u32, &str, &str)]) {
+        let branch = crate::prs::Branch {
+            path: ROOT.into(),
+            name: branch.into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: None,
+            prs: None,
+        };
+        let pr = |(number, head, base): &(u32, &str, &str)| crate::prs::Pr {
+            number: *number,
+            head_ref_name: Some(head.to_string()),
+            base_ref_name: Some(base.to_string()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let set = Action::SetPrs { repo: ROOT.into(), branches: vec![branch], prs: prs.iter().map(pr).collect() };
+        m.update(set.sent_by(Origin::System));
+    }
+
+    const STACK: [(u32, &str, &str); 4] =
+        [(683, "store", "main"), (684, "store-new", "store"), (685, "feature", "store-new"), (686, "docs", "feature")];
+
+    /// `main › #683 › #684 › #685 (this) › #686`: the stack from the open pull requests, and the
+    /// bases it offers, this one alone first (vs its parent).
+    #[test]
+    fn a_stacked_pull_request_offers_each_parent_and_the_whole_stack() {
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        let chips: Vec<(crate::changes::Place, Option<u32>)> =
+            m.changes_stack().iter().map(|c| (c.place, c.number)).collect();
+        use crate::changes::Place::*;
+        assert_eq!(chips, [(Root, None), (Parent, Some(683)), (Parent, Some(684)), (Me, Some(685)), (Child, Some(686))]);
+        let choices = m.changes_choices();
+        let choices: Vec<(Option<&str>, &str)> = choices.iter().map(|c| (c.base.as_deref(), c.label.as_str())).collect();
+        assert_eq!(
+            choices,
+            [
+                (None, "This pull request"),
+                (Some("store"), "With #684"),
+                (Some("main"), "The whole stack"),
+                (Some(crate::review::LAST_COMMIT), "The last commit"),
+            ]
+        );
+        assert_eq!(m.changes_base_label(), "vs #684");
+        let mut alone = opened();
+        assert_eq!(alone.changes_choices().iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["The default branch", "The last commit"]);
+        prs(&mut alone, "feature", &[(9, "feature", "main"), (9, "feature", "main")]);
+        assert!(alone.changes_stack().is_empty(), "two of one branch: none is surely its");
+    }
+
+    /// A loop of bases ends the walk: no hang, the stack's root where it closed.
+    #[test]
+    fn a_loop_of_bases_ends_the_stack() {
+        let mut m = opened();
+        prs(&mut m, "feature", &[(1, "a", "feature"), (2, "feature", "a")]);
+        let chips: Vec<Option<u32>> = m.changes_stack().iter().map(|c| c.number).collect();
+        assert_eq!(chips, [None, Some(1), Some(2), Some(1)], "a's chip again as the child, the root its branch");
+    }
+
+    /// A pick reads the section's own change from its base: the shared one (review lists', the
+    /// city's) stays. Its answer lands in the section alone; the default drops it.
+    #[test]
+    fn a_picked_base_is_the_sections_own_read() {
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        let shared = m.changes.get(ROOT).map(|c| c.asked.clone()).unwrap_or_default();
+        m.update(Action::ChangesBase { base: Some("main".into()) });
+        let asked = crate::changes::pick_bases("main");
+        assert!(m.changes_asked().iter().any(|(root, bases, _)| *root == ROOT && *bases == asked.as_slice()));
+        assert_eq!(m.changes.get(ROOT).map(|c| c.asked.clone()), Some(shared), "review lists keep theirs");
+        assert_eq!(m.changes_rows().iter().filter(|r| r.area == Area::Branch).count(), 0, "reading");
+        assert_eq!(m.changes_base_label(), "vs main · whole stack");
+        let file = |path: &str| File { path: path.into(), from: None, status: Status::Added, added: 1, removed: 0, binary: false };
+        let read = Action::ReviewListed {
+            root: ROOT.into(),
+            asked,
+            base: Some("origin/main".into()),
+            files: Some(vec![file("a"), file("b"), file("c")]),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(m.changes_rows().iter().filter(|r| r.area == Area::Branch).count(), 3);
+        m.update(Action::ChangesOpen { row: 3 });
+        let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
+        assert_eq!(view.base.map(|b| b.base), Some("origin/main".to_string()), "its diff from the base picked");
+        // The pull request's own base, from its strip's chip, is the default: no pick.
+        m.update(Action::ChangesBase { base: Some("store-new".into()) });
+        assert_eq!((m.changes_bar.pick.clone(), m.changes_bar.own.is_none()), (None, true));
+        m.update(Action::ChangesBase { base: Some("elsewhere".into()) });
+        assert_eq!(m.changes_bar.pick, None, "no base that is not a choice");
+    }
+
+    /// A pick lasts while its branch is checked out; its parent merged (no longer a choice), the
+    /// default comes back, and the section says so.
+    #[test]
+    fn a_pick_goes_with_its_branch_or_its_parent() {
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        m.update(Action::ChangesBase { base: Some("store".into()) });
+        assert!(m.changes_bar.pick.is_some());
+        prs(&mut m, "feature", &[(684, "store-new", "main"), (685, "feature", "store-new")]);
+        assert_eq!((m.changes_bar.pick.clone(), m.changes_bar.gone), (None, true), "#683 merged");
+        m.update(Action::ChangesBase { base: Some(crate::review::LAST_COMMIT.into()) });
+        assert!(!m.changes_bar.gone && m.changes_bar.pick.is_some());
+        assert_eq!(m.changes_base_label(), "vs last commit");
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] });
+        assert_eq!((m.changes_bar.pick.clone(), m.changes_bar.gone), (None, false), "another branch: quietly the default");
+    }
+
+    /// `b`'s menu: the choices, the one read checked; taking one picks it.
+    #[test]
+    fn the_base_menu_lists_the_choices_and_picks_one() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        m.update(Action::RowMenu { row: MenuOf::ChangesBase, dots: None, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, (0..4).map(Item::Base).collect::<Vec<_>>());
+        assert_eq!(m.menu_label(Item::Base(0)), "✓ This pull request · vs #684 · default");
+        m.update(Action::RowMenuMove { delta: 1 });
+        m.update(Action::RowMenuMove { delta: 1 });
+        m.update(Action::RowMenuChoose { index: None });
+        assert_eq!(m.changes_bar.pick.map(|p| p.base), Some("main".to_string()));
     }
 }

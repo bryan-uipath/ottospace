@@ -1137,6 +1137,27 @@ export interface ChangesBar {
   branch: "reading" | "read" | "no_base" | "unread" | null;
   /** Staged, unstaged, untracked, then the branch's in reading order. Never a path. */
   rows: ChangeRow[];
+  /** The branch group's base. */
+  base: ChangesBase;
+  /** A stacked pull request's strip, root first; empty unless its pull request has one. Never a name. */
+  stack: StackChip[];
+}
+
+export interface ChangesBase {
+  /** The user picked one: not the default. */
+  picked: boolean;
+  /** The base picked went (its parent merged): back to the default, said in the section. */
+  gone: boolean;
+  /** How many bases its menu offers. */
+  choices: number;
+  /** Where its button was drawn, while the section shows it. */
+  button: Rect | null;
+}
+
+export interface StackChip {
+  place: "root" | "parent" | "me" | "child";
+  /** Where it was drawn, while the strip shows. */
+  rect: Rect | null;
 }
 
 export interface ChangeRow {

@@ -184,7 +184,9 @@ import type {
   SkillsBar,
   SkillRow,
   ChangesBar,
+  ChangesBase,
   ChangeRow,
+  StackChip,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -1919,6 +1921,26 @@ function changesBar(value: unknown, at: string): ChangesBar {
     pr: bool(o.pr, `${at}.pr`),
     branch: orNull(branch)(o.branch, `${at}.branch`),
     rows: list(changeRow)(o.rows, `${at}.rows`),
+    base: changesBase(o.base, `${at}.base`),
+    stack: list(stackChip)(o.stack, `${at}.stack`),
+  };
+}
+
+function changesBase(value: unknown, at: string): ChangesBase {
+  const o = fields(value, at);
+  return {
+    picked: bool(o.picked, `${at}.picked`),
+    gone: bool(o.gone, `${at}.gone`),
+    choices: num(o.choices, `${at}.choices`),
+    button: orNull(rect)(o.button, `${at}.button`),
+  };
+}
+
+function stackChip(value: unknown, at: string): StackChip {
+  const o = fields(value, at);
+  return {
+    place: oneOf(["root", "parent", "me", "child"] as const, "a stack chip's place")(o.place, `${at}.place`),
+    rect: orNull(rect)(o.rect, `${at}.rect`),
   };
 }
 
