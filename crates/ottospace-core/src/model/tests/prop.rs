@@ -8470,6 +8470,38 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
+/// the focus went back to the card, visual mode left on the terminal (seed 224).
+#[test]
+fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let ask = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::ToggleVisual.into(),
+        set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A task's workspace whose tab a system's close took stayed listed with no tab once the task
 /// was dismissed: unbound after the step's sweep of such workspaces (seed 669).
 #[test]
