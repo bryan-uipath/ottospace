@@ -970,7 +970,13 @@ impl Workspace {
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
     /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
-    fn context_dot(&self, subject: &Subject, key: &str, added: &agents::Added, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn context_dot(
+        &self,
+        subject: &Subject,
+        key: &str,
+        added: &agents::Added,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let control = format!("chat-context:{key}");
         let count = added.count();
@@ -1060,17 +1066,23 @@ impl Workspace {
         let key = crate::talk::key(subject);
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
+            let heads = self.chat_page_heads(subject);
             // The page draws the composer too (slice 2): what docks on it, the offer line, the
             // brief; native stay the context dot, the watch banner and an ended agent's details.
             if self.chat_page_placed(subject) {
                 let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-                let drilled = chat.drilled().is_some();
+                // With the page's header the context dot is over the page, under it (`chat_page_body`).
+                let drilled = chat.drilled().is_some() || heads;
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+                let shown = self.chat_page_shown();
                 // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces): never a blank or stretched frame.
-                let cover = (!self.chat_page_shown()).then(|| {
-                    let native = div().size_full().flex().flex_col().child(self.chat_body_native(subject, chat, cx));
+                // foot line, which the page's composer replaces; its header, which the page draws):
+                // never a blank or stretched frame.
+                let cover = (!shown).then(|| {
+                    let header = heads.then(|| self.talk_header(subject, cx)).flatten();
+                    let native = div().size_full().flex().flex_col().children(header);
+                    let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
                     div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
                 });
@@ -1092,7 +1104,7 @@ impl Workspace {
             }
             // What ottospace added stays native, over the page, and the offer and unread lines under
             // it: slice 1's page draws neither.
-            let drilled = chat.drilled().is_some();
+            let drilled = chat.drilled().is_some() || heads;
             let context =
                 chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
             let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();

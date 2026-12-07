@@ -275,6 +275,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         controls: 3,
         echo: { n: 3, p50: 20, p95: 25, max: 26 },
         frames: null,
+        head: null,
       },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.

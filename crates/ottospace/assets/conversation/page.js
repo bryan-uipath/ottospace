@@ -13,6 +13,7 @@
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
+  const headBox = document.getElementById("head");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
@@ -437,6 +438,236 @@
     }
   }
 
+  // ---- The task header (mockup §7) ----
+
+  // Each station's icon, by the core's id; the matrix's three folded ones (apps, hooks, other) too.
+  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "agent", hooks: "skill", other: "tool" };
+  const LED = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
+  // The flip's length, and the least a line shows before the next replaces it (several calls a
+  // second coalesce: never a flicker).
+  const FLIP_MS = 520, HOLD_MS = 600;
+  // What the header shows: the push's head, its line's key and element, when it last turned, the
+  // line waiting for its turn, and the conversation it is of.
+  let head = null, lineKey = null, lineEl = null, flipped = 0, pending = null, pendingTimer = 0, headOf = "";
+  let tipOn = false;
+
+  const headCtl = (e, id) => { e.dataset.head = id; return ctl(e, "talk:" + id); };
+
+  // The status line's item: the station's icon (cyan running, amber waiting, dim otherwise), the words, the time.
+  function lineItem(s) {
+    const it = el("span", "it" + (s.tone === "wait" ? " need" : ""));
+    it.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    it.appendChild(el("span", null, s.text));
+    if (s.time) it.appendChild(el("span", "t", s.time));
+    return it;
+  }
+
+  // The line turns over (the flip: out about its top edge while the next turns in) only when the
+  // state or the station changes; a tick or a count changes its words in place. Under Reduce Motion at once.
+  function drawLine(line, s, first) {
+    if (first || !lineEl || !line.contains(lineEl)) {
+      line.textContent = "";
+      lineEl = line.appendChild(lineItem(s));
+      lineKey = s.key;
+      return;
+    }
+    if (s.key === lineKey) {
+      const fresh = lineItem(s);
+      if (lineEl.className !== fresh.className || lineEl.childElementCount !== fresh.childElementCount) { lineEl.replaceWith(fresh); lineEl = fresh; return; }
+      const [a, b] = [lineEl.children, fresh.children];
+      if (a[1].textContent !== b[1].textContent) a[1].textContent = b[1].textContent;
+      if (a[2] && a[2].textContent !== b[2].textContent) a[2].textContent = b[2].textContent;
+      return;
+    }
+    const wait = flipped + HOLD_MS - performance.now();
+    if (wait > 0 && !reduced()) {
+      pending = s;
+      if (!pendingTimer) pendingTimer = setTimeout(() => { pendingTimer = 0; const p = pending; pending = null; if (p && head) turn(line, p); }, wait);
+      return;
+    }
+    turn(line, s);
+  }
+
+  function turn(line, s) {
+    const next = lineItem(s);
+    lineKey = s.key;
+    flipped = performance.now();
+    for (const o of line.querySelectorAll(".it:not(.leave)")) {
+      o.getAnimations().forEach(a => a.finish());
+      o.classList.remove("enter");
+      if (reduced()) { o.remove(); continue; }
+      o.classList.add("leave");
+      o.addEventListener("animationend", () => o.remove(), { once: true });
+    }
+    if (!reduced()) { next.classList.add("enter"); next.addEventListener("animationend", () => next.classList.remove("enter"), { once: true }); }
+    lineEl = line.appendChild(next);
+  }
+
+  // The matrix: a dot each, lit as the core says; the one that just lit flares once.
+  function drawDots(mx, dots, first) {
+    if (mx.children.length !== dots.length) { mx.textContent = ""; for (let i = 0; i < dots.length; i++) mx.appendChild(el("i")); first = true; }
+    dots.forEach((dot, i) => {
+      const d = mx.children[i], want = dot.lit === "none" ? "" : dot.lit, was = d.dataset.s || "";
+      d.title = dot.tip;
+      if (want === was && !first) return;
+      d.dataset.s = want;
+      d.className = want;
+      if (!first && !reduced() && (want === "on" || want === "wait")) { void d.offsetWidth; d.classList.add("flare"); d.addEventListener("animationend", () => d.classList.remove("flare"), { once: true }); }
+    });
+  }
+
+  function placeLine(h) {
+    const p = h.place, line = el("span");
+    if (!p) return line;
+    line.title = p.full;
+    if (p.repo) { line.appendChild(el("i", null, p.repo)); if (p.path) line.appendChild(document.createTextNode(" › ")); }
+    if (p.path) line.appendChild(document.createTextNode(p.path));
+    if (p.pr) { line.appendChild(document.createTextNode(" · ")); const pr = headCtl(el("span", "pr", p.pr), "talk-pr"); pr.title = "Open the pull request"; line.appendChild(pr); }
+    if (p.branch) line.appendChild(document.createTextNode(" · " + p.branch));
+    return line;
+  }
+
+  function ctxBar(h) {
+    const c = h.context;
+    if (!c) return null;
+    const bar = el("div", "ctxbar" + (c.level === "amber" ? " w" : c.level === "red" ? " r" : ""));
+    bar.style.width = (Math.min(Math.max(c.used, 0), 1) * 100).toFixed(1) + "%";
+    bar.title = c.tip;
+    return bar;
+  }
+
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, ⌄ opens it.
+  function compact(h) {
+    const row = ctl(el("div", "compact"), "talk:head");
+    row.appendChild(el("span", LED[h.state]));
+    const t = row.appendChild(el("b", null, h.title)); t.title = h.tip;
+    const s = h.status;
+    row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    if (s.time) row.appendChild(el("span", null, s.time));
+    const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
+    row.appendChild(open);
+    const bar = ctxBar(h);
+    if (bar) row.appendChild(bar);
+    return row;
+  }
+
+  function expanded(h) {
+    const box = ctl(el("div", "hdr"), "talk:head");
+    const r1 = box.appendChild(el("div", "r1"));
+    const av = headCtl(el("span", "av " + (h.state === "idle" || h.state === "fail" ? "" : h.state), h.badge), "dial");
+    av.title = "Collapse the readout (⌘⇧A)";
+    av.appendChild(el("span", LED[h.state]));
+    r1.appendChild(av);
+    const ttl = r1.appendChild(el("span", "ttl"));
+    const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip;
+    ttl.appendChild(placeLine(h));
+    if (h.drawer) {
+      const win = r1.appendChild(el("span", "win"));
+      const pull = headCtl(el("span", "ib", "⇤"), "talk-wide"); pull.title = h.pulled ? "Back to its width (⌘⌥R)" : "Pull out over the panes (⌘⌥R)";
+      const rail = headCtl(el("span", "ib", "⇥"), "talk-close"); rail.title = "Collapse into the rail (⌘⇧R)";
+      win.appendChild(pull); win.appendChild(rail);
+    }
+    const r2 = box.appendChild(el("div", "r2"));
+    const mx = r2.appendChild(ctl(el("span", "mx"), "talk:matrix"));
+    mx.addEventListener("mouseenter", () => { tipOn = true; drawTip(); });
+    mx.addEventListener("mouseleave", () => { tipOn = false; drawTip(); });
+    r2.appendChild(el("span", "tline flip"));
+    const r3 = box.appendChild(el("div", "r3"));
+    if (h.view != null) {
+      const seg = r3.appendChild(el("span", "seg2"));
+      seg.appendChild(headCtl(el("span", "on", "Chat"), "view-chat")).title = "Show this conversation natively, or in the CLI's own terminal";
+      const term = seg.appendChild(headCtl(el("span", h.view ? null : "off", "Terminal"), "view-terminal"));
+      term.title = "Show this conversation natively, or in the CLI's own terminal";
+    }
+    const acts = r3.appendChild(el("span", "acts"));
+    for (const c of h.controls) {
+      const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
+      a.title = c.tip;
+      if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
+      acts.appendChild(a);
+    }
+    return box;
+  }
+
+  // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
+  // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
+  function drawHead(h) {
+    const first = !head || headOf !== key || !headBox.firstChild;
+    const shape = h && [h.collapsed, h.badge, h.title, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const wasShape = head && head.shape;
+    head = h ? { ...h, shape } : null;
+    headOf = key;
+    if (!h) { headBox.textContent = ""; lineEl = null; tipOn = false; return; }
+    if (first || shape !== wasShape) {
+      headBox.textContent = "";
+      headBox.appendChild(h.collapsed ? compact(h) : expanded(h));
+      if (h.strip) headBox.appendChild(ctl(el("div", "strip"), "talk:strip"));
+      lineEl = null;
+    }
+    const box = headBox.firstChild;
+    if (!h.collapsed) {
+      const av = box.querySelector(".av");
+      av.className = "av " + (h.state === "idle" || h.state === "fail" ? "" : h.state);
+      av.querySelector(".led").className = LED[h.state];
+      av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
+      drawDots(box.querySelector(".mx"), h.dots, first);
+      drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
+      const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
+      if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
+      else if (was) was.remove();
+      else if (bar) box.appendChild(bar);
+    } else {
+      const fresh = compact(h);
+      box.replaceWith(fresh);
+    }
+    drawTip();
+  }
+
+  // The matrix's hover: where the time went, each station used, most first; the footer, the calls
+  // and the model's share. Words are the core's, as text.
+  function drawTip() {
+    let tip = headBox.querySelector(".mxtip");
+    const w = head && !head.collapsed && head.spent;
+    if (!tipOn || !w) { if (tip) { tip.remove(); report(); } return; }
+    const fresh = ctl(el("div", "mxtip"), "talk:spent");
+    const top = fresh.appendChild(el("div", "h"));
+    top.appendChild(el("span", null, "Where the time went"));
+    if (w.total) top.appendChild(el("span", null, w.total));
+    for (const r of w.rows) {
+      const row = fresh.appendChild(el("div", "mxrow" + (r.on || r.wait ? " on" : "")));
+      row.appendChild(icon(STATION_ICON[r.station] || "tool", "ic"));
+      const nm = row.appendChild(el("span", "nm", r.name));
+      if (r.tops) nm.appendChild(el("small", null, r.tops));
+      row.appendChild(el("span", "n", r.calls + "×"));
+      row.appendChild(el("span", "pc", r.pct == null ? "–" : r.pct + "%"));
+      const bar = row.appendChild(el("span", "bar")).appendChild(el("i"));
+      bar.style.width = Math.round(Math.min(Math.max(r.bar, 0), 1) * 100) + "%";
+    }
+    const f = fresh.appendChild(el("div", "f"));
+    f.appendChild(el("span", null, w.calls + (w.calls === 1 ? " call" : " calls") + (w.model == null ? "" : " · model " + w.model + "% of the time")));
+    if (tip) tip.replaceWith(fresh); else headBox.appendChild(fresh);
+    placeTip();
+    report();
+  }
+
+  // Under the matrix, kept inside the page.
+  function placeTip() {
+    const tip = headBox.querySelector(".mxtip"), mx = headBox.querySelector(".mx");
+    if (!tip || !mx) return;
+    const at = mx.getBoundingClientRect(), box = headBox.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(at.left - box.left, innerWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = (at.bottom - box.top + 6) + "px";
+  }
+
+  // The header's clicks: each button by its native id, as its click.
+  headBox.addEventListener("click", e => {
+    const b = e.target.closest("[data-head]");
+    if (!b || b.classList.contains("off")) return;
+    e.preventDefault();
+    post({ t: "head", id: b.dataset.head });
+  });
+
+
   // ---- Places in the draft ----
 
   const textBox = () => foot.querySelector(".field .text.keys, .field .text");
@@ -538,6 +769,7 @@
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("foot" in patch) drawFoot(patch.foot);
+    if ("head" in patch) drawHead(patch.head);
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
@@ -566,6 +798,7 @@
     requestAnimationFrame(() => {
       reporting = false;
       const view = document.body.getBoundingClientRect(), out = [];
+      placeTip();
       const clip = scroll.getBoundingClientRect();
       for (const e of document.querySelectorAll("[data-control]")) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click

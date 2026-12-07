@@ -12,7 +12,7 @@ use crate::{Tooltip, Workspace};
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: u32 = 0x34c38f;
 /// Snooze's tooltip: what it does, and when the task is back.
-const SNOOZE_TIP: &str = "Keep working; back when it needs you";
+pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 
