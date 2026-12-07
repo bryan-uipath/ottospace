@@ -6787,7 +6787,12 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.transcript_copy(cx) || self.web_edit(web::WebEdit::Copy) || self.field_copy(false, window, cx) {
+        // The conversation page's selection, unless the composer has one (`chat_page`).
+        if self.transcript_copy(cx)
+            || self.web_edit(web::WebEdit::Copy)
+            || (!self.field_selected() && self.chat_page_copy())
+            || self.field_copy(false, window, cx)
+        {
             return;
         }
         let Some(id) = self.copy_pane() else { return };
@@ -10640,6 +10645,7 @@ impl Workspace {
             .when(
                 self.transcript_selected()
                     || self.field_selected()
+                    || self.chat_page_selected()
                     || self.copy_pane().is_some()
                     || self.model.keyboard_web().is_some(),
                 |d| d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx))),

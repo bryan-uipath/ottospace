@@ -391,6 +391,15 @@ impl Workspace {
         })
     }
 
+    /// The mic's state for `spot`: `Some(true)` while dictating into it, `Some(false)` while a press
+    /// would start it there; `None`: no mic. As `dictate_mic` draws it.
+    pub(crate) fn dictate_mic_state(&self, spot: Spot) -> Option<bool> {
+        let on = self.dictating(spot).is_some();
+        let starts =
+            self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
+        (on || starts).then_some(on)
+    }
+
     /// The mic, ✓ and their sneak labels: start or keep.
     pub(crate) fn dictate_toggle(&mut self, window: &Window, cx: &mut Context<Self>) {
         let at = crate::now_ms();

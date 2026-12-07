@@ -5161,6 +5161,13 @@ pub struct Model {
     /// Each brief answered, by task and the reply it read: never in the state.
     #[serde(skip)]
     briefs: Vec<(TaskId, u64, Option<crate::summary::Summary>)>,
+    /// Each task's brief of an earlier reply and when it was read, kept while a newer reply's is on
+    /// its way (`brief_stale`): never in the state.
+    #[serde(skip)]
+    briefs_before: Vec<(TaskId, u64, crate::summary::Summary)>,
+    /// When each task's brief was read, in ms.
+    #[serde(skip)]
+    brief_read: Vec<(TaskId, u64)>,
     /// Tasks whose summary row the user opened.
     #[serde(skip)]
     briefs_open: Vec<TaskId>,
@@ -5608,6 +5615,8 @@ impl Default for Model {
             needs_lines: Vec::new(),
             brief_urls: Vec::new(),
             briefs: Vec::new(),
+            briefs_before: Vec::new(),
+            brief_read: Vec::new(),
             briefs_open: Vec::new(),
             brief_hosts: Vec::new(),
             found: Vec::new(),

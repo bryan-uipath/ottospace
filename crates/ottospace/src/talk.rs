@@ -754,11 +754,7 @@ impl Workspace {
     /// Resume session (or Start agent) for the conversation shown, while `TalkStart` would do
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let resumes = self.model.talk_resumes()?;
-        let (label, tip) = match resumes {
-            true => ("Resume session", "Go on with this session here: nothing is sent again"),
-            false => ("Start agent", "Start this task's agent: its task is sent once"),
-        };
+        let (label, tip) = start_words(self.model.talk_resumes()?);
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),
@@ -1214,7 +1210,8 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            .children(self.agent_foot(&talk.task, cx));
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_footed(&talk.task)));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {
@@ -1359,6 +1356,14 @@ impl Workspace {
             // The open conversation's Later and Done, and the offer under its reply (`finish`).
             "finish": self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| self.finish_snapshot(&talk.task)),
         })
+    }
+}
+
+/// The start button's label and tip: Resume a session (`resumes`), or Start the agent.
+pub(crate) fn start_words(resumes: bool) -> (&'static str, &'static str) {
+    match resumes {
+        true => ("Resume session", "Go on with this session here: nothing is sent again"),
+        false => ("Start agent", "Start this task's agent: its task is sent once"),
     }
 }
 

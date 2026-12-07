@@ -4,6 +4,7 @@
 
 import type {
   ChatPage,
+  ChatPageFoot,
   CopyAsk,
   ExplorerShape,
   ReviewRow,
@@ -173,6 +174,7 @@ import type {
   Scrollbar,
   Section,
   SessionRow,
+  Spread,
   SessionRunner,
   SessionsBar,
   ReposGroup,
@@ -1747,8 +1749,36 @@ function chatPage(value: unknown, at: string): ChatPage {
     on: bool(o.on, `${at}.on`),
     ready: bool(o.ready, `${at}.ready`),
     rows: orNull(rows)(o.rows, `${at}.rows`),
+    foot: orNull(chatPageFoot)(o.foot, `${at}.foot`),
+    selection: bool(o.selection, `${at}.selection`),
     controls: num(o.controls, `${at}.controls`),
+    echo: orNull(spread)(o.echo, `${at}.echo`),
+    frames: orNull(spread)(o.frames, `${at}.frames`),
   };
+}
+
+function chatPageFoot(value: unknown, at: string): ChatPageFoot {
+  const o = fields(value, at);
+  const brief = (value: unknown, at: string) => {
+    const b = fields(value, at);
+    return { state: str(b.state, `${at}.state`), open: bool(b.open, `${at}.open`), needs: bool(b.needs, `${at}.needs`) };
+  };
+  return {
+    draft: bool(o.draft, `${at}.draft`),
+    queued: num(o.queued, `${at}.queued`),
+    send_now: bool(o.send_now, `${at}.send_now`),
+    brief: orNull(brief)(o.brief, `${at}.brief`),
+    ghost: bool(o.ghost, `${at}.ghost`),
+    chips: num(o.chips, `${at}.chips`),
+    mic: orNull(bool)(o.mic, `${at}.mic`),
+    images: num(o.images, `${at}.images`),
+    thumbs: num(o.thumbs, `${at}.thumbs`),
+  };
+}
+
+function spread(value: unknown, at: string): Spread {
+  const o = fields(value, at);
+  return { n: num(o.n, `${at}.n`), p50: num(o.p50, `${at}.p50`), p95: num(o.p95, `${at}.p95`), max: num(o.max, `${at}.max`) };
 }
 
 function sessionLink(value: unknown, at: string): { runner: string; id: string } {

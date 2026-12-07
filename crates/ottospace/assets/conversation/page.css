@@ -4,7 +4,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface); -webkit-font-smoothing: antialiased; }
 /* The drawer is the whole page: the app draws its edge. */
 .drawer { position: fixed; inset: 0; border: 0; border-radius: 0; }
-.scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; }
+.drawer { display: flex; flex-direction: column; }
+.scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .scroll::-webkit-scrollbar { width: 8px; }
 .scroll::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 4px; }
 .scroll::-webkit-scrollbar-track { background: transparent; }
@@ -49,3 +50,63 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say .cut { font: 11px var(--mono); color: var(--subtle); }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
+/* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
+.foot { flex: none; position: relative; padding-top: 12px; }
+.foot:empty { display: none; }
+.offerline { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; font: 12px var(--sans); color: var(--muted); }
+.offerline a { cursor: pointer; color: var(--muted); }
+.offerline a:hover { text-decoration: underline; }
+.offerline a.done { color: var(--ok); }
+.offerline a.again { color: var(--brand-hi); }
+.offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
+/* The brief's slot: its row in flow; opened, it floats over the transcript's foot, the row's bottom kept. */
+.briefslot { position: relative; margin: 0 12px 8px; height: 32px; }
+.briefslot > .brief { margin: 0; position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-height: 60vh; overflow-y: auto; }
+.brief-row .chev:empty { display: none; }
+.brief-row.still { cursor: default; }
+.brief-row.still:hover { background: none; }
+.brief-body .v code { font: 12px var(--mono); }
+.art .ic, .ib .ic { fill: none; }
+.ib .ic { width: 13px; height: 13px; }
+/* The field: the core's draft drawn, its caret our own glowing block, never the system's. */
+.field { align-items: flex-start; gap: 8px; }
+.field .text { flex: 1; min-width: 0; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; max-height: 160px; overflow-y: auto; cursor: text; caret-color: transparent; }
+.field .text.empty { color: var(--subtle); }
+.field .text .sel { background: rgba(34,211,238,.28); }
+.field .text .mark { text-decoration: underline; text-decoration-color: var(--brand-hi); }
+.field .text.editing { color: var(--muted); font-size: 13px; }
+.field .caret { margin-right: 0; vertical-align: -3px; }
+.field .text:not(.keys) .caret { display: none; }
+.field .mic { flex: none; margin-top: 3px; }
+.field .mic.on { color: var(--err); }
+.field .startbtn { flex: none; font: 12px var(--sans); color: var(--brand-hi); border: 1px solid rgba(34,211,238,.25); background: var(--brand-subtle); border-radius: 5px; padding: 1px 8px; cursor: pointer; }
+.images { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+.images .img { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 2px 0 6px; display: inline-flex; gap: 4px; align-items: center; }
+.images .img .x, .qitem .ib { cursor: pointer; }
+.qitem .txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qhead .when { text-transform: none; letter-spacing: 0; font: 11px var(--sans); color: var(--subtle); }
+.cfoot .chip { flex: none; white-space: nowrap; }
+.cfoot .chip.switch { cursor: pointer; }
+.cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
+.cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }
+.cfoot .btw { cursor: pointer; color: var(--muted); }
+.cfoot .btw:hover { color: var(--brand-hi); }
+.cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.kbdtip { cursor: pointer; }
+/* An edit's change under its call, as the native card: each file's path, its lines −/+. */
+.diffcard { margin: 2px 12px 6px 46px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font: 11px/1.5 var(--mono); }
+.diffcard .dh { display: flex; gap: 8px; padding: 2px 8px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.diffcard .dh .p { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
+.diffcard .dh .p.link { cursor: pointer; }
+.diffcard .dh .p.link:hover { color: var(--brand-hi); }
+.diffcard .dh .n { margin-left: auto; white-space: nowrap; }
+.diffcard .dh .a { color: var(--ok); } .diffcard .dh .r { color: var(--err); }
+.diffcard .dl { white-space: pre; overflow-x: auto; padding: 4px 8px; }
+.diffcard .l.add { color: var(--ok); } .diffcard .l.del { color: var(--err); } .diffcard .l.ctx { color: var(--muted); } .diffcard .l.hunk { color: var(--subtle); }
+.diffcard .more { padding: 0 8px 4px; color: var(--subtle); }
+.say img.pic { display: block; border-radius: 6px; cursor: zoom-in; margin: 4px 0 8px; }
+body.still .caret, body.still .led.run { animation: none; }
+.field .caret.hide { visibility: hidden; width: 0; margin: 0; }
+.offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
+.queue .rows { max-height: 30vh; overflow-y: auto; }
+.images .img .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }

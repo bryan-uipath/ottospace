@@ -143,6 +143,10 @@ impl Pages {
     pub(crate) fn chat_cursor(&self) -> gpui::CursorStyle {
         gpui::CursorStyle::Arrow
     }
+
+    pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 #[cfg(feature = "web")]
@@ -221,6 +225,8 @@ mod cef_pages {
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
+        /// When it came: an echo is timed to the first frame after the page drew it.
+        painted: Option<std::time::Instant>,
     }
 
     struct Dragging {
@@ -420,7 +426,7 @@ mod cef_pages {
                 let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) => frame.surface = buffer,
+                    (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
@@ -1167,6 +1173,11 @@ mod cef_pages {
         pub(crate) fn chat_cursor(&self) -> gpui::CursorStyle {
             CHAT.with_borrow(|chat| chat.as_ref().map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
         }
+
+        /// When the conversation's page last painted a frame.
+        pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
+            CHAT.with_borrow(|chat| chat.as_ref().and_then(|page| page.frame.borrow().painted))
+        }
     }
 
     /// The pointer at `at` in the window, to `page`.
@@ -1776,6 +1787,7 @@ mod cef_pages {
             drag: None,
             went: None,
             posted: Vec::new(),
+            painted: None,
             scale: 2.,
             surface: None,
         }));

@@ -1,17 +1,22 @@
-// The conversation's transcript, drawn from what the app pushes (`window.chat`). Every word a
-// model or tool wrote goes in as text (textContent), never as markup. What the user's hand does
-// goes back as one of a closed set of messages (`post`); the app checks each.
+// The conversation's transcript and composer, drawn from what the app pushes (`window.chat`).
+// Every word a model or tool wrote goes in as text (textContent), never as markup. What the user's
+// hand does goes back as one of a closed set of messages (`post`); the app checks each. The draft
+// is the app's: keys go to the app, which pushes the draft back; the page only draws it.
 "use strict";
 (() => {
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
-  const scroll = document.getElementById("scroll"), stream = document.getElementById("stream");
+  const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
-  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null;
+  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  // The push whose draft the composer shows: its places are measured on it.
+  let footSerial = 0;
+  // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
+  const thumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
 
@@ -21,6 +26,8 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // A control the app knows by its native id (sneak labels, tests' clicks).
+  const ctl = (e, id) => { e.dataset.control = id; return e; };
 
   // A call's status cell: a running one spins, a done one is a still ⠿, a failed one a red ⠿.
   function dm(state) {
@@ -29,7 +36,7 @@
     return d;
   }
 
-  function spans(parent, list, links) {
+  function spans(parent, list) {
     for (const s of list) {
       let e;
       if (s.a != null) { e = el("a", null, s.t); e.dataset.link = s.a; if (s.raw) e.title = s.raw; }
@@ -43,7 +50,8 @@
     }
   }
 
-  function blocks(parent, list) {
+  // `pics` counts a reply's pictures in the order the app lists them: a click names one by number.
+  function blocks(parent, list, pics) {
     for (const b of list) {
       switch (b.k) {
         case "p": { const p = el("p"); spans(p, b.s); parent.appendChild(p); break; }
@@ -55,14 +63,14 @@
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
           parent.appendChild(pre); break;
         }
-        case "quote": { const q = el("blockquote"); blocks(q, b.b); parent.appendChild(q); break; }
+        case "quote": { const q = el("blockquote"); blocks(q, b.b, pics); parent.appendChild(q); break; }
         case "list": {
           const l = el(b.start != null ? "ol" : "ul");
           if (b.start != null) l.start = b.start;
           for (const item of b.items) {
             const li = el("li", item.task != null ? "task" : null);
             if (item.task != null) li.appendChild(document.createTextNode(item.task ? "☑ " : "☐ "));
-            blocks(li, item.b);
+            blocks(li, item.b, pics);
             l.appendChild(li);
           }
           parent.appendChild(l); break;
@@ -76,18 +84,50 @@
           });
           parent.appendChild(t); break;
         }
-        case "img": parent.appendChild(el("p", "cut", "[" + b.alt + "]")); break;
+        case "img": {
+          const n = pics.n++;
+          if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
+          const img = el("img", "pic");
+          img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
+          img.title = "Show it big";
+          parent.appendChild(img); break;
+        }
         case "hr": parent.appendChild(el("hr")); break;
-        case "notes": for (const n of b.notes) { const d = el("div", "cut", "[" + n.n + "] "); blocks(d, n.b); parent.appendChild(d); } break;
+        case "notes": for (const n of b.notes) { const d = el("div", "cut", "[" + n.n + "] "); blocks(d, n.b, pics); parent.appendChild(d); } break;
         case "cut": parent.appendChild(el("p", "cut", "… " + b.blocks + " more blocks")); break;
       }
     }
   }
 
+  // An edit's change: each file's path (a click reveals it, if the app checked it) and its lines.
+  function diff(c) {
+    const card = el("div", "diffcard");
+    c.diff.files.forEach((f, n) => {
+      const head = el("div", "dh");
+      const p = el("span", "p" + (f.linked ? " link" : ""), f.path + (f.to ? " → " + f.to : ""));
+      if (f.linked) { p.dataset.diffpath = n; p.dataset.call = c.id; }
+      head.appendChild(p);
+      if (f.what) head.appendChild(el("span", null, f.what));
+      const counts = el("span", "n");
+      counts.appendChild(el("span", "a", "+" + f.added)); counts.appendChild(document.createTextNode(" ")); counts.appendChild(el("span", "r", "−" + f.removed));
+      head.appendChild(counts);
+      card.appendChild(head);
+      const body = el("div", "dl");
+      for (const [sign, text] of f.lines) {
+        const cls = sign === "+" ? "add" : sign === "−" ? "del" : sign === "@" ? "hunk" : "ctx";
+        body.appendChild(el("div", "l " + cls, (sign === "@" ? "" : sign + " ") + text));
+      }
+      card.appendChild(body);
+      if (f.more) card.appendChild(el("div", "more", "… " + f.more + " more lines"));
+    });
+    if (c.diff.more_files) card.appendChild(el("div", "more", "… " + c.diff.more_files + " more files"));
+    return card;
+  }
+
   function call(c) {
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
-    r.dataset.control = "chat-row:" + key + ":" + c.id;
+    ctl(r, "chat-row:" + key + ":" + c.id);
     r.appendChild(dm(c.state));
     const ic = icon(c.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = c.tool; r.appendChild(ic);
     const desc = el("span", "desc");
@@ -109,6 +149,7 @@
     box.appendChild(r);
     if (c.input) box.appendChild(el("div", "out in", c.input));
     if (c.output) box.appendChild(el("div", "out", c.output));
+    if (c.diff) box.appendChild(diff(c));
     return box;
   }
 
@@ -125,7 +166,7 @@
     d.open = g.open;
     d.dataset.group = g.id;
     const s = el("summary");
-    s.dataset.control = "chat-group:" + key + ":" + g.id;
+    ctl(s, "chat-group:" + key + ":" + g.id);
     s.appendChild(el("span", "chev", "›"));
     // No description: its count is its title, as the native drawer's.
     // `6 calls · 48s`, as the native head.
@@ -149,7 +190,7 @@
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); return d; }
-      case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
+      case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0 }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
       case "group": return group(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
@@ -186,12 +227,260 @@
     if (e.textContent !== said) e.textContent = said;
   }
 
+  // ---- The composer (mockup §3 to §5) ----
+
+  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
+
+  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  function brief(b) {
+    const slot = el("div", "briefslot");
+    const box = el("div", "brief" + (b.open ? " open" : ""));
+    const r = el("div", "brief-row");
+    const led = b.state === "failed" ? "fail" : b.needs ? "warn" : b.state === "ready" ? "" : "idle";
+    r.appendChild(el("span", "led " + led));
+    r.appendChild(el("span", "lbl", "Brief"));
+    const txt = el("span", "txt");
+    let chev = "";
+    if (b.state === "ready") {
+      txt.appendChild(document.createTextNode(b.status));
+      const more = b.needs ? " · Needs: " + b.needs_you : b.next ? " · " + b.next : "";
+      if (more && !b.open) txt.appendChild(el("i", null, more));
+      chev = b.open ? "▾" : "▴";
+      ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
+    } else if (b.state === "stale") {
+      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
+      txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
+      chev = b.open ? "▾" : "▴";
+      ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
+    } else if (b.state === "failed") {
+      txt.appendChild(el("i", null, "No brief"));
+      chev = "↻";
+      ctl(r, "talk:brief-refresh"); r.dataset.brief = "refresh";
+    } else {
+      txt.appendChild(el("i", null, "…"));
+      r.classList.add("still");
+    }
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", chev));
+    box.appendChild(r);
+    if (b.open) {
+      const body = el("div", "brief-body");
+      const field = (k, v, cls) => { body.appendChild(el("span", "k", k)); body.appendChild(el("span", "v" + (cls ? " " + cls : ""), v)); };
+      if (b.next) field("Next", b.next);
+      if (b.needs_you) field("Needs you", b.needs_you, "need");
+      const f = el("div", "brief-foot");
+      b.links.forEach((l, n) => {
+        if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
+        const a = ctl(el("span", "art"), "talk:brief-link:" + n);
+        a.dataset.brief = "open"; a.dataset.n = n;
+        a.appendChild(icon(KIND_ICON[l.kind] || "web", "ic"));
+        a.appendChild(document.createTextNode(l.label));
+        f.appendChild(a);
+      });
+      f.appendChild(el("span", "sp"));
+      if (b.state === "ready") {
+        const copy = ctl(el("span", "ib"), "talk:brief-copy"); copy.title = "Copy as Markdown"; copy.dataset.brief = "copy"; copy.appendChild(icon("copy", "ic"));
+        const again = ctl(el("span", "ib"), "talk:brief-refresh"); again.title = "Ask again"; again.dataset.brief = "refresh"; again.appendChild(icon("again", "ic"));
+        f.appendChild(copy); f.appendChild(again);
+      }
+      body.appendChild(f);
+      box.appendChild(body);
+    }
+    slot.appendChild(box);
+    return slot;
+  }
+
+  function queue(q) {
+    const d = el("div", "queue");
+    const head = el("div", "qhead", "Queued");
+    if (q.when) head.appendChild(el("span", "when", "· " + q.when));
+    if (q.now) {
+      const send = ctl(el("span", "send", "Send now"), "talk:queue-now");
+      send.title = q.now; send.dataset.act = "queue_now";
+      send.appendChild(el("kbd", null, "⌘↵"));
+      head.appendChild(send);
+    }
+    d.appendChild(head);
+    // Scrolls past a few: the field stays in reach.
+    const list = el("div", "rows");
+    d.appendChild(list);
+    q.rows.forEach((r, n) => {
+      const item = el("div", "qitem");
+      item.appendChild(el("span", "n", String(n + 1)));
+      item.appendChild(el("span", "txt", r.text));
+      const acts = el("span", "acts");
+      const edit = ctl(el("span", "ib", "✎"), "talk:queue-edit:" + r.id); edit.title = "Back in the composer, unsent"; edit.dataset.queue = r.id; edit.dataset.edit = "1";
+      const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
+      acts.appendChild(edit); acts.appendChild(x);
+      item.appendChild(acts);
+      list.appendChild(item);
+    });
+    return d;
+  }
+
+  // The draft as the app holds it: text with its selection and composition marked, the caret ours.
+  function draft(f) {
+    const t = f.draft;
+    const box = ctl(el("span", "text" + (t.keys ? " keys" : "")), "talk:field");
+    if (!t.text) {
+      box.classList.add("empty");
+      box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+      const said = el("span", f.ghost ? "ghost" : null);
+      if (f.ghost) said.appendChild(el("b", null, f.placeholder)); else said.textContent = f.placeholder;
+      box.appendChild(said);
+      if (f.ghost) { const tip = ctl(el("span", "kbdtip", "⇥"), "talk:suggestion"); tip.dataset.brief = "take"; tip.title = "Take the suggestion"; box.appendChild(tip); }
+      return box;
+    }
+    const [s0, s1] = t.sel, [m0, m1] = t.marked || [-1, -1];
+    const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
+    for (let i = 0; i < cuts.length; i++) {
+      const at = cuts[i];
+      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
+      if (i + 1 >= cuts.length) break;
+      const part = t.text.slice(at, cuts[i + 1]);
+      const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : ""].join(" ").trim();
+      box.appendChild(cls ? el("span", cls, part) : document.createTextNode(part));
+    }
+    return box;
+  }
+
+  function composerEl(f) {
+    const c = ctl(el("div", "composer"), "talk:composer");
+    if (f.queue) c.appendChild(queue(f.queue));
+    if (f.chips.length) {
+      const s = el("div", "sugs");
+      f.chips.forEach((chip, n) => {
+        const e = ctl(el("span", "sug" + (chip.lit ? " rec" : "")), "talk:suggest:" + n);
+        e.dataset.brief = "take"; e.dataset.n = n;
+        e.appendChild(el("span", "n", "⌥" + (n + 1)));
+        e.appendChild(document.createTextNode(chip.text));
+        s.appendChild(e);
+      });
+      c.appendChild(s);
+    }
+    if (f.images.length) {
+      const imgs = el("div", "images");
+      f.images.forEach((id, n) => {
+        const chip = el("span", "img");
+        // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
+        if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
+        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
+        chip.appendChild(x); imgs.appendChild(chip);
+      });
+      c.appendChild(imgs);
+    }
+    const field = el("div", "field");
+    if (f.draft) field.appendChild(draft(f));
+    else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
+    if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.mic != null) {
+      const mic = ctl(icon("mic", "mic" + (f.mic ? " on" : "")), "dictate-mic");
+      mic.dataset.act = "mic";
+      mic.appendChild(document.createElementNS(SVG, "title")).textContent = "Dictate · Right ⌥";
+      field.appendChild(mic);
+    }
+    c.appendChild(field);
+    const cf = el("div", "cfoot");
+    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : ""), f.model + (f.switch ? " ▾" : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the agent's next step"; } cf.appendChild(m); }
+    if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
+    cf.appendChild(el("span", "hint", f.hint));
+    if (f.btw) { const b = ctl(el("span", "btw", "btw"), "talk:chat-btw"); b.dataset.act = "btw"; b.title = "Ask on the side · ⌘⇧K"; cf.appendChild(b); }
+    c.appendChild(cf);
+    return c;
+  }
+
+  function offer(f) {
+    if (!f.offer && !f.unread) return null;
+    const d = el("div", "offerline");
+    const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
+    const o = f.offer;
+    if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
+    else if (o) d.appendChild(document.createTextNode("Got what you needed?"));
+    if (o && o.done) {
+      if (o.restart) d.appendChild(document.createTextNode("·"));
+      if (o.snooze) { d.appendChild(link(null, "Snooze", "offer-snooze", "snooze")); d.appendChild(document.createTextNode("·")); }
+      d.appendChild(link("done", "✓ Done", "offer-done", "done"));
+    }
+    if (f.unread) {
+      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
+      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
+    }
+    return d;
+  }
+
+  // The composer's dock, drawn anew from the app's `foot`; none: the app draws it natively.
+  function drawFoot(f) {
+    composer = f;
+    const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
+    foot.textContent = "";
+    if (!f) return;
+    const o = offer(f);
+    if (o) foot.appendChild(o);
+    if (f.brief) foot.appendChild(brief(f.brief));
+    foot.appendChild(composerEl(f));
+    // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
+    const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
+    if (!box) return;
+    box.scrollTop = top;
+    if (c) {
+      const r = c.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+      else if (r.top < b.top) box.scrollTop -= b.top - r.top;
+    }
+  }
+
+  // ---- Places in the draft ----
+
+  const textBox = () => foot.querySelector(".field .text.keys, .field .text");
+  // The UTF-16 place of DOM point (node, offset) in the draft's text: the caret element counts none.
+  function placeOf(node, offset) {
+    const box = textBox();
+    if (!box || !composer || !composer.draft || !box.contains(node)) return null;
+    if (!composer.draft.text) return 0;
+    let at = 0;
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.parentElement.closest(".ghost, .kbdtip")) continue;
+      if (n === node) return at + offset;
+      at += n.length;
+    }
+    // An element's place: the text before its child `offset`.
+    if (node.nodeType === 1) {
+      const range = document.createRange(); range.setStart(box, 0); range.setEnd(node, offset);
+      return range.toString().length;
+    }
+    return at;
+  }
+  function placeAt(x, y) {
+    const p = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
+    if (p) return placeOf(p.offsetNode, p.offset);
+    const r = document.caretRangeFromPoint(x, y);
+    return r ? placeOf(r.startContainer, r.startOffset) : null;
+  }
+
+  // Where the caret is, and the places straight above and below it: the app's ↑ and ↓.
+  let caretSaid = "";
+  function caret() {
+    const c = foot.querySelector(".text .caret"), box = textBox();
+    if (!c || !box) return;
+    const r = c.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const line = 20;
+    const up = r.top - line >= b.top - 1 ? placeAt(r.left, r.top + r.height / 2 - line) : null;
+    const down = r.bottom + line <= b.bottom + 1 ? placeAt(r.left, r.top + r.height / 2 + line) : null;
+    const said = JSON.stringify([Math.round(r.left), Math.round(r.top), up, down]);
+    if (said === caretSaid) return;
+    caretSaid = said;
+    post({ t: "caret", rect: [r.left, r.top, r.width, r.height], up, down, seen: footSerial });
+  }
+
   // A row's JSON without its times.
   const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
 
-  // What the app pushes: rows changed (by id) and the order of all of them, the working line.
+  // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
+  // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   window.chat = patch => {
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
@@ -231,10 +520,17 @@
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     workingEl = working ? think(working) : null;
     if (workingEl) { stream.appendChild(workingEl); tick(); }
+    for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    // A removed image's thumbnail forgotten, as the app forgets it.
+    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
+    if ("foot" in patch) drawFoot(patch.foot);
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
     report();
+    const serial = patch.serial;
+    if (patch.foot !== undefined) footSerial = serial;
+    requestAnimationFrame(() => post({ t: "drew", serial }));
   };
 
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
@@ -244,21 +540,27 @@
     reporting = true;
     requestAnimationFrame(() => {
       reporting = false;
-      const view = scroll.getBoundingClientRect(), out = [];
-      for (const e of stream.querySelectorAll("[data-control]")) {
+      const view = document.body.getBoundingClientRect(), out = [];
+      const clip = scroll.getBoundingClientRect();
+      for (const e of document.querySelectorAll("[data-control]")) {
         const r = e.getBoundingClientRect();
-        const top = Math.max(r.top, view.top), bottom = Math.min(r.bottom, view.bottom);
-        const left = Math.max(r.left, view.left), right = Math.min(r.right, view.right);
+        // The transcript's own are cut by its scroll; the dock's by the page.
+        const by = stream.contains(e) ? clip : view;
+        const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
+        const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
       post({ t: "controls", rects: out });
+      caret();
     });
   }
   scroll.addEventListener("scroll", report, { passive: true });
   addEventListener("resize", report);
 
-  // The user's clicks: a group's head, a call's row, a link. The app opens and closes; the page
-  // opens a group at once (the app's redraw agrees) and keeps what was clicked where it was.
+  // ---- The user's hand ----
+
+  // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
+  // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
     const link = e.target.closest("a[data-link]");
     if (link) {
@@ -267,6 +569,10 @@
       if (say) post({ t: "link", id: +say.dataset.say, n: +link.dataset.link, cmd: e.metaKey });
       return;
     }
+    const pic = e.target.closest("img[data-pic]");
+    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic, cmd: e.metaKey }); return; }
+    const path = e.target.closest("[data-diffpath]");
+    if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
     const head = e.target.closest("summary");
     if (head) {
       const g = head.parentElement;
@@ -281,6 +587,87 @@
       post({ t: "row", id: +r.dataset.row });
     }
   });
+
+  // The dock's presses: each control acts on the press, as the native ones, and the field keeps
+  // the keyboard; a press in the text places the caret there (the app's draft), a drag selects.
+  let dragging = false, dragAt = null;
+  foot.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const t = e.target;
+    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
+    const o = t.closest("[data-offer]"), img = t.closest("[data-image]");
+    if (act || q || b || o || img) e.preventDefault();
+    if (act) return post({ t: act.dataset.act });
+    if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
+    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }
+    if (o) return post({ t: "offer", do: o.dataset.offer });
+    if (img) return post({ t: "image_remove", image: img.dataset.image });
+    if (t.closest(".field .text") && composer && composer.draft) {
+      e.preventDefault();
+      const at = composer.draft.text ? placeAt(e.clientX, e.clientY) : 0;
+      if (at != null) { dragging = true; dragAt = at; post({ t: "press", at, count: Math.min(e.detail || 1, 3), shift: e.shiftKey, seen: footSerial }); }
+      return;
+    }
+    if (t.closest(".composer")) { e.preventDefault(); post({ t: "keys" }); }
+  });
+  addEventListener("mousemove", e => {
+    if (!dragging || !(e.buttons & 1)) return;
+    const box = textBox().getBoundingClientRect();
+    const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 1), y = Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1);
+    const at = placeAt(x, y);
+    if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at, seen: footSerial }); }
+  });
+  addEventListener("mouseup", () => { dragging = false; });
+
+  // The transcript's selection: the app's ⌘C asks for it (`chatCopy`).
+  let selected = false;
+  document.addEventListener("selectionchange", () => {
+    const s = getSelection();
+    const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
+    if (has !== selected) { selected = has; post({ t: "selection", has }); }
+  });
+  // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
+  // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
+  let copying = null;
+  window.chatCopy = serial => {
+    const text = getSelection().toString(), PART = 32768, MOST = 512, parts = [];
+    for (let at = 0; at < text.length;) {
+      let end = Math.min(at + PART, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      parts.push(text.slice(at, end)); at = end;
+    }
+    if (!parts.length) parts.push("");
+    copying = null;
+    if (parts.length > MOST) return post({ t: "copied", serial, part: 0, of: 0, text: "" });
+    copying = { serial, parts };
+    window.chatCopyPart(serial, 0);
+  };
+  window.chatCopyPart = (serial, n) => {
+    if (!copying || copying.serial !== serial || n >= copying.parts.length) return;
+    const of = copying.parts.length, text = copying.parts[n];
+    if (n === of - 1) copying = null;
+    post({ t: "copied", serial, part: n, of, text });
+  };
+
+  // A scroll's frame times, once it settles: the app's measure of smooth scrolling.
+  let frames = [], last = 0, settle = 0, counting = false;
+  function count(now) {
+    if (last) frames.push(now - last);
+    last = now;
+    if (counting) requestAnimationFrame(count);
+  }
+  scroll.addEventListener("scroll", () => {
+    if (!counting) { counting = true; last = 0; requestAnimationFrame(count); }
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      counting = false;
+      const sorted = frames.slice().sort((a, b) => a - b);
+      frames = [];
+      if (!sorted.length) return;
+      const at = p => sorted[Math.round((sorted.length - 1) * p)];
+      post({ t: "frames", n: sorted.length, p50: at(0.5), p95: at(0.95), max: sorted[sorted.length - 1] });
+    }, 300);
+  }, { passive: true });
 
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
   let frame = 0;

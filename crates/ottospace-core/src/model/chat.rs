@@ -605,6 +605,21 @@ impl Model {
         ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty()
     }
 
+    /// ↑ in the shown composer while it is empty (`web_conversation`): the last queued message back
+    /// in it, as its ✎, as in a shell. `None`: ↑ does what it did.
+    pub fn queue_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
+        let on = self.features.on(crate::features::Feature::WebConversation);
+        if key != "up" || mods != crate::keys::Mods::default() || !on {
+            return None;
+        }
+        let chat = self.shown_draft_chat()?;
+        let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
+        let free = chat.transcript.cards.is_empty() && !chat.deny && !btw && !self.edits(&chat.subject);
+        let empty = chat.draft.text().is_empty() && chat.images.is_empty();
+        let last = self.queue_of(&chat.subject).last().filter(|_| free && empty)?;
+        Some(Action::QueueEdit { id: last.id })
+    }
+
     /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a message written while its
     /// turn runs, or with the box empty, a queue Send now sends.
     pub fn talk_sends(&self) -> bool {
@@ -2051,6 +2066,35 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkSendNow), [all]);
         assert!(queue(&m).is_empty());
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
+    }
+
+    /// ↑ on an empty composer edits the last queued message; with words written, another key or
+    /// the flag off, ↑ is the field's.
+    #[test]
+    fn up_on_an_empty_composer_edits_the_last_queued() {
+        let mut m = two_live();
+        let one = first(&m);
+        let up = crate::keys::Mods::default();
+        typed(&mut m, "first");
+        m.update(Action::TalkSend);
+        assert_eq!(m.queue_key("up", up), None, "nothing queued");
+        for text in ["second", "third"] {
+            typed(&mut m, text);
+            m.update(Action::TalkSend);
+        }
+        let ids: Vec<u64> = m.queue_of(&one).iter().map(|queued| queued.id).collect();
+        assert_eq!(m.queue_key("up", up), Some(Action::QueueEdit { id: ids[1] }));
+        assert_eq!(m.queue_key("up", crate::keys::Mods { shift: true, ..up }), None);
+        assert_eq!(m.queue_key("down", up), None);
+        m.update(Action::QueueEdit { id: ids[1] });
+        assert_eq!(m.chat(&one).map(|chat| chat.draft.text().to_string()), Some("third".into()));
+        assert_eq!(m.queue_key("up", up), None, "words written: ↑ is the field's");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Cut });
+        assert_eq!(m.queue_key("up", up), Some(Action::QueueEdit { id: ids[0] }));
+        let off = m.features.with(crate::features::Feature::WebConversation, false);
+        m.update(Action::SetFeatures { features: off });
+        assert_eq!(m.queue_key("up", up), None, "flag off: as before");
     }
 
     /// Found in review: a card waiting keeps "send now" behind the question (no stop); a full queue
