@@ -683,6 +683,7 @@ impl Model {
             self.add_space(of);
         }
         let mut built: Vec<(u32, Vec<PaneId>)> = Vec::new();
+        let mut waits: Vec<(PaneId, PaneRecord)> = Vec::new();
         for (saved, of) in layout.tabs.iter().zip(of_tab) {
             let mut record = saved.tab.clone();
             for pane in record.panes.iter_mut().filter(|pane| pane.kind == RecordKind::Terminal) {
@@ -699,8 +700,8 @@ impl Model {
             }
             // As a workbook's: each terminal that started shows its history, typed command and all.
             let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
-            // A level the user picked, for a task still there: it waits for the window.
-            self.wait_for_kept(&panes, &record);
+            // A level the user picked: it waits for the window, once every tab is built.
+            waits.extend(panes.iter().copied().zip(record.held().into_iter().cloned()));
             for (pane, kept) in panes.iter().zip(record.held()) {
                 let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
                 // The Settings tab's terminal: the editor again, once, with no history. Its title
@@ -725,6 +726,7 @@ impl Model {
             }
             built.push((tab, panes));
         }
+        self.wait_for_kept(&waits.iter().map(|(pane, kept)| (*pane, kept)).collect::<Vec<_>>());
         // Each space's last tab, as kept, else it shows its first; and hidden as it was.
         for space in &mut self.spaces {
             space.last = None;
@@ -1906,6 +1908,37 @@ mod tests {
         r.update(Action::Fill { pane: waits, kind: app(13, "Notes") }.sent_by(Origin::System));
         assert_eq!(r.agent.level(waits), Level::Act);
         assert_eq!(kept(&r.layout_file(&[], &[], 0)), []);
+    }
+
+    /// The file cannot tell two windows of one app apart, and either may fill either pane: both
+    /// come back at the stricter level, never the other's more open one (#820).
+    #[test]
+    fn two_windows_of_one_app_come_back_at_the_stricter_level() {
+        use crate::agent_mode::Level;
+        let app = |window, name: &str| Kind::App { window, title: String::new(), bundle: None, name: name.into() };
+        // Mail A's pick, Mail B's (None: the default, Act), Slack's.
+        for (a, b) in [(Some(Level::Off), Some(Level::Act)), (Some(Level::See), None)] {
+            let mut m = Model::default();
+            for (window, name) in [(1, "Mail"), (2, "Mail"), (3, "Slack")] {
+                m.update(Action::Open { kind: app(window, name), axis: Right, beside: None });
+            }
+            let panes = m.tab_leaves().swap_remove(0);
+            for (pane, level) in panes.iter().zip([a, b, Some(Level::Act)]) {
+                if let Some(level) = level {
+                    m.update(Action::AgentLevel { pane: Some(*pane), level });
+                }
+            }
+            let (mut r, _) = restored(&m, parse(&write(&m.layout_file(&[], &[], 0))).unwrap(), &[], false);
+            // The windows come back the other way round.
+            let back = r.tab_leaves().swap_remove(0);
+            for (pane, window) in back.iter().zip([12, 11, 13]) {
+                let name = if window == 13 { "Slack" } else { "Mail" };
+                r.update(Action::Fill { pane: *pane, kind: app(window, name) }.sent_by(Origin::System));
+            }
+            let levels: Vec<Level> = back.iter().map(|pane| r.agent.level(*pane)).collect();
+            let strict = a.unwrap_or(Level::Act).min(b.unwrap_or(Level::Act));
+            assert_eq!(levels, [strict, strict, Level::Act], "{a:?} {b:?}");
+        }
     }
 
     #[test]

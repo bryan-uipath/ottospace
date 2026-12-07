@@ -1227,7 +1227,8 @@ impl Model {
                 let base = self.next_id;
                 let tab = self.rebuild_tab(record, of, effects);
                 let panes: Vec<PaneId> = (base + 1..).take(record.held().len()).collect();
-                self.wait_for_kept(&panes, record);
+                let rebuilt: Vec<(PaneId, &PaneRecord)> = panes.iter().copied().zip(record.held()).collect();
+                self.wait_for_kept(&rebuilt);
                 let held = record.held().iter().map(|pane| pane.id).zip(panes).collect();
                 self.marks.bind(id, tab);
                 self.marks.bind_panes(id, held);

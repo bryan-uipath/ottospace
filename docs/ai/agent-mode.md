@@ -166,7 +166,7 @@ A small script printed the variable and tried to connect.
   workspace by a drag or Move Tab, the task done, dismissed or unbound) is Off, for the task there
   now. A pane in no task's workspace is Off for none and grants nothing; one where a task comes
   later stays Off. Over a restart only a level the user picked is kept: `layout.json` keeps it
-  on the pane's record (`"agent_mode": {"level", "task"}`, `AgentMode::kept`). **A persisted grant
+  on the pane's record (`"agent_mode": {"level", "task"}`, `AgentMode::kept`). Its window may come back in another pane of the same app (`layout.json` keeps no title), so those panes all take the strictest of their levels, the default for one unpicked (`wait_for_kept`, #820). **A persisted grant
   is an offer, not a grant**: agents run as the same user and can write `layout.json`, so a level
   read back never takes effect by itself (a security review, MEDIUM). Every restored pane starts
   at Off; once a window of the same app fills it, from no client, while that task works there,
