@@ -999,7 +999,35 @@ export interface ChatPage {
   on: boolean;
   ready: boolean;
   rows: { groups: number; open: number; calls: number; says: number; working: boolean } | null;
+  /** The composer it draws (slice 2), once sent: what docks on it, counted; never a word. */
+  foot: ChatPageFoot | null;
+  /** The user selected text in it: ⌘C asks it for the words. */
+  selection: boolean;
   controls: number;
+  /** Test runs only: each key's echo, key to the frame that shows it, in ms. */
+  echo: Spread | null;
+  /** Test runs only: the last scroll's frame times, in ms. */
+  frames: Spread | null;
+}
+
+export interface ChatPageFoot {
+  draft: boolean;
+  queued: number;
+  send_now: boolean;
+  /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
+  brief: { state: string; open: boolean; needs: boolean } | null;
+  ghost: boolean;
+  chips: number;
+  /** The mic, on or off; null: none shows. */
+  mic: boolean | null;
+}
+
+/** Times, in ms: how many, the median, the 95th percentile, the most. */
+export interface Spread {
+  n: number;
+  p50: number;
+  p95: number;
+  max: number;
 }
 
 /** The dropdown that finishes the tag at the cursor of the new-task box. */

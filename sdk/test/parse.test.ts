@@ -255,7 +255,24 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       width: 470,
       collapsed: false,
       transcript_left: false,
-      page: { on: true, ready: true, rows: { groups: 2, open: 1, calls: 1, says: 2, working: true }, controls: 3 },
+      page: {
+        on: true,
+        ready: true,
+        rows: { groups: 2, open: 1, calls: 1, says: 2, working: true },
+        foot: {
+          draft: true,
+          queued: 2,
+          send_now: true,
+          brief: { state: "ready", open: false, needs: true },
+          ghost: false,
+          chips: 0,
+          mic: false,
+        },
+        selection: false,
+        controls: 3,
+        echo: { n: 3, p50: 20, p95: 25, max: 26 },
+        frames: null,
+      },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
