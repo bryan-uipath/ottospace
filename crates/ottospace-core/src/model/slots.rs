@@ -17,9 +17,10 @@ pub(super) enum Pick {
     Web,
     File,
     Window(u32),
-    /// An app launched or a new window asked for: its window, whatever its name (`Code` for
-    /// Visual Studio Code).
+    /// An app launched: its window, whatever its name (`Code` for Visual Studio Code).
     App,
+    /// "New window": the window it asked for (`new_window`).
+    NewWindow,
 }
 
 impl Pick {
@@ -30,7 +31,8 @@ impl Pick {
             PickItem::Web => Some(Pick::Web),
             PickItem::File => Some(Pick::File),
             PickItem::Window { window, .. } => Some(Pick::Window(*window)),
-            PickItem::NewWindow { .. } | PickItem::Closed { .. } => Some(Pick::App),
+            PickItem::NewWindow { .. } => Some(Pick::NewWindow),
+            PickItem::Closed { .. } => Some(Pick::App),
             PickItem::App { .. } | PickItem::Sound { .. } => None,
         }
     }
@@ -39,7 +41,7 @@ impl Pick {
         match (self, kind) {
             (Pick::Terminal, Kind::Terminal) | (Pick::Web, Kind::Web { .. }) | (Pick::File, Kind::File { .. }) => true,
             (Pick::Window(picked), Kind::App { window, .. }) => picked == *window,
-            (Pick::App, Kind::App { .. }) => true,
+            (Pick::App | Pick::NewWindow, Kind::App { .. }) => true,
             _ => false,
         }
     }
@@ -2578,6 +2580,27 @@ mod tests {
         m.update(Action::NewTab);
         m.update(Action::NewWindowCame { kind: meetings(40, "Incident new") });
         m.update(Action::SelectTab { index: 0 });
+        // Another app's window opened there is not the pick either.
+        m.update(Action::Focus { pane: 2 });
+        let other = Kind::App { window: 50, title: "x".into(), bundle: None, name: "Other".into() };
+        m.update(Action::Open { kind: other, axis: Right, beside: None });
         still_waits(&mut m);
+    }
+
+    /// The wait for a new window ends: a later pick into the slot (File…) is not its to end.
+    #[test]
+    fn a_new_window_that_failed_leaves_a_later_file_pick() {
+        let mut m = waiting(Matching::Manual);
+        m.update(Action::Focus { pane: 2 });
+        let new =
+            crate::model::PickItem::NewWindow { app: "Meetings".into(), bundle: Some(BUNDLE.into()), menu_item: true };
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![new] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![crate::model::PickItem::File] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        m.update(system(Action::NewWindowFailed { text: "no".into() }));
+        m.update(Action::OpenFile { path: "/tmp/a.md".into(), axis: Right, beside: None, reuse: false, at: None });
+        assert_eq!(m.pane(2).map(|p| p.kind.clone()), Some(Kind::File { path: "/tmp/a.md".into() }));
+        assert!(!m.slots.contains_key(&2));
     }
 }

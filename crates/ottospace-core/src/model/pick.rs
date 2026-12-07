@@ -98,7 +98,7 @@ impl Model {
     pub(super) fn new_window_came(&mut self, kind: Kind, effects: &mut Vec<Effect>) {
         let Some(wait) = self.new_window.take() else { return };
         if !matches!(kind, Kind::App { .. }) {
-            self.slot_pick = None;
+            self.new_window_pick_ends();
             return;
         }
         let id = match (wait.tab_of, self.tabs.iter().position(|tab| tab.id == wait.tab)) {
@@ -128,12 +128,17 @@ impl Model {
             }
         };
         // Opened in a background tab, it took no pick: the pick ends with it (#776).
-        self.slot_pick = None;
+        self.new_window_pick_ends();
         // A slot owns no window: one given back, and the next it holds, stay open when it closes.
         let slot = self.slots.contains_key(&id);
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id && !slot) {
             pane.owned = true;
         }
+    }
+
+    /// The wait for a new window is over: its pick into a slot ends with it, any other stays (#776).
+    pub(super) fn new_window_pick_ends(&mut self) {
+        self.slot_pick.take_if(|(_, pick)| *pick == super::slots::Pick::NewWindow);
     }
 
     /// A pane of `kind` in background tab `at`, beside `beside` if that tab holds it, else its
@@ -179,7 +184,7 @@ impl Model {
     /// No window came in time: a toast says so, and one that comes later stays outside.
     pub(super) fn new_window_late(&mut self, now: u64, effects: &mut Vec<Effect>) {
         if let Some(wait) = self.new_window.take_if(|wait| wait.since + new_window::WAIT_MS <= now) {
-            self.slot_pick = None;
+            self.new_window_pick_ends();
             effects.push(Effect::Failed { text: new_window::late(&wait.app) });
         }
     }

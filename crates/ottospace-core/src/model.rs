@@ -8336,7 +8336,7 @@ impl Model {
             }
             Action::NewWindowFailed { text } => {
                 if self.new_window.take().is_some() {
-                    self.slot_pick = None;
+                    self.new_window_pick_ends();
                     effects.push(Effect::Failed { text });
                 }
             }
@@ -15004,6 +15004,28 @@ mod tests {
     fn files_again() -> Action {
         let paths = Some(["src/main.rs", "README.md", "docs/deep/notes.md"].map(String::from).to_vec());
         Action::GoToFiles { folder: "/code/app".into(), paths, cut: false }
+    }
+
+    /// #776: ⌘E File… on a waiting slot, cancelled (the shell says nothing); a file go-to then
+    /// opens there is not the pick, and the slot keeps waiting.
+    #[test]
+    fn a_file_from_go_to_after_a_cancelled_file_pick_leaves_the_slot_waiting() {
+        let mut m = goto_places();
+        let app = Kind::App { window: 1, title: "Incident".into(), bundle: Some("com.x".into()), name: "X".into() };
+        let slot = m.open(app, Right, None, &mut Vec::new());
+        m.update(Action::SlotMake { pane: slot, pid: 7, slot: crate::slot::Slot::default() });
+        m.update(Action::WindowGone { pane: slot, app_running: true, at: 0, was: None }.sent_by(Origin::System));
+        m.update(Action::SlotTick { at: crate::slot::AWAY_MS }.sent_by(Origin::System));
+        let waits = |m: &Model| matches!(m.pane(slot).map(|p| &p.kind), Some(Kind::Slot { .. }));
+        assert!(waits(&m), "{:?}", m.pane(slot));
+        m.update(Action::Focus { pane: slot });
+        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::File] });
+        m.update(Action::PickerChoose { index: Some(0) });
+        m.update(Action::PaletteGoTo);
+        m.update(files_again().sent_by(Origin::System));
+        go_type(&mut m, "notes");
+        m.update(Action::PaletteChoose { index: None });
+        assert!(waits(&m) && m.slots.contains_key(&slot), "{:?}", m.pane(slot));
     }
 
     #[test]

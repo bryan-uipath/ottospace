@@ -118,6 +118,8 @@ impl Model {
             None => goto.place_matches(palette.query.text()).get(at).map(|(_, row)| ((*row).clone(), None)),
         };
         let Some((row, file)) = chosen else { return };
+        // Not the ⌘E pick: a File… pick cancelled earlier stays stale, never this file's (#776).
+        self.slot_pick = None;
         self.palette = None;
         self.palette_closed(effects);
         if file.is_none() || !row.current {

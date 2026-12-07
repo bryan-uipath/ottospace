@@ -5195,9 +5195,13 @@ impl Run {
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
-        if let Action::PickerChoose { index } = &action {
-            let row = m.picker.as_ref().and_then(|p| p.matches().get(index.unwrap_or(p.selected)).copied().cloned());
-            self.chosen = row.filter(|_| origin == Origin::User);
+        // A choice the picker takes: refused, none open, the transcript's, or a second "New window" changes nothing.
+        let picker = m.picker.as_ref().filter(|p| p.start.is_none() && why.is_none());
+        if let (Action::PickerChoose { index }, Some(p)) = (&action, picker) {
+            let row = p.matches().get(index.unwrap_or(p.selected)).copied().cloned();
+            if !(matches!(row, Some(PickItem::NewWindow { .. })) && m.new_window.is_some()) {
+                self.chosen = row.filter(|_| origin == Origin::User);
+            }
         }
         let waiting_before: Vec<PaneId> =
             m.panes.iter().filter(|p| matches!(p.kind, Kind::Slot { .. })).map(|p| p.id).collect();
