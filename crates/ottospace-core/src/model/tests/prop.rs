@@ -5073,6 +5073,14 @@ impl Run {
             m.workbooks.list.iter().map(|book| (book.id, book.closing)).collect()
         };
         let until_before = until(m);
+        // Each open workspace's panes: what closing it keeps for its Undo.
+        let book_panes: Vec<(workbook::WorkbookId, Vec<PaneId>)> = (m.workbooks.listed().map(|book| book.id))
+            .map(|id| {
+                let of = Owner::Workbook { id };
+                let tabs = m.tabs.iter().zip(m.tab_panes()).filter(|(tab, _)| tab.space == of);
+                (id, tabs.flat_map(|(_, panes)| panes).collect())
+            })
+            .collect();
         // Each closing workspace's tabs, each with its panes and whether they are empty: what its Undo brings back.
         let closing_held = |m: &Model| -> Vec<(u32, Vec<(PaneId, bool)>)> {
             let panes = m.tab_panes();
@@ -5584,6 +5592,15 @@ impl Run {
             let was = until_before.iter().find(|(book, _)| book == id);
             let moved = until(m).iter().find(|(book, _)| book == id).is_some_and(|now| Some(now) != was);
             ensure!(!moved, "{origin:?}'s {action:?} moved when closing workspace {id} goes");
+        }
+        // A workspace closed by a step keeps its panes until its Undo runs out (#784). The user's
+        // `CloseTab` is past its question: the shell sends `CloseTabAsked`.
+        for (id, panes) in book_panes.iter().filter(|_| !matches!(action, Action::CloseTab { .. })) {
+            let gone = panes.iter().find(|pane| m.pane(**pane).is_none());
+            ensure!(
+                !m.workbooks.closing(*id) || gone.is_none(),
+                "{origin:?}'s {action:?} closed workspace {id} and its pane {gone:?}"
+            );
         }
         // Nor does a client change what a closing one holds (no pane moved in or out, opened, closed); time
         // ends it. The shell's step may end a pane there (a window quit), or give a waiting one its window

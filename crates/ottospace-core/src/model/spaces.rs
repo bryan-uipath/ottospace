@@ -480,22 +480,17 @@ impl Model {
         action.sent_by(sent.origin)
     }
 
-    /// The user's close of the last tab of a workspace whose terminals there run
-    /// something asks first, as its × does (`SpaceHideAsked`): yes closes the workspace, with its
-    /// Undo. Any other `CloseTabAsked` is `CloseTab`.
+    /// The user's close of the last tab of a workspace is its × (`SpaceHideAsked`): it asks
+    /// first if its terminals run something, and closes the workspace with its Undo, its panes
+    /// kept until that runs out (#784). Any other `CloseTabAsked` is `CloseTab`.
     pub(crate) fn close_tab_asked(&self, sent: Envelope) -> Envelope {
         let Action::CloseTabAsked { index, running } = sent.action else { return sent };
         let at = index.unwrap_or(self.active);
-        let panes = self.tab_panes().get(at).cloned().unwrap_or_default();
-        let asks = |tab: &Tab| match tab.space {
-            Owner::Workbook { id } => {
-                self.closable(id)
-                    && self.space_tabs(&tab.space).len() == 1
-                    && running.iter().any(|r| panes.contains(&r.pane))
-            }
+        let last = |tab: &Tab| match tab.space {
+            Owner::Workbook { id } => self.closable(id) && self.space_tabs(&tab.space).len() == 1,
             _ => false,
         };
-        let tab = self.tabs.get(at).filter(|tab| sent.origin == Origin::User && asks(tab));
+        let tab = self.tabs.get(at).filter(|tab| sent.origin == Origin::User && last(tab));
         let place = tab.and_then(|tab| self.shown_spaces().iter().position(|space| space.of == tab.space));
         let action = match place {
             Some(place) => Action::SpaceHideAsked { index: Some(place), running },
