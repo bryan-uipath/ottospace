@@ -14569,6 +14569,14 @@ fn page_foot(o: &Otto) -> Value {
 }
 
 /// The user's click on the page's composer, at its start (not on the ⇥ tip): the keys are the field's.
+/// Where the page's transcript starts: under its header and strip (`drawer.page.head.rects`), else
+/// the drawer body's top.
+fn page_top(o: &Otto, body: [f64; 4]) -> f64 {
+    let rects = o.call(json!({"cmd": "state"}))["drawer"]["page"]["head"]["rects"].clone();
+    let bottom = |k: &str| rects[k].is_array().then(|| rect(&rects[k])).map(|r| r[1] + r[3]);
+    bottom("strip").or_else(|| bottom("head")).unwrap_or(body[1])
+}
+
 fn page_field(o: &Otto) {
     let field = o.wait_for("the page's field", |o| {
         (page_foot(o)["draft"] == true).then(|| o.control_opt("talk:field")).flatten()
@@ -14773,10 +14781,11 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
     let (otto, root, _) = web_chat("page-select", &bin, &fixtures, "web_conversation", &[]);
     page_field(&otto);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-    // From the drawer body's top to just over the composer: every message between.
+    // From the transcript's top to just over the composer: every message between.
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let composer = otto.control("talk:composer");
-    otto.user_drag([body[0] + 12., body[1] + 40.], [composer[0] + composer[2] - 12., composer[1] - 30.]);
+    let top = page_top(&otto, body);
+    otto.user_drag([body[0] + 12., top + 40.], [composer[0] + composer[2] - 12., composer[1] - 30.]);
     otto.wait_for("a selection", |o| (page(o)["selection"] == true).then_some(()));
     let refused = otto.call(json!({"cmd": "key", "keys": "cmd-c"}));
     assert!(refused["copied"].is_null(), "a client's ⌘C: {}", refused["copied"]);
@@ -14901,7 +14910,7 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
     };
     // From the top's first line to the last: a click, then a ⇧-click.
     wheel(3000.);
-    otto.user_click([body[0] + 16., body[1] + 40.]);
+    otto.user_click([body[0] + 16., page_top(&otto, body) + 40.]);
     wheel(-3000.);
     let composer = otto.control("talk:composer");
     let end = [composer[0] + composer[2] - 16., composer[1] - 30.];
@@ -14947,6 +14956,113 @@ fn an_image_pasted_into_the_page_composer_shows_its_thumbnail() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&picture);
+}
+
+/// A turn for the page's task header: two reads, a shell, a skill that runs a while, then a question.
+fn header_turn(skill_s: f64) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let call = |id: &str, name: &str, input: Value| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": name, "input": input});
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let result = |id: &str| {
+        let block =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        format!(r#"{{"type":"user",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let q = json!({"questions": [{"question": "Keep it?", "header": "Made-up", "multiSelect": false,
+        "options": [{"label": "Yes", "description": "a"}, {"label": "No", "description": "b"}]}]});
+    let ask = json!({"type": "control_request", "request_id": "ask", "request": {"subtype": "can_use_tool",
+        "tool_name": "AskUserQuestion", "display_name": "AskUserQuestion", "input": q, "tool_use_id": "toolu_ask"}});
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    [
+        init.to_string(),
+        call("1", "Read", json!({"file_path": "/made/up/a.rs"})),
+        result("1"),
+        call("2", "Bash", json!({"command": "cargo test", "description": "Run made-up tests"})),
+        r#"{"_sleep":1}"#.into(),
+        result("2"),
+        call("3", "Skill", json!({"skill": "xreview"})),
+        format!(r#"{{"_sleep":{skill_s}}}"#),
+        result("3"),
+        call("ask", "AskUserQuestion", q),
+        ask.to_string(),
+    ]
+    .join("\n")
+}
+
+/// What the page's header shows (`drawer.page.head`): its state, the line's key, the dots lit, its
+/// buttons and parts. Never a word.
+fn page_head(o: &Otto) -> Value {
+    o.call(json!({"cmd": "state"}))["drawer"]["page"]["head"].clone()
+}
+
+/// The task header as the page draws it (`web_conversation`, mockup §7): running, the skill's dot
+/// lit, its station on the line, the stations used before dim, Stop and Done; the native header
+/// not drawn over it. The user's hover on the matrix shows where the time went, by station; a
+/// question turns it to needing you (You's dot amber). Its ⇥ folds the drawer as the native one
+/// does; a client's click does nothing. The state has no word of it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() {
+    let Some(bin) = web_bin() else { return };
+    let (root, _record, env) = native_setup(
+        "page-head",
+        &[("turn1.jsonl", header_turn(6.))],
+        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "web_conversation"), ("OTTOSPACE_SHELL", "/bin/sh")],
+    );
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "page-head", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let head = otto.wait_for("the skill running in the page's header", |o| {
+        let head = page_head(o);
+        (head["key"] == "run:skills" && !head["rects"]["matrix"].is_null()).then_some(head)
+    });
+    assert_eq!((&head["state"], &head["on"], &head["wait"]), (&json!("run"), &json!(["skills"]), &json!([])), "{head}");
+    // You: the brief the start sent.
+    assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
+    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done"]), "{head}");
+    assert_eq!(head["drawer"], true, "in the side drawer: ⇤ and ⇥");
+    // Done is the page's: drawn inside its header, not a native button over it.
+    let (box_, done) = (rect(&head["rects"]["head"]), otto.control("talk:talk-done"));
+    assert!(done[1] >= box_[1] && done[1] + done[3] <= box_[1] + box_[3] + 1., "{done:?} in {box_:?}");
+    // The user's pointer on the matrix: its hover, by station: the skill's running time counts.
+    let matrix = rect(&head["rects"]["matrix"]);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": matrix[0] + 4., "y": matrix[1] + 4., "as": "user"}));
+    let spent = otto.wait_for("the matrix's hover", |o| {
+        let head = page_head(o);
+        (!head["rects"]["spent"].is_null()).then(|| head["spent"].clone())
+    });
+    let rows = spent["rows"].as_array().cloned().unwrap_or_default();
+    assert!(rows.contains(&json!("skills")) && rows.contains(&json!("shell")), "{spent}");
+    assert_eq!(spent["calls"], 3, "{spent}");
+    // Away: it goes.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": matrix[0] + 4., "y": matrix[1] + 200., "as": "user"}));
+    otto.wait_for("the hover gone", |o| page_head(o)["rects"]["spent"].is_null().then_some(()));
+    // The question: amber, the line turned to You.
+    let head = otto.wait_for("needs you", |o| {
+        let head = page_head(o);
+        (head["key"] == "need:you").then_some(head)
+    });
+    assert_eq!((&head["state"], &head["wait"]), (&json!("need"), &json!(["you"])), "{head}");
+    // A client's click on ⇥ reaches no page; the user's folds the drawer into its rail.
+    let fold = otto.control("talk:talk-close");
+    otto.click(at(fold, 0.5, 0.5), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"], false);
+    otto.user_click(at(fold, 0.5, 0.5));
+    otto.wait_for("the drawer folded", |o| {
+        (o.call(json!({"cmd": "state"}))["drawer"]["collapsed"] == true).then_some(())
+    });
+    let said = otto.call(json!({"cmd": "state"}))["drawer"]["page"].to_string();
+    for word in ["fix login", "xreview", "cargo", "Keep it", "a.rs"] {
+        assert!(!said.contains(word), "{word}: {said}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Made-up stream-json for selecting: a reply of two paragraphs, then an `AskUserQuestion` call

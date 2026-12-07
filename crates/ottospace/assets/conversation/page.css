@@ -110,3 +110,33 @@ body.still .caret, body.still .led.run { animation: none; }
 .offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
 .queue .rows { max-height: 30vh; overflow-y: auto; }
 .images .img .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
+/* The task header (mockup §7): its own place above the transcript; the matrix's hover over it. */
+.head { flex: none; position: relative; z-index: 3; }
+.head:empty { display: none; }
+.hdr .av { cursor: pointer; }
+.hdr .ttl > span .pr { cursor: pointer; }
+.hdr .win .ib, .compact .ib { flex: none; }
+.hdr .seg2 span.off { opacity: .4; cursor: default; }
+.hdr .act { white-space: nowrap; }
+.ctxbar.r { background: var(--err); box-shadow: 0 0 8px rgba(248,113,113,.6); }
+.compact b { cursor: default; }
+.strip { height: 26px; border-bottom: 1px solid var(--border); }
+.mxtip { position: absolute; z-index: 4; }
+.mxtip .mxrow .ic { fill: none; }
+.sic { fill: none; }
+.tline .it > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tline .it > .sic + span { flex: 0 1 auto; }
+/* The flip turns about the line's top edge, a little behind it. */
+.flip .it { transform-origin: 0 50% -9px; }
+/* Still: Reduce Motion, or the turn waits on the user: the line changes at once. */
+body.calm .flip .it.leave, body.calm .flip .it.enter, body.calm .mx i.flare { animation: none; }
+body.calm .flip .it.leave { opacity: 0; }
+body.calm .flip .it.enter { opacity: 1; }
+
+/* The place line: the place cuts, the pull request after it stays whole. */
+.hdr .ttl > span.place { display: flex; min-width: 0; }
+.hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdr .ttl > span.place .pr { flex: none; margin-left: .3em; }
+/* A narrow drawer: the buttons take a second row, never cut. */
+.hdr .r3, .hdr .acts { flex-wrap: wrap; row-gap: 6px; }
+.hdr .acts { justify-content: flex-end; }

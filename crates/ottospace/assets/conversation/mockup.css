@@ -126,3 +126,95 @@
 @keyframes sweep { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @keyframes blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .shimmer, .caret, .pips span.run, .field .caret { animation: none; color: var(--fg-2); } }
+
+/* 7 · Task header: a mission readout, not a form. */
+.hdr { background: var(--surface); border-bottom: 1px solid var(--border); position: relative; padding: 12px 14px 10px; }
+.hdr .r1 { display: flex; align-items: center; gap: 10px; }
+.hdr .av { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; font: 600 11px var(--mono); letter-spacing: .06em;
+  color: var(--fg); background: var(--raised); border: 1px solid var(--border-2); position: relative; flex: none; }
+.hdr .av.run { box-shadow: 0 0 0 1px rgba(34,211,238,.35), 0 0 14px -4px rgba(34,211,238,.7); }
+.hdr .av.need { box-shadow: 0 0 0 1px rgba(251,191,36,.45), 0 0 14px -4px rgba(251,191,36,.8); }
+.hdr .av.done { box-shadow: 0 0 0 1px rgba(52,211,153,.35); }
+.hdr .av .led { position: absolute; right: -3px; top: -3px; }
+.hdr .ttl { min-width: 0; flex: 1; }
+.hdr .ttl b { display: block; font: 500 15px var(--sans); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdr .ttl > span { display: block; font: 11px var(--mono); color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdr .ttl > span i { font-style: normal; color: var(--muted); }
+.hdr .ttl .pr { color: var(--brand-hi); }
+.hdr .win { display: flex; gap: 2px; }
+.hdr .r2 { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; font: 11px var(--mono); color: var(--muted); }
+.hdr .say { color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.hdr .say .t { color: var(--subtle); margin-left: 6px; }
+.stations { display: flex; gap: 6px; font: 13px var(--mono); line-height: 1; flex: none; }
+.stations span { color: var(--subtle); opacity: .55; }
+.stations span.used { color: var(--ok); opacity: .8; }
+.stations span.on { color: var(--brand-hi); opacity: 1; text-shadow: 0 0 6px rgba(34,211,238,.7); }
+.stations span.wait { color: var(--warn); opacity: 1; text-shadow: 0 0 6px rgba(251,191,36,.7); }
+.ctx { flex: none; display: flex; align-items: center; gap: 6px; color: var(--subtle); }
+.ctx .seg { display: flex; gap: 2px; }
+.ctx .seg i { width: 4px; height: 8px; border-radius: 1px; background: var(--overlay); }
+.ctx .seg i.f { background: var(--brand); box-shadow: 0 0 4px rgba(34,211,238,.5); }
+.ctx .seg i.w { background: var(--warn); }
+.hdr .r3 { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.seg2 { display: inline-flex; border: 1px solid var(--border-2); border-radius: 6px; padding: 2px; background: var(--raised); }
+.seg2 span { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding: 3px 10px; border-radius: 4px; cursor: pointer; }
+.seg2 span.on { color: var(--fg); background: var(--overlay); box-shadow: inset 0 0 0 1px rgba(34,211,238,.25); }
+.hdr .acts { margin-left: auto; display: flex; gap: 6px; }
+.act { font: 12px var(--sans); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 6px; padding: 3px 10px; cursor: pointer; background: transparent; display: inline-flex; gap: 6px; align-items: center; }
+.act:hover { border-color: var(--hover); color: var(--fg); background: var(--overlay); }
+.act kbd { font: 10px var(--mono); color: var(--subtle); }
+.act.stop:hover { border-color: rgba(248,113,113,.5); color: var(--err); }
+.act.done { color: var(--ok); border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.06); }
+.act.done:hover { box-shadow: 0 0 12px -4px rgba(52,211,153,.7); }
+.ctxbar { position: absolute; left: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, var(--brand), var(--brand-hi)); box-shadow: 0 0 8px rgba(34,211,238,.6); }
+.ctxbar.w { background: var(--warn); box-shadow: 0 0 8px rgba(251,191,36,.6); }
+.compact { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); position: relative; font: 11px var(--mono); color: var(--muted); }
+.compact b { font: 500 13px var(--sans); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+
+
+/* Stations as a 3×3 dot matrix; the running one's icon beside it. */
+.mx { display: grid; grid-template-columns: repeat(3, 5px); grid-auto-rows: 5px; gap: 2px; flex: none; }
+.mx i { width: 5px; height: 5px; border-radius: 50%; background: var(--overlay); }
+.mx i.used { background: var(--ok); opacity: .75; }
+.mx i.on { background: var(--brand-hi); box-shadow: 0 0 5px rgba(34,211,238,.9); }
+.mx i.wait { background: var(--warn); box-shadow: 0 0 5px rgba(251,191,36,.9); }
+.sic { width: 14px; height: 14px; flex: none; color: var(--brand-hi); filter: drop-shadow(0 0 4px rgba(34,211,238,.6)); }
+.sic.wait { color: var(--warn); filter: drop-shadow(0 0 4px rgba(251,191,36,.6)); }
+.sic.idle { color: var(--muted); filter: none; }
+
+
+/* State change: the status line rolls or flips to the next; ring, LED and dots cross-fade. */
+.tline { position: relative; height: 18px; overflow: hidden; flex: 1; min-width: 0; perspective: 300px; perspective-origin: 0 50%; }
+.tline .it { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; white-space: nowrap; font: 11px var(--mono); color: var(--fg-2); }
+.tline .it.need { color: var(--warn); }
+.tline .it .t { color: var(--subtle); }
+.tline { --dur: 520ms; }
+.roll .it.leave { animation: rollOut calc(var(--dur) * .8) cubic-bezier(.65,0,.35,1) forwards; }
+.roll .it.enter { opacity: 0; animation: rollIn var(--dur) cubic-bezier(.33,1,.68,1) calc(var(--dur) * .15) forwards; }
+.flip .it.leave { animation: flipOut calc(var(--dur) * .8) cubic-bezier(.65,0,.35,1) forwards; }
+.flip .it.enter { opacity: 0; animation: flipIn var(--dur) cubic-bezier(.33,1,.68,1) calc(var(--dur) * .2) forwards; }
+@keyframes rollOut { to { transform: translate3d(0,-70%,0); opacity: 0; } }
+@keyframes rollIn { from { transform: translate3d(0,70%,0); opacity: 0; } to { transform: translate3d(0,0,0); opacity: 1; } }
+@keyframes flipOut { from { transform: rotateX(0deg); opacity: 1; } to { transform: rotateX(80deg); opacity: 0; } }
+@keyframes flipIn { from { transform: rotateX(-80deg); opacity: 0; } to { transform: rotateX(0deg); opacity: 1; } }
+.av, .av .led, .mx i, .ctxbar { transition: box-shadow .3s, background .3s, opacity .3s, width .5s cubic-bezier(.2,0,0,1); }
+.mx i.flare { animation: flare .5s ease-out; }
+@keyframes flare { 0% { box-shadow: 0 0 0 0 rgba(34,211,238,.9); transform: scale(1.6); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .roll .it.leave, .roll .it.enter, .flip .it.leave, .flip .it.enter, .mx i.flare { animation: none; } .roll .it.leave, .flip .it.leave { opacity: 0; } }
+
+
+/* Matrix hover: what the conversation spent itself on. */
+.mxtip { width: 300px; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 10px 12px;
+  box-shadow: 0 12px 32px -12px rgba(0,0,0,.8), 0 0 24px -16px rgba(34,211,238,.6); font-size: 12px; }
+.mxtip .h { display: flex; justify-content: space-between; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); margin-bottom: 8px; }
+.mxrow { display: grid; grid-template-columns: 14px 1fr auto 36px; gap: 8px; align-items: center; padding: 3px 0; }
+.mxrow .ic { width: 13px; height: 13px; color: var(--muted); }
+.mxrow.on .ic { color: var(--brand-hi); filter: drop-shadow(0 0 4px rgba(34,211,238,.6)); }
+.mxrow .nm { color: var(--fg-2); min-width: 0; }
+.mxrow .nm small { display: block; font: 10.5px var(--mono); color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mxrow .n { font: 11px var(--mono); color: var(--subtle); }
+.mxrow .pc { font: 11px var(--mono); color: var(--fg-2); text-align: right; }
+.mxrow .bar { grid-column: 2 / -1; height: 2px; border-radius: 1px; background: var(--overlay); margin-top: -1px; }
+.mxrow .bar i { display: block; height: 100%; border-radius: 1px; background: var(--ok); opacity: .8; }
+.mxrow.on .bar i { background: var(--brand-hi); box-shadow: 0 0 4px rgba(34,211,238,.7); opacity: 1; }
+.mxtip .f { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); font: 10.5px var(--mono); color: var(--subtle); display: flex; justify-content: space-between; }

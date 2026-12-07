@@ -777,6 +777,8 @@ pub struct Transcript {
     open: Vec<String>,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
+    /// Where its time went, by station: the header's matrix hover.
+    pub spent: crate::spent::Spent,
     /// The time of the session file's record being folded (`Event::Recorded`; 0: none): its
     /// calls' times are its records'. `None`: a live stream's, timed as folded.
     recorded: Option<u64>,
@@ -887,6 +889,7 @@ impl Transcript {
             self.push(Entry::User { text: Text::new(text) });
             self.turn = Some(Turn { since: at, tool: None, tokens: None });
         }
+        self.spent.turn(Some(at));
         self.activity.message(at);
     }
 
@@ -938,6 +941,11 @@ impl Transcript {
     pub fn context_used(&self) -> Option<(f32, crate::activity::Level)> {
         let (used, level) = crate::activity::context_used(self.context, self.window);
         used.map(|used| (used, level))
+    }
+
+    /// The station of its last call or message, running or not.
+    pub fn last_station(&self) -> Option<Station> {
+        self.activity.last_station()
     }
 
     /// The station of its agent's newest call that runs now.
@@ -1104,6 +1112,7 @@ impl Transcript {
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
+        self.spent.settle(None);
         if !resumed {
             return;
         }
@@ -1202,6 +1211,7 @@ impl Transcript {
             Event::TurnStarted => {
                 if self.turn.is_none() {
                     self.activity.turn(at);
+                    self.spent.turn(self.time(at));
                     self.glances.clear();
                 }
                 self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
@@ -1234,6 +1244,7 @@ impl Transcript {
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
                 self.activity.start_of(&id, parent.as_deref(), station, &label, at);
+                self.spent.start(&id, parent.as_deref(), station, &label, self.time(at));
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
                 // one face; a call its own parent has none (no loop to walk).
@@ -1276,6 +1287,7 @@ impl Transcript {
             }
             Event::ToolEnd { id, failed, output } => {
                 self.activity.end(&id, failed, at);
+                self.spent.end(&id, self.time(at));
                 self.glances.end(&id, output.as_ref().map(Text::text));
                 self.shells.retain(|(of, _)| *of != id);
                 if let Some(face) = self.subs.iter_mut().find(|face| face.id == id) {
@@ -1382,6 +1394,7 @@ impl Transcript {
                     _ => None,
                 };
                 self.activity.settle(failed, at);
+                self.spent.settle(self.time(at));
                 match outcome {
                     Outcome::Completed => {}
                     Outcome::Interrupted => self.push(Entry::Notice(Notice::Interrupted)),
@@ -1409,6 +1422,7 @@ impl Transcript {
                     _ => None,
                 };
                 self.activity.settle(fault.filter(|_| !by_user), at);
+                self.spent.settle(when);
                 self.push(Entry::Notice(Notice::Ended { code, signal, replied: self.replied, details, by_user }));
             }
             Event::Unknown { kind } => {
@@ -1456,6 +1470,9 @@ impl Transcript {
     fn message_there(&mut self, at: u64) {
         self.activity.settle(None, at);
         self.activity.message(at);
+        let when = self.time(at);
+        self.spent.settle(when);
+        self.spent.turn(when);
         self.settle();
     }
 

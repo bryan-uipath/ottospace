@@ -6,6 +6,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::activity::Station;
 use crate::gist::{self, Gist, Kind};
 use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
 
@@ -24,6 +25,8 @@ pub struct View {
     pub still: bool,
     /// The composer and what docks on it; `None`: drawn natively (a card waits, btw is open).
     pub foot: Option<Foot>,
+    /// The task header (mockup §7); `None`: drawn natively (a sub-agent's, the editor's, a watched one's).
+    pub head: Option<Head>,
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -243,7 +246,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
     });
-    View { revision: t.revision(), dropped: t.dropped, rows, working, still: look.still, foot: None }
+    View { revision: t.revision(), dropped: t.dropped, rows, working, still: look.still, foot: None, head: None }
 }
 
 fn row(item: &Item, look: &Look) -> Option<Row> {
@@ -533,6 +536,211 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
     })
 }
 
+/// The task header as the page draws it (mockup §7): the core's readout, and what the shell
+/// decides as the native header does (the title, the place, the buttons).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Head {
+    #[serde(flatten)]
+    pub readout: Readout,
+    /// The task's letters (`Model::badges`), else the runner's.
+    pub badge: String,
+    pub title: String,
+    /// The title's hover: the title whole, then the agent's facts.
+    pub tip: String,
+    pub place: Option<Place>,
+    /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
+    pub controls: Vec<Control>,
+    /// Chat | Terminal: `Some(able)`, greyed while it cannot switch (a turn runs, a card waits).
+    pub view: Option<bool>,
+    /// In the side drawer: ⇤ (pull out over the panes) and ⇥ (collapse into the rail); none in a pane.
+    pub drawer: bool,
+    /// Pulled out: ⇤ says it goes back.
+    pub pulled: bool,
+    /// Room under it for the native strip drawn over the page (the context dot).
+    pub strip: bool,
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    pub collapsed: bool,
+}
+
+/// Where its agent works: the repository's name, the path inside it, the checkout's pull request
+/// (`#712`), its worktree (`fix/task-fill`); `full` the folder whole, on hover.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Place {
+    pub repo: Option<String>,
+    pub path: Option<String>,
+    pub pr: Option<String>,
+    pub branch: Option<String>,
+    pub full: String,
+}
+
+/// A button of the header, by its native id (`talk-done`): its words, key hint and hover.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Control {
+    pub id: &'static str,
+    pub label: String,
+    pub kbd: Option<&'static str>,
+    pub tip: String,
+    pub look: ControlLook,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlLook {
+    Plain,
+    Stop,
+    Done,
+}
+
+/// The header's readout: the state its badge's ring and LED say, the nine stations as a 3×3
+/// matrix, the status line, where the time went (the matrix's hover), the context's edge bar.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Readout {
+    pub state: HeadState,
+    pub dots: Vec<Dot>,
+    pub status: StatusLine,
+    pub spent: Option<crate::spent::Where>,
+    pub context: Option<ContextBar>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadState {
+    Run,
+    Need,
+    Done,
+    Idle,
+    Fail,
+}
+
+/// A dot of the matrix: its station, lit (`on`: a call runs there; `wait`: it waits on the user;
+/// `used`: used before), its hover (`Shell · 9 calls`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Dot {
+    pub station: Station,
+    pub lit: DotLit,
+    pub tip: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DotLit {
+    None,
+    Used,
+    On,
+    Wait,
+}
+
+/// The status line: the running station's icon (`tone`: cyan running, amber waiting, dim
+/// otherwise), what it says and its time. `key` changes only with the state or the station: the
+/// page turns the line over then, and updates it in place on a tick of the clock or a count.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StatusLine {
+    pub icon: Station,
+    pub tone: Tone,
+    pub text: String,
+    pub time: Option<String>,
+    pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Run,
+    Wait,
+    Idle,
+}
+
+/// The context's edge bar: the share used (0 to 1), its level's colour, its hover.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ContextBar {
+    pub used: f32,
+    pub level: crate::activity::Level,
+    pub tip: String,
+}
+
+/// The matrix, read in rows: you · model · memory / files · shell · network / MCP · agents · skills.
+pub const MATRIX: [Station; 9] = [
+    Station::You,
+    Station::Model,
+    Station::Memory,
+    Station::Files,
+    Station::Shell,
+    Station::Network,
+    Station::Mcp,
+    Station::Agents,
+    Station::Skills,
+];
+
+/// The dot a station lights: the three off the matrix fold into the nearest (other tools into
+/// MCP's, an app pane into the agents', a hook into the skills').
+pub fn cell(station: Station) -> Station {
+    match station {
+        Station::Other => Station::Mcp,
+        Station::Apps => Station::Agents,
+        Station::Hooks => Station::Skills,
+        station => station,
+    }
+}
+
+/// `t`'s readout at `now`, from its dial (`Transcript::dial`) and the time it spent (`spent`).
+pub fn readout(t: &Transcript, now: u64) -> Readout {
+    use crate::activity::Pulse;
+    let dial = t.dial(now);
+    let state = match dial.pulse {
+        Pulse::Running => HeadState::Run,
+        Pulse::NeedsYou => HeadState::Need,
+        Pulse::Ended => HeadState::Done,
+        Pulse::Error => HeadState::Fail,
+        Pulse::Idle => HeadState::Idle,
+    };
+    let dots = MATRIX.map(|of| {
+        let spots: Vec<_> = dial.stations.iter().filter(|spot| cell(spot.station) == of).collect();
+        let lit = match () {
+            _ if spots.iter().any(|spot| spot.lit) && of == Station::You => DotLit::Wait,
+            _ if spots.iter().any(|spot| spot.lit) => DotLit::On,
+            _ if spots.iter().any(|spot| spot.calls > 0) => DotLit::Used,
+            _ => DotLit::None,
+        };
+        let tips: Vec<String> = spots.iter().filter(|spot| spot.calls > 0).map(|spot| spot.tip()).collect();
+        let tip = if tips.is_empty() { of.name().to_string() } else { tips.join("\n") };
+        Dot { station: of, lit, tip }
+    });
+    let calling = t.calling_station();
+    let spent = t.spent.view(now, calling, state == HeadState::Need);
+    let calls = spent.as_ref().map_or(0, |w| w.calls);
+    let now_line = dial.lines.now.clone();
+    let last = t.last_station().map_or(Station::Model, cell);
+    let (icon, tone, text, time) = match state {
+        HeadState::Need => (Station::You, Tone::Wait, now_line.unwrap_or_default(), None),
+        // The newest running call's station, else the model's turn.
+        HeadState::Run => {
+            (calling.map_or(Station::Model, cell), Tone::Run, now_line.unwrap_or_default(), dial.lines.timer.clone())
+        }
+        HeadState::Done => {
+            let text = format!("Done · {calls} {}", if calls == 1 { "call" } else { "calls" });
+            (last, Tone::Idle, text, spent.as_ref().and_then(|w| w.total.clone()))
+        }
+        HeadState::Fail | HeadState::Idle => (last, Tone::Idle, now_line.unwrap_or_else(|| "Idle".into()), None),
+    };
+    let key = format!("{}:{}", serde_json::json!(state).as_str().unwrap_or_default(), icon.id());
+    let context = dial.context.zip(dial.ring.clone()).map(|(used, tip)| ContextBar { used, level: dial.level, tip });
+    Readout { state, dots: dots.to_vec(), status: StatusLine { icon, tone, text, time, key }, spent, context }
+}
+
+/// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
+/// pull request; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
+fn head_control(head: &Head, name: &str) -> bool {
+    match name {
+        "head" | "matrix" | "dial" => true,
+        "spent" => head.readout.spent.is_some(),
+        "strip" => head.strip,
+        "view-chat" | "view-terminal" => head.view.is_some(),
+        "talk-wide" | "talk-close" => head.drawer,
+        "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
+        _ => head.controls.iter().any(|control| control.id == name),
+    }
+}
+
 /// The most bytes of one message from the page.
 pub const MAX_ASK: usize = 256 << 10;
 /// The most parts one copy comes in (`Ask::Copied`): 512 of 32,768 UTF-16 units, 16M.
@@ -608,6 +816,8 @@ pub enum Ask {
     },
     /// The unread count's click: its kinds shown or hidden.
     Unread,
+    /// A header button's click, by its native id (`talk-done`, `view-terminal`, `talk-pr`).
+    Head(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -777,6 +987,17 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Ask::Keys,
             })
         }
+        Some("head") => {
+            let name = value["id"].as_str().ok_or("no control")?;
+            let head = view.head.as_ref().ok_or("no header")?;
+            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
+                && (!head.collapsed || name == "dial")
+                && !(name == "view-terminal" && head.view == Some(false));
+            (pressable && head_control(head, name))
+                .then(|| Ask::Head(name.to_string()))
+                .ok_or_else(|| "not a header control on show".into())
+        }
         Some("image_remove") => {
             let name = value["image"].as_str().ok_or("no image")?;
             let on = view.foot.as_ref().is_some_and(|foot| foot.images.iter().any(|image| image == name));
@@ -829,9 +1050,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 return Err("too many rects".into());
             }
             let foot = view.foot.as_ref();
+            let head = view.head.as_ref();
             let known = |name: &str| {
                 if let Some(talk) = name.strip_prefix("talk:") {
-                    return foot.filter(|foot| foot_control(foot, talk)).map(|_| ());
+                    let footed = foot.is_some_and(|foot| foot_control(foot, talk));
+                    let headed = head.is_some_and(|head| head_control(head, talk));
+                    return (footed || headed).then_some(());
                 }
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
@@ -1276,5 +1500,167 @@ mod tests {
         let many =
             json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
         assert!(ask(&many.to_string(), &view, "1").is_err());
+    }
+
+    fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {
+        let event = Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: tool.into(),
+            station,
+            label: label.into(),
+            detail: Text::new("{}"),
+            diff: None,
+            gist: None,
+        };
+        t.fold(event, at);
+    }
+
+    fn lit(r: &Readout) -> Vec<(&'static str, DotLit)> {
+        r.dots.iter().filter(|dot| dot.lit != DotLit::None).map(|dot| (dot.station.id(), dot.lit)).collect()
+    }
+
+    /// Running: the station a call runs on glows in the matrix, its icon and words lead the line
+    /// with its clock; the stations used before are lit dim. The line's key is the state and station.
+    #[test]
+    fn the_header_lights_the_running_station_and_says_it_with_its_clock() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        call_at(&mut t, "a", "Read", Station::Files, "src/a.rs", 1_000);
+        t.fold(end("a", false), 2_000);
+        call_at(&mut t, "b", "Bash", Station::Shell, "cargo", 3_000);
+        let r = readout(&t, 11_000);
+        assert_eq!(r.state, HeadState::Run);
+        assert_eq!(lit(&r), [("model", DotLit::Used), ("files", DotLit::Used), ("shell", DotLit::On)]);
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
+            (Station::Shell, Tone::Run, "Shell · cargo", Some("0:08"))
+        );
+        assert_eq!(s.key, "run:shell");
+        assert_eq!(r.dots[4].tip, "Shell · 1 call");
+        // Its next tick says another time under the same key: no turn of the line.
+        assert_eq!(readout(&t, 12_000).status.key, "run:shell");
+        // Where the time went: the read's second, the shell's eight so far, the model's two between.
+        let spent = r.spent.unwrap();
+        let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
+        assert_eq!(rows, [("Shell", Some(89), true), ("Files", Some(11), false)]);
+        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("11s"), 2, Some(18)));
+    }
+
+    /// A question waits: the badge amber, You's dot amber, its icon and why on the line.
+    #[test]
+    fn a_waiting_question_turns_the_header_amber() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        let card = Event::Permission {
+            ticket: 1,
+            tool: "AskUserQuestion".into(),
+            label: "a question".into(),
+            detail: Text::new("{}"),
+            len: 2,
+            cut: false,
+            claim: Text::new(""),
+            questions: Vec::new(),
+        };
+        t.fold(card, 1_000);
+        let r = readout(&t, 2_000);
+        assert_eq!(r.state, HeadState::Need);
+        assert_eq!(r.dots[0].lit, DotLit::Wait);
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.key.as_str()),
+            (Station::You, Tone::Wait, "Needs you · a question", "need:you")
+        );
+    }
+
+    /// Its agent ended: done, the last station dim, the calls counted and the time they took; a
+    /// tool off the matrix lights the nearest dot (another tool, MCP's).
+    #[test]
+    fn an_ended_agent_says_done_with_its_calls_and_folds_other_tools_into_mcp() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        call_at(&mut t, "a", "Frobnicate", Station::Other, "Frobnicate", 1_000);
+        t.fold(end("a", false), 4_000);
+        t.fold(
+            Event::Usage { context: Some(84_000), window: Some(200_000), cost_micro_usd: None, output: None },
+            4_000,
+        );
+        t.fold(Event::Exited { code: Some(0), signal: None, details: false }, 5_000);
+        let r = readout(&t, 60_000);
+        assert_eq!(r.state, HeadState::Done);
+        assert_eq!(lit(&r), [("model", DotLit::Used), ("mcp", DotLit::Used)]);
+        assert_eq!(r.dots[6].tip, "Tools · 1 call");
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
+            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("5s"))
+        );
+        let context = r.context.unwrap();
+        assert_eq!(
+            (context.used, context.level, context.tip.as_str()),
+            (0.42, crate::activity::Level::Calm, "42% of context used\n84k of 200k tokens")
+        );
+    }
+
+    /// A header's click names a control on show; one not shown (the drawer's arrows in a pane, a
+    /// part never pressed) is refused. Its rects are known, the parts' too.
+    #[test]
+    fn a_header_click_names_a_control_on_show() {
+        let t = transcript();
+        let mut view = view(&t, &look(&|_| false, &|_| false));
+        let readout = readout(&t, 0);
+        let done =
+            Control {
+                id: "talk-done", label: "✓ Done".into(), kbd: None, tip: String::new(), look: ControlLook::Done
+            };
+        view.head = Some(Head {
+            readout,
+            badge: "FL".into(),
+            title: "fix login".into(),
+            tip: String::new(),
+            place: None,
+            controls: vec![done],
+            view: Some(true),
+            drawer: false,
+            pulled: false,
+            strip: false,
+            collapsed: false,
+        });
+        let asked = |m: Value| ask(&m.to_string(), &view, "k");
+        assert_eq!(asked(json!({"t": "head", "key": "k", "id": "talk-done"})), Ok(Ask::Head("talk-done".into())));
+        assert_eq!(
+            asked(json!({"t": "head", "key": "k", "id": "view-terminal"})),
+            Ok(Ask::Head("view-terminal".into()))
+        );
+        for id in ["talk-wide", "talk-close", "talk-pr", "talk-stop", "matrix", "head"] {
+            assert!(asked(json!({"t": "head", "key": "k", "id": id})).is_err(), "{id}");
+        }
+        let rects = json!({"t": "controls", "key": "k", "rects": [["talk:talk-done", 0, 0, 9, 9], ["talk:matrix", 0, 0, 9, 9]]});
+        assert!(matches!(asked(rects), Ok(Ask::Controls(r)) if r.len() == 2));
+        let strip = json!({"t": "controls", "key": "k", "rects": [["talk:strip", 0, 0, 9, 9]]});
+        assert!(asked(strip).is_err(), "no strip asked for");
+        // Greyed Terminal, and a collapsed header's hidden buttons: a click queued before is refused.
+        if let Some(head) = view.head.as_mut() {
+            head.view = Some(false);
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-terminal"}).to_string(), &view, "k").is_err());
+        if let Some(head) = view.head.as_mut() {
+            head.collapsed = true;
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
+            Ok(Ask::Head("dial".into()))
+        );
+        view.head = None;
+        let refused = ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k");
+        assert!(refused.is_err(), "no header on show");
     }
 }

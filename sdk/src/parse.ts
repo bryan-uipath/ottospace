@@ -5,6 +5,7 @@
 import type {
   ChatPage,
   ChatPageFoot,
+  ChatPageHead,
   CopyAsk,
   ExplorerShape,
   ReviewRow,
@@ -1763,6 +1764,37 @@ function chatPage(value: unknown, at: string): ChatPage {
     controls: num(o.controls, `${at}.controls`),
     echo: orNull(spread)(o.echo, `${at}.echo`),
     frames: orNull(spread)(o.frames, `${at}.frames`),
+    head: orNull(chatPageHead)(o.head, `${at}.head`),
+  };
+}
+
+function chatPageHead(value: unknown, at: string): ChatPageHead {
+  const o = fields(value, at);
+  const spent = (value: unknown, at: string) => {
+    const s = fields(value, at);
+    return { rows: list(str)(s.rows, `${at}.rows`), calls: num(s.calls, `${at}.calls`), model: orNull(num)(s.model, `${at}.model`) };
+  };
+  const rects = (value: unknown, at: string) => {
+    const r = fields(value, at);
+    return {
+      head: orNull(rect)(r.head, `${at}.head`),
+      matrix: orNull(rect)(r.matrix, `${at}.matrix`),
+      spent: orNull(rect)(r.spent, `${at}.spent`),
+      strip: orNull(rect)(r.strip, `${at}.strip`),
+    };
+  };
+  return {
+    state: str(o.state, `${at}.state`),
+    key: str(o.key, `${at}.key`),
+    icon: str(o.icon, `${at}.icon`),
+    on: list(str)(o.on, `${at}.on`),
+    wait: list(str)(o.wait, `${at}.wait`),
+    used: list(str)(o.used, `${at}.used`),
+    spent: orNull(spent)(o.spent, `${at}.spent`),
+    context: orNull(num)(o.context, `${at}.context`),
+    controls: list(str)(o.controls, `${at}.controls`),
+    drawer: bool(o.drawer, `${at}.drawer`),
+    rects: orNull(rects)(o.rects, `${at}.rects`),
   };
 }
 

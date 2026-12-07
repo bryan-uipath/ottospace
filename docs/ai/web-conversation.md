@@ -130,6 +130,22 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   Scrolling 400
   kept replies with code: p50 16.7 ms, p95 16.8 ms (60 Hz) at rest; p95 33 ms under a load average of 30 (one missed refresh).
 
+## The task header as built
+
+Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed; the matrix's hover.
+
+- **The core reads out** (`chat_page::Head`, `Readout`): state, the 3×3 station matrix (`MATRIX`;
+  Other folds into MCP, Apps into Agents, Hooks into Skills), the line (the running station's
+  icon, its text, time) and the context bar. Where the time went is `spent::Spent`, folded from the
+  transcript's events with their record times: per station its calls, time in calls and top
+  labels; the model's time between them. The hover's `%` is a share of time in calls.
+- **The page draws** it by `textContent` alone; a change of line flips (520 ms, instant under
+  Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
+- **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
+- The native header and context dot are not drawn while the page's header shows
+  (`chat_page_heads`); the cover draws the native one until the page painted.
+- Not yet: Reopen on a done task (no action), a row's own calls in the hover.
+
 ## The page draws on the app's frames
 
 `external_begin_frame_enabled`: Chromium paints only when the app sends a begin frame (`web.rs`,
@@ -232,7 +248,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `the_stale_brief_opens_on_the_users_toggle` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | stays native | as today |
+| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face); back stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`; `chat_page` unit tests |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
@@ -259,4 +275,4 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
   label `pr-e2e-web` runs them on a pull request).
 - Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
-  readout with ghost text, opened, choices).
+  readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).
