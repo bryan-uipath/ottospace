@@ -1,7 +1,7 @@
 //! The Changes section (`changes` flag): the workspace's checkout, its uncommitted files as `git
 //! status` splits them (staged, unstaged, untracked), above its branch's change from its base
 //! (`review::Change`, the review list's read). Read-only. Pure: the shell runs git; the state has
-//! counts, never a path. Design: `docs/ai/review/changes-mockup.html`.
+//! counts, never a path. Design: `docs/ai/review/plan.md`.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,12 +32,15 @@ impl Area {
     }
 }
 
-/// An uncommitted file: its path from the checkout's top, where, and what was done to it.
+/// An uncommitted file: its path from the checkout's top, where, and what was done to it; a
+/// rename's old path (`from`), so its diff reads as a rename.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Local {
     pub path: String,
     pub area: Area,
     pub status: Status,
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it. `X` is the index's
@@ -55,14 +58,14 @@ pub fn parse_status(out: &str) -> Vec<Local> {
     let mut parts = out.split('\0');
     while let Some(record) = parts.next() {
         let (Some(&[x, y]), Some(path)) = (record.as_bytes().get(..2), record.get(3..)) else { continue };
-        if x == b'R' || x == b'C' {
-            parts.next();
-        }
+        // Either side's rename or copy (` R` an intent-to-add's) has its old path next.
+        let from = [x, y].iter().any(|c| matches!(c, b'R' | b'C')).then(|| parts.next()).flatten();
+        let from = from.filter(|from| from.split('/').all(listable)).map(str::to_string);
         let path = path.trim_end_matches('/');
         if path.is_empty() || !path.split('/').all(listable) {
             continue;
         }
-        let local = |area, status| Local { path: path.to_string(), area, status };
+        let local = |area, status| Local { path: path.to_string(), area, status, from: from.clone() };
         if (x, y) == (b'?', b'?') {
             files.push(local(Area::Untracked, Status::Added));
             continue;
@@ -118,7 +121,7 @@ mod tests {
 
     #[test]
     fn status_splits_into_staged_unstaged_and_untracked() {
-        let out = "M  src/a.rs\0MM src/b.rs\0 D old.md\0R  new.rs\0was.rs\0?? notes/\0?? x.txt\0UU c.rs\0A  ../up\0";
+        let out = "M  src/a.rs\0MM src/b.rs\0 D old.md\0R  new.rs\0was.rs\0?? notes/\0?? x.txt\0UU c.rs\0A  ../up\0 R y.rs\0MM.txt\0";
         let files = parse_status(out);
         let got: Vec<(Area, &str, Status)> = files.iter().map(|f| (f.area, f.path.as_str(), f.status)).collect();
         assert_eq!(
@@ -130,10 +133,13 @@ mod tests {
                 (Area::Unstaged, "c.rs", Status::Modified),
                 (Area::Unstaged, "old.md", Status::Removed),
                 (Area::Unstaged, "src/b.rs", Status::Modified),
+                (Area::Unstaged, "y.rs", Status::Renamed),
                 (Area::Untracked, "notes", Status::Added),
                 (Area::Untracked, "x.txt", Status::Added),
             ],
-            "a rename's old path is no row; `..` is no plain path"
+            "a rename's old path is no row (either side's); `..` is no plain path"
         );
+        let renamed = files.iter().find(|f| f.path == "new.rs").and_then(|f| f.from.as_deref());
+        assert_eq!(renamed, Some("was.rs"));
     }
 }

@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::changes::{Area, Local, parse_status};
+use ottospace_core::changes::{Area, Local, Locals, parse_status};
 use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
@@ -93,7 +93,12 @@ impl Workspace {
 
     /// The rail cell's count: the section's rows, quiet grey. Never the needs-you dot.
     pub(crate) fn changes_rail_mark(&self) -> Option<gpui::Div> {
-        let n = self.model.changes_files().len();
+        // Counted, not ordered: it draws with every rail.
+        let locals = match &self.model.changes_bar.locals {
+            Locals::Read(files) if self.model.changes_bar.root.as_deref() == self.model.changes_root() => files.len(),
+            _ => 0,
+        };
+        let n = locals + self.model.changes_branch().map_or(0, |b| b.files().len());
         let text = if n > 99 { "99+".to_string() } else { n.to_string() };
         let count = div().absolute().top(px(5.)).right(px(7.)).px(px(3.)).rounded_full().bg(rgb(theme::BORDER_STRONG));
         let count = count.text_size(px(9.)).line_height(px(13.)).text_color(rgb(theme::TEXT)).child(text);
@@ -156,7 +161,15 @@ impl Workspace {
         };
         let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
         children.extend(said.filter(|_| !branch_rows).map(|said| muted(said.into()).into_any_element()));
-        if files.is_empty() && said.is_none() {
+        let bar = &self.model.changes_bar;
+        let locals = match &bar.locals {
+            _ if bar.root.as_deref() != Some(root.as_str()) => Some("Reading the uncommitted files…"),
+            Locals::Reading => Some("Reading the uncommitted files…"),
+            Locals::Unread => Some("git could not read the uncommitted files"),
+            Locals::Read(_) => None,
+        };
+        children.extend(locals.map(|said| muted(said.into()).into_any_element()));
+        if files.is_empty() && said.is_none() && locals.is_none() {
             children.push(muted("No changes".into()).into_any_element());
         }
         self.changes_list(children)
@@ -164,10 +177,13 @@ impl Workspace {
 
     /// The branch group's heading: its pull request's, else its base's. Other areas their label.
     fn branch_label(&self, area: Area, pr: Option<u32>) -> String {
-        let base = match self.model.changes_branch().map(|b| &b.listing) {
+        let branch = self.model.changes_branch();
+        let base = match branch.map(|b| &b.listing) {
             Some(Listing::Read { base, .. }) => base.clone(),
             _ => String::new(),
         };
+        // The pull request's only when read from its base (the first two asked), not a fallback.
+        let pr = pr.filter(|_| branch.is_some_and(|b| b.pr && b.asked.iter().take(2).any(|a| *a == base)));
         match (area, pr) {
             (Area::Branch, Some(n)) => format!("Pull request #{n}"),
             (Area::Branch, None) => format!("Branch vs {base}"),

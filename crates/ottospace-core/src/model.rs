@@ -3059,6 +3059,7 @@ impl Action {
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
+                | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineOpen { .. }

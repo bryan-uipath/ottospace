@@ -1859,7 +1859,7 @@ counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged 
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the
 branch's read (`reading`, `read`, `no_base`, `unread`) and each row's `area`, `status`, `read` and
-rect, never a path (design: [review/changes-mockup.html](ai/review/changes-mockup.html)).
+rect, never a path. Design: [review/plan.md](ai/review/plan.md).
 
 ### Code city
 

@@ -1,7 +1,7 @@
 //! The Changes section in the model (`changes` flag): which checkout it is of, its rows in order,
 //! and a row opened. Pure parts in `crate::changes`.
 
-use super::{Action, Effect, Kind, Model};
+use super::{Action, Effect, Model, PaneId};
 use crate::changes::{Area, Changes, Local, Locals, MAX_LOCAL, Row, StateRow};
 use crate::explorer::{listable, natural};
 use crate::review::{Base, Listing, Status};
@@ -42,7 +42,8 @@ impl Model {
     }
 
     /// The shell read the uncommitted files of `root` (none: git could not). Another checkout's is
-    /// taken as the section's now: its ticks go.
+    /// taken as the section's now: its ticks go. A local row gone takes its tick with it (a new
+    /// change to the file is unread), and asks the branch's change again: a commit moved it there.
     pub(crate) fn changes_read(&mut self, root: String, files: Option<Vec<Local>>) {
         if self.changes_bar.root.as_deref() != Some(root.as_str()) {
             self.changes_bar = Changes { root: Some(root), ..Default::default() };
@@ -53,6 +54,16 @@ impl Model {
         });
         if let Some(files) = files.as_mut() {
             files.sort_by(|a, b| a.area.cmp(&b.area).then_with(|| natural(&a.path, &b.path)));
+            let had = |f: &&Local| files.iter().any(|now| (now.area, &now.path) == (f.area, &f.path));
+            let gone = match &self.changes_bar.locals {
+                Locals::Read(old) => old.iter().any(|f| !had(&f)),
+                _ => false,
+            };
+            let rows: std::collections::BTreeSet<Row> = files.iter().map(|f| (f.area, f.path.clone())).collect();
+            self.changes_bar.read.retain(|row| row.0 == Area::Branch || rows.contains(row));
+            if gone {
+                self.changes_opened();
+            }
         }
         self.changes_bar.locals = files.map_or(Locals::Unread, Locals::Read);
     }
@@ -73,28 +84,41 @@ impl Model {
         let Some(((area, path), _)) = self.changes_files().into_iter().nth(at) else { return };
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.changes_bar.read.insert((area, path.clone()));
+        // Every row opens beside one pane, so its viewer is reused: a viewer focused by the last
+        // row stands for the pane that opened it.
+        let opener =
+            |id: PaneId| self.viewers.get(&id).and_then(|view| view.opener).filter(|o| self.pane(*o).is_some());
+        let anchor = self.focused.map(|id| opener(id).unwrap_or(id));
         match area {
             Area::Untracked => {
                 let open = Action::OpenFile {
                     path: full.clone(),
                     axis: crate::layout::Axis::Right,
-                    beside: None,
+                    beside: anchor,
                     reuse: true,
                     at: None,
                 };
                 self.act(open, effects);
                 // The viewer it shows in takes the keyboard, as a diff's does.
-                let shown = self.panes.iter().find(|p| p.kind == Kind::File { path: full.clone() }).map(|p| p.id);
-                if let Some(id) = shown {
+                if let Some(id) = anchor.and_then(|anchor| self.reusable(anchor)) {
                     self.focus(id, effects);
                 }
             }
-            Area::Staged | Area::Unstaged => self.open_diff(full, None, None, effects),
+            // From `HEAD` to the working tree, by its path in the checkout: a removed file has one too.
+            Area::Staged | Area::Unstaged => {
+                let locals = match &self.changes_bar.locals {
+                    Locals::Read(files) => files.as_slice(),
+                    _ => &[],
+                };
+                let from = locals.iter().find(|f| (f.area, &f.path) == (area, &path)).and_then(|f| f.from.clone());
+                let base = Base { root, base: crate::review::WORKING_TREE.into(), from };
+                self.open_diff(full, anchor, Some(base), effects);
+            }
             Area::Branch => {
                 let Some(Listing::Read { base, files, .. }) = self.changes_branch().map(|c| &c.listing) else { return };
                 let from = files.iter().find(|f| f.path == path).and_then(|f| f.from.clone());
                 let base = Base { root, base: base.clone(), from };
-                self.open_diff(full, None, Some(base), effects);
+                self.open_diff(full, anchor, Some(base), effects);
             }
         }
     }
@@ -118,7 +142,7 @@ mod tests {
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
         m.update(Action::ToggleSection { section: Section::Changes });
         assert_eq!(m.sidebar, Some(Section::Changes));
-        let local = |path: &str, area, status| Local { path: path.into(), area, status };
+        let local = |path: &str, area, status| Local { path: path.into(), area, status, from: None };
         let files = vec![
             local("src/b.rs", Area::Unstaged, Status::Modified),
             local("src/a.rs", Area::Staged, Status::Added),
@@ -167,25 +191,46 @@ mod tests {
     }
 
     /// A staged or unstaged file opens its diff since the last commit; an untracked one opens as it
-    /// is; a branch file its diff from the branch's base. Each is ticked.
+    /// is; a branch file its diff from the branch's base. Each is ticked, all in one viewer.
     #[test]
     fn a_row_opens_its_diff_beside_and_is_ticked() {
         let mut m = opened();
         let terminal = m.focused.unwrap_or_default();
+        let panes = m.panes.len();
         m.update(Action::ChangesOpen { row: 0 });
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        assert_eq!((view.diff, view.base), (true, None));
+        let local = Base { root: ROOT.into(), base: crate::review::WORKING_TREE.into(), from: None };
+        assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None }));
         m.update(Action::ChangesOpen { row: 2 });
-        let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
+        assert_eq!(m.focused, Some(viewer), "the untracked file in the same viewer, focused");
+        let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert!(!view.diff, "an untracked file has no diff from HEAD");
+        assert_eq!(m.panes.len(), panes + 1, "one viewer, reused");
         let read: Vec<bool> = m.changes_rows().iter().map(|r| r.read).collect();
         assert_eq!(read, [true, false, true, true, false]);
+    }
+
+    /// A local row gone takes its tick (a new change to it is unread) and asks the branch again:
+    /// a commit moved it there.
+    #[test]
+    fn a_row_gone_loses_its_tick_and_asks_the_branch_again() {
+        let mut m = opened();
+        m.update(Action::ChangesOpen { row: 0 });
+        let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
+        let before = asking(&m);
+        let b = Local { path: "src/b.rs".into(), area: Area::Unstaged, status: Status::Modified, from: None };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![b]) }.sent_by(Origin::System));
+        assert!(m.changes_bar.read.is_empty());
+        assert_ne!(asking(&m), before, "the branch's change asked again");
+        let a = Local { path: "src/a.rs".into(), area: Area::Staged, status: Status::Added, from: None };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![a]) }.sent_by(Origin::System));
+        assert!(!m.changes_rows()[0].read, "back, unread");
     }
 
     /// A read of another checkout is the section's now: the ticks go. A client says no change.

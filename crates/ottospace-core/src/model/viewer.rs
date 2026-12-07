@@ -46,7 +46,7 @@ impl Model {
     }
 
     /// The viewer that `from` opened to be reused, in `from`'s tab.
-    fn reusable(&self, from: PaneId) -> Option<PaneId> {
+    pub(super) fn reusable(&self, from: PaneId) -> Option<PaneId> {
         let tab = self.tab_of(from)?;
         let mine = |(id, view): (&PaneId, &Viewer)| {
             (view.opener == Some(from) && self.tab_of(*id) == Some(tab)).then_some(*id)
