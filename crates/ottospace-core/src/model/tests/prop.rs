@@ -347,7 +347,8 @@ impl Gen<'_> {
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 _ => Said::ModelFallback { from: None, to: "m-2".into() },
             },
-            14 => Said::Hook,
+            14 if self.rng.coin() => Said::Hook,
+            14 => Said::Recorded { at: self.rng.pick(&[0, 5, 2_000]) },
             12 if self.rng.coin() => Said::MessageElsewhere,
             12 => Said::UserText { text },
             13 if self.rng.coin() => Said::CaughtUp,
@@ -8184,6 +8185,7 @@ fn event_code(event: &Said) -> String {
         Said::UserText { text: t } => format!("Said::UserText {{ text: {} }}", text(t)),
         Said::WatchFromStart => "Said::WatchFromStart".into(),
         Said::CaughtUp => "Said::CaughtUp".into(),
+        Said::Recorded { at } => format!("Said::Recorded {{ at: {at} }}"),
     }
 }
 

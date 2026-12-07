@@ -1486,6 +1486,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
       calls: num(g.calls, `${at}.calls`),
       running: num(g.running, `${at}.running`),
       failed: num(g.failed, `${at}.failed`),
+      took_ms: orNull(num)(g.took_ms, `${at}.took_ms`),
       expanded: bool(g.expanded, `${at}.expanded`),
     };
   };

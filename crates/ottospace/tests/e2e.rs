@@ -14193,6 +14193,14 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let shut = groups(&otto);
     assert!(!shut.is_empty(), "{ended}");
     assert!(shut.iter().all(|g| g["expanded"] == false && g["calls"].as_u64() >= Some(2)), "{ended}");
+    // Each ended call says how long it took; a group, its first start to its last end: no less.
+    let took = |e: &Value| e["took_ms"].as_u64();
+    assert!(entries.iter().filter(|e| e["kind"] == "tool").all(|e| took(e).is_some()), "{ended}");
+    for g in &shut {
+        let at = g["at"].as_u64().unwrap_or(0) as usize;
+        let longest = entries[at..at + g["entries"].as_u64().unwrap_or(0) as usize].iter().filter_map(took).max();
+        assert!(took(g).is_some() && took(g) >= longest, "{g}");
+    }
     let drawn = |o: &Otto, kind: &str| -> Vec<(String, [f64; 4])> {
         let mut ids: Vec<_> = o.controls().into_iter().filter(|(id, _)| id.starts_with(kind)).collect();
         ids.sort_by_key(|(id, _)| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()));
