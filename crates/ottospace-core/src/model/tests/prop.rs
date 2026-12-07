@@ -4358,9 +4358,13 @@ fn check(m: &Model) -> Result<(), String> {
         let on = menu.selected.is_none_or(|at| at < items.len());
         ensure!(on, "a menu on item {:?} of {}", menu.selected, items.len());
     }
-    // The Changes section's picked base is one of its choices, never the default's.
+    // The Changes section's picked base is one of its choices, never the default's, while its
+    // checkout's pull requests are read (a failed read keeps it).
     if let Some(pick) = &m.changes_bar.pick {
-        let there = m.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
+        let root = m.changes_root();
+        let unread =
+            !m.prs.iter().any(|(_, prs, b)| !prs.is_empty() && b.iter().any(|b| Some(b.path.as_str()) == root));
+        let there = unread || m.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
         ensure!(there, "a picked base {:?} that is no choice", pick.base);
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.

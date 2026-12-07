@@ -35,10 +35,17 @@ impl Model {
     }
 
     /// The base the branch group is read from, by its ref: the one picked, else the pull
-    /// request's base (none: the default branch).
+    /// request's base unless the read fell back past it (none: the default branch).
     pub fn changes_base_ref(&self) -> Option<String> {
-        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone());
-        self.changes_bar.pick.as_ref().map(|pick| pick.base.clone()).or(pr)
+        if let Some(pick) = &self.changes_bar.pick {
+            return Some(pick.base.clone());
+        }
+        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone())?;
+        let fell = match self.changes_branch().map(|c| &c.listing) {
+            Some(crate::review::Listing::Read { base, .. }) => !crate::changes::pick_bases(&pr).contains(base),
+            _ => false,
+        };
+        (!fell).then_some(pr)
     }
 
     /// The base's words on its button: a parent's number (`vs #683`), `vs last commit`, else the
@@ -65,12 +72,14 @@ impl Model {
         let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone());
         let base = base.filter(|base| Some(base) != pr.as_ref());
         let chosen = |choice: &Choice| choice.base == base;
-        if self.changes_root().is_none() || !self.changes_choices().iter().any(chosen) {
+        // Before the section's first read of its checkout, a pick would go with that read's reset.
+        let read = self.changes_root().is_some() && self.changes_bar.root.as_deref() == self.changes_root();
+        if !read || !self.changes_choices().iter().any(chosen) {
             return;
         }
         let branch = self.changes_root().and_then(|root| self.checkout_branch_name(root));
         self.changes_bar.pick = base.map(|base| Picked { base, branch });
-        self.changes_bar.gone = false;
+        self.changes_bar.gone = None;
     }
 
     /// The branch checked out at `root` now, as Repos lists it.
@@ -79,15 +88,20 @@ impl Model {
     }
 
     /// After every step, before the changes are asked: a pick lasts while its branch is checked
-    /// out and it is still a choice (a parent merged: the default, said once); its read asked.
+    /// out and it is still a choice (a parent merged: the default, said on that branch); its read
+    /// asked. No pull requests read (gh failed, or off) never takes a pick: it waits for a read.
     pub(super) fn settle_changes_base(&mut self) {
         let root = self.changes_root().map(str::to_string);
+        let branch = root.as_deref().and_then(|root| self.checkout_branch_name(root));
+        if self.changes_bar.gone.as_ref().is_some_and(|gone| gone.branch != branch) {
+            self.changes_bar.gone = None;
+        }
+        let of = |b: &crate::prs::Branch| root.as_deref() == Some(b.path.as_str());
+        let read = self.prs.iter().any(|(_, prs, branches)| !prs.is_empty() && branches.iter().any(of));
         if let Some(pick) = &self.changes_bar.pick {
-            let branch = root.as_deref().and_then(|root| self.checkout_branch_name(root));
-            let there = self.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
+            let there = !read || self.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
             if pick.branch != branch || !there {
-                self.changes_bar.gone = pick.branch == branch;
-                self.changes_bar.pick = None;
+                self.changes_bar.gone = self.changes_bar.pick.take().filter(|pick| pick.branch == branch);
             }
         }
         let on = self.features.on(crate::features::Feature::Changes) && root == self.changes_bar.root;
@@ -454,6 +468,16 @@ mod tests {
                 (Some(crate::review::LAST_COMMIT), "The last commit"),
             ]
         );
+        assert_eq!(m.changes_base_label(), "vs main", "the rows still read from main");
+        let asked = m.changes.get(ROOT).map(|c| c.asked.clone()).unwrap_or_default();
+        let read = Action::ReviewListed {
+            root: ROOT.into(),
+            asked,
+            base: Some("store-new".into()),
+            files: Some(vec![]),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
         assert_eq!(m.changes_base_label(), "vs #684");
         let mut alone = opened();
         assert_eq!(
@@ -521,18 +545,72 @@ mod tests {
         prs(&mut m, "feature", &STACK);
         m.update(Action::ChangesBase { base: Some("store".into()) });
         assert!(m.changes_bar.pick.is_some());
+        // gh failed (an empty read): the pick waits for a read.
+        prs(&mut m, "feature", &[]);
+        assert_eq!(m.changes_bar.pick.as_ref().map(|p| p.base.as_str()), Some("store"), "a failed read takes none");
         prs(&mut m, "feature", &[(684, "store-new", "main"), (685, "feature", "store-new")]);
-        assert_eq!((m.changes_bar.pick.clone(), m.changes_bar.gone), (None, true), "#683 merged");
+        assert_eq!((m.changes_bar.pick.is_none(), m.changes_bar.gone.is_some()), (true, true), "#683 merged");
         m.update(Action::ChangesBase { base: Some(crate::review::LAST_COMMIT.into()) });
-        assert!(!m.changes_bar.gone && m.changes_bar.pick.is_some());
+        assert!(m.changes_bar.gone.is_none() && m.changes_bar.pick.is_some());
         assert_eq!(m.changes_base_label(), "vs last commit");
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         assert_eq!(
-            (m.changes_bar.pick.clone(), m.changes_bar.gone),
-            (None, false),
-            "another branch: quietly the default"
+            (m.changes_bar.pick.is_none(), m.changes_bar.gone.is_none()),
+            (true, true),
+            "another branch: quietly"
         );
+    }
+
+    /// The note of a pick gone is its branch's: another checked out in the same place says none.
+    #[test]
+    fn a_gone_note_stays_with_its_branch() {
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        m.update(Action::ChangesBase { base: Some("store".into()) });
+        prs(&mut m, "feature", &[(684, "store-new", "main"), (685, "feature", "store-new")]);
+        assert!(m.changes_bar.gone.is_some());
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] });
+        assert!(m.changes_bar.gone.is_none());
+    }
+
+    /// The pull request's parent's branch not in the checkout: the read fell back to the default
+    /// branch, and the button says so, no chip lit as its base.
+    #[test]
+    fn a_read_past_the_parent_is_said_as_read() {
+        let mut m = opened();
+        prs(&mut m, "feature", &STACK);
+        let asked = m.changes.get(ROOT).map(|c| c.asked.clone()).unwrap_or_default();
+        let read = Action::ReviewListed {
+            root: ROOT.into(),
+            asked,
+            base: Some("origin/main".into()),
+            files: Some(vec![]),
+            cut: false,
+        };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!((m.changes_base_ref(), m.changes_base_label()), (None, "vs origin/main".to_string()));
+    }
+
+    /// A fork's pull request: the branch of its name in `origin` is no child of it.
+    #[test]
+    fn a_forks_pull_request_has_no_children() {
+        let me = crate::prs::Pr {
+            number: 5,
+            head_ref_name: Some("feature".into()),
+            base_ref_name: Some("main".into()),
+            is_cross_repository: true,
+            ..Default::default()
+        };
+        let other = crate::prs::Pr {
+            number: 6,
+            head_ref_name: Some("docs".into()),
+            base_ref_name: Some("feature".into()),
+            ..Default::default()
+        };
+        let places: Vec<crate::changes::Place> = crate::changes::stack(&[other], &me).iter().map(|c| c.place).collect();
+        assert_eq!(places, [crate::changes::Place::Root, crate::changes::Place::Me]);
     }
 
     /// `b`'s menu: the choices, the one read checked; taking one picks it.

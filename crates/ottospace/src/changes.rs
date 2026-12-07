@@ -165,7 +165,7 @@ impl Workspace {
             Some(Listing::Read { .. } | Listing::Unlisted) => None,
         };
         // With no branch row, its heading still holds the base: another may have some.
-        if !branch_rows && said.is_none_or(|_| self.model.changes_bar.pick.is_some()) {
+        if !branch_rows {
             children.extend(self.branch_heading(pr, 0, cx));
         }
         children.extend(said.filter(|_| !branch_rows).map(|said| muted(said.into()).into_any_element()));
@@ -228,7 +228,7 @@ impl Workspace {
         let mut all =
             vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
         all.extend(self.stack_strip(cx));
-        if self.model.changes_bar.gone {
+        if self.model.changes_bar.gone.is_some() {
             let note = "The base picked is gone: back to the default";
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(note).into_any_element());
         }
@@ -268,13 +268,16 @@ impl Workspace {
                 .text_color(rgb(if lit || Some(at) == from { theme::TEXT } else { theme::MUTED }))
                 .when(chip.place == Place::Child, |c| c.opacity(0.45))
                 .child(cut_text(words).max_w(px(120.)))
-                .child(self.controls.mark(format!("changes-chip:{at}")));
+                .child(mark(&self.marks, Mark::StackChip(at)));
+            // Only the root and the parents act: sneak labels them alone.
             let face = match chip.place {
                 Place::Root | Place::Parent => {
                     let name = chip.name.clone();
-                    face.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Action::ChangesBase { base: Some(name.clone()) }, this.input, window, cx);
-                    }))
+                    face.cursor_pointer().child(self.controls.mark(format!("changes-chip:{at}"))).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::ChangesBase { base: Some(name.clone()) }, this.input, window, cx);
+                        },
+                    ))
                 }
                 _ => face,
             };
@@ -306,7 +309,8 @@ impl Workspace {
             .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
             .count();
         // The branch heading's strip and note come before its rows too.
-        let under = usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone);
+        let under =
+            usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone.is_some());
         let branch = files.get(at).is_some_and(|(row, _)| row.0 == Area::Branch);
         at + headings + 1 + if branch { under } else { 0 }
     }
@@ -334,16 +338,18 @@ impl Workspace {
         });
         let pr = root.is_some_and(|root| self.model.checkout_pr(root).is_some());
         // The base: picked or the default, how many choices, the button; the strip's chips, by place.
-        let stack: Vec<serde_json::Value> = (self.model.changes_stack().into_iter().enumerate())
-            .filter(|_| root.is_some())
+        let chips = self.model.changes_stack();
+        let drawn = root.is_some() && stacked(&chips);
+        let stack: Vec<serde_json::Value> = (chips.into_iter().enumerate())
+            .filter(|_| drawn)
             .map(|(at, chip)| {
-                let drawn = self.controls.bounds(&format!("changes-chip:{at}")).map(rect);
+                let drawn = marks.get(&Mark::StackChip(at)).copied().map(rect);
                 serde_json::json!({ "place": chip.place, "rect": drawn })
             })
             .collect();
         let base = serde_json::json!({
             "picked": self.model.changes_bar.pick.is_some(),
-            "gone": self.model.changes_bar.gone,
+            "gone": self.model.changes_bar.gone.is_some(),
             "choices": if root.is_some() { self.model.changes_choices().len() } else { 0 },
             "button": self.controls.bounds("changes:base").map(rect).filter(|_| root.is_some()),
         });

@@ -835,6 +835,8 @@ enum Mark {
     Skill(usize),
     /// A row of the Changes section, by its place in the list.
     Change(usize),
+    /// A chip of the Changes section's stack strip, by its place.
+    StackChip(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
@@ -7581,7 +7583,7 @@ impl Workspace {
         // The Changes section open: its checkout's, for its pull request's stack.
         let changes = self.model.changes_root().filter(|_| self.model.sidebar == Some(Section::Changes));
         let chat = talk.and_then(|subject| self.chat_checkout(&subject)).or_else(|| self.header_checkout());
-        let chat = chat.or(changes.map(String::from));
+        let chat = changes.map(String::from).or(chat);
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
         let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
