@@ -194,7 +194,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -205,7 +205,8 @@ export type Feature =
   | "routines"
   | "place_box"
   | "skills"
-  | "suggested_reply";
+  | "suggested_reply"
+  | "changes";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1081,6 +1082,28 @@ export interface SkillRow {
   linked: boolean;
   /** Its SKILL.md did not read. */
   broken: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface ChangesBar {
+  /** The `changes` flag is on. */
+  on: boolean;
+  /** The workspace on show has a checkout Repos lists. */
+  checkout: boolean;
+  /** Its branch has a pull request. */
+  pr: boolean;
+  /** The branch's change from its base: null with no checkout. */
+  branch: "reading" | "read" | "no_base" | "unread" | null;
+  /** Staged, unstaged, untracked, then the branch's in reading order. Never a path. */
+  rows: ChangeRow[];
+}
+
+export interface ChangeRow {
+  area: "staged" | "unstaged" | "untracked" | "branch";
+  status: ChangeStatus;
+  /** Opened since the section read it. */
+  read: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -2615,6 +2638,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
   /** The week's focus: never an area's name. Null only from an older build. */

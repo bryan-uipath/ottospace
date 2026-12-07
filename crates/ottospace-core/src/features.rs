@@ -38,10 +38,11 @@ pub enum Feature {
     TaskSummaries,
     Skills,
     SuggestedReply,
+    Changes,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 9] = [
+pub const ALL: [Feature; 10] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -51,6 +52,7 @@ pub const ALL: [Feature; 9] = [
     Feature::TaskSummaries,
     Feature::Skills,
     Feature::SuggestedReply,
+    Feature::Changes,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -98,6 +100,7 @@ impl Feature {
             Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
             Feature::SuggestedReply => "suggested_reply",
+            Feature::Changes => "changes",
         }
     }
 
@@ -109,7 +112,8 @@ impl Feature {
             | Feature::TaskSummaries
             | Feature::CommentAnywhere
             | Feature::Skills
-            | Feature::SuggestedReply => Stage::Experimental,
+            | Feature::SuggestedReply
+            | Feature::Changes => Stage::Experimental,
             Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
         }
     }
@@ -131,6 +135,7 @@ impl Feature {
             Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
             Feature::SuggestedReply => "Suggested reply",
+            Feature::Changes => "Changes",
         }
     }
 
@@ -169,6 +174,9 @@ impl Feature {
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
+            Feature::Changes => {
+                "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
+            }
         }
     }
 
@@ -188,6 +196,7 @@ impl Feature {
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
             Feature::SuggestedReply => "feature off: suggested_reply",
+            Feature::Changes => "feature off: changes",
         }
     }
 }
@@ -332,7 +341,8 @@ mod tests {
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
                 Feature::Skills,
-                Feature::SuggestedReply
+                Feature::SuggestedReply,
+                Feature::Changes
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -345,11 +355,11 @@ mod tests {
                 .with(Feature::TaskSummaries, true)
                 .with(Feature::CommentAnywhere, true)
                 .with(Feature::Skills, true)
-                .with(Feature::SuggestedReply, true),
+                .with(Feature::SuggestedReply, true)
+                .with(Feature::Changes, true),
             Features::all()
         );
-        let list =
-            " suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -395,7 +405,8 @@ mod tests {
                     ("pane_tabs", true),
                     ("task_summaries", false),
                     ("skills", false),
-                    ("suggested_reply", false)
+                    ("suggested_reply", false),
+                    ("changes", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -420,7 +431,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

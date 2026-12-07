@@ -180,6 +180,8 @@ import type {
   RoutinesBar,
   SkillsBar,
   SkillRow,
+  ChangesBar,
+  ChangeRow,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
@@ -321,7 +323,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills") return value;
+  if (value === "skills" || value === "changes") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -1856,6 +1858,28 @@ function skillsBar(value: unknown, at: string): SkillsBar {
   };
 }
 
+function changesBar(value: unknown, at: string): ChangesBar {
+  const o = fields(value, at);
+  const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
+  return {
+    on: bool(o.on, `${at}.on`),
+    checkout: bool(o.checkout, `${at}.checkout`),
+    pr: bool(o.pr, `${at}.pr`),
+    branch: orNull(branch)(o.branch, `${at}.branch`),
+    rows: list(changeRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function changeRow(value: unknown, at: string): ChangeRow {
+  const o = fields(value, at);
+  return {
+    area: oneOf(["staged", "unstaged", "untracked", "branch"] as const, "a change's area")(o.area, `${at}.area`),
+    status: oneOf(CHANGE_STATUSES, "a change's status")(o.status, `${at}.status`),
+    read: bool(o.read, `${at}.read`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function skillRow(value: unknown, at: string): SkillRow {
   const o = fields(value, at);
   return {
@@ -1996,7 +2020,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes") return value;
   if (value === "routines" || value === "place_box") return value;
   throw wrong(at, "a feature", value);
 }
@@ -3116,6 +3140,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
     // Null from an older build with `decision_sources` off; absent from an older one still: no focus.
