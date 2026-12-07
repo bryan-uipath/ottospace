@@ -236,6 +236,7 @@ impl Model {
                     | Action::RepoClick { .. }
                     | Action::OpenRepo { .. }
                     | Action::MarkGo { .. }
+                    | Action::ChangesOpen { .. }
             );
             if esc || gone || chose || view != before.view {
                 self.close_overlay_sidebar();

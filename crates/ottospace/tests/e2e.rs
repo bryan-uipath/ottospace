@@ -23112,9 +23112,12 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     // The overlay closed with the pick, as any section's: ⌘⇧G brings it back.
     let reopen = |o: &Otto| {
         o.user_key("cmd-shift-g");
+        // At rest: sliding in, its rows are not yet where they are drawn.
         o.wait_for("the section back", |o| {
-            let rows = bar(o)["rows"].as_array()?.clone();
-            rows.iter().all(|r| rect(&r["row"])[0] >= 0.).then_some(rows)
+            let s = o.drawn();
+            let rest = s["overlays"]["sidebar"].is_array() && rect(&s["overlays"]["sidebar"])[0] >= 56.;
+            let rows = s["changes_bar"]["rows"].as_array()?.clone();
+            (rest && rows.iter().all(|r| rect(&r["row"])[0] >= 56.)).then_some(rows)
         })
     };
     let rows = reopen(&otto);

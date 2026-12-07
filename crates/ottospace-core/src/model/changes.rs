@@ -270,4 +270,18 @@ mod tests {
         assert!(effects.iter().any(|e| matches!(e, Effect::ViewFile { .. })), "{effects:?}");
         assert_eq!(m.changes_rows().iter().filter(|r| r.read).count(), 1);
     }
+
+    /// A row the user chose closes the overlay, as any pick does, also into the viewer it reuses.
+    #[test]
+    fn a_users_pick_closes_the_overlay_each_time() {
+        let mut m = opened();
+        for row in [0, 3] {
+            m.update(Action::ToggleSection { section: Section::Changes }.sent_by(Origin::User));
+            if m.sidebar.is_none() {
+                m.update(Action::ToggleSection { section: Section::Changes }.sent_by(Origin::User));
+            }
+            m.update(Action::ChangesOpen { row }.sent_by(Origin::User));
+            assert_eq!(m.sidebar, None, "row {row}");
+        }
+    }
 }
