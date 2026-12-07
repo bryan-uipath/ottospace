@@ -11234,6 +11234,98 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
+/// A short window folds the left rail's tools (Skills, Marks, the transcript here) into one …: Repos and Tasks
+/// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
+/// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
+    // Skills shows while a home is named for it: the shots' made-up one.
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/skills/user");
+    let skills = ("OTTOSPACE_SKILLS_HOME", skills.to_str().unwrap());
+    // Tabs in panes, a transcript to be had: its cell folds too.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/drawer-rail-many/fixture.jsonl");
+    let env = [
+        ("OTTOSPACE_FEATURES", "skills,pane_tabs"),
+        skills,
+        ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1024x240"),
+    ];
+    let otto = Otto::launch_with("rail-more", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
+    let rails: Vec<String> =
+        otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
+
+    // The user's click: the tools beside the …, its foot on the …'s.
+    let user_click = |p: [f64; 2]| {
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
+        }
+    };
+    user_click(at(more, 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    let names: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
+    assert_eq!((menu["rail_tools"].as_bool(), names), (Some(true), vec!["skills", "marks", "transcript"]), "{menu}");
+    // The transcript's line does its cell's click: shown over the panes, again hidden.
+    for shown in [true, false] {
+        let menu = otto.drawn()["row_menu"].clone();
+        let menu = if menu.is_null() {
+            user_click(at(more, 0.5, 0.5));
+            otto.drawn()["row_menu"].clone()
+        } else {
+            menu
+        };
+        user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+        let state = otto.drawn();
+        assert_eq!(
+            (&state["drawer"]["transcript_left"], &state["row_menu"]),
+            (&json!(shown), &Value::Null),
+            "{}",
+            state["drawer"]
+        );
+    }
+    user_click(at(more, 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    let marks = rect(&menu["items"][1]["rect"]);
+    assert!(marks[0] >= more[0] + more[2] && marks[1] + marks[3] <= more[1] + more[3] + 1., "{marks:?} by {more:?}");
+    // Marks opens its section, and the list is gone.
+    user_click(at(marks, 0.5, 0.5));
+    let state = otto.drawn();
+    assert_eq!(
+        (&state["state"]["sidebar"], &state["row_menu"]),
+        (&json!("marks"), &Value::Null),
+        "{}",
+        state["row_menu"]
+    );
+    otto.user_key("escape");
+
+    // The keys: Repos, Tasks, then the … once, and round again.
+    otto.user_key("cmd-alt-left");
+    let focus = |keys: &str| otto.user_key(keys)["focus"].clone();
+    assert_eq!(focus("cmd-alt-left"), json!({"rail": "repos"}));
+    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
+    assert_eq!(focus("down"), json!({"rail": "repos"}));
+    assert_eq!(focus("up"), json!("rail_more"));
+    // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.
+    let listed = otto.user_key("cmd-alt-right");
+    assert_eq!((listed["row_menu"]["rail_tools"].as_bool(), &listed["row_menu"]["selected"]), (Some(true), &json!(0)));
+    let opened = otto.user_key("enter");
+    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 0})), "{}", opened["focus"]);
+    assert_eq!(opened["state"]["sidebar"], "skills");
+    drop(otto);
+
+    // At CI's size the tools are drawn whole.
+    let mut env = env;
+    env[3] = ("OTTOSPACE_E2E_WINDOW", "1024x674");
+    let otto = Otto::launch_with("rail-whole", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.wait_for("the tools drawn", |o| o.control_opt("rail:skills"));
+    assert!(otto.control_opt("rail:transcript").is_some());
+    assert!(otto.control_opt("rail:more").is_none());
+}
+
 /// How many processes run exactly `line`, e.g. "sleep 2931".
 fn running(line: &str) -> usize {
     let found = Command::new("pgrep").args(["-f", &format!("^{line}$")]).output().expect("pgrep");

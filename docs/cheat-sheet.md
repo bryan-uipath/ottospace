@@ -72,7 +72,7 @@ ottospace            # opens on the Repos list
 | I want to | Do |
 |---|---|
 | Open a section | Click its icon on the rail |
-| Collapse the bar, or open it again | ⌘⇧L (the section open last), ← in its header, or a click on the open section's icon; collapsed, a click on an icon opens that section |
+| Collapse the bar, or open it again | ⌘⇧L (the section open last), ← in its header, or a click on the open section's icon; collapsed, a click on an icon opens that section. A short window folds the rail's tools and the transcript into one …: click it for their list |
 | Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
 | Use it from the keyboard | ⌘⌃E (the open section, else the first), then `j` `k` move · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
 | Read the lists again | Close and open the section, or ⌘⌃E: Repos is read when it opens |

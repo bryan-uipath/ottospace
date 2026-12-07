@@ -640,7 +640,7 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Tasks,
@@ -666,6 +666,32 @@ impl Section {
             Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+        }
+    }
+
+    /// Its name in the state: `skills`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Repos => "repos",
+            Section::Projects => "projects",
+            Section::Tasks => "tasks",
+            Section::Routines => "routines",
+            Section::Skills => "skills",
+            Section::Calendar => "calendar",
+            Section::Marks => "marks",
+        }
+    }
+
+    /// Its words, as its cell's tooltip: `Skills`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Repos => "Repos",
+            Section::Projects => "Projects",
+            Section::Tasks => "Tasks",
+            Section::Routines => "Routines",
+            Section::Skills => "Skills",
+            Section::Calendar => "Calendar",
+            Section::Marks => "Marks",
         }
     }
 
@@ -784,6 +810,11 @@ pub enum Action {
     /// Open a rail section in the secondary bar. The open section's own button closes the bar.
     ToggleSection {
         section: Section,
+    },
+    /// How many rail cells the left rail holds under its divider, as the shell laid it out: too
+    /// few, its tools fold into one … (`Model::rail_folded`).
+    RailRoom {
+        cells: usize,
     },
     CloseSidebar,
     /// Open the pane picker. `items` is what the shell can offer right now. With `new_tab`,
@@ -3407,6 +3438,7 @@ impl Action {
             | Action::TalkKeys { on: false }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
@@ -4055,6 +4087,7 @@ impl Action {
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
             | Action::SidebarResize { .. }
+            | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::DialToggle
             | Action::TalkDrill { .. }
@@ -4984,6 +5017,9 @@ pub struct Model {
     pub list: Option<usize>,
     /// A rail that has the keyboard (`zones`). In list mode, as the section list.
     pub rail_focus: Option<zones::RailFocus>,
+    /// The left rail's room in cells (`Action::RailRoom`); none until drawn.
+    #[serde(skip)]
+    rail_room: Option<usize>,
     /// The row a section's list was left on.
     #[serde(skip)]
     list_kept: zones::KeptRow,
@@ -5286,9 +5322,10 @@ pub struct Model {
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
     #[serde(skip)]
     ended: Vec<(String, String, u64)>,
-    /// The sessions of the tasks read at start, and the first `now` after it (`settle_links`).
+    /// The sessions of the tasks read at start, each with when its agent ended (`None`: it ran at
+    /// the quit), and the first `now` after it (`settle_links`).
     #[serde(skip)]
-    left: (Vec<(String, String)>, Option<u64>),
+    left: (Vec<(String, String, Option<u64>)>, Option<u64>),
     /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
     #[serde(skip)]
     pub(crate) resume_left: Vec<crate::tasks::TaskId>,
@@ -5520,6 +5557,7 @@ impl Default for Model {
             compose: None,
             list: None,
             rail_focus: None,
+            rail_room: None,
             list_kept: zones::KeptRow::default(),
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
@@ -6755,6 +6793,8 @@ impl Model {
         let finished: Vec<TaskId> =
             fronts_were.into_iter().filter(|id| origin == Origin::User && !was_done(id)).collect();
         self.settle_tasks(undo && origin == Origin::User, &finished);
+        // A workspace its dismissed task let go of, with no tab left, goes too.
+        self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
@@ -7275,7 +7315,7 @@ impl Model {
         }
     }
 
-    fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
@@ -9142,6 +9182,10 @@ impl Model {
                     let now = self.now;
                     self.ended.retain(|(r, i, at)| (r, i) != (&runner, &id) && now.saturating_sub(*at) <= ENDED_MS);
                     self.ended.push((runner, id, now));
+                    // Kept with the task: so after a restart too.
+                    if let Some(task) = subject.task() {
+                        self.tasks.ended(task, now);
+                    }
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
@@ -9278,6 +9322,7 @@ impl Model {
             Action::TalkKeys { on } => self.talk_keys(on, effects),
             Action::TalkResize { width } => self.talk_width = talk::width(width),
             Action::SidebarResize { width } => self.sidebar_width = crate::sidebar::width(width),
+            Action::RailRoom { cells } => self.rail_room = Some(cells),
             Action::SidebarPin => self.sidebar_pinned = !self.sidebar_pinned,
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
@@ -9763,15 +9808,25 @@ impl Model {
 
     /// At start no agent of ours runs. A link kept as running is the last run's word: its task is
     /// the user's to look at, and follows its session again. What such a session's file shows
-    /// from before this run is no work of now (`ours_at`); a process that holds it still counts.
+    /// from before this run is no work of now (`ours_at`), nor what a stopped agent's shows from
+    /// before it ended (`Task::ended_at`); a process that holds it still counts.
     fn settle_links(&mut self) {
         let idle = |task: &&Task| !self.agent_runs(&Subject::Task(task.id));
+        // Up to when its file's writes are ours: this run's start (`None`), or its agent's end.
+        let until = |task: &Task| {
+            let link = task.session.as_ref()?;
+            let until = match link.state {
+                Some(State::Running) => None,
+                _ => Some(task.ended_at?),
+            };
+            Some((link.runner.clone(), link.id.clone(), until))
+        };
+        let left: Vec<_> = self.tasks.list.iter().filter(idle).filter_map(until).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
-        let links =
-            |task: &Task| Some((task.id, task.state == State::Running && !task.dismissed, task.session.clone()?));
-        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).filter_map(links).collect();
-        self.left = (links.iter().map(|(.., link)| (link.runner.clone(), link.id.clone())).collect(), None);
-        for (id, ran, _) in links {
+        let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
+        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
+        self.left = (left, None);
+        for (id, ran) in links {
             // Not a dismissed task's state: a state set would bring it back.
             if ran {
                 self.tasks.set_state(id, State::NeedsYou);
@@ -9802,9 +9857,14 @@ impl Model {
 
     /// `ours`, of a session by runner and id whose file last changed at `last`.
     fn ours_at(&self, runner: &str, id: &str, last: Option<u64>) -> bool {
-        // A restored task's session, not written since this run began: our agent ended with the app.
-        let before = self.left.1.is_some_and(|began| last.is_none_or(|last| last <= began));
-        if before && self.left.0.iter().any(|(r, i)| (r.as_str(), i.as_str()) == (runner, id)) {
+        // A restored task's session, not written since this run began (our agent ended with the
+        // app) or since its agent ended, a while ago at most (as `ended`).
+        let left = self.left.0.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
+        let until = left.and_then(|(.., until)| match until {
+            Some(at) => (self.now.saturating_sub(*at) <= ENDED_MS).then(|| at.saturating_add(ENDED_GRACE_MS)),
+            None => self.left.1,
+        });
+        if self.left.1.is_some() && until.is_some_and(|until| last.is_none_or(|last| last <= until)) {
             return true;
         }
         self.ended.iter().any(|(r, i, at)| {
@@ -13669,6 +13729,7 @@ mod tests {
         Action::Enter { .. },
         Action::Leave,
         Action::ToggleSection { .. },
+        Action::RailRoom { .. },
         Action::CloseSidebar,
         Action::OpenPicker { .. },
         Action::NewTab,
@@ -14157,6 +14218,7 @@ mod tests {
             Action::Enter { pane: 1 },
             Action::Leave,
             Action::ToggleSection { section: Section::Tasks },
+            Action::RailRoom { cells: 3 },
             Action::CloseSidebar,
             Action::OpenPicker { axis: Right, new_tab: false, items: Vec::new() },
             Action::NewTab,
@@ -20673,6 +20735,49 @@ mod tests {
         let t = &m.chat(&task).expect("the same").transcript;
         assert!(t.live && !t.past && t.items().len() == 3, "its past stays above: {t:?}");
         assert_eq!(m.watch_target(), None);
+    }
+
+    /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its
+    /// agent ended. Its file's writes up to then are ours after a restart: it is gone on with.
+    /// One written after (another terminal took it over, the app closed) is not.
+    #[test]
+    fn a_task_whose_agent_was_stopped_before_the_quit_is_gone_on_with_after_a_restart() {
+        const NOW: u64 = 9_000_000;
+        const ENDED: u64 = NOW - 5_000;
+        let kept = format!(
+            r#"{{"id":7,"title":"app","state":"needs_you","priority":3,"repo":"/code/app","created":1,"ended_at":{ENDED},
+                "session":{{"runner":"codex","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let restored = |found: Found| {
+            let mut m = Model::default();
+            m.update(Action::SetRepos { repos: listed() });
+            m.update(Action::ToggleSection { section: Section::Tasks });
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::Tick { now: NOW });
+            m.update(Action::SetSessions { found: vec![found], day: 0 });
+            m.update(Action::TaskTalk { id: 7 });
+            m
+        };
+        let states = |m: &Model| m.tasks.get(7).map(|task| (task.state, task.session.as_ref().and_then(|l| l.state)));
+        let idle = session("codex", IDLE, "/code/app/crates/core", false, 1_000);
+        // Our agent's last write, a moment before it ended. A runner that records no process (Codex).
+        let ours = Found { repo: "/code/app".into(), active: true, last_activity: Some(ENDED - 1_000), ..idle };
+        let mut m = restored(ours.clone());
+        assert_eq!((states(&m), m.talk_note()), (Some((State::NeedsYou, Some(State::NeedsYou))), None));
+        assert_eq!(m.update(Action::TalkStart), [resumed(Subject::Task(7), "codex", IDLE, "/code/app/crates/core")]);
+        // That agent ends in turn: when is kept with its task.
+        let task = Subject::Task(7);
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: NOW }.sent_by(Origin::System));
+        m.update(Action::Tick { now: NOW + 5_000 });
+        m.update(Action::AgentExited { task }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(7).and_then(|task| task.ended_at), Some(NOW + 5_000));
+        // Written after it ended, before this start, or since: another terminal is on it.
+        for last in [NOW - 1_000, NOW + 1] {
+            let mut m = restored(Found { last_activity: Some(last), ..ours.clone() });
+            assert_eq!(states(&m), Some((State::Running, Some(State::Running))), "{last}");
+            assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")), "{last}");
+            assert_eq!(m.update(Action::TalkStart), [], "{last}");
+        }
     }
 
     #[test]
