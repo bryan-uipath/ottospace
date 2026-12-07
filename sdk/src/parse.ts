@@ -144,6 +144,7 @@ import type {
   Layout,
   Mark,
   MarkInput,
+  DiffComment,
   MarkReply,
   MarksReply,
   SettingsReply,
@@ -625,7 +626,13 @@ function viewer(value: unknown, at: string): Viewer {
     const marked = fields(o.marked, `${at}.marked`);
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
+  if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
   return view;
+}
+
+function diffComment(value: unknown, at: string): DiffComment {
+  const o = fields(value, at);
+  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`) };
 }
 
 function explorerShape(value: unknown, at: string): ExplorerShape {
@@ -2289,6 +2296,7 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
+  if (o.type === "comment") return { type: "comment", pane: num(o.pane, `${at}.pane`), comment: orNull(num)(o.comment, `${at}.comment`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);
 }
 
@@ -2472,6 +2480,7 @@ function model(value: unknown, at: string): Model {
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
     slot_dialog: orNull(slotDialog)(o.slot_dialog, `${at}.slot_dialog`),
     viewers: map(viewer)(o.viewers, `${at}.viewers`),
+    diff_comments: list(diffComment)(o.diff_comments, `${at}.diff_comments`),
     // Absent from an older build's reply: none open.
     decisions: o.decisions === undefined ? null : orNull(decisions)(o.decisions, `${at}.decisions`),
     // Absent from an older build's reply: not open.

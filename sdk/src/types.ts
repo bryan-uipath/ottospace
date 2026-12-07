@@ -369,6 +369,17 @@ export interface Viewer {
   playing: boolean | null;
   /** Shows the file's change since the last commit, not the file (`review`): `top` is a row. */
   diff: boolean;
+  /** Rows picked to comment on (`V`, `diff_comments`): where it started and where its cursor is, from 0. */
+  select?: [number, number];
+}
+
+/** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
+export interface DiffComment {
+  id: number;
+  /** On a diff's rows, or a file's lines. */
+  diff: boolean;
+  /** Its first and last row, from 0. */
+  rows: [number, number];
 }
 
 /** An explorer pane's shape: its rows, the row selected, folders open and being read, rows git marks. */
@@ -1656,7 +1667,9 @@ export type MarkInput =
   /** An open tab's name is being typed in the tab (`tab`: its id; the user's alone). */
   | { type: "tab"; tab: number; text: string }
   /** A new worktree's branch is being typed in the rows of the repository at `repo` (the user's alone). */
-  | { type: "worktree"; repo: string; text: string };
+  | { type: "worktree"; repo: string; text: string }
+  /** A comment on viewer `pane`'s selection is being typed (`diff_comments`), `comment`'s if it writes one again. Never its words. */
+  | { type: "comment"; pane: PaneId; comment: number | null };
 
 /** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
@@ -1854,6 +1867,8 @@ export interface Model {
   slot_dialog: SlotDialog | null;
   /** Each file viewer's view, by pane id. */
   viewers: Record<string, Viewer>;
+  /** Comments on viewers' rows, every workspace's. */
+  diff_comments: DiffComment[];
   /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */

@@ -71,6 +71,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       offer_list: null,
       slot_dialog: null,
       viewers: {},
+      diff_comments: [],
       decisions: null,
       focus_edit: null,
       zoom: null,

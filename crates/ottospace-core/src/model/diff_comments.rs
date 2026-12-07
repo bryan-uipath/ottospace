@@ -84,6 +84,8 @@ impl Model {
             }
             ("escape", Some(_)) if view.pending.pending().is_none() => view.select = None,
             ("d", Some(_)) => view.delete = true,
+            // Vim's `o`: the other end moves next.
+            ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => self.comment_open(id),
             (_, Some([anchor, cursor])) => match view.pending.press(key) {
                 Press::Move { motion, count } => {
@@ -118,7 +120,7 @@ impl Model {
             && view.selectable()
             && match view.select {
                 None => key == "V",
-                Some(_) => matches!(key, "V" | "escape" | "c" | "d") || view.pending.takes(key),
+                Some(_) => matches!(key, "V" | "escape" | "c" | "d" | "o") || view.pending.takes(key),
             }
     }
 
@@ -249,6 +251,8 @@ mod tests {
         let (mut m, pane) = diff();
         keys(&mut m, &["V", "1", "5", "j"]);
         assert_eq!((m.viewers[&pane].select, m.viewers[&pane].top), (Some([0, 15]), 6));
+        keys(&mut m, &["o", "3", "j"]);
+        assert_eq!(m.viewers[&pane].selected(), Some([3, 15]), "o: the start moves");
         keys(&mut m, &["escape"]);
         assert_eq!(m.viewers[&pane].select, None);
     }

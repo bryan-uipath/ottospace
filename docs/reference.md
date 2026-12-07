@@ -1286,6 +1286,12 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
+- **Diff comments** (`diff_comments` flag) in a diff or a file's viewer (not markdown drawn):
+  **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
+  comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
+  it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
+  and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
+  state has their rows, never their words.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else

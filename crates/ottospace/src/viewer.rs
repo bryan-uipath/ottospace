@@ -383,7 +383,7 @@ pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     }
     match key.key_char.as_deref() {
         Some(typed) if typed.chars().count() == 1 && !typed.chars().any(char::is_control) => Some(typed.to_string()),
-        _ if key.key == "g" && m.shift => Some("G".into()),
+        _ if matches!(key.key.as_str(), "g" | "v") && m.shift => Some(key.key.to_uppercase()),
         _ => Some(key.key.clone()),
     }
 }
@@ -727,6 +727,7 @@ impl Workspace {
                 if let Some(noted) = &noted {
                     noted.borrow_mut().remove(&crate::Mark::ViewerMarked(id));
                 }
+                let notes = self.row_notes(id);
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
                     lines.len(),
@@ -764,6 +765,7 @@ impl Workspace {
                                         noted.as_ref().filter(|_| marked.as_ref().is_some_and(|m| m.start == at)),
                                         |row, noted| row.child(crate::shown_mark(noted, crate::Mark::ViewerMarked(id))),
                                     )
+                                    .map(|row| notes.on(row, at))
                                     .flex()
                                     .gap_3()
                                     .whitespace_nowrap()
@@ -788,7 +790,7 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let list = diff_rows(id, patch.clone(), marks.clone())
+                let list = diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id))
                     .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                     .size_full()
                     .px_2()
@@ -804,7 +806,77 @@ impl Workspace {
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
-        pane.child(body).into_any_element()
+        pane.child(body).children(self.comment_foot(id, cx)).into_any_element()
+    }
+
+    /// Viewer `id`'s selection and commented rows, as its rows draw them.
+    fn row_notes(&self, id: PaneId) -> RowNotes {
+        let picked = self.model.viewer(id).and_then(|view| view.selected());
+        RowNotes { picked, noted: Rc::new(self.model.viewer_comments(id).iter().map(|c| c.rows).collect()) }
+    }
+
+    /// Over the viewer's foot: the comment being typed, else the one the selection is on, else
+    /// how many the file has. Over its last rows, never moving them.
+    fn comment_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        let comments = self.model.viewer_comments(id);
+        let picked = self.model.viewer(id).and_then(|view| view.selected());
+        let on = picked.and_then(|[first, last]| comments.iter().find(|c| c.rows[0] <= last && first <= c.rows[1]));
+        let said: gpui::AnyElement = if typing {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(theme::TEXT))
+                .child(self.render_field("comment", cx))
+                .into_any_element()
+        } else if let Some(c) = on {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(theme::TEXT))
+                .child(crate::cut_text(c.text.clone()))
+                .into_any_element()
+        } else if picked.is_some() {
+            div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
+        } else if !comments.is_empty() {
+            let n = comments.len();
+            let said = format!("{n} comment{} · ]n next · V selects", if n == 1 { "" } else { "s" });
+            div().text_color(rgb(theme::MUTED)).child(said).into_any_element()
+        } else {
+            return None;
+        };
+        // Lines, not rows: a diff's by its rows' numbers (the new side's, else the old's).
+        let line = |row: u32| match self.viewers.get(&id).map(|view| &view.body) {
+            Some(Body::Diff(patch, _)) => match patch.rows.get(row as usize) {
+                Some(review::Row::Line { old, new, .. }) => new.or(*old),
+                _ => None,
+            },
+            _ => Some(row + 1),
+        };
+        let rows = picked.and_then(|[first, last]| {
+            let (first, last) = ((first..=last).find_map(line)?, (first..=last).rev().find_map(line)?);
+            Some(if first == last { format!("{first}") } else { format!("{first}–{last}") })
+        });
+        Some(
+            div()
+                .absolute()
+                .left_2()
+                .right_2()
+                .bottom_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(theme::RAISED))
+                .border_1()
+                .border_color(rgb(if typing { theme::PRIMARY } else { theme::BORDER }))
+                .text_xs()
+                .child(div().flex_none().text_color(rgb(theme::PRIMARY)).child("✎"))
+                .child(said)
+                .children(rows.map(|rows| div().flex_none().text_color(rgb(theme::MUTED)).child(rows))),
+        )
     }
 
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
@@ -853,7 +925,28 @@ impl Workspace {
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines folded before it; a line
 /// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
-fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>) -> gpui::UniformList {
+/// A viewer's rows' comment marks: the selection, tinted; commented rows, a bar at their left.
+#[derive(Clone)]
+struct RowNotes {
+    picked: Option<[u32; 2]>,
+    noted: Rc<Vec<[u32; 2]>>,
+}
+
+impl RowNotes {
+    fn on(&self, row: gpui::Div, at: usize) -> gpui::Div {
+        let at = at as u32;
+        let within = |[first, last]: [u32; 2]| first <= at && at <= last;
+        let picked = self.picked.is_some_and(within);
+        let noted = self.noted.iter().copied().any(within);
+        row.relative()
+            .when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6)))
+            .when(noted, |row| {
+                row.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(rgb(theme::PRIMARY)))
+            })
+    }
+}
+
+fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>, notes: RowNotes) -> gpui::UniformList {
     let most = (patch.rows.iter())
         .filter_map(|row| match row {
             review::Row::Line { old, new, .. } => (*old).max(*new),
@@ -866,73 +959,81 @@ fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>) ->
     let count = patch.rows.len() + usize::from(patch.cut);
     uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
         range
-            .map(|at| match patch.rows.get(at) {
-                None => div()
-                    .h(px(LINE))
-                    .px_2()
-                    .text_color(rgb(theme::MUTED))
-                    .child(format!("Cut at {} rows: open the file in a terminal for the rest", review::MAX_ROWS)),
-                Some(row) => match row {
-                    review::Row::Hunk { skipped, old, new } => {
-                        let said = match skipped {
-                            0 => format!("@@ -{old} +{new}"),
-                            1 => format!("⋯ 1 unchanged line · @@ -{old} +{new}"),
-                            n => format!("⋯ {n} unchanged lines · @@ -{old} +{new}"),
-                        };
-                        div()
-                            .h(px(LINE))
-                            .min_w(gpui::relative(1.))
-                            .flex()
-                            .items_center()
-                            .px_2()
-                            .bg(rgb(theme::RAISED))
-                            .text_color(rgb(theme::MUTED))
-                            .whitespace_nowrap()
-                            .child(SharedString::from(said))
-                    }
-                    review::Row::Line { sign, old, new, text } => {
-                        let line: String = text.chars().take(MAX_DRAWN).collect();
-                        let runs = marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line));
-                        let styles: Vec<_> = runs
-                            .into_iter()
-                            .map(|(range, token)| {
-                                let colour = rgb(highlight::colour(token)).into();
-                                (range, HighlightStyle { color: Some(colour), ..Default::default() })
-                            })
-                            .collect();
-                        // The drawer's diff cards' marks and colours.
-                        let (mark, tint) = match sign {
-                            Sign::Added => ("+", Some(theme::PICK)),
-                            Sign::Removed => ("−", Some(theme::ERROR)),
-                            _ => (" ", None),
-                        };
-                        let number = |n: &Option<u32>| {
-                            div()
-                                .flex_none()
-                                .w(width)
-                                .text_right()
-                                .text_color(rgb(theme::MUTED))
-                                .child(SharedString::from(n.map(|n| n.to_string()).unwrap_or_default()))
-                        };
-                        div()
-                            .h(px(LINE))
-                            .min_w(gpui::relative(1.))
-                            .flex()
-                            .gap_2()
-                            .whitespace_nowrap()
-                            .when_some(tint, |row, tint| row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12)))
-                            .child(number(old))
-                            .child(number(new))
-                            .child(
-                                div().flex_none().w(px(8.)).text_color(rgb(tint.unwrap_or(theme::MUTED))).child(mark),
-                            )
-                            .child(
+            .map(|at| {
+                notes.on(
+                    match patch.rows.get(at) {
+                        None => div().h(px(LINE)).px_2().text_color(rgb(theme::MUTED)).child(format!(
+                            "Cut at {} rows: open the file in a terminal for the rest",
+                            review::MAX_ROWS
+                        )),
+                        Some(row) => match row {
+                            review::Row::Hunk { skipped, old, new } => {
+                                let said = match skipped {
+                                    0 => format!("@@ -{old} +{new}"),
+                                    1 => format!("⋯ 1 unchanged line · @@ -{old} +{new}"),
+                                    n => format!("⋯ {n} unchanged lines · @@ -{old} +{new}"),
+                                };
                                 div()
-                                    .text_color(rgb(theme::TEXT))
-                                    .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
-                            )
-                    }
-                },
+                                    .h(px(LINE))
+                                    .min_w(gpui::relative(1.))
+                                    .flex()
+                                    .items_center()
+                                    .px_2()
+                                    .bg(rgb(theme::RAISED))
+                                    .text_color(rgb(theme::MUTED))
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(said))
+                            }
+                            review::Row::Line { sign, old, new, text } => {
+                                let line: String = text.chars().take(MAX_DRAWN).collect();
+                                let runs = marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line));
+                                let styles: Vec<_> = runs
+                                    .into_iter()
+                                    .map(|(range, token)| {
+                                        let colour = rgb(highlight::colour(token)).into();
+                                        (range, HighlightStyle { color: Some(colour), ..Default::default() })
+                                    })
+                                    .collect();
+                                // The drawer's diff cards' marks and colours.
+                                let (mark, tint) = match sign {
+                                    Sign::Added => ("+", Some(theme::PICK)),
+                                    Sign::Removed => ("−", Some(theme::ERROR)),
+                                    _ => (" ", None),
+                                };
+                                let number = |n: &Option<u32>| {
+                                    div()
+                                        .flex_none()
+                                        .w(width)
+                                        .text_right()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(SharedString::from(n.map(|n| n.to_string()).unwrap_or_default()))
+                                };
+                                div()
+                                    .h(px(LINE))
+                                    .min_w(gpui::relative(1.))
+                                    .flex()
+                                    .gap_2()
+                                    .whitespace_nowrap()
+                                    .when_some(tint, |row, tint| row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12)))
+                                    .child(number(old))
+                                    .child(number(new))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(8.))
+                                            .text_color(rgb(tint.unwrap_or(theme::MUTED)))
+                                            .child(mark),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(theme::TEXT))
+                                            .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
+                                    )
+                            }
+                        },
+                    },
+                    at,
+                )
             })
             .collect()
     })
