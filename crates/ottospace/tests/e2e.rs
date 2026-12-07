@@ -298,6 +298,20 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn with_both_previews_a_tasks_conversation_fills_its_place_and_no_box_covers_it() {
+    // As a new install (7c): tabs in panes and the box in an empty place, both on.
+    let otto = Otto::launch_with("previews", &[("OTTOSPACE_FEATURES", "place_box,pane_tabs")]);
+    otto.call(json!({"cmd": "task_new", "line": "made-up task"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let r = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let kinds: Vec<String> =
+        r["state"]["panes"].as_array().into_iter().flatten().map(|p| p["kind"]["type"].to_string()).collect();
+    assert_eq!(kinds, ["\"conversation\""], "its conversation fills its place");
+    assert!(r["state"]["compose"].is_null(), "no box over it: {}", r["state"]["compose"]);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
     for _ in 0..3 {
@@ -11771,6 +11785,35 @@ fn the_inspector_shows_a_trees_counts_and_roles_never_its_text() {
     assert!(otto.call(json!({"cmd": "close", "pane": 1}))["inspector"].is_null());
 }
 
+/// Tabs in panes (`pane_tabs`): the inspector is a pane beside the one it reads, its rows drawn
+/// in it, no drawer; ⌘W on it closes the inspector.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_the_inspector_is_a_pane_beside_its_own() {
+    let otto = Otto::launch_with("inspector-pane", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let root =
+        json!({"role": "AXWindow", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "children": [{"role": "AXButton"}]});
+    let truncated = json!({"depth": false, "nodes": false, "timeout": false});
+    let tree = json!({"root": root, "count": 2, "truncated": truncated});
+    otto.call(json!({"cmd": "inspector_fixture", "app": "Fixture", "tree": tree}));
+    let r = otto.wait_for("the inspector's pane", |o| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        let pane = panes.iter().find(|p| p["kind"]["type"] == "inspector")?;
+        (pane["kind"]["of"] == 1).then(|| (r.clone(), pane["id"].to_string()))
+    });
+    let (r, pane) = r;
+    assert!(r["overlays"]["drawer"].is_null(), "no drawer: {}", r["overlays"]);
+    assert_eq!(r["state"]["focused"].to_string(), pane, "focused");
+    // Its filter has the keys, as the drawer's on a click; ⎋ leaves it, the inspector open.
+    assert!(!otto.user_key("escape")["inspector"].is_null(), "⎋ closed it");
+    let (b, row) = (rect(&r["bounds"][&pane]), otto.control("inspector-row:0"));
+    assert!(row[0] >= b[0] - 1. && row[0] + row[2] <= b[0] + b[2] + 1., "drawn in its pane: {row:?} in {b:?}");
+    let closed = otto.user_key("cmd-w");
+    assert!(closed["inspector"].is_null(), "{}", closed["inspector"]);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_tab_strip_ends_where_the_panes_end_and_its_buttons_stay_in_view() {
@@ -13489,10 +13532,10 @@ fn start_two_asking(otto: &Otto) {
     otto.wait_for("the second question card", |o| asks(o, "2").then_some(()));
 }
 
-fn decisions_setup(name: &str) -> (Otto, PathBuf, PathBuf) {
+fn decisions_setup(name: &str, extra: &[(&str, &str)]) -> (Otto, PathBuf, PathBuf) {
     let questions = json!([{"question": "Which colour?", "header": "Colour", "multiSelect": false,
         "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]);
-    let (root, record, env) = native_setup(name, &ask_fixtures(questions), &[]);
+    let (root, record, env) = native_setup(name, &ask_fixtures(questions), extra);
     let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "pick a colour >app"}));
@@ -13512,7 +13555,7 @@ fn decisions(o: &Otto) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_answers_card_by_card_and_closes_after_the_last() {
-    let (otto, record, root) = decisions_setup("decisions");
+    let (otto, record, root) = decisions_setup("decisions", &[]);
     let from = otto.call(json!({"cmd": "state"}))["state"]["active"].clone();
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
@@ -13546,6 +13589,33 @@ fn decisions_answers_card_by_card_and_closes_after_the_last() {
     let list = j["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
     let needs = list.iter().find(|t| t["id"] == *task).map(|t| t["state"].clone());
     assert!(j["state"]["decisions"].is_null() && needs == Some(json!("needs_you")), "{}", j["state"]["talk"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Tabs in panes (`pane_tabs`): Decisions opens on its card alone; ⌘L splits the card's
+/// conversation beside the card, both on show, no drawer.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_tabs_in_panes_decisions_talks_the_card_over_beside_it() {
+    let (otto, _, root) = decisions_setup("decisions-panes", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.user_key("cmd-j");
+    otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
+    let kinds = |r: &Value| -> Vec<String> {
+        let leaves = r["state"]["layout"].to_string();
+        let panes = r["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let shown = |p: &&Value| leaves.contains(&p["id"].to_string());
+        panes.iter().filter(shown).map(|p| p["kind"]["type"].as_str().unwrap_or("").to_string()).collect()
+    };
+    let open = otto.drawn();
+    assert_eq!(kinds(&open), ["decision"], "the card alone: {}", open["state"]["panes"]);
+    let talked = otto.user_key("cmd-l");
+    let mut shown = kinds(&talked);
+    shown.sort();
+    assert_eq!(shown, ["conversation", "decision"], "beside it: {}", talked["state"]["layout"]);
+    let drawn = otto.drawn();
+    assert!(drawn["overlays"]["drawer"].is_null(), "no drawer: {}", drawn["overlays"]);
+    assert!(decisions(&otto).is_object(), "Decisions stays");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -13588,7 +13658,7 @@ fn decisions_put_this_weeks_focus_first() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_skip_and_later_send_nothing() {
-    let (otto, record, root) = decisions_setup("decisions-skip");
+    let (otto, record, root) = decisions_setup("decisions-skip", &[]);
     otto.user_key("cmd-j");
     let open = otto.wait_for("Decisions", |o| Some(decisions(o)).filter(|d| d.is_object()));
     otto.user_key("s");
@@ -13614,7 +13684,7 @@ fn decisions_skip_and_later_send_nothing() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn decisions_refuses_a_client() {
-    let (otto, record, root) = decisions_setup("decisions-client");
+    let (otto, record, root) = decisions_setup("decisions-client", &[]);
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-j"}));
     assert!(reply["state"]["decisions"].is_null(), "{reply}");
     assert_eq!(reply["notice"], "only the user opens, answers, skips, puts off or closes Decisions");
@@ -14702,6 +14772,42 @@ fn the_working_line_sweeps_a_verb_while_the_agent_thinks() {
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// The working line counts the turn's output tokens: none until a count comes, then its
+/// messages' usage; it goes with the turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_working_line_counts_the_turns_output_tokens() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut fixtures = finish_fixtures();
+    let event = |event: &str| format!(r#"{{"type":"stream_event",{S},"event":{event}}}"#);
+    // The second turn streams, then its one message's usage comes; it runs until stopped.
+    fixtures[1].1 = [
+        event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Working"}}"#),
+        r#"{"_sleep":3}"#.into(),
+        event(r#"{"type":"message_start","message":{"id":"made-up-id","usage":{"output_tokens":1}}}"#),
+        event(r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":4200}}"#),
+    ]
+    .join("\n");
+    let (root, _record, env) = native_setup("tokens", &fixtures, &[]);
+    let otto = launch_env("tokens", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the first reply", |o| (finish(o)["offered"] == true).then_some(()));
+    let working = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["working"].clone();
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("g o enter");
+    let first = otto.wait_for("a working line", |o| Some(working(o)).filter(Value::is_object));
+    assert_eq!(first["tokens"], Value::Null, "none until a count comes: {first}");
+    otto.wait_for("the turn's tokens", |o| (working(o)["tokens"] == 4200).then_some(()));
+    otto.user_key("escape");
+    otto.user_key("escape");
+    otto.wait_for("the interrupt", |o| working(o).is_null().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Made-up stream-json for Done and Later: a first turn that replies and ends; a second
@@ -21336,7 +21442,7 @@ fn a_read_flashes_and_a_search_sweeps_then_lights_what_it_found() {
             r#"{"_sleep":4}"#.into(),
             call("r1", "Read", json!({"file_path": app.join("docs/a.md")})),
             result("r1", "ok"),
-            r#"{"_sleep":2}"#.into(),
+            r#"{"_sleep":3}"#.into(),
             call("g1", "Grep", json!({"pattern": "x", "path": app.join("src")})),
             r#"{"_sleep":0.3}"#.into(),
             result("g1", &found),

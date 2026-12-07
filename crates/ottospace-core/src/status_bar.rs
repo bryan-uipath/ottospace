@@ -46,7 +46,8 @@ pub fn place(pane: Option<&Pane>, cwd: Option<&str>) -> Option<Place> {
         | Kind::Web { .. }
         | Kind::WebTools { .. }
         | Kind::Page { .. }
-        | Kind::Conversation { .. } => None,
+        | Kind::Conversation { .. }
+        | Kind::Inspector { .. } => None,
     }
 }
 

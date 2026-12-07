@@ -253,10 +253,17 @@ never an origin of its own.
      with ⌘T at Home, to make a blank workspace once the Workspaces section goes.
    - 7b, as built: the capture key's draft is the new-task box's, as ✎'s (`capture_start`): the box
      opens centred if closed, no bar opens, ↵ after marking is the box with the capture a pill.
-   - 7b': the inspector a tab of the focused pane.
-   - 7c: the flag on by default. 7d: the old top-row tabs and the drawer deleted.
-
-## Open questions
-
-- **The drawer's other surface.** The accessibility inspector (Developer: a hosted app's tree)
-  shows in the drawer today (a capture's draft is the box's, 7b). Proposed: a pane of its own.
+   - 7b', as built: the inspector is a pane beside the one it reads (`Kind::Inspector`,
+     `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
+     rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
+   - 7c, as built: the flag a preview, on by default (`features.pane_tabs: false` turns it off).
+     With `place_box`, the other preview, a task's space is an empty place only until its
+     conversation's pane fills it: the box opened there is put aside (`settle_place_box`).
+   - 7d: the old top-row tabs and the drawer deleted, in three:
+     - 7d1, as built: nothing the drawer still showed under the flag needs it. A session opened at
+       Home or Decisions has a space of its own, its conversation a pane (no look in place there).
+       Decisions opens on its card alone; ⌘L splits the card's conversation beside it, which
+       Decisions' end closes (the talk going on in its workspace). Every box is centred: a client's,
+       ⌃G's editor in its frame; the fresh start opens no drawer.
+     - 7d2: the flag retired, its off branches deleted, the e2e tests on top-row tabs or the drawer moved.
+     - 7d3: the drawer's and the top row's tabs' code, state fields, SDK and guide deleted.

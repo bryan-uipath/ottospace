@@ -39,7 +39,9 @@ impl Model {
     /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
         let here = self.box_place();
-        self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
+        // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
+        let own = self.compose_centred && !self.edits_compose();
+        own && self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
@@ -50,13 +52,20 @@ impl Model {
     }
 
     /// The user arrived at an empty place: its box opens at its foot, with the line put aside
-    /// there before. Once per arrival: after Esc it stays blurred until the user asks.
-    pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
+    /// there before. Once per arrival: after Esc it stays blurred until the user asks. True: it
+    /// opened the box. `opened`: this step's earlier call did.
+    pub(super) fn settle_place_box(&mut self, origin: Origin, opened: bool, effects: &mut Vec<Effect>) -> bool {
         let here = self.box_place();
         if here == self.place_seen {
-            return;
+            return false;
         }
-        self.place_seen = here;
+        let left = std::mem::replace(&mut self.place_seen, here);
+        // The place filled in the step that opened its box (a conversation's pane, `pane_tabs`): the
+        // box is put aside. Not one the user has typed in since, nor one moved away from (pinned).
+        let on_show = self.tabs.get(self.active).map(|tab| tab.id);
+        if opened && here.is_none() && on_show == left {
+            self.put_compose_aside();
+        }
         // Only the user's own move takes the keyboard, and only from nothing else holding it.
         let free = self.compose.is_none()
             && self.mode() == Mode::Normal
@@ -67,7 +76,9 @@ impl Model {
             self.by_user = true;
             self.open_box(String::new(), true, effects);
             self.by_user = false;
+            return true;
         }
+        false
     }
 }
 
@@ -94,6 +105,18 @@ mod tests {
 
     fn line(m: &Model) -> Option<String> {
         m.compose_line().cloned()
+    }
+
+    /// A place filled later (a window arriving, a client's pane): the box the user types in stays.
+    #[test]
+    fn a_later_fill_leaves_the_box_the_user_types_in() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "half a thought");
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::Socket));
+        assert!(m.box_place().is_none(), "filled");
+        assert_eq!(line(&m).as_deref(), Some("half a thought"));
+        assert!(m.compose.is_some());
     }
 
     /// The user's ⌘T arrives at an empty place: the box is open at its foot, typing.

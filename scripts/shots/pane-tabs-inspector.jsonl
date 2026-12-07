@@ -1,0 +1,8 @@
+# Tabs in panes: the inspector is a pane beside the app pane it reads, not the drawer. Made-up tree.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
+{"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"click":"top:new_workspace"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"inspector_fixture","app":"Fixture","tree":{"root":{"role":"AXWindow","title":"Invoices","frame":{"x":0,"y":0,"w":800,"h":600},"children":[{"role":"AXToolbar","children":[{"role":"AXButton","title":"New invoice"},{"role":"AXButton","title":"Export"}]},{"role":"AXTable","title":"Invoices","children":[{"role":"AXRow","children":[{"role":"AXStaticText","value":"INV-1042"},{"role":"AXStaticText","value":"Paid"}]},{"role":"AXRow","children":[{"role":"AXStaticText","value":"INV-1043"},{"role":"AXStaticText","value":"Due"}]}]},{"role":"AXTextField","title":"Search"}]},"count":11,"truncated":{"depth":false,"nodes":false,"timeout":false}}}
+{"settle":800}
+{"shot":"inspector"}

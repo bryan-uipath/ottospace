@@ -460,7 +460,7 @@ fn decayed(weight: f64, then: u64, now: u64) -> f64 {
 }
 
 /// A running time: `0:14`, `12:05`, from an hour `1h02` (it fits inside the ring).
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..3600 => format!("{}:{:02}", s / 60, s % 60),

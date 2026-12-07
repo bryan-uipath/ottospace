@@ -78,10 +78,11 @@ export interface NativeChat {
   context: { items: number; via: "server" | "system_prompt" | "nowhere"; tools: number; briefed: boolean; folder: boolean; open: boolean } | null;
 }
 
-/** The working line: the verb it shows (null: it shows the call the turn waits on), and whether it sweeps (not under Reduce Motion, nor while the agent waits on the user). */
+/** The working line: the verb it shows (null: it shows the call the turn waits on), whether it sweeps (not under Reduce Motion, nor while the agent waits on the user), and the turn's output tokens (null until a count comes). */
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+  tokens: number | null;
 }
 
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
@@ -315,6 +316,8 @@ export type PaneKind =
   | { type: "web" }
   /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
   | { type: "web_tools"; of: number }
+  /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
+  | { type: "inspector"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
   /** A page of ottospace's own: a routine run's HTML report, by its task. */

@@ -97,6 +97,9 @@ pub enum Kind {
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
     /// (`settle_talk_pane`).
     Conversation { subject: Subject },
+    /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
+    /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
+    Inspector { of: PaneId },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -3000,6 +3003,7 @@ impl Action {
                     | Kind::WebTools { .. }
                     | Kind::Page { .. }
                     | Kind::Conversation { .. }
+                    | Kind::Inspector { .. }
             )
         )
     }
@@ -4867,6 +4871,7 @@ pub mod decisions;
 pub mod displays;
 mod filed;
 pub mod focus;
+pub mod inspector_pane;
 pub mod rail;
 pub mod spaces;
 pub mod stacks;
@@ -6772,7 +6777,7 @@ impl Model {
         self.settle_selected();
         self.settle_zoom();
         // Once the tab on show is known, before what the box's opening changes is settled.
-        self.settle_place_box(origin, &mut effects);
+        let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
         for effect in &effects {
             if let Effect::Opened(pane) = effect {
@@ -6789,7 +6794,7 @@ impl Model {
         if self.annotated().is_some() {
             self.settle_capture(&mut effects);
         }
-        self.settle_place_box(origin, &mut effects);
+        self.settle_place_box(origin, placed, &mut effects);
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
@@ -6805,7 +6810,13 @@ impl Model {
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
-        if origin != Origin::User && self.drawer_collapsed() && !self.drawer_opens() && self.welcome() {
+        // No drawer with tabs in panes.
+        if origin != Origin::User
+            && self.drawer_collapsed()
+            && !self.drawer_opens()
+            && self.welcome()
+            && !self.tools_left()
+        {
             self.folded = Some(rail::Folded::Box);
         }
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
@@ -6910,13 +6921,17 @@ impl Model {
         }
         // The inspector's filter gives the keyboard back on the user's other moves.
         // ← and → leave it by the zones (`zones`), which know it had the keyboard.
-        let own_filter = matches!(
-            action,
-            Action::InspectorFilter { .. }
-                | Action::InspectorMove { .. }
-                | Action::FocusDir { dir: Dir::Left | Dir::Right }
-        ) || (matches!(action, Action::FieldEdit { .. })
-            && self.field().is_some_and(|(of, _)| of == "inspector"));
+        // In its pane (`pane_tabs`), a row's click or fold keeps the filter: the pane is focused.
+        let in_pane =
+            self.tools_left() && matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
+        let own_filter = in_pane
+            || matches!(
+                action,
+                Action::InspectorFilter { .. }
+                    | Action::InspectorMove { .. }
+                    | Action::FocusDir { dir: Dir::Left | Dir::Right }
+            )
+            || (matches!(action, Action::FieldEdit { .. }) && self.field().is_some_and(|(of, _)| of == "inspector"));
         if let Some(inspector) = self.inspector.as_mut().filter(|_| user && !own_filter) {
             inspector.filtering = false;
         }
@@ -7144,7 +7159,8 @@ impl Model {
             }
         }
         let view = self.drawer_view();
-        if !inspecting && view != drawer && view.shows() {
+        // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
+        if !inspecting && view != drawer && view.shows() && !self.features.on(Feature::PaneTabs) {
             self.inspector = None;
         }
         self.by_user = false;
@@ -7176,6 +7192,7 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        self.settle_inspector_pane(&mut effects);
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -8110,8 +8127,9 @@ impl Model {
             Action::SessionOpen { runner, id } => {
                 let pane = self.session(&runner, &id).and_then(|s| self.found_pane(s));
                 self.talk_to(Subject::Session { runner, id }, false, effects);
-                // It runs in a terminal of the tab on show: that one is focused too.
-                if let Some(pane) = pane {
+                // It runs in a terminal of the tab on show: that one is focused too. Not one left behind (its own space opened).
+                let shown = self.tabs.get(self.active).map(|tab| tab.id);
+                if let Some(pane) = pane.filter(|pane| self.tab_of(*pane) == shown) {
                     self.focus(pane, effects);
                 }
             }
@@ -8453,7 +8471,8 @@ impl Model {
                 self.palette_closed(effects);
             }
             Action::InspectorOpen { pane, app } => {
-                if self.pane(pane).is_some() {
+                // An inspector's own pane reads no window.
+                if self.pane(pane).is_some_and(|p| !matches!(p.kind, Kind::Inspector { .. })) {
                     self.inspector = Some(Inspector::new(pane, &app));
                     // The drawer it covers keeps its state, but not the keyboard.
                     if self.talk.as_ref().is_some_and(|talk| talk.keys) {
@@ -9923,10 +9942,16 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject));
+        // Tabs in panes: Home and Decisions hold no conversation pane, so a session gets a space of its own.
+        let paneless = self.features.on(Feature::PaneTabs) && matches!(self.space(), Owner::Home | Owner::Decisions);
+        let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
         } else if !card {
+            // A session `talk_to` let in (a hidden one's card) though no list has it: its space may be made.
+            if paneless && matches!(subject, Subject::Session { .. }) {
+                self.add_space(&self.subject_space(&subject));
+            }
             self.open_space(self.subject_space(&subject), effects);
             self.glance = None;
         }
@@ -10009,6 +10034,12 @@ impl Model {
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
+        // Its pane (`pane_tabs`) goes with it: else the task's would be a second.
+        for pane in &mut self.panes {
+            if let Kind::Conversation { subject } = &mut pane.kind {
+                rename(subject);
+            }
+        }
         let (was, now) = (Owner::of(&from), Owner::of(&to));
         let owners = self.tabs.iter_mut().map(|tab| &mut tab.space).chain(self.spaces.iter_mut().map(|s| &mut s.of));
         owners.filter(|of| **of == was).for_each(|of| *of = now.clone());
@@ -10173,6 +10204,10 @@ impl Model {
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away.
+        // Tabs in panes: no drawer, so a client's box and the editor's are centred too.
+        if self.tools_left() {
+            return self.compose_host() == Some(Host::Drawer) && !self.pen_marking();
+        }
         let drawers = self.edits_compose() || self.welcome() || self.pen_marking();
         self.compose_centred && self.compose_host() == Some(Host::Drawer) && !drawers
     }
@@ -10284,7 +10319,8 @@ impl Model {
                 | Kind::Web { .. }
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
-                | Kind::Conversation { .. } => {}
+                | Kind::Conversation { .. }
+                | Kind::Inspector { .. } => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -12676,6 +12712,7 @@ impl Model {
             Kind::WebTools { .. } => Some("a page's DevTools"),
             Kind::Page { .. } => Some("a page"),
             Kind::Conversation { .. } => Some("a conversation"),
+            Kind::Inspector { .. } => Some("the accessibility inspector"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -13240,6 +13277,9 @@ impl Model {
         self.slots.remove(&id);
         self.edited.retain(|pane| *pane != id);
         self.talk_pane_closed(&closed.kind);
+        if matches!(closed.kind, Kind::Inspector { .. }) {
+            self.inspector = None;
+        }
         if let (true, Kind::App { window, .. }) = (closed.owned, &closed.kind) {
             effects.push(Effect::CloseWindow { pane: id, window: *window });
         }
@@ -13270,6 +13310,16 @@ impl Model {
         }
         self.focused = Some(id);
         self.talk_pane_focused(id, effects);
+        // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
+        let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
+        let in_panes = self.tools_left();
+        if let Some(inspector) = self.inspector.as_mut() {
+            if self.by_user && inspecting {
+                inspector.filtering = true;
+            } else if in_panes && !inspecting {
+                inspector.filtering = false;
+            }
+        }
     }
 
     pub(crate) fn leave_visual(&mut self, effects: &mut Vec<Effect>) {
@@ -17728,6 +17778,18 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_in_panes_and_the_place_box_a_conversation_filling_its_place_puts_the_box_aside() {
+        // Both previews on, as a new install: the task's space is empty only until its pane fills it.
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Captured);
+        m.update(Action::TaskTalk { id: a });
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Conversation { subject: Subject::Task(a) }));
+        assert!(m.compose.is_none(), "the box is not left centred over the conversation");
+    }
+
+    #[test]
     fn with_tabs_in_panes_a_conversation_is_a_pane_and_closing_it_collapses_it() {
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
@@ -20397,6 +20459,29 @@ mod tests {
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
 
+    /// Tabs in panes: an open session's conversation pane is the task's once adopted, never left
+    /// on a session no longer there.
+    #[test]
+    fn with_tabs_in_panes_adopting_a_session_keeps_its_conversation_pane() {
+        let mut m = conversations();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let idle = of_session("claude", IDLE);
+        // Looked at from a workspace: its pane there.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        started(&mut m, Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        let talks = |m: &Model| -> Vec<(PaneId, Kind)> {
+            let kinds = m.panes.iter().map(|p| (p.id, p.kind.clone()));
+            kinds.filter(|(_, kind)| matches!(kind, Kind::Conversation { .. })).collect()
+        };
+        let before = talks(&m);
+        assert_eq!(before.iter().map(|(_, k)| k.clone()).collect::<Vec<_>>(), [Kind::Conversation { subject: idle }]);
+        m.update(Action::SessionAdopt { runner: "claude".into(), id: IDLE.into() });
+        // Its pane where it was looked at is the task's: none left on the session it no longer is.
+        let task = Kind::Conversation { subject: Subject::Task(1) };
+        assert!(talks(&m).iter().all(|(_, kind)| *kind == task), "{:?}", talks(&m));
+        assert!(talks(&m).contains(&(before[0].0, task)));
+    }
+
     /// A task kept on disk before conversations were gone on with in the drawer: a click on it
     /// goes on with its session there, where the session started.
     #[test]
@@ -21001,6 +21086,31 @@ mod tests {
         m.update(Action::SessionAdopt { runner: "claude".into(), id: "h".into() });
         assert!(m.glance.is_none() && m.tasks.adopted("claude", "h"));
         assert!(m.talk.as_ref().is_some_and(|t| t.task.task().is_some()), "its task's conversation");
+    }
+
+    /// Tabs in panes: Home holds no conversation pane, so a terminal session opened at Home has a
+    /// space of its own, its conversation a pane there; in a workspace it is still looked at in place.
+    #[test]
+    fn with_tabs_in_panes_a_session_opened_at_home_gets_a_space_of_its_own() {
+        let now = 100 * sessions::QUIET_MS;
+        let mut m = cards_model(now);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
+        m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
+        let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
+        assert!(m.glance.is_none() && *m.space() == Owner::of(&shown), "{:?}", m.space());
+        assert!(m.talk_pane(&shown).is_some(), "its conversation a pane");
+        // A hidden one, its agent still in a city: no list has it, its space is made all the same.
+        let mut m = cards_model(now);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
+        m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
+        assert!(*m.space() == Owner::of(&shown) && m.talk_pane(&shown).is_some(), "{:?}", m.space());
     }
 
     /// What ends a session looked at in place, besides another space: a client tracking it (the

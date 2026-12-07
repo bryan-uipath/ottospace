@@ -1496,7 +1496,8 @@ mod tests {
         let mut m = task_in_app();
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(city(&m).map(|c| c.agents[0].context), Some(None));
-        let usage = |context| Event::Usage { context: Some(context), window: Some(200), cost_micro_usd: None };
+        let usage =
+            |context| Event::Usage { context: Some(context), window: Some(200), cost_micro_usd: None, output: None };
         events(&mut m, vec![usage(50)]);
         assert_eq!(city(&m).map(|c| c.agents[0].context), Some(Some((0.25, Level::Calm))));
         events(&mut m, vec![usage(150)]);

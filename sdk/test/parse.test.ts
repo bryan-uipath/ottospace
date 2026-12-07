@@ -323,7 +323,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
               drilled: 0,
               switcher: false,
             },
-            working: { verb: "Pondering…", shimmer: false },
+            working: { verb: "Pondering…", shimmer: false, tokens: 4200 },
             summary: null,
             btw: { offered: true, open: true, keys: false, asked: 2, answered: 1, synthetic: 0, failed: 0, waiting: true },
             asked_tags: 1,
@@ -396,6 +396,14 @@ test("a web pane parses: never a URL", () => {
   const parsed = snapshot({ ...reply, state: { ...state, features: ["routines"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
   assert.deepEqual(parsed.state.features, ["routines"]);
+});
+
+test("an inspector pane parses: the pane it reads", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const panes = [{ id: 2, kind: { type: "inspector", of: 1 } }];
+  const parsed = snapshot({ ...reply, state: { ...state, panes } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
 });
 
 test("a conversation pane parses: whose it is", () => {

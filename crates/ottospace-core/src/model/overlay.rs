@@ -194,7 +194,9 @@ impl Model {
                 self.close_overlay_sidebar();
                 self.sidebar = None;
             }
-            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) {
+            // Nor a flag turned off at launch: the fresh start's box is the drawer's again (no `pane_tabs`).
+            let flag = matches!(before.action, Action::SetFeatures { .. }) && self.welcome_shown();
+            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
                 self.fold_drawer(effects);
             }
         }
@@ -553,6 +555,42 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: String::new() });
         assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
+    }
+
+    /// Tabs in panes: no drawer, so a client's box, the editor's and the fresh start's are centred.
+    #[test]
+    fn with_tabs_in_panes_every_box_is_centred() {
+        let features = crate::features::Features::all().with(crate::features::Feature::PlaceBox, false);
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: features.clone() });
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.compose_centred());
+        m.update(Action::EditorOpen);
+        assert!(m.edits_compose() && m.compose_centred());
+        // With the box in an empty place too: a client's and the editor's are centred, never at its foot.
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.box_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.box_place());
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features });
+        assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert!(m.compose_centred());
+    }
+
+    /// The previews on by default, then turned off at launch (a settings file, a test run): the
+    /// fresh start's box is in the drawer, not folded away.
+    #[test]
+    fn tabs_in_panes_turned_off_at_launch_leaves_the_fresh_starts_box_in_the_drawer() {
+        use crate::features::{Feature, Features};
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
+        let off = Features::default().with(Feature::PaneTabs, false).with(Feature::PlaceBox, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.welcome_shown() && !m.drawer_collapsed(), "{:?}", m.folded);
     }
 
     /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.

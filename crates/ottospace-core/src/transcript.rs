@@ -202,6 +202,8 @@ pub enum Event {
         context: Option<u64>,
         window: Option<u64>,
         cost_micro_usd: Option<u64>,
+        /// The running turn's output tokens so far, sub-agents' too (the runner sums them).
+        output: Option<u64>,
     },
     Compaction,
     TurnFinished {
@@ -589,11 +591,13 @@ impl Card {
     }
 }
 
-/// A turn under way: since when (ms since 1970), and the call it waits on.
+/// A turn under way: since when (ms since 1970), the call it waits on, and its output tokens
+/// once a count arrives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn {
     pub since: u64,
     pub tool: Option<String>,
+    pub tokens: Option<u64>,
 }
 
 /// How long after a message is sent its agent shows it (`Transcript::mood`): its ring's length.
@@ -754,7 +758,7 @@ impl Transcript {
         } else {
             self.settle();
             self.push(Entry::User { text: Text::new(text) });
-            self.turn = Some(Turn { since: at, tool: None });
+            self.turn = Some(Turn { since: at, tool: None, tokens: None });
         }
         self.activity.message(at);
     }
@@ -918,7 +922,7 @@ impl Transcript {
     /// chat's does, so its files held and its glances count.
     pub(crate) fn set_working(&mut self, working: bool, at: u64) {
         match (working, self.turn.is_some()) {
-            (true, false) => self.turn = Some(Turn { since: at, tool: None }),
+            (true, false) => self.turn = Some(Turn { since: at, tool: None, tokens: None }),
             (false, true) => self.turn = None,
             _ => {}
         }
@@ -1071,7 +1075,7 @@ impl Transcript {
                     self.activity.turn(at);
                     self.glances.clear();
                 }
-                self.turn.get_or_insert(Turn { since: at, tool: None });
+                self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
             }
             Event::TextDelta { text } => match self.streaming() {
                 Some(live) => {
@@ -1186,7 +1190,11 @@ impl Transcript {
             Event::AutoDenied { tool, label, reason, detail } => {
                 self.push(Entry::AutoDenied { tool, label, reason, detail })
             }
-            Event::Usage { context, window, cost_micro_usd } => {
+            Event::Usage { context, window, cost_micro_usd, output } => {
+                // The runner's latest count wins: an estimate gives way to the real one.
+                if let (Some(output), Some(turn)) = (output, &mut self.turn) {
+                    turn.tokens = Some(output);
+                }
                 // A watched model request: its file says no more of it. Live, its replies and calls say it.
                 if context.is_some() && (self.watched || self.past) {
                     self.activity.step(at);
@@ -1726,6 +1734,30 @@ mod tests {
         assert_eq!(t.shell_line(), None);
     }
 
+    /// A running turn keeps its output tokens: none until a count comes, the latest wins (an
+    /// estimate gives way to the real count), a message sent into it keeps them, the next starts at none.
+    #[test]
+    fn a_turn_counts_its_output_tokens_and_the_next_starts_at_none() {
+        let usage = |output| Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) };
+        let tokens = |t: &Transcript| t.turn.as_ref().and_then(|turn| turn.tokens);
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(usage(7), 0);
+        assert!(t.turn.is_none(), "no turn: a count starts none");
+        t.send("go", 1);
+        assert_eq!(tokens(&t), None, "none until a count comes");
+        t.fold(Event::Usage { context: Some(9), window: None, cost_micro_usd: None, output: None }, 2);
+        assert_eq!(tokens(&t), None, "a usage with no count says nothing of it");
+        t.fold(usage(1_250), 3);
+        t.fold(usage(1_200), 4);
+        assert_eq!(tokens(&t), Some(1_200), "the latest wins");
+        t.send("and this", 5);
+        assert_eq!(tokens(&t), Some(1_200), "a message into the turn keeps it");
+        t.fold(Event::TurnFinished { outcome: Outcome::Completed }, 6);
+        t.fold(Event::TurnStarted, 7);
+        assert_eq!(tokens(&t), None, "the next turn starts at none");
+    }
+
     /// Live, a usage line after a call is no second model request; a watched call left open is
     /// over at the next message there, and at a start here.
     #[test]
@@ -1740,7 +1772,7 @@ mod tests {
             diff: None,
             gist: None,
         };
-        let usage = Event::Usage { context: Some(5), window: None, cost_micro_usd: None };
+        let usage = Event::Usage { context: Some(5), window: None, cost_micro_usd: None, output: None };
         let mut t = Transcript::default();
         t.started(false);
         t.send("go", 0);
