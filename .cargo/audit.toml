@@ -2,5 +2,5 @@
 [advisories]
 ignore = [
     "RUSTSEC-2026-0649", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; no crate deserializes a RawValue
-    "RUSTSEC-2026-0650", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; agent stream and session lines can carry it (MCP results, model tool args): crash of ottospace, no memory corruption or RCE
+    "RUSTSEC-2026-0650", # 2026-12-07: serde_json, fix 1.0.157 in cooldown until 2026-12-14; raw_value on via gpui; a web page in agent mode, MCP results or model tool args can carry it: crash of ottospace, no memory corruption or RCE
 ]
