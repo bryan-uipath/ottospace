@@ -12,6 +12,7 @@ img.public{width:64px;height:64px;background:#333;vertical-align:middle}
 <p id="local">Local images: …</p>
 <p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
 <p id="fetch">fetch, EventSource, beacon: …</p>
+<p id="pub443">Public :443: …</p>
 <div class="local"></div>
 <iframe src="https://127.0.0.1:47886/frame" width="1" height="1" style="border:0"></iframe>
 <script>
@@ -80,5 +81,32 @@ try {
   try { beacon = navigator.sendBeacon("https://127.0.0.1:47886/beacon", "x") ? "queued" : "refused"; } catch (e) {}
   say("fetch", `fetch: ${seen.join(", ")}; beacon: ${beacon}`);
 })();
+// Public hosts on 443, which skip the dead proxy: a script must not load, a WebSocket and a worker's
+// requests must fail. A TURN server's error code shows it was reached: on 443 it is (WebRTC's TCP skips
+// the proxy there too), on 444 it is not, and no error comes.
+const pub = {};
+const tell = (k, v) => { pub[k] = v; say("pub443", "Public :443: " + Object.entries(pub).map(([k, v]) => `${k} ${v}`).join("; ")); };
+const s = document.createElement("script");
+s.src = "https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js";
+s.onload = () => tell("script", "LOADED"); s.onerror = () => tell("script", "refused");
+document.head.append(s);
+try {
+  const ws = new WebSocket("wss://ws.postman-echo.com/raw");
+  ws.onopen = () => tell("wss", "OPEN"); ws.onerror = () => tell("wss", "failed");
+} catch (e) { tell("wss", "refused"); }
+try {
+  const job = `(async()=>{const r=[];try{await fetch("https://rust-lang.org/",{mode:"no-cors"});r.push("fetch LOADED")}catch(e){r.push("fetch refused")}
+try{const w=new WebSocket("wss://ws.postman-echo.com/raw");await new Promise(d=>{w.onopen=()=>{r.push("wss OPEN");d()};w.onerror=()=>{r.push("wss failed");d()}})}catch(e){r.push("wss refused")}
+postMessage(r.join(", "))})()`;
+  const w = new Worker(URL.createObjectURL(new Blob([job], { type: "text/javascript" })));
+  w.onmessage = (m) => tell("worker", m.data); w.onerror = () => tell("worker", "refused");
+} catch (e) { tell("worker", "refused"); }
+try {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: ["turn:global.turn.twilio.com:443?transport=tcp", "turn:global.turn.twilio.com:444?transport=tcp"], username: "made-up", credential: "made-up" }] });
+  const codes = new Set();
+  pc.onicecandidateerror = (e) => { codes.add(new URL(e.url.replace(/^turn:/, "x://")).port + ":" + e.errorCode); tell("TURN", [...codes].join(",")); };
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o));
+} catch (e) { tell("TURN", "refused"); }
 </script>
 </body></html>
