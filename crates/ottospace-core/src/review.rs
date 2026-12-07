@@ -379,11 +379,13 @@ pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
     })
 }
 
-/// A `Base::base` that is the working tree's change from `HEAD` (`git diff HEAD`), not a merge base's.
-pub const WORKING_TREE: &str = "HEAD";
+/// `Base::base`s that are no merge base's: what is staged (the index from `HEAD`, `git diff --cached`)
+/// and what is not (the working tree from the index, `git diff`). Never a ref's name (`:`).
+pub const STAGED: &str = ":staged";
+pub const UNSTAGED: &str = ":unstaged";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `WORKING_TREE`.
+/// `STAGED`, `UNSTAGED`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Base {
     pub root: String,

@@ -77,8 +77,8 @@ impl Model {
     }
 
     /// A row of the section, by its place: ticked, and its file in the viewer beside the focused
-    /// pane. A local change's diff since the last commit (`git diff HEAD`), an untracked file as
-    /// it is, a branch file's diff from the branch's base.
+    /// pane. A staged change's diff from the last commit (`git diff --cached`), an unstaged one's from
+    /// the index (`git diff`), an untracked file as it is, a branch file's diff from the branch's base.
     pub(crate) fn changes_open(&mut self, at: usize, effects: &mut Vec<Effect>) {
         let Some(root) = self.changes_root().map(str::to_string) else { return };
         let Some(((area, path), _)) = self.changes_files().into_iter().nth(at) else { return };
@@ -104,14 +104,15 @@ impl Model {
                     self.focus(id, effects);
                 }
             }
-            // From `HEAD` to the working tree, by its path in the checkout: a removed file has one too.
+            // Its staged change alone, or its unstaged one, by its path in the checkout: a removed file has one too.
             Area::Staged | Area::Unstaged => {
                 let locals = match &self.changes_bar.locals {
                     Locals::Read(files) => files.as_slice(),
                     _ => &[],
                 };
                 let from = locals.iter().find(|f| (f.area, &f.path) == (area, &path)).and_then(|f| f.from.clone());
-                let base = Base { root, base: crate::review::WORKING_TREE.into(), from };
+                let base = if area == Area::Staged { crate::review::STAGED } else { crate::review::UNSTAGED };
+                let base = Base { root, base: base.into(), from };
                 self.open_diff(full, anchor, Some(base), effects);
             }
             Area::Branch => {
@@ -190,8 +191,8 @@ mod tests {
         assert!(!state.contains("notes.md") && !state.contains("src/a.rs"), "{state}");
     }
 
-    /// A staged or unstaged file opens its diff since the last commit; an untracked one opens as it
-    /// is; a branch file its diff from the branch's base. Each is ticked, all in one viewer.
+    /// A staged file opens its diff from the last commit, an unstaged one its diff from the index; an
+    /// untracked one opens as it is; a branch file its diff from the branch's base. Each is ticked, all in one viewer.
     #[test]
     fn a_row_opens_its_diff_beside_and_is_ticked() {
         let mut m = opened();
@@ -201,9 +202,13 @@ mod tests {
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let local = Base { root: ROOT.into(), base: crate::review::WORKING_TREE.into(), from: None };
+        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None };
         assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
+        m.update(Action::ChangesOpen { row: 1 });
+        let view = m.viewer(viewer).cloned().unwrap_or_default();
+        let unstaged = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None };
+        assert_eq!(view.base, Some(unstaged), "the working tree's change from the index");
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None }));
@@ -213,7 +218,7 @@ mod tests {
         assert!(!view.diff, "an untracked file has no diff from HEAD");
         assert_eq!(m.panes.len(), panes + 1, "one viewer, reused");
         let read: Vec<bool> = m.changes_rows().iter().map(|r| r.read).collect();
-        assert_eq!(read, [true, false, true, true, false]);
+        assert_eq!(read, [true, true, true, true, false]);
     }
 
     /// A local row gone takes its tick (a new change to it is unread) and asks the branch again:

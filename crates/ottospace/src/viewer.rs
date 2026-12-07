@@ -266,11 +266,13 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     let plain = |rel: &&str| rel.split('/').all(ottospace_core::explorer::listable);
     // A rename across both its paths, as a rename (`-M`); its old path plain too.
     let from = base.from.as_deref().filter(plain);
-    match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
+    let local = [review::STAGED, review::UNSTAGED].contains(&base.base.as_str());
+    match rel.filter(plain).filter(|_| local || review::ref_name(&base.base)) {
         Some(rel) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
             let revs: &[&str] = match base.base.as_str() {
-                review::WORKING_TREE => &["-M", "HEAD"],
+                review::STAGED => &["-M", "--cached", "HEAD"],
+                review::UNSTAGED => &["-M"],
                 _ => &["-M", "--merge-base", &base.base, "HEAD"],
             };
             git_diff(&top, revs, &rels, path)
@@ -1228,12 +1230,24 @@ mod tests {
         let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
         assert_eq!(counts(gone), Some((0, 2)));
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
-        // The working tree's change from `HEAD`: a file removed since, a rename staged as it was.
+        // Staged and unstaged apart: a file removed since, a rename staged as it was, a file staged
+        // and changed again.
         fs::remove_file(top.join("new.rs")).expect("a removal");
         git(&["mv", "main/x", "main/y"]);
-        let local = |from: Option<&str>| review::Base { base: review::WORKING_TREE.into(), ..base(from) };
-        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &local(None), &roots).0), Some((0, 30)));
-        assert_eq!(read_base_diff(&format!("{root}/main/y"), &local(Some("main/x")), &roots).0, Read::NoChange);
-        assert_eq!(counts(read_base_diff(&format!("{root}/main/y"), &local(None), &roots).0), Some((1, 0)));
+        let at = |name: &'static str| move |from: Option<&str>| review::Base { base: name.into(), ..base(from) };
+        let (staged, unstaged) = (at(review::STAGED), at(review::UNSTAGED));
+        let read = |path: &str, base: review::Base| read_base_diff(&format!("{root}/{path}"), &base, &roots).0;
+        assert_eq!(counts(read("new.rs", unstaged(None))), Some((0, 30)));
+        assert_eq!(read("new.rs", staged(None)), Read::NoChange, "nothing of it staged");
+        assert_eq!(read("main/y", staged(Some("main/x"))), Read::NoChange);
+        assert_eq!(counts(read("main/y", staged(None))), Some((1, 0)));
+        fs::write(top.join("c.rs"), "a\n").expect("a file");
+        git(&["add", "c.rs"]);
+        git(&["commit", "-q", "-m", "three", "c.rs"]);
+        fs::write(top.join("c.rs"), "a\nstaged\n").expect("an edit");
+        git(&["add", "c.rs"]);
+        fs::write(top.join("c.rs"), "b\nstaged\n").expect("an edit");
+        assert_eq!(counts(read("c.rs", staged(None))), Some((1, 0)), "the index's line alone");
+        assert_eq!(counts(read("c.rs", unstaged(None))), Some((1, 1)), "the working tree's alone");
     }
 }
