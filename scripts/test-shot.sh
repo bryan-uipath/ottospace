@@ -66,12 +66,13 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true}}
+{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
 check "read from the settings" says "flags: from your settings"
-check "one the build lacks, left out; a retired one, quietly" says "left out: no_such_flag"
+check "one the build lacks, left out; retired and orphaned ones (marks, apps_section), quietly" \
+  sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
 check "true ones on; false and unset ones off" says "  flags: skills"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
 run "$shot" routines-empty --bin "$bin" --out "$work/flags"
