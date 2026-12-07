@@ -66,23 +66,28 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "no_such_flag": true, "marks": true}}
+{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
-check "those set true, read" says "flags: no_such_flag, skills (your settings)"
-check "one the build lacks, left out; a retired one, quietly" says "not in this build, left out: no_such_flag"
-check "the instance's flags" says "  flags: skills"
-check "false ones skipped" sh -c '! printf "%s" "$1" | grep -q ax_mode' _ "$out"
+check "read from the settings" says "flags: from your settings"
+check "one the build lacks, left out; a retired one, quietly" says "left out: no_such_flag"
+check "true ones on; false and unset ones off" says "  flags: skills"
+check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
 run "$shot" routines-empty --bin "$bin" --out "$work/flags"
-check "a scenario's flag on top of them" says "  flags: routines, skills"
+check "a scenario's env flag on top of them" says "  flags: routines, skills"
 check "and it runs with both" [ "$status" = 0 ]
-run env OTTOSPACE_FEATURES=pane_tabs "$shot" first-run --bin "$bin" --out "$work/flags"
-check "OTTOSPACE_FEATURES wins" says "flags: pane_tabs (OTTOSPACE_FEATURES)"
-check "the instance's flags, its alone" says "  flags: pane_tabs"
+run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
+check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, skills"
+check "and it runs" [ "$status" = 0 ]
+run env OTTOSPACE_FEATURES=routines "$shot" first-run --bin "$bin" --out "$work/flags"
+check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"
+check "the instance's flags, its alone" says "  flags: routines"
 run "$shot" first-run --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"
+run "$shot" pane-tabs --no-my-flags --bin "$bin" --out "$work/flags"
+check "--no-my-flags: the scenario's own flags kept" says "  flags: pane_tabs"
 echo '{"features": ' >"$HOME/.ottospace/settings.json"
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "unreadable settings: runs" [ "$status" = 0 ]
