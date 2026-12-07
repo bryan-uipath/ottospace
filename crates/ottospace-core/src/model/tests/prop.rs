@@ -203,7 +203,16 @@ impl Gen<'_> {
         let waits = focused.filter(|(id, _)| matches!(self.m.pane(*id).map(|p| &p.kind), Some(Kind::Slot { .. })));
         let window = self.rng.pick(&[1, 2, 10, 11, 12]);
         match (waits, self.m.slot_pick) {
-            (_, Some(id)) => {
+            // The pick went nowhere (a failed host): the user opens something else (#776).
+            (_, Some(_)) if self.rng.one_in(4) => {
+                Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }
+            }
+            (_, Some((id, pick))) => {
+                // The window picked, as the shell hosts it; now and then another (#776).
+                let window = match pick {
+                    crate::model::slots::Pick::Window(picked) if !self.rng.one_in(5) => picked,
+                    _ => window,
+                };
                 let run = self.m.slots.get(&id);
                 let (bundle, name) = run.map(|run| (run.bundle.clone(), run.name.clone())).unwrap_or_default();
                 let kind = Kind::App { window, title: format!("{HOSTED} w1"), bundle, name };
@@ -2797,6 +2806,10 @@ fn random(rng: &mut Rng, m: &Model) -> Envelope {
         // The shell's look as the shell sends it: from anyone else it is refused or ignored, and a
         // slot would hardly ever take a window.
         3 if !m.slots.is_empty() => return Action::SlotWindows { look: Gen { rng, m }.look() }.sent_by(Origin::System),
+        // The user's ⌘E into a waiting slot, once on a slot, goes on: else its pick hardly ever opens (#776).
+        4 if m.slot_pick.is_some() || m.focused.is_some_and(|id| m.slots.contains_key(&id)) => {
+            return Gen { rng, m }.slot_pick().sent_by(Origin::User);
+        }
         _ => rng.pick(MAKERS)(&mut Gen { rng, m }),
     };
     action.sent_by(rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]))
@@ -4905,6 +4918,8 @@ struct Run {
     drawn_before: Vec<String>,
     /// The toast's slot for a step's line, kept as the shell keeps it (`notice::Held`).
     held: crate::notice::Held,
+    /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
+    chosen: Option<PickItem>,
 }
 
 /// What the toast shows: the step's line it holds, the settings' line, the editor's note.
@@ -5184,6 +5199,16 @@ impl Run {
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
+        // A choice the picker takes: refused, none open, the transcript's, or a second "New window" changes nothing.
+        let picker = m.picker.as_ref().filter(|p| p.start.is_none() && why.is_none());
+        if let (Action::PickerChoose { index }, Some(p)) = (&action, picker) {
+            let row = p.matches().get(index.unwrap_or(p.selected)).copied().cloned();
+            if !(matches!(row, Some(PickItem::NewWindow { .. })) && m.new_window.is_some()) {
+                self.chosen = row.filter(|_| origin == Origin::User);
+            }
+        }
+        let waiting_before: Vec<PaneId> =
+            m.panes.iter().filter(|p| matches!(p.kind, Kind::Slot { .. })).map(|p| p.id).collect();
         let ids_before: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
         // App panes the user put a window in, not slots yet: theirs to keep when it closes.
         let placed_before: Vec<PaneId> = m
@@ -5370,6 +5395,25 @@ impl Run {
                 let twice = others.into_iter().any(|p| matches!(p.kind, Kind::App { window: w, .. } if w == *window));
                 ensure!(!twice, "{action:?} filled slot {id} with window {window}, which another pane holds");
             }
+        }
+        // A waiting slot ends at an open only by what the user chose: a stale pick ends none (#776).
+        let opens = matches!(
+            action,
+            Action::Open { .. } | Action::OpenFile { .. } | Action::NewWindowCame { .. } | Action::PickerChoose { .. }
+        );
+        for id in waiting_before.iter().filter(|_| opens) {
+            let Some(kind) = m.pane(*id).map(|p| &p.kind).filter(|k| !matches!(k, Kind::Slot { .. })) else {
+                continue;
+            };
+            let picked = match (&self.chosen, kind) {
+                (Some(PickItem::Terminal), Kind::Terminal)
+                | (Some(PickItem::Web), Kind::Web { .. })
+                | (Some(PickItem::File), Kind::File { .. })
+                | (Some(PickItem::NewWindow { .. } | PickItem::Closed { .. }), Kind::App { .. }) => true,
+                (Some(PickItem::Window { window, .. }), Kind::App { window: w, .. }) => w == window,
+                _ => false,
+            };
+            ensure!(picked, "{action:?} ended waiting slot {id} as {kind:?}; the user chose {:?}", self.chosen);
         }
         // A pane the user put a standard window in never goes because the window did.
         if let Action::WindowGone { pane, .. } = &action
