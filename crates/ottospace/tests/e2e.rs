@@ -14844,8 +14844,8 @@ fn the_dial_counts_calls_by_station_and_keeps_the_users_collapse() {
     // the next run would go on with it by itself.
     otto.wait_for("the layout written since the stop", |_| {
         let text = std::fs::read_to_string(&layout).ok()?;
-        let drawer = serde_json::from_str::<Value>(&text).ok()?["drawer"].clone();
-        (drawer["dials"].is_array() && drawer["running"].is_null()).then_some(())
+        let drawer = &serde_json::from_str::<Value>(&text).ok()?["drawer"];
+        (drawer["dials"].is_array() && drawer.get("running").is_none()).then_some(())
     });
     drop(otto);
     let again = launch_env("dial-2", &env);
