@@ -377,20 +377,24 @@ impl Workspace {
         kept.filter(|(_, subject)| Some(subject) != held.as_ref() && self.is_native(subject)).collect()
     }
 
+    /// The shown conversation was a kept pane's: that page is its now, the old one that pane's.
+    /// Before any push to the shown one's page, which would load it there anew.
+    fn chat_talk_follows(&self) {
+        let talk = self.chat_page_held().map(|subject| crate::talk::key(&subject));
+        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return };
+        let mut kept = self.drawer.kept.borrow_mut();
+        if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
+            std::mem::swap(&mut *self.drawer.page.borrow_mut(), sent);
+            self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
+        }
+    }
+
     /// One page for each kept conversation pane (`chat_pages_kept`), laid out at its pane's size.
     /// Focus moving between conversation panes, the shown conversation's page and a kept one trade
     /// places: each page stays with its conversation, drawn already.
     pub(crate) fn chat_kept_sync(&mut self) {
         let wanted = self.chat_pages_kept();
-        // The shown conversation was a kept pane's: that page is its now, the old one that pane's.
-        let talk = self.chat_page_held().map(|subject| crate::talk::key(&subject));
-        if let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) {
-            let mut kept = self.drawer.kept.borrow_mut();
-            if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
-                std::mem::swap(&mut *self.drawer.page.borrow_mut(), sent);
-                self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
-            }
-        }
+        self.chat_talk_follows();
         // A page whose pane shows it no more: to the pane on show holding its conversation, if that
         // has none, else closed. One whose pane holds another conversation now is reset by its push.
         let held: Vec<(PaneId, String)> =
@@ -684,6 +688,9 @@ impl Workspace {
     /// Sends the page what changed in `subject`'s view since it was last sent: each row whose JSON
     /// differs, the order of all, the working line, the composer. Nothing while the page has not loaded.
     fn chat_page_push(&self, host: ChatHost, subject: &Subject) {
+        if host == ChatHost::Talk {
+            self.chat_talk_follows();
+        }
         let still = self.working_still(subject);
         let foot = self.chat_page_foot(subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
