@@ -521,6 +521,8 @@
     workingEl = working ? think(working) : null;
     if (workingEl) { stream.appendChild(workingEl); tick(); }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    // A removed image's thumbnail forgotten, as the app forgets it.
+    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("foot" in patch) drawFoot(patch.foot);
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -624,7 +626,9 @@
     const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
     if (has !== selected) { selected = has; post({ t: "selection", has }); }
   });
-  // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split.
+  // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
+  // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
+  let copying = null;
   window.chatCopy = serial => {
     const text = getSelection().toString(), PART = 32768, MOST = 512, parts = [];
     for (let at = 0; at < text.length;) {
@@ -633,8 +637,16 @@
       parts.push(text.slice(at, end)); at = end;
     }
     if (!parts.length) parts.push("");
+    copying = null;
     if (parts.length > MOST) return post({ t: "copied", serial, part: 0, of: 0, text: "" });
-    parts.forEach((part, n) => post({ t: "copied", serial, part: n, of: parts.length, text: part }));
+    copying = { serial, parts };
+    window.chatCopyPart(serial, 0);
+  };
+  window.chatCopyPart = (serial, n) => {
+    if (!copying || copying.serial !== serial || n >= copying.parts.length) return;
+    const of = copying.parts.length, text = copying.parts[n];
+    if (n === of - 1) copying = null;
+    post({ t: "copied", serial, part: n, of, text });
   };
 
   // A scroll's frame times, once it settles: the app's measure of smooth scrolling.

@@ -798,7 +798,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("copied") => {
             let serial = value["serial"].as_u64().ok_or("no serial")?;
             let text = value["text"].as_str().ok_or("no text")?;
-            let (part, of) = (value["part"].as_u64().unwrap_or(0) as usize, value["of"].as_u64().unwrap_or(1) as usize);
+            let part = value["part"].as_u64().ok_or("no part")? as usize;
+            let of = value["of"].as_u64().ok_or("no part count")? as usize;
             if of > MAX_COPY_PARTS || (of > 0 && part >= of) {
                 return Err("no such part".into());
             }
@@ -1148,6 +1149,7 @@ mod tests {
             |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));
         assert_eq!(copied(1, 2), Ok(Ask::Copied { serial: 3, part: 1, of: 2, text: "b".into() }));
         assert!(copied(2, 2).is_err() && copied(0, MAX_COPY_PARTS as u64 + 1).is_err());
+        assert!(asked(json!({"t": "copied", "serial": 3, "part": 0, "text": "b"})).is_err(), "no count");
         assert_eq!(copied(0, 0), Ok(Ask::Copied { serial: 3, part: 0, of: 0, text: "b".into() }));
         // Nothing of the composer while it is native.
         let native = |m: Value| ask(&m.to_string(), &bare, "1");

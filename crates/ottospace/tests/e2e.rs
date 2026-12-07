@@ -14865,20 +14865,29 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A page selection past one message's limit (256 KiB) copies whole, in parts: a made-up reply of
-/// 140 paragraphs (each under `markdown::MAX_LINE`), 270 KB, selected from its first line to its
-/// last by the user's click and ⇧-click.
+/// A page selection past one message's limit (256 KiB) copies whole, in parts: two made-up replies
+/// of 70 paragraphs each (a paragraph under `markdown::MAX_LINE`, a reply under an entry's cap),
+/// 270 KB, selected from the first's first line to the last's last by the user's click and ⇧-click.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_selection_over_256_kib_copies_whole_from_the_page() {
     let Some(bin) = web_bin() else { return };
     let words: Vec<String> = (0..14000).map(|n| format!("made-up word {n:05}")).collect();
     let paragraphs: Vec<String> = words.chunks(100).map(|words| words.join(" ")).collect();
-    let fixtures = vec![("turn1.jsonl", said(&paragraphs.join("\n\n")))];
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut turn: Vec<String> = paragraphs
+        .chunks(70)
+        .map(|reply| {
+            let block = json!({"type": "text", "text": reply.join("\n\n")});
+            format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+        })
+        .collect();
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
+    let fixtures = vec![("turn1.jsonl", turn.join("\n"))];
     let (otto, root, _) = web_chat("page-copy-big", &bin, &fixtures, "web_conversation", &[]);
     page_field(&otto);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-    otto.wait_for("the reply drawn", |o| (page(o)["rows"]["says"] == 1).then_some(()));
+    otto.wait_for("the replies drawn", |o| (page(o)["rows"]["says"] == 2).then_some(()));
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let mid = [body[0] + body[2] / 2., body[1] + body[3] / 2.];
     let wheel = |dy: f64| {
@@ -14905,10 +14914,9 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
         let copied = o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string)?;
         (copied.len() > 256 << 10).then_some(copied)
     });
-    // Every word from the first to the last selected, none lost between parts.
-    let last = (0..14000).rev().find(|n| copied.contains(&format!("made-up word {n:05}"))).unwrap_or(0);
-    let lost = (0..=last).find(|n| !copied.contains(&format!("made-up word {n:05}")));
-    assert!(lost.is_none() && last > 13000, "lost {lost:?}, last {last}, {} bytes", copied.len());
+    // Every word, none lost between parts.
+    let lost = (0..14000).find(|n| !copied.contains(&format!("made-up word {n:05}")));
+    assert!(lost.is_none(), "lost {lost:?}, {} bytes", copied.len());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -14921,11 +14929,9 @@ fn an_image_pasted_into_the_page_composer_shows_its_thumbnail() {
     let Some(bin) = web_bin() else { return };
     let picture = support::temp(&format!("ottospace-e2e-page-picture-{}", std::process::id()));
     std::fs::create_dir_all(&picture).unwrap();
-    // A made-up PNG: its signature and a header that says 64 by 64, then bytes of no picture.
+    // A real PNG, as the clipboard would hold one.
     let png = picture.join("made-up.png");
-    let header =
-        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
-    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png"), &png).unwrap();
     let extra = [("OTTOSPACE_CLIPBOARD_IMAGE".to_string(), png.to_str().unwrap().to_string())];
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let (otto, root, _) = web_chat("page-thumb", &bin, &fixtures, "web_conversation", &extra);
