@@ -1674,6 +1674,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `web_conversation` | Experimental | off | Conversation in a web view: In the web build, a native conversation's transcript is drawn by a page of ottospace's own (bundled, no network): tool-call groups as cards, the thinking line at its end. The composer stays native; the lite build draws it natively |
 | `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
+| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; each kept in its workspace |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and

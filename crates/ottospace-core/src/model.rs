@@ -4918,6 +4918,7 @@ pub mod city;
 mod clone;
 pub mod comment;
 mod dictate;
+pub mod diff_comments;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -5461,6 +5462,10 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
+    /// Comments on viewers' rows (`diff_comments`), every workspace's.
+    pub diff_comments: Vec<diff_comments::DiffComment>,
+    #[serde(skip)]
+    pub(crate) next_comment: u32,
     /// Each explorer pane's tree: names, never in the state (`explorer_shape` says its shape).
     #[serde(skip)]
     pub(crate) explorers: std::collections::BTreeMap<PaneId, crate::explorer::Explorer>,
@@ -5746,6 +5751,8 @@ impl Default for Model {
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
+            diff_comments: Vec::new(),
+            next_comment: 0,
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
@@ -6851,6 +6858,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
+        self.settle_diff_comments();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
@@ -7826,7 +7834,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the draft's title in
             // the right bar beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "worktree" | "address") => {
+                Some("mark" | "workbook" | "tab" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -12405,6 +12413,7 @@ impl Model {
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
+            Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -12449,6 +12458,10 @@ impl Model {
                 Some(MarkInput::Address { text, .. }) => Some(text),
                 _ => None,
             },
+            "comment" => match &self.mark_input {
+                Some(MarkInput::Comment { text, .. }) => Some(text),
+                _ => None,
+            },
             _ => self.compose.as_ref(),
         }
     }
@@ -12467,6 +12480,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
