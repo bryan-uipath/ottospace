@@ -2231,7 +2231,7 @@ first brainstorm:
 - [web-conversation-perf.md](ai/web-conversation-perf.md): where the web conversation drawer's click latency goes, stage by stage, and the fixes ranked. Measured.
 - [remote-devices/plan.md](ai/remote-devices/plan.md): a headset on the home network, API only: trusted networks, pairing, an encrypted channel in plain HTTP, what a device may do, the entities and routes, streaming, audio to text. Proposed.
 - [remote-devices/vr-app.md](ai/remote-devices/vr-app.md): guidelines for the headset app: how it connects, what it shows, speech and typing, what it must never do with what it reads. Proposed.
-- [remote-devices/slice-0.md](ai/remote-devices/slice-0.md): the seven checks before any listener, on the Mac and on the headset: how to run each, what passing means, what changes if one fails. None run.
+- [remote-devices/slice-0.md](ai/remote-devices/slice-0.md): the seven checks before any listener, on the Mac and on the headset: how to run each, what passing means, what changes if one fails.
 - [multi-monitor.md](ai/1-initial-brainstorm/multi-monitor.md): options for more than one display, and a staged recommendation. Nothing measured yet.
 - `background/`: mockup images.
 

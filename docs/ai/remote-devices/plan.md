@@ -94,7 +94,8 @@ security type and the gateway's hardware address are readable without more permi
 Started on the Mac, by the user, for one device at a time. A pairing window is open for two
 minutes.
 
-1. The Mac shows a QR code: its address, its public key, and a one-time secret of 128 bits. The
+1. The Mac shows a QR code: its address, its public key, and a one-time secret of 256 bits
+   (the size Noise's pre-shared key is). The
    secret travels through the headset's camera only.
 2. The device makes its own key pair, keeps the private key, and starts the handshake of §3
    with the secret mixed in.
@@ -334,8 +335,8 @@ The device's microphone, the Mac's recogniser. The Mac is the transcriber and no
 - One speech stream a device, five minutes at most, ended when its connection ends.
 - The model missing: the stream fails saying so, as dictation's start does.
 
-To check in slice 0: that the shim takes sound pushed to it from outside (it takes an app's from
-ScreenCaptureKit and the microphone's today).
+The shim takes pushed sound already (`Recogniser::feed`, as dictation feeds it). To check in
+slice 0: that 16 kHz 16-bit sound gives words as good as the microphone's.
 
 ## 8. The Devices tool
 
