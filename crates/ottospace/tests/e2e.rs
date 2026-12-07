@@ -14827,7 +14827,8 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 }
 
 /// A long transcript in the page (the 400 entries kept of 600 replies, each a paragraph and code) scrolls smoothly: the
-/// page's own frame times while the user's wheel scrolls (`drawer.page.frames`), at 60 Hz at the 95th percentile.
+/// page's own frame times while the user's wheel scrolls (`drawer.page.frames`): the median at 60 Hz, and
+/// the 95th percentile no worse than one missed refresh (a loaded machine misses some).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_long_transcript_scrolls_smoothly_in_the_page() {
@@ -14858,7 +14859,8 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
     let frames = otto.wait_for("the scroll's frames", |o| Some(page(o)["frames"].clone()).filter(|f| *f != before));
     eprintln!("scroll frame ms: {frames}");
     assert!(frames["n"].as_u64() >= Some(30), "{frames}");
-    assert!(frames["p95"].as_f64() <= Some(20.), "{frames}");
+    assert!(frames["p50"].as_f64() <= Some(17.5), "{frames}");
+    assert!(frames["p95"].as_f64() <= Some(34.), "{frames}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
