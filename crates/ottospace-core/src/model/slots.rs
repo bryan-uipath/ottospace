@@ -716,6 +716,12 @@ impl Model {
         if self.by_user {
             return;
         }
+        // Only an app's pane, or a slot's, has a window to lose: a report of another closes no
+        // conversation (seed 1977).
+        let app = self.pane(pane).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
+        if !app && !self.slots.contains_key(&pane) {
+            return;
+        }
         // A slot that waits already: a late or second report changes nothing.
         if self.slots.contains_key(&pane) && !self.slot_filled(pane) {
             return;

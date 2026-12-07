@@ -157,6 +157,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    changes_bar: { on: false, checkout: false, pr: false, branch: null, rows: [] },
     filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
     week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },
     home: { nodes: [], needs_you: [], counts: { needs_you: 0, running: 0, captured: 0, on_hold: 0, done: 0 } },
@@ -270,7 +271,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
                 { kind: "tool", tool: "Bash", label: "git", state: "running", sub: false },
                 { kind: "notice", notice: "interrupted" },
               ],
-              groups: [{ at: 2, entries: 2, calls: 2, running: 1, failed: 0, expanded: false }],
+              groups: [{ at: 2, entries: 2, calls: 2, running: 1, failed: 0, took_ms: null, expanded: false }],
               dropped: 0,
               cards: [
                 { tool: "Bash", label: "git", cut: false, expanded: false, len: 22, ask: null },
