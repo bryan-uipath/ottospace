@@ -550,6 +550,8 @@ Design note: `docs/ai/attention/plan.md`.
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.
   They go in the pull request's body through a secret gist, never into the repository.
+- Pictures are taken with the user's active feature flags (`scripts/shot` reads their names, by
+  default) plus any the change needs, and the body names them (`scripts/shot` prints them).
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
 - Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes a pull request's pictures. Add
