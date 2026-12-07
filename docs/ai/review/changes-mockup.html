@@ -122,6 +122,7 @@
   .status-note { max-width:900px; border:1px solid var(--border2); border-left:3px solid var(--primary); border-radius:6px;
                  background:var(--raised); padding:4px 14px; margin:12px 0; color:var(--muted); }
   .status-note b { color:var(--text); }
+  .status-note ul { margin:-6px 0 10px; padding-left:20px; }
 </style>
 </head>
 <body>
@@ -136,14 +137,22 @@
   <div class="status-note">
     <p><b>Shipped</b> in #806 (<code>changes</code> flag): the section at the rail's foot, ⌘⇧G and Show Changes;
     Staged, Unstaged and Untracked groups, then <b>Pull request #n</b> or <b>Branch vs</b> its base; a grey count on
-    the cell; a row opens its diff in one viewer beside, ticked once opened; read-only. It differs from this mockup in
-    two ways. A staged or unstaged row shows the working tree's diff from <code>HEAD</code>, not the index's
-    alone. It has no checkout chip or scope switch: a line names the repository.</p>
+    the cell; a row opens in one viewer beside, ticked once opened; read-only. Unlike this mockup:</p>
+    <ul>
+      <li>A staged or unstaged row shows the working tree's diff from <code>HEAD</code>, not the index's alone; an
+      untracked row opens the file as it is.</li>
+      <li>Only branch rows show <code>+n −m</code>. Lock files are listed last, not folded.</li>
+      <li>A pick closes the section, as any section's pick does (unless pinned).</li>
+      <li>No checkout chip, scope switch or footer (Review all, Ask agent to fix, Open PR): a line names the
+      repository. Empty, it says <i>No changes</i>; with no listed checkout, to open one from Repos or ⌘P.</li>
+    </ul>
     <p><b>Planned</b>, as stacked pull requests: exact staged-only (<code>git diff --cached</code>) and unstaged-only
     (<code>git diff</code>) diffs; the base picker (stack parent, last commit, any ref) and the stack strip; comments
     on a diff's lines, made with the comment feature and sent to the workspace's agent as one message (not drawn
     here).</p>
-    <p><b>Decided</b> (the questions at the end): a section, not a pane; no staging from the list; ⌘⇧G.</p>
+    <p><b>Decided</b> (the questions at the end): a section, not a pane; no staging from the list; ⌘⇧G. The footer's
+    buttons are in no plan yet. The sample diffs below are placeholders: several rows show the same one, and a stack
+    range does not change the viewer's base.</p>
   </div>
 
   <div class="win" id="win">
