@@ -1737,6 +1737,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
     page: chatPage(o.page, `${at}.page`),
+    kept_pages: list((value: unknown, at: string) => ({
+      ...chatPage(value, at),
+      pane: num(fields(value, at).pane, `${at}.pane`),
+    }))(o.kept_pages, `${at}.kept_pages`),
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),

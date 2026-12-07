@@ -286,6 +286,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         frames: null,
         head: null,
       },
+      kept_pages: [],
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
