@@ -1852,9 +1852,17 @@ With `changes` on, Changes, last at the rail's foot (⌘⇧G, or Show Changes in
 palette), lists the workspace's checkout (the tab's, else its workspace's default worktree, else its
 task's, while Repos lists it): **Staged**, **Unstaged** and **Untracked** files, as `git status`
 splits them (a file staged and changed again is in both; a conflict is unstaged), then the
-branch's change from its base: **Pull request #n** onto the pull request's base, else **Branch vs**
-the default branch, from the merge base, in Review's reading order (tests by their code, lock
-files last), with `+n −m`. Each row: `A`, `M`, `D`, `R`, or `U` untracked. A click or ↵ opens its
+branch's change from its base: **Pull request #n** onto the pull request's base, else **Branch**
+onto the default branch, from the merge base, in Review's reading order (tests by their code, lock
+files last), with `+n −m`. The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
+menu reads the group from another base, this section only (Review lists and the city keep the pull
+request's): this pull request alone (the default), with each parent in turn, the whole stack, the
+last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
+the button in the accent colour and lasts while its branch is checked out; a parent that merged
+takes its pick back to the default, said under the heading. A stacked pull request (on another's
+branch, or another on its) has a strip under the heading, `main › #683 › #684 › #685 › #686`, from
+the open pull requests Repos reads (also while Changes is open): lit from the base to this one, a
+click on the root or a parent reads from it, those stacked on this one dimmed. Each row: `A`, `M`, `D`, `R`, or `U` untracked. A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
@@ -1862,8 +1870,9 @@ its diff from the last commit, markers and all. An opened row is ticked and dimm
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the
-branch's read (`reading`, `read`, `no_base`, `unread`) and each row's `area`, `status`, `read` and
-rect, never a path. Design: [review/plan.md](ai/review/plan.md).
+branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
+rect, the base's `picked`, `gone`, `choices` and `button` rect, and the strip's chips' `place`
+(`root`, `parent`, `me`, `child`) and rect, never a path or a branch's name. Design: [review/plan.md](ai/review/plan.md).
 
 ### Code city
 
