@@ -64,7 +64,18 @@ fn token_char(c: char) -> bool {
 
 /// A word that is a token by itself: a known prefix with something after it, or 32 or more
 /// characters of a token's alphabet with upper case, lower case and digits (not a git hash).
+/// A path (`/`, `~/`, `./`, `../` first) is one only if a segment is: `/Users/me/agent-ad56e3…`,
+/// also as a value, `BIN=/Users/me/…`.
 fn token(word: &str) -> bool {
+    let path = |word: &str| ["/", "~/", "./", "../"].iter().any(|start| word.starts_with(start));
+    if path(word) {
+        return word.split('/').any(token);
+    }
+    if let Some((key, value)) = word.split_once('=')
+        && path(value)
+    {
+        return token(key) || token(value);
+    }
     let alphabet = token_char;
     let prefixed = PREFIXES.iter().any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 8);
     let mixed = word.len() >= 32
@@ -226,6 +237,8 @@ mod tests {
             ("KEY=sk-ant-api03-abcdefghijk", "KEY=[hidden]"),
             ("Server=x;User Id=sa;Password=hunter2;", "Server=x;User Id=sa;Password=[hidden];"),
             ("echo Bearer  abc", "echo Bearer  [hidden]"),
+            ("cat /tmp/Zx9Qm2Lp8Rt4Vw6Yb1Nc3Kd5Hf7Jg0Ts", "cat [hidden]"),
+            ("cat ~/sk-ant-api03-abcdefghijk", "cat [hidden]"),
         ];
         for (line, shown) in cases {
             assert_eq!(hide(line), shown, "{line}");
@@ -237,6 +250,10 @@ mod tests {
             "psql -p 5432",
             "npm run dev",
             "cd ~/code/app",
+            "cd /Users/Me/code/app/.claude/worktrees/agent-ad56e35e77b504028 && git status",
+            "OTTOSPACE_E2E_WEB_BIN=/Users/Me/code/app/target/web/App.app scripts/e2e-for",
+            "/Users/Me/.ottospace/worktrees/app/noble-ember/crates/core/src/Model2.rs",
+            "Read ./Docs/Plan2.md",
             "Author: Bryan <b@example.com>",
             r#"{"author":"me","state":"open"}"#,
         ] {
