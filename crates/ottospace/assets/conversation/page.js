@@ -202,8 +202,8 @@
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
     r.pics.forEach((p, n) => {
-      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + r.id + ":" + n)); return; }
-      const img = ctl(el("img", "shot"), "chat-image:" + r.id + ":" + n);
+      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
+      const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
       img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
       img.title = "Show it big";
       s.appendChild(img);

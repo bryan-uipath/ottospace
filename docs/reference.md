@@ -470,7 +470,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
    at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
    says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
-   (as a reply's picture), ⌘-click opens it beside. A watched session's or a past session's
+   (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
    `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its

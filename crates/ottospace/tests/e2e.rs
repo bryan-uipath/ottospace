@@ -15688,9 +15688,7 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     std::fs::create_dir_all(&picture).unwrap();
     // A made-up PNG: its signature and a header that says 64 by 64, then bytes of no picture.
     let png = picture.join("made-up.png");
-    let header =
-        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
-    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png"), &png).unwrap();
     let image = png.to_str().unwrap().to_string();
     let (root, record, env) = native_setup("pasted-image", &fixtures, &[("OTTOSPACE_CLIPBOARD_IMAGE", &image)]);
     let home = PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1);
@@ -17885,10 +17883,8 @@ fn a_watched_sessions_prompt_shows_its_picture() {
     fake_repo(&repos.join("app"));
     let repo = repos.join("app").canonicalize().unwrap();
     let id = "44444444-4444-4444-8444-444444444444";
-    // A made-up PNG: its signature and a header that says 64 by 64, then bytes of no picture.
-    let header =
-        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
-    let data = base64::engine::general_purpose::STANDARD.encode([&header[..], &[7u8; 64]].concat());
+    let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png")).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
     let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let content = json!([{"type": "text", "text": "made-up prompt [Image #1]"},

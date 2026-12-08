@@ -1341,7 +1341,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let n = g.rng.below(4);
         let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
-        Action::QuickLookOpen { pictures, at: g.rng.below(4) }
+        Action::QuickLookOpen { pictures, at: g.rng.below(4), pane: g.rng.coin() }
     },
     |g| Action::QuickLookStep { delta: g.delta() },
     |_| Action::QuickLookClose,

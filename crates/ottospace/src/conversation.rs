@@ -255,12 +255,15 @@ struct Follow {
     begun: bool,
     /// Read to its end since its start: `CaughtUp` went with it.
     caught: bool,
+    /// Its messages' images are kept (`kept_images`): a drawer's, which draws them; never a code
+    /// city's, which draws none and would leave copies no transcript holds.
+    images: bool,
 }
 
 impl Follow {
     fn new(id: String, cwd: String) -> Self {
         let cursor = ottospace_sessions::Cursor::with_words();
-        Self { id, cwd: cwd.into(), session: None, cursor, begun: false, caught: false }
+        Self { id, cwd: cwd.into(), session: None, cursor, begun: false, caught: false, images: true }
     }
 
     /// One look: what its file says since the last, and whether more is there now. `Err`: not
@@ -284,7 +287,7 @@ impl Follow {
             self.caught = false;
         }
         self.cursor = batch.cursor;
-        events.extend(batch.events.iter().flat_map(watched));
+        events.extend(batch.events.iter().flat_map(|event| watched(event, self.images)));
         // Its end reached: what came before is its history, what comes after happens now.
         if !batch.more && !std::mem::replace(&mut self.caught, true) {
             events.push(Event::CaughtUp);
@@ -305,7 +308,7 @@ pub(crate) fn past_of(
         if batch.restarted {
             events.truncate(1);
         }
-        events.extend(batch.events.iter().flat_map(watched));
+        events.extend(batch.events.iter().flat_map(|event| watched(event, true)));
         cursor = batch.cursor;
         if !batch.more {
             break;
@@ -324,6 +327,7 @@ impl Watch {
         id: String,
         cwd: String,
         dirs: ottospace_sessions::ConfigDirs,
+        images: bool,
     ) -> Self {
         let (send, read) = std::sync::mpsc::channel();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -331,7 +335,7 @@ impl Watch {
         let (stopped, followed) = (stop.clone(), following.clone());
         std::thread::spawn(move || {
             let Some(reader) = ottospace_sessions::reader(runner, &dirs) else { return };
-            let mut follow = Follow::new(id, cwd);
+            let mut follow = Follow { images, ..Follow::new(id, cwd) };
             while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
                 let step = follow.step(reader.as_ref());
                 if followed.swap(step.is_ok(), std::sync::atomic::Ordering::Relaxed) != step.is_ok() {
@@ -370,12 +374,14 @@ impl Drop for Watch {
 
 /// What a session file's event shows in a watched transcript: as a live chat shows it, the
 /// user's and the model's words too. Untrusted text, drawn only: never in the state or a log.
-fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
+/// `keep`: a message's images kept and named (else none).
+fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
     use ottospace_sessions::What;
     let said = match &event.what {
         What::UserMessage => vec![Event::MessageElsewhere],
         What::Words { user: true, text, images } => {
-            vec![Event::UserText { text: text.clone(), images: kept_images(images) }]
+            let kept = if keep { kept_images(images) } else { Vec::new() };
+            vec![Event::UserText { text: text.clone(), images: kept }]
         }
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
@@ -451,6 +457,9 @@ fn fitting(bytes: &[u8], most: u64) -> Option<ottospace_agents::Media> {
 /// written again. Kept, not held in memory: a long session's pictures would be tens of MB; the core
 /// drops each once no transcript shows it, and `clean_images` the rest at start. One not an image,
 /// too large, or with no folder (a test run that named none): left out. The user's file is only read.
+/// How long an image file a watcher kept is safe from a drop.
+const FRESH: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn kept_images(images: &[ottospace_sessions::Image]) -> Vec<Pasted> {
     use base64::Engine;
     use std::hash::{Hash, Hasher};
@@ -465,8 +474,13 @@ fn kept_images(images: &[ottospace_sessions::Image]) -> Vec<Pasted> {
         let mut hasher = std::hash::DefaultHasher::new();
         bytes.hash(&mut hasher);
         let pasted = Pasted::new(&format!("{:016x}", hasher.finish()), kind)?;
-        if image_file(&dir, &pasted).is_none() {
-            crate::config::write_private(&dir, &pasted.file(), &bytes).ok()?;
+        match image_file(&dir, &pasted) {
+            // Touched: a drop racing this read leaves it (`FRESH`).
+            Some(path) => {
+                let file = std::fs::File::options().write(true).open(path).ok()?;
+                file.set_modified(std::time::SystemTime::now()).ok()?;
+            }
+            None => crate::config::write_private(&dir, &pasted.file(), &bytes).ok()?,
         }
         Some(pasted)
     };
@@ -519,6 +533,12 @@ impl Workspace {
         let Some(dir) = crate::config::images_dir() else { return };
         for image in images.iter().filter(|image| !self.model.holds_image(image)) {
             if let Some(path) = image_file(&dir, image) {
+                // Kept by a watcher just now, its message not yet in the model: start's clean removes it later.
+                let age =
+                    std::fs::metadata(&path).and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
+                if age.is_some_and(|age| age < FRESH) {
+                    continue;
+                }
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -784,11 +804,21 @@ impl Workspace {
         for (path, repo) in wanted {
             self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_thumb(path, repo));
         }
+        // Read message images no transcript on show (nor Quick Look) holds are let go.
+        if let Some(dir) = &images_dir {
+            let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+            let kept = |path: &String| {
+                !Path::new(path).starts_with(dir) || pasted.iter().any(|(p, _)| p == path) || look.contains(path)
+            };
+            self.drawer.thumbs.retain(|path, _| kept(path));
+            self.drawer.page_thumbs.retain(|path, _| kept(path));
+        }
         for (path, image) in pasted {
-            self.drawer.thumbs.entry(path).or_insert_with(|| read_message_image(image));
+            self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_message_image(image.clone()));
+            self.drawer.page_thumbs.entry(path).or_insert_with(|| read_page_thumb(image));
         }
         let mut read_one = false;
-        for thumb in self.drawer.thumbs.values_mut() {
+        for thumb in self.drawer.thumbs.values_mut().chain(self.drawer.page_thumbs.values_mut()) {
             if let Thumb::Reading(read) = thumb
                 && let Ok(image) = read.try_recv()
             {
@@ -808,7 +838,8 @@ impl Workspace {
             self.drawer.watch = None;
         }
         if let (None, Some((subject, runner, id, cwd))) = (&self.drawer.watch, target) {
-            self.drawer.watch = crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs));
+            self.drawer.watch =
+                crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, true));
         }
         let Some(watch) = &self.drawer.watch else { return false };
         let following = watch.following();
@@ -844,7 +875,7 @@ impl Workspace {
             // Its config folders, read for each new reader (`ConfigDirs` is no `Clone`).
             if let Some(dirs) = crate::config::session_dirs() {
                 let subject = Subject::Session { runner: k.0.clone(), id: id.clone() };
-                self.drawer.follows.insert(k, Watch::start(subject, runner, id, cwd, dirs));
+                self.drawer.follows.insert(k, Watch::start(subject, runner, id, cwd, dirs, false));
             }
         }
         let read: Vec<((String, String), Vec<Event>)> = (self.drawer.follows.iter())
@@ -1569,7 +1600,7 @@ impl Workspace {
                     .text_sm()
                     .child(div().text_xs().text_color(rgb(theme::MUTED)).child("You"))
                     .when(!text.text().trim().is_empty(), |d| d.child(words))
-                    .children((!images.is_empty()).then(|| self.message_images(id, images, cx)));
+                    .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
                 self.with_copy(key, id, body, copy.clone(), copy, cx)
             }
             Entry::Assistant { text, streaming } => {
@@ -3340,7 +3371,7 @@ impl Workspace {
         let mut subjects: Vec<Subject> = subjects.chain(self.model.talk.as_ref().map(|t| t.task.clone())).collect();
         subjects.dedup();
         let mut out = serde_json::Map::new();
-        let test_images = std::env::var_os("OTTOSPACE_E2E").and_then(|_| crate::config::images_dir());
+        let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
         for subject in subjects {
             let Some(chat) = self.model.chat(&subject) else { continue };
             let look = self.drawer.looks.get(&subject);
@@ -3358,12 +3389,11 @@ impl Workspace {
                     }
                     // A test run's: how many images a message carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, test_images.as_ref()) {
-                        let read = images.iter().filter(|image| {
-                            matches!(self.drawer.thumbs.get(&message_image(dir, image)), Some(Thumb::Ready(_)))
-                        });
+                    if let Entry::User { images, .. } = &item.entry
+                        && test_run
+                    {
                         entry["images"] = images.len().into();
-                        entry["images_read"] = read.count().into();
+                        entry["images_read"] = self.message_shown(images, 0).0.len().into();
                     }
                 }
             }
@@ -3604,6 +3634,25 @@ pub(crate) fn read_message_image(image: Pasted) -> Thumb {
     reading(move || picture(&image_file(&crate::config::images_dir()?, &image)?))
 }
 
+/// A message's image made small for the page, which re-sends a row whole (at most `PAGE_THUMB`, a PNG):
+/// as it is if already that small.
+pub(crate) fn read_page_thumb(image: Pasted) -> Thumb {
+    reading(move || {
+        let full = picture(&image_file(&crate::config::images_dir()?, &image)?)?;
+        let read = image::load_from_memory(&full.bytes).ok()?;
+        let (w, h) = PAGE_THUMB;
+        if read.width() <= w && read.height() <= h {
+            return Some(full);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        read.thumbnail(w, h).write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner())))
+    })
+}
+
+/// A page thumbnail's most, in pixels: `picture::THUMB` at twice its points.
+const PAGE_THUMB: (u32, u32) = (320, 144);
+
 /// `read` on a thread of its own: its picture, once read, wakes the window.
 fn reading(read: impl FnOnce() -> Option<Arc<gpui::Image>> + Send + 'static) -> Thumb {
     let (send, receive) = std::sync::mpsc::channel();
@@ -3674,25 +3723,19 @@ impl Workspace {
     }
 
     /// A message's images, a row of thumbnails under its words; one not read yet (or no longer
-    /// there) is its number. The user's click shows them over the window from this one (Quick
-    /// Look); with ⌘, it opens in a viewer beside. `chat-image:<id>:<n>`, where each is drawn.
-    fn message_images(&self, id: u64, images: &[Pasted], cx: &mut Context<Self>) -> AnyElement {
+    /// there) is its number. The user's click shows the read ones over the window from this one
+    /// (Quick Look, with no Open in Pane: a private file). `chat-image:<key>:<id>:<n>`, where each is drawn.
+    fn message_images(&self, key: &str, id: u64, images: &[Pasted], cx: &mut Context<Self>) -> AnyElement {
         let Some(dir) = crate::config::images_dir() else { return div().into_any_element() };
-        let paths: Vec<String> = images.iter().map(|image| message_image(&dir, image)).collect();
-        let ready = |path: &String| match self.drawer.thumbs.get(path) {
-            Some(Thumb::Ready(image)) => Some(image.clone()),
-            _ => None,
-        };
-        let shown: Vec<String> = paths.iter().filter(|path| ready(path).is_some()).cloned().collect();
-        let thumb = |(n, path): (usize, &String)| {
-            let control = format!("chat-image:{id}:{n}");
-            let Some(image) = ready(path) else {
+        let thumb = |n: usize, image: &Pasted| {
+            let control = format!("chat-image:{key}:{id}:{n}");
+            let Some(Thumb::Ready(read)) = self.drawer.thumbs.get(&message_image(&dir, image)) else {
                 let chip = crate::ui::chip(format!("Image {}", n + 1), None);
                 return chip.child(self.controls.mark(control)).into_any_element();
             };
             let (w, h) =
-                crate::picture::size(&image.bytes).map_or(crate::picture::THUMB, |(w, h)| crate::picture::thumb(w, h));
-            let (path, shown) = (path.clone(), shown.clone());
+                crate::picture::size(&read.bytes).map_or(crate::picture::THUMB, |(w, h)| crate::picture::thumb(w, h));
+            let images = images.to_vec();
             div()
                 .id(ElementId::Name(control.clone().into()))
                 .flex_none()
@@ -3702,36 +3745,38 @@ impl Workspace {
                 .border_1()
                 .border_color(rgb(theme::BORDER))
                 .hover(|s| s.opacity(0.85))
-                .child(img(ImageSource::Image(image)).w(px(w)).h(px(h)))
+                .child(img(ImageSource::Image(read.clone())).w(px(w)).h(px(h)))
                 .child(self.controls.mark(control))
-                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big · ⌘-click: open beside".into()))))
-                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big".into()))))
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.open_message_image(&path, &shown, e.modifiers().platform, window, cx);
+                    this.open_message_image(&images, n, window, cx);
                 }))
                 .into_any_element()
         };
-        div().flex().flex_wrap().gap_1p5().pt_1().children(paths.iter().enumerate().map(thumb)).into_any_element()
+        let row = images.iter().enumerate().map(|(n, image)| thumb(n, image));
+        div().flex().flex_wrap().gap_1p5().pt_1().children(row).into_any_element()
     }
 
-    /// Image `path` of a message's `shown` ones, as its click: Quick Look over them; `cmd`: open
-    /// beside. Each read from the images folder (`read_message_image`), never elsewhere.
-    pub(crate) fn open_message_image(
-        &mut self,
-        path: &str,
-        shown: &[String],
-        cmd: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(at) = shown.iter().position(|shown| shown == path) else { return };
-        let action = if cmd {
-            let path = path.to_string();
-            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
-        } else {
-            Action::QuickLookOpen { pictures: shown.to_vec(), at }
+    /// Of a message's `images`, the paths of those read (drawn), and where the `n`th is among
+    /// them, if it is: a repeated image is each place's own.
+    pub(crate) fn message_shown(&self, images: &[Pasted], n: usize) -> (Vec<String>, Option<usize>) {
+        let Some(dir) = crate::config::images_dir() else { return (Vec::new(), None) };
+        let read = |image: &Pasted| {
+            let path = message_image(&dir, image);
+            matches!(self.drawer.thumbs.get(&path), Some(Thumb::Ready(_))).then_some(path)
         };
-        self.dispatch(action, self.input, window, cx);
+        let paths: Vec<Option<String>> = images.iter().map(read).collect();
+        let at = paths.get(n).and_then(Option::as_ref).map(|_| paths[..n].iter().flatten().count());
+        (paths.into_iter().flatten().collect(), at)
+    }
+
+    /// Image `n` of a message's `images`, as its click: Quick Look over the read ones, from it.
+    pub(crate) fn open_message_image(&mut self, images: &[Pasted], n: usize, window: &Window, cx: &mut Context<Self>) {
+        let (pictures, at) = self.message_shown(images, n);
+        if let Some(at) = at {
+            self.dispatch(Action::QuickLookOpen { pictures, at, pane: false }, self.input, window, cx);
+        }
     }
 
     /// Picture `path` of `pictures` (a reply's, as drawn), as its click: Quick Look over them all;
@@ -3769,7 +3814,8 @@ impl Workspace {
             let path = checked[place].1.clone();
             Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
         } else {
-            Action::QuickLookOpen { pictures: checked.into_iter().map(|(_, real)| real).collect(), at: place }
+            let pictures = checked.into_iter().map(|(_, real)| real).collect();
+            Action::QuickLookOpen { pictures, at: place, pane: true }
         };
         self.dispatch(action, self.input, window, cx);
     }
@@ -3825,7 +3871,14 @@ impl Workspace {
                     .child(format!("{} of {of}", at + 1))
                     .child(button("next", "→", "Next picture (→)", Action::QuickLookStep { delta: 1 }))
             })
-            .child(button("pane", "Open in Pane", "In a viewer beside, to zoom and keep (↵)", Action::QuickLookPane))
+            .when(look.pane, |d| {
+                d.child(button(
+                    "pane",
+                    "Open in Pane",
+                    "In a viewer beside, to zoom and keep (↵)",
+                    Action::QuickLookPane,
+                ))
+            })
             .child("esc closes");
         Some(
             crate::dialog::backdrop("quick-look", crate::ui::dialog::DIM, Action::QuickLookClose, cx)

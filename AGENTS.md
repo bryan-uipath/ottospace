@@ -260,7 +260,7 @@ Design note: `docs/ai/attention/plan.md`.
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
-    `chat-image:<id>:<n>`); never their names or bytes. Absent outside a test run.
+    `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box

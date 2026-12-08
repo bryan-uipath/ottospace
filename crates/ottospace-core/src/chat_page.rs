@@ -1122,6 +1122,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let n: usize = n.parse().ok()?;
                     return foot.filter(|foot| n < foot.images.len()).map(|_| ());
                 }
+                // A message's image, by its row and place: `chat-image:<key>:<id>:<n>`.
+                if let Some(rest) = name.strip_prefix("chat-image:") {
+                    let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
+                    let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
+                    let mut yours = view.rows.iter().filter_map(|row| match row {
+                        Row::You { id, images, .. } => Some((*id, images.len())),
+                        _ => None,
+                    });
+                    return yours.any(|(of, len)| of == id && n < len).then_some(());
+                }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
                 match kind {
@@ -1285,6 +1295,10 @@ mod tests {
             |n: u64| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
         assert_eq!(click(0), Ok(Ask::Picture { id, n: 0, cmd: false }));
         assert!(click(1).is_err());
+        // Its thumbnail is a control the page may report, with the composer's.
+        let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
+        assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
     }
 
     #[test]

@@ -264,8 +264,8 @@ fn picture_json(image: &gpui::Image) -> Option<Value> {
     sized_json(image, MAX_PICTURE, crate::picture::MAX, crate::picture::shown)
 }
 
-/// A message's image as the page draws it under its words: as the native thumbnail, any size a
-/// message's image may be read at (`read_message_image`).
+/// A message's image as the page draws it under its words, made small (`read_page_thumb`), at the
+/// native thumbnail's size.
 fn thumb_json(image: &gpui::Image) -> Option<Value> {
     sized_json(image, usize::MAX, crate::picture::THUMB, crate::picture::thumb)
 }
@@ -711,7 +711,8 @@ impl Workspace {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
         ticking.then_some(now / 1000).hash(&mut hasher);
-        let read = self.drawer.thumbs.values().filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
+        let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
+        let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
         (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone()), read.count(), foot)
             .hash(&mut hasher);
         Some(hasher.finish())
@@ -892,7 +893,7 @@ impl Workspace {
                     .iter()
                     .map(|image| {
                         let path = crate::conversation::message_image(&dir, image);
-                        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.thumbs.get(&path) else {
+                        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
                             return Value::Null;
                         };
                         pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
@@ -1290,21 +1291,11 @@ impl Workspace {
                 let look = self.drawer.looks.entry(subject.clone()).or_default();
                 look.unread = !look.unread;
             }
-            // A message's image: its read ones, from this one, as a native click on it.
-            Ask::Picture { id, n, cmd } if self.message_images_of(subject, id).is_some() => {
-                let Some(dir) = crate::config::images_dir() else { return };
-                let images = self.message_images_of(subject, id).unwrap_or_default();
-                let paths: Vec<String> =
-                    images.iter().map(|image| crate::conversation::message_image(&dir, image)).collect();
-                let ready = |path: &&String| {
-                    matches!(self.drawer.thumbs.get(*path), Some(crate::conversation::Thumb::Ready(_)))
-                };
-                let shown: Vec<String> = paths.iter().filter(ready).cloned().collect();
-                if let Some(path) = paths.get(n).filter(|path| shown.contains(path)).cloned() {
-                    self.open_message_image(&path, &shown, cmd, window, cx);
-                }
-            }
             Ask::Picture { id, n, cmd } => {
+                // A message's image, as a native click on it.
+                if let Some(images) = self.message_images_of(subject, id) {
+                    return self.open_message_image(&images, n, window, cx);
+                }
                 let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
                 let mut all = Vec::new();
                 crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
