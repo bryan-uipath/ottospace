@@ -2302,7 +2302,7 @@ impl Workspace {
                         }
                         this.chat_page_heard(window, cx);
                         cx.notify();
-                        (this.web.chat_seq(), this.chat_page_shown())
+                        (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
                     let Ok((seq, draw)) = told else { return };
                     // The drawer page's new frame drawn at once, as a native key's echo is: not a
@@ -8919,9 +8919,14 @@ impl Workspace {
                 }
             }
         } else if let Kind::Conversation { subject } = &pane.kind {
-            // The one shown is drawn here; another kept behind waits to be shown.
+            // The one shown is drawn here; another on show, by a page of its own (`chat_kept_sync`);
+            // one kept behind waits to be shown.
             let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
-            shown.then(|| self.render_talk(None, cx)).flatten().unwrap_or_else(|| {
+            let drawn = match shown {
+                true => self.render_talk(None, cx),
+                false => self.chat_page_kept_body(id, subject, cx),
+            };
+            drawn.unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
         } else if let Kind::Inspector { .. } = &pane.kind {
@@ -11003,7 +11008,10 @@ impl Render for Workspace {
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
         let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
-        self.web.chat_sync(self.chat_page_on(), chat_shown, Some(body).filter(|(w, h)| *w > 0 && *h > 0));
+        let size = Some(body).filter(|(w, h)| *w > 0 && *h > 0);
+        self.web.chat_sync(web::ChatHost::Talk, self.chat_page_on(), chat_shown, size);
+        // The other conversation panes on show: a page each.
+        self.chat_kept_sync();
         self.chat_page_sync();
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);

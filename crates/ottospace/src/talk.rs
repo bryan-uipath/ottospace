@@ -76,6 +76,8 @@ pub struct Drawer {
     pub texts: crate::chat_select::Texts,
     /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
+    /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
+    pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -1363,10 +1365,12 @@ impl Workspace {
             "agents": agents,
             "native": self.chats_snapshot(),
             // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
-            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page, {
+            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
             }),
+            // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
+            "kept_pages": self.chat_kept_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),

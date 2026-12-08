@@ -15065,6 +15065,90 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Two conversation panes on show (`pane_tabs`): the one not shown is drawn by a page of its own,
+/// its transcript and header, not "Not shown". The user's click on it makes it the shown one: the
+/// pages trade places, each staying with its conversation, and the other is kept now.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
+    let Some(bin) = web_bin() else { return };
+    let root = support::temp(&format!("ottospace-e2e-page-panes-{}", std::process::id()));
+    let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    // Two made-up sessions, ended: one exchange, then two (to tell their pages apart).
+    let ids = ["44444444-4444-4444-8444-444444444441", "44444444-4444-4444-8444-444444444442"];
+    let dir = claude.join("projects").join(ottospace_sessions::claude::slug(&repo));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, id) in ids.iter().enumerate() {
+        let mut lines = String::new();
+        for k in 0..=n {
+            let user = json!({"type": "user", "message": {"role": "user", "content": format!("made-up prompt {k}")},
+                "timestamp": format!("2026-11-13T09:0{k}:00.000Z"), "cwd": repo, "sessionId": id});
+            let reply = json!({"type": "assistant", "message": {"id": format!("msg_{k}"), "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": format!("made-up reply {k}")}]},
+                "timestamp": format!("2026-11-13T09:0{k}:05.000Z"), "cwd": repo, "sessionId": id});
+            lines.push_str(&format!("{user}\n{reply}\n"));
+        }
+        std::fs::write(dir.join(format!("{id}.jsonl")), lines).unwrap();
+    }
+    let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
+    let home = user_folder("page-panes", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WEB", "1"),
+        ("OTTOSPACE_FEATURES", "web_conversation,pane_tabs"),
+    ];
+    let otto = launch_web(&bin, "page-panes", &env);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    // Each session in an empty pane of its own, beside the last.
+    let pane_of = |o: &Otto, id: &str| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let held = |p: &&Value| p["kind"]["type"] == "conversation" && p["kind"]["subject"].to_string().contains(id);
+        panes.iter().find(held).and_then(|p| p["id"].as_u64())
+    };
+    for id in ids {
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        let row = format!("session:claude:{id}");
+        let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
+        otto.user_click(at(at_row, 0.3, 0.3));
+        otto.wait_for("its pane", |o| pane_of(o, id));
+    }
+    let (first, second) = (pane_of(&otto, ids[0]).unwrap(), pane_of(&otto, ids[1]).unwrap());
+    let kept = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
+    // The first, kept: its own page, loaded, its transcript and header drawn.
+    let drawn = |pane: u64, says: u64| {
+        move |o: &Otto| {
+            let kept = kept(o);
+            let page = kept.as_array()?.first()?.clone();
+            let drawn = page["pane"] == pane && page["ready"] == true && page["rows"]["says"] == says;
+            (drawn && !page["head"].is_null() && kept.as_array()?.len() == 1).then_some(page)
+        }
+    };
+    let page = otto.wait_for("the first pane's page", drawn(first, 1));
+    assert!(page["foot"].is_null(), "read only: no composer: {page}");
+    let shown = otto.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    assert!(shown["ready"] == true && shown["rows"]["says"] == 2, "the shown one's page: {shown}");
+    // The user's click on the first: shown now, the second kept, each page with its conversation.
+    let bounds = otto.drawn()["bounds"][first.to_string()].clone();
+    otto.user_click(at(rect(&bounds), 0.5, 0.5));
+    otto.wait_for("the second pane's page", drawn(second, 2));
+    let shown = otto.wait_for("the first, shown", |o| {
+        let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+        (page["rows"]["says"] == 1).then_some(page)
+    });
+    assert_eq!(shown["ready"], true, "{shown}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["focused"], first, "{}", state["state"]);
+    let said = state["drawer"].to_string();
+    assert!(!said.contains("made-up"), "no word in the state: {said}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Made-up stream-json for selecting: a reply of two paragraphs, then an `AskUserQuestion` call
 /// whose input is long JSON.
 fn select_fixtures() -> Vec<(&'static str, String)> {
