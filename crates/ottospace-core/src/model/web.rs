@@ -107,7 +107,8 @@ impl Model {
     /// A new web pane `axis` of the focused one (the picker's Web page, always), its address to type.
     pub(crate) fn web_beside(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if !self.mark_input_may_start() {
+        // A conversation's keys too: the new pane takes them (⌘B from its composer).
+        if !self.mark_input_may_start() && self.mode() != super::Mode::Talk {
             return;
         }
         // The focused web pane's profile: a page beside a work page logs in as work.
@@ -380,6 +381,28 @@ mod tests {
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
         assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
         m.update(Action::MarkCancel);
+    }
+
+    #[test]
+    fn the_users_key_opens_a_web_pane_while_a_conversation_has_the_keys() {
+        for axis in [Axis::Right, Axis::Down] {
+            let mut m = Model::default();
+            let task = crate::talk::Subject::Task(1);
+            (m.talk, m.agents) = (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+            assert_eq!(m.mode(), crate::model::Mode::Talk);
+            let before = m.panes.len();
+            m.update(Action::WebNew { axis });
+            let pane = m.focused.unwrap_or_default();
+            assert_eq!((m.panes.len(), url(&m, pane).as_deref()), (before + 1, Some("")), "{axis:?}");
+            assert_eq!(
+                (m.field().map(|(of, _)| of), m.mode()),
+                (Some("address"), crate::model::Mode::Mark),
+                "{axis:?}"
+            );
+            // The keys stay with the page, not the conversation.
+            m.update(Action::MarkCancel);
+            assert_eq!(m.mode(), crate::model::Mode::Normal, "{axis:?}");
+        }
     }
 
     #[test]
