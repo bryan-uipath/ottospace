@@ -385,6 +385,8 @@ pub enum Event {
         kind: String,
         retrying: bool,
     },
+    /// A steering timing race met (#525), for the event log alone.
+    Race(Race),
     /// A record no rule reads: its type if it is a name, else `unknown`.
     Unknown {
         kind: String,
@@ -433,6 +435,17 @@ pub fn is_quiet(kind: &str) -> bool {
 /// Why an input was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refused(pub &'static str);
+
+/// A steering timing race (#525). Names only: logged, never shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Race {
+    /// A stop asked before a steered message's turn started reached that turn as it started.
+    /// `between`: asked after the turn before it ended (race 1), else during it (race 3).
+    StopCarried { between: bool },
+    /// A message written while a steered message's turn may still be starting (race 2): the CLI
+    /// may fold it in. Also after a steer folded into its turn, when no turn follows.
+    QueueEarly,
+}
 
 /// What one line of output gave: events, and lines the protocol must write back at once.
 #[derive(Debug, Default, PartialEq)]
