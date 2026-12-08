@@ -83,17 +83,18 @@ fn plain_token(word: &str) -> bool {
     prefixed || mixed
 }
 
-/// A word that reads as a path, not base64 (which has `/` but never `.`, `-` or `_`): `/`, `~/`,
-/// `./` or `../` first (not `//`, a URL's), two names or more, one with `.`, `-` or `_` (not a
-/// sentence's last `.`), no `+` or `=`.
+/// A word that reads as a path, not base64: `/`, `~/`, `./` or `../` first (not `//`, a URL's),
+/// and `named`.
 fn path(word: &str) -> bool {
+    crate::compose::path_shaped(word) && !word.starts_with("//") && named(word)
+}
+
+/// Names that read as a path's, not base64 (which has `/` but never `.`, `-` or `_`): two or more,
+/// one with `.`, `-` or `_` (not a sentence's last `.`), no `+` or `=`. `src/Feature2/main.rs`.
+pub(crate) fn named(word: &str) -> bool {
     let names: Vec<&str> = word.trim_end_matches('.').split('/').filter(|name| !name.is_empty()).collect();
-    let named = |name: &&str| !matches!(*name, "." | "..") && name.contains(['.', '-', '_']);
-    crate::compose::path_shaped(word)
-        && !word.starts_with("//")
-        && names.len() >= 2
-        && names.iter().any(named)
-        && !word.contains(['+', '='])
+    let marked = |name: &&str| !matches!(*name, "." | "..") && name.contains(['.', '-', '_']);
+    names.len() >= 2 && names.iter().any(marked) && !word.contains(['+', '='])
 }
 
 /// One word with its secret part hidden. `before`: the words before it on the line.

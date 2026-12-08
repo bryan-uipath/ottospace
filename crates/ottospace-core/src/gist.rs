@@ -255,11 +255,15 @@ pub fn output(content: &Value) -> Text {
     Text::new(cut(&out, MAX_OUTPUT))
 }
 
-/// A path as its row shows it, relative to `repo`, its secrets hidden as written: `src/Feature2/…`
-/// alone reads as a token, `/w/app/src/Feature2/…` as a path.
+/// A path as its row shows it, relative to `repo`, only if neither form holds a secret; the short
+/// one is read by its names too: `src/Feature2/…/main.rs` alone reads as a token.
 fn path_line(path: &str, repo: Option<&str>) -> String {
-    let full = one_line(path);
-    if hide(&full) == full { one_line(&shown_path(path, repo)) } else { hide(&full) }
+    let (full, short) = (one_line(path), one_line(&shown_path(path, repo)));
+    match (hide(&full), hide(&short)) {
+        (hidden, _) if hidden != full => hidden,
+        (_, hidden) if hidden != short && !crate::secrets::named(&short) => hidden,
+        _ => short,
+    }
 }
 
 #[cfg(test)]
@@ -332,6 +336,10 @@ mod tests {
         let grep = json!({"pattern": "x", "path": "/w/app/Packages/Feature-2/Sources/Workspace"});
         assert_eq!(shows("Grep", grep), "x in Packages/Feature-2/Sources/Workspace");
         assert_eq!(shows("Read", json!({"file_path": "/w/app/ghp_0123456789abcdefghij.txt"})), "[hidden]");
+        assert_eq!(shows("Read", json!({"file_path": "/w/app/AKIAIOSFODNN7EXAMPLE"})), "[hidden]");
+        // Under a repository named with `-`, base64 split by `/` is still no path.
+        let split = claude("Read", &json!({"file_path": "/w/my-app/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0ab"}));
+        assert_eq!(split.map(|gist| gist.line(Some("/w/my-app"))).as_deref(), Some("[hidden]"));
         assert_eq!(shows("Edit", json!({"file_path": "/etc/hosts", "old_string": "a"})), "/etc/hosts");
         assert_eq!(shows("Write", json!({"file_path": "/w/app2/a.rs"})), "/w/app2/a.rs", "not inside by prefix");
         assert_eq!(shows("MultiEdit", json!({"file_path": "/w/app/a.rs", "edits": []})), "a.rs");
