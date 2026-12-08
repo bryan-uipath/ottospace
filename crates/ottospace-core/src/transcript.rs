@@ -2296,8 +2296,8 @@ mod tests {
         let w = t.spent.view(50_000, None, false, true).unwrap_or_else(|| panic!("a wait"));
         let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
         assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
-        // No call ran: no total; the model's 0–1 s and 41–50 s, the waits not its.
-        assert_eq!((w.total.as_deref(), w.model), (None, Some(100)));
+        // No call ran: no total, and no model share beside it.
+        assert_eq!((w.total.as_deref(), w.model), (None, None));
     }
 
     #[test]

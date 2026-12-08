@@ -57,7 +57,7 @@ pub struct Where {
     pub total: Option<String>,
     pub rows: Vec<Spend>,
     pub calls: u32,
-    /// The model's share of its time and the calls', in percent.
+    /// The model's share of its time and the calls', in percent; none with no total.
     pub model: Option<u32>,
 }
 
@@ -269,7 +269,8 @@ impl Spent {
             total: (busy > 0).then(|| crate::transcript::lasted(busy)),
             rows: rows.collect(),
             calls: accounts.iter().map(|a| a.calls).sum(),
-            model: share(model, model + busy),
+            // With no total (no call timed), no share: "model 100%" beside nothing says nothing.
+            model: share(model, model + busy).filter(|_| busy > 0),
         })
     }
 }
