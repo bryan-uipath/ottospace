@@ -850,6 +850,51 @@ pub enum Ask {
     },
 }
 
+/// What an ask may do, and so which page is heard for it: every page tells its own reports; a
+/// page not the shown conversation's (a kept pane's) also changes how it reads; only the shown
+/// one's acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The page's own report (loaded, where it drew, its paints, a selection, a copy's part).
+    Told,
+    /// Changes only how the conversation reads (a group opened, a link or picture followed).
+    Read,
+    /// The user's act on the conversation (the composer, the queue, the header's buttons).
+    Act,
+}
+
+impl Ask {
+    /// Its reach (`Reach`). Every ask is named: a new one is placed here.
+    pub fn reach(&self) -> Reach {
+        match self {
+            Ask::Ready
+            | Ask::Controls(_)
+            | Ask::Caret { .. }
+            | Ask::Selection(_)
+            | Ask::Copied { .. }
+            | Ask::Drew(_)
+            | Ask::Moving(_)
+            | Ask::Frame
+            | Ask::Frames { .. } => Reach::Told,
+            Ask::Group(_) | Ask::Row(_) | Ask::Link { .. } | Ask::Picture { .. } | Ask::DiffPath { .. } => Reach::Read,
+            Ask::Press { .. }
+            | Ask::Drag(_)
+            | Ask::Queue { .. }
+            | Ask::QueueNow
+            | Ask::Brief(_)
+            | Ask::Mic
+            | Ask::Model
+            | Ask::Btw
+            | Ask::Start
+            | Ask::Offer(_)
+            | Ask::Keys
+            | Ask::ImageRemove(_)
+            | Ask::Unread
+            | Ask::Head(_) => Reach::Act,
+        }
+    }
+}
+
 /// `message` from the page, read against what it shows (`view`) and its conversation's key
 /// (`talk::key`). Refused: anything but the closed set, or about a row not on show.
 pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
@@ -1150,6 +1195,22 @@ mod tests {
 
     fn end(id: &str, failed: bool) -> Event {
         Event::ToolEnd { id: id.into(), failed, output: Some(Text::new("printed")) }
+    }
+
+    #[test]
+    fn a_kept_page_reads_and_reports_but_only_the_shown_one_acts() {
+        let reach = |ask: Ask| ask.reach();
+        for told in [Ask::Ready, Ask::Selection(true), Ask::Drew(3), Ask::Frame, Ask::Controls(vec![])] {
+            assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
+        }
+        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false };
+        for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
+            assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
+        }
+        let press = Ask::Press { at: 0, count: 1, shift: false };
+        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-done")] {
+            assert_eq!(reach(act.clone()), Reach::Act, "{act:?}");
+        }
     }
 
     /// Prose, two calls (a run: one group), prose, one call alone.

@@ -17,6 +17,20 @@ impl Model {
         self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
     }
 
+    /// The conversation panes on show but the shown conversation's, in layout order: each draws its
+    /// own conversation to read, until the user focuses it.
+    pub fn talks_kept(&self) -> Vec<(PaneId, Subject)> {
+        if !self.features.on(Feature::PaneTabs) {
+            return Vec::new();
+        }
+        let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task);
+        let kept = |id: PaneId| match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::Conversation { subject }) if Some(subject) != shown => Some((id, subject.clone())),
+            _ => None,
+        };
+        self.shown_panes().into_iter().filter_map(kept).collect()
+    }
+
     /// After every step: the shown conversation, open, has a pane in the tab on show; with one
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
     /// pane on show (the focused first), else it is a new tab of the focused pane.

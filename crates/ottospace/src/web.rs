@@ -5,7 +5,6 @@
 use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
 #[cfg(not(feature = "web"))]
 use gpui::{Keystroke, Modifiers, Pixels, Point};
-#[cfg(not(feature = "web"))]
 use ottospace_core::model::PaneId;
 
 use crate::theme;
@@ -43,6 +42,14 @@ pub(crate) enum WebEdit {
     SelectAll,
     Undo,
     Redo,
+}
+
+/// Where a conversation page is drawn: the shown conversation's place (the drawer, or its pane), or
+/// another conversation pane on show (`pane_tabs`), each its own page.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum ChatHost {
+    Talk,
+    Pane(PaneId),
 }
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
@@ -126,43 +133,47 @@ impl Pages {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
 
-    pub(crate) fn chat_sync(&mut self, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
+    pub(crate) fn chat_sync(&mut self, _host: ChatHost, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
 
-    pub(crate) fn chat_run(&self, _script: &str) {}
+    pub(crate) fn chat_close(&self, _host: ChatHost) {}
 
-    pub(crate) fn chat_take(&self) -> Vec<(String, std::time::Instant)> {
+    pub(crate) fn chat_swap(&self, _a: ChatHost, _b: ChatHost) {}
+
+    pub(crate) fn chat_run(&self, _host: ChatHost, _script: &str) {}
+
+    pub(crate) fn chat_take(&self, _host: ChatHost) -> Vec<(String, std::time::Instant)> {
         Vec::new()
     }
 
-    pub(crate) fn chat_body(&self) -> Option<AnyElement> {
+    pub(crate) fn chat_body(&self, _host: ChatHost) -> Option<AnyElement> {
         None
     }
 
-    pub(crate) fn chat_pointer(&self, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
+    pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
 
-    pub(crate) fn chat_cursor(&self) -> gpui::CursorStyle {
+    pub(crate) fn chat_cursor(&self, _host: ChatHost) -> gpui::CursorStyle {
         gpui::CursorStyle::Arrow
     }
 
-    pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
+    pub(crate) fn chat_painted(&self, _host: ChatHost) -> Option<std::time::Instant> {
         None
     }
 
-    pub(crate) fn chat_seq(&self) -> u64 {
+    pub(crate) fn chat_seq(&self, _host: ChatHost) -> u64 {
         0
     }
 
-    pub(crate) fn chat_frame(&self) {}
+    pub(crate) fn chat_frame(&self, _host: ChatHost) {}
 
-    pub(crate) fn chat_repaint(&self) {}
+    pub(crate) fn chat_repaint(&self, _host: ChatHost) {}
 
-    pub(crate) fn chat_moving(&self, _on: bool) {}
+    pub(crate) fn chat_moving(&self, _host: ChatHost, _on: bool) {}
 
-    pub(crate) fn chat_open(&self) -> bool {
+    pub(crate) fn chat_open(&self, _host: ChatHost) -> bool {
         false
     }
 
-    pub(crate) fn chat_fits(&self) -> bool {
+    pub(crate) fn chat_fits(&self, _host: ChatHost) -> bool {
         false
     }
 }
@@ -254,7 +265,7 @@ mod cef_pages {
     };
     use ottospace_core::model::PaneId;
 
-    use super::{Pointer, WebEdit, unavailable};
+    use super::{ChatHost, Pointer, WebEdit, unavailable};
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
@@ -1358,21 +1369,23 @@ mod cef_pages {
             }
         }
 
-        /// The conversation's page (`chat_page`): opened once `open` (the flag on), before any
-        /// conversation shows, and kept warm; hidden while not `shown`: Chromium paints nothing for it
-        /// meanwhile.
-        /// `size`: the drawer's body, the page's place's size until it is laid out there.
-        pub(crate) fn chat_sync(&mut self, open: bool, shown: bool, size: Option<(i32, i32)>) {
+        /// The conversation page at `host` (`chat_page`): opened once `open` (the flag on; the shown
+        /// conversation's before any shows, kept warm); hidden while not `shown`: Chromium paints
+        /// nothing for it meanwhile.
+        /// `size`: its place's size until it is laid out there.
+        pub(crate) fn chat_sync(&mut self, host: ChatHost, open: bool, shown: bool, size: Option<(i32, i32)>) {
             if !self.running() {
                 return;
             }
             CHAT.with_borrow_mut(|chat| {
-                if chat.is_none() && open {
+                if !chat.contains_key(&host) && open {
                     crate::chat_trace::mark("page_open", || serde_json::json!({}));
-                    *chat = open_ours(crate::chat_page::url(), true);
+                    if let Some(page) = open_ours(crate::chat_page::url(), true) {
+                        chat.insert(host, page);
+                    }
                     crate::chat_trace::mark("page_opened", || serde_json::json!({}));
                 }
-                let Some(page) = chat.as_mut() else { return };
+                let Some(page) = chat.get_mut(&host) else { return };
                 let mut frame = page.frame.borrow_mut();
                 let resized = size.filter(|size| !frame.laid && frame.size != *size);
                 if let Some(size) = resized {
@@ -1400,60 +1413,81 @@ mod cef_pages {
             });
         }
 
-        /// `script` run in the conversation's page.
-        pub(crate) fn chat_run(&self, script: &str) {
+        /// The conversation page at `host` closes: its pane shows it no more.
+        pub(crate) fn chat_close(&self, host: ChatHost) {
+            let page = CHAT.with_borrow_mut(|chat| chat.remove(&host));
+            if let Some(browser) = page.as_ref().and_then(|page| page.browser.host()) {
+                browser.close_browser(1);
+            }
+        }
+
+        /// The pages at `a` and `b` change places (one may be none: the other moves): a
+        /// conversation's page goes with it to its new host, drawn already.
+        pub(crate) fn chat_swap(&self, a: ChatHost, b: ChatHost) {
+            CHAT.with_borrow_mut(|chat| {
+                let (at_a, at_b) = (chat.remove(&a), chat.remove(&b));
+                for (host, page) in [(b, at_a), (a, at_b)] {
+                    if let Some(page) = page {
+                        chat.insert(host, page);
+                    }
+                }
+            });
+        }
+
+        /// `script` run in the conversation page at `host`.
+        pub(crate) fn chat_run(&self, host: ChatHost, script: &str) {
             CHAT.with_borrow(|chat| {
-                if let Some(frame) = chat.as_ref().and_then(|page| page.browser.main_frame()) {
+                if let Some(frame) = chat.get(&host).and_then(|page| page.browser.main_frame()) {
                     frame.execute_java_script(Some(&script.into()), None, 0);
                 }
             });
         }
 
-        /// The conversation page's messages since the last take.
-        pub(crate) fn chat_take(&self) -> Vec<(String, std::time::Instant)> {
-            CHAT.with_borrow(|chat| chat.as_ref().map(|page| std::mem::take(&mut page.frame.borrow_mut().posted)))
+        /// The messages of the conversation page at `host` since the last take.
+        pub(crate) fn chat_take(&self, host: ChatHost) -> Vec<(String, std::time::Instant)> {
+            CHAT.with_borrow(|chat| chat.get(&host).map(|page| std::mem::take(&mut page.frame.borrow_mut().posted)))
                 .unwrap_or_default()
         }
 
-        /// The conversation's page, following its place's size; None while it is not open.
-        pub(crate) fn chat_body(&self) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.as_ref().map(draw))
+        /// The conversation page at `host`, following its place's size; None while it is not open.
+        pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
+            CHAT.with_borrow(|chat| chat.get(&host).map(draw))
         }
 
-        /// The pointer over the conversation's page, at `at` in the window.
-        pub(crate) fn chat_pointer(&self, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+        /// The pointer over the conversation page at `host`, at `at` in the window.
+        pub(crate) fn chat_pointer(&self, host: ChatHost, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
             CHAT.with_borrow(|chat| {
-                if let Some(page) = chat.as_ref() {
+                if let Some(page) = chat.get(&host) {
                     press(page, at, pointer, modifiers);
                     begin(page);
                 }
             });
         }
 
-        /// The pointer's shape over the conversation's page, as it asks.
-        pub(crate) fn chat_cursor(&self) -> gpui::CursorStyle {
-            CHAT.with_borrow(|chat| chat.as_ref().map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
+        /// The pointer's shape over the conversation page at `host`, as it asks.
+        pub(crate) fn chat_cursor(&self, host: ChatHost) -> gpui::CursorStyle {
+            CHAT.with_borrow(|chat| chat.get(&host).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
         }
 
-        /// When the conversation's page last painted a frame.
-        pub(crate) fn chat_painted(&self) -> Option<std::time::Instant> {
-            CHAT.with_borrow(|chat| chat.as_ref().and_then(|page| page.frame.borrow().painted))
+        /// When the conversation page at `host` last painted a frame.
+        pub(crate) fn chat_painted(&self, host: ChatHost) -> Option<std::time::Instant> {
+            CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().painted))
         }
 
-        /// The conversation page's paints so far (`chat_trace`).
-        pub(crate) fn chat_seq(&self) -> u64 {
-            CHAT.with_borrow(|chat| chat.as_ref().map_or(0, |page| page.frame.borrow().seq))
+        /// The paints so far of the conversation page at `host` (`chat_trace`).
+        pub(crate) fn chat_seq(&self, host: ChatHost) -> u64 {
+            CHAT.with_borrow(|chat| chat.get(&host).map_or(0, |page| page.frame.borrow().seq))
         }
 
-        /// The conversation's page is open (loading, or warm).
-        pub(crate) fn chat_open(&self) -> bool {
-            CHAT.with_borrow(Option::is_some)
+        /// The conversation page at `host` is open (loading, or warm).
+        pub(crate) fn chat_open(&self, host: ChatHost) -> bool {
+            CHAT.with_borrow(|chat| chat.contains_key(&host))
         }
 
-        /// The conversation page's newest paint is of its size: drawn, it is not stretched.
-        pub(crate) fn chat_fits(&self) -> bool {
+        /// The newest paint of the conversation page at `host` is of its size: drawn, it is not stretched.
+        pub(crate) fn chat_fits(&self, host: ChatHost) -> bool {
             CHAT.with_borrow(|chat| {
-                let Some(frame) = chat.as_ref().map(|page| page.frame.borrow()).filter(|frame| frame.laid) else {
+                let Some(frame) = chat.get(&host).map(|page| page.frame.borrow()).filter(|frame| frame.laid) else {
                     return false;
                 };
                 let Some(surface) = frame.surface.as_ref() else { return false };
@@ -1463,31 +1497,31 @@ mod cef_pages {
             })
         }
 
-        /// A change on the conversation's page (a push, a message it sent): its frame begins now.
-        pub(crate) fn chat_frame(&self) {
+        /// A change on the conversation page at `host` (a push, a message it sent): its frame begins now.
+        pub(crate) fn chat_frame(&self, host: ChatHost) {
             CHAT.with_borrow(|chat| {
-                if let Some(page) = chat.as_ref() {
+                if let Some(page) = chat.get(&host) {
                     begin(page);
                 }
             });
         }
 
-        /// A whole new frame of the conversation's page, though nothing in it changed: its paint
-        /// shows what it drew.
-        pub(crate) fn chat_repaint(&self) {
+        /// A whole new frame of the conversation page at `host`, though nothing in it changed: its
+        /// paint shows what it drew.
+        pub(crate) fn chat_repaint(&self, host: ChatHost) {
             CHAT.with_borrow(|chat| {
-                if let Some((page, host)) = chat.as_ref().and_then(|page| Some((page, page.browser.host()?))) {
-                    host.invalidate(PaintElementType::default());
+                if let Some((page, browser)) = chat.get(&host).and_then(|page| Some((page, page.browser.host()?))) {
+                    browser.invalidate(PaintElementType::default());
                     begin(page);
                 }
             });
         }
 
-        /// Something on the conversation's page moves (`on`), or nothing does any more: its frames
-        /// begin at the display's rate meanwhile, while it shows.
-        pub(crate) fn chat_moving(&self, on: bool) {
+        /// Something on the conversation page at `host` moves (`on`), or nothing does any more: its
+        /// frames begin at the display's rate meanwhile, while it shows.
+        pub(crate) fn chat_moving(&self, host: ChatHost, on: bool) {
             CHAT.with_borrow(|chat| {
-                if let Some(page) = chat.as_ref() {
+                if let Some(page) = chat.get(&host) {
                     page.frame.borrow_mut().moving = on;
                     pace_at(0.);
                 }
@@ -1545,28 +1579,35 @@ mod cef_pages {
     static PACE: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
         std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-    /// The timer's turn: a begin frame while a change settles (`Frame::train`) or, on show,
-    /// something moves; then the next a refresh on. Nothing to do: it waits for the next ask.
+    /// The timer's turn: each conversation page a begin frame while a change settles
+    /// (`Frame::train`) or, on show, something moves; then the next a refresh on. Nothing to do: it
+    /// waits for the next ask.
     extern "C" fn paced(_timer: core_foundation::runloop::CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
-        CHAT.with_borrow(|chat| {
-            let Some((page, host)) = chat.as_ref().and_then(|page| Some((page, page.browser.host()?))) else { return };
-            let mut frame = page.frame.borrow_mut();
-            let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
-            // Off show nothing is painted, but its first paint.
-            let off = page.hidden && frame.seq > 0;
-            if off || (frame.train == 0 && !waits && !frame.moving) {
-                return;
-            }
-            let wait = hold(&frame, REFRESH);
-            if wait > 0. {
-                return pace_at(wait);
-            }
-            frame.train = frame.train.saturating_sub(1);
-            frame.waiting = frame.waiting.map(|sent| sent + 1);
-            drop(frame);
-            send_begin(&page.frame, &host);
-            pace_at(REFRESH);
-        });
+        let next = CHAT.with_borrow(|chat| chat.values().filter_map(pace).reduce(f64::min));
+        if let Some(next) = next {
+            pace_at(next);
+        }
+    }
+
+    /// `page`'s turn of the timer: in how many seconds it needs it again; None, not till asked.
+    fn pace(page: &Page) -> Option<f64> {
+        let host = page.browser.host()?;
+        let mut frame = page.frame.borrow_mut();
+        let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
+        // Off show nothing is painted, but its first paint.
+        let off = page.hidden && frame.seq > 0;
+        if off || (frame.train == 0 && !waits && !frame.moving) {
+            return None;
+        }
+        let wait = hold(&frame, REFRESH);
+        if wait > 0. {
+            return Some(wait);
+        }
+        frame.train = frame.train.saturating_sub(1);
+        frame.waiting = frame.waiting.map(|sent| sent + 1);
+        drop(frame);
+        send_begin(&page.frame, &host);
+        Some(REFRESH)
     }
 
     /// The conversation page's timer fires in `delay` seconds, if that is sooner than it would.
@@ -1874,8 +1915,8 @@ mod cef_pages {
                         let scale = window.scale_factor();
                         // The conversation's page off show (the drawer sliding out) keeps its size:
                         // a reopen then shows its last frame at once, not a repaint.
-                        if frame.borrow().chat && CHAT.with_borrow(|chat| chat.as_ref().is_some_and(|page| page.hidden))
-                        {
+                        let hidden = |page: &Page| Rc::ptr_eq(&page.frame, &frame) && page.hidden;
+                        if frame.borrow().chat && CHAT.with_borrow(|chat| chat.values().any(hidden)) {
                             return;
                         }
                         let changed = {
@@ -2128,8 +2169,9 @@ mod cef_pages {
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
         /// The context of ottospace's own pages, in memory, made once.
         static LOCAL: RefCell<Option<Live<RequestContext>>> = const { RefCell::new(None) };
-        /// The conversation drawer's page (`chat_page`), once a conversation showed with the flag on.
-        static CHAT: RefCell<Option<Page>> = const { RefCell::new(None) };
+        /// The conversation pages (`chat_page`), by where each is drawn: the shown conversation's,
+        /// opened warm with the flag on, and one for each other conversation pane on show.
+        static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
     }
 
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.

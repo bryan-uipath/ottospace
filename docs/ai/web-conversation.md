@@ -215,6 +215,16 @@ conversation pane's id):
 - `Ask` dispatch stays as it is: every ask is checked against the view that page was sent, and user
   acts only while its pane shows.
 
+As built (first slice): `CHAT` is a map by `web::ChatHost`: `Talk` (the shown conversation's page,
+in the drawer or its pane, kept warm) and `Pane(id)` for each other conversation pane on show
+(`Model::talks_kept`), opened at first show and closed when its pane shows it no more. `paced` walks
+them all. `drawer.kept` holds each kept page's `Sent`. A kept page draws its transcript and header,
+no composer, and hears only what changes how it reads (groups, rows, links, pictures, its rects and
+paints). A press focuses its pane, so it becomes the shown conversation: `chat_kept_sync` swaps the
+two pages and their `Sent`s, so each page stays with its conversation, already drawn, and the press
+lands on the same page. No warm spare yet: a kept page's first open shows the pane's ground until it
+paints. State: `drawer.kept_pages`, each with its `pane`.
+
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
 the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
