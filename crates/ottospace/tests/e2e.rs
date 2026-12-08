@@ -4322,15 +4322,13 @@ fn the_status_bar_counts_agents_at_work_in_a_terminal_and_goes_to_them() {
     let one = otto.wait_for("the session at work", |o| Some(agents(o)).filter(|a| a["in_terminal"] == 1));
     assert_eq!((&one["working"], &one["needs_you"]), (&json!(1), &json!(0)));
     assert!(one["text"] == "● 1 working in a terminal" || one["text"] == "● 1", "{one}");
-    // Its part, clicked: its card's row, unfolded and selected (its pane is not known). The press
-    // closes Tasks (outside it), held past a sessions read (a few a second), which empties the list
-    // with Tasks closed: the part acts on its press, before its card is gone (#128).
+    // Its part, clicked: its card's row, unfolded and selected (its pane is not known). On the
+    // press: it closes Tasks (outside it), and the next sessions read then empties the list (#128).
     let p = at(otto.control("status:terminal"), 0.5, 0.5);
     let press = |action: &str| json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"});
-    otto.call(press("down"));
-    std::thread::sleep(Duration::from_millis(600));
-    let reply = otto.call(press("up"));
-    assert!(reply["state"]["list"].is_u64(), "{reply}");
+    let down = otto.call(press("down"));
+    assert!(down["state"]["list"].is_u64(), "{down}");
+    assert_eq!(otto.call(press("up"))["state"]["list"], down["state"]["list"]);
     assert_eq!(otto.call(json!({"cmd": "state"}))["sessions_bar"]["collapsed"], false);
     // A task that runs besides: counted with it, the terminal's part named apart.
     otto.call(json!({"cmd": "task_new", "line": "made-up task"}));
