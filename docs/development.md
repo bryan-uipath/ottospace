@@ -163,7 +163,8 @@ pictures with the `pr-image-upload` skill, never commit them.
   writes one labelled side-by-side per shot. A scenario that fails on the base (its view did not
   exist) gives an "after only" picture. `--bin-before`/`--bin-after` skip the builds.
 - **Flags.** Shots are taken with your active feature flags (the names set true under `features`
-  in `~/.ottospace/settings.json`, or `$OTTOSPACE_HOME`'s; nothing else of it is read) plus those
+  in `~/.ottospace/settings.json`, or `$OTTOSPACE_HOME`'s, and the previews it leaves unset, on in your app
+  too; nothing else of it is read) plus those
   the scenario turns on; the body names them (each scenario's `flags:` line). `OTTOSPACE_FEATURES`
   replaces yours, `--no-my-flags` drops them, and a flag the build lacks (a compare's base) is left out.
 - **Local only.** No CI takes a pull request's before/after pictures: run `--compare` against the base on your machine, screen

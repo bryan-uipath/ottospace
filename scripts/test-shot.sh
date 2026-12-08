@@ -70,20 +70,20 @@ cat >"$HOME/.ottospace/settings.json" <<'EOF'
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
-check "read from the settings" says "flags: from your settings"
+check "read from the settings" says "flags: from your settings, and the previews it leaves unset"
 check "one the build lacks, left out; retired and orphaned ones (marks, apps_section), quietly" \
   sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
-check "true ones on; false and unset ones off" says "  flags: skills"
+check "true ones and unset previews (place_box) on; false ones, a preview too (pane_tabs), off" says "  flags: place_box, skills"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
 run "$shot" routines-empty --bin "$bin" --out "$work/flags"
-check "a scenario's env flag on top of them" says "  flags: routines, skills"
+check "a scenario's env flag on top of them" says "  flags: place_box, routines, skills"
 check "and it runs with both" [ "$status" = 0 ]
 run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
-check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, skills"
-check "and it runs" [ "$status" = 0 ]
+check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, place_box, skills"
+check "and it runs, with place_box on" [ "$status" = 0 ]
 run env OTTOSPACE_FEATURES=routines "$shot" first-run --bin "$bin" --out "$work/flags"
 check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"
-check "the instance's flags, its alone" says "  flags: routines"
+check "the instance's flags, its alone (no previews)" sh -c 'printf "%s\n" "$1" | grep -qx "  flags: routines"' _ "$out"
 run "$shot" first-run --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"

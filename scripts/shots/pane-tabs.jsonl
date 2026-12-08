@@ -3,6 +3,8 @@
 # without it (the base), ⌘T is a new top-row tab. The flag is on in home/settings.json: a base that
 # does not know it warns and runs on.
 {"cmd":"key","keys":"cmd-t","as":"user"}
+# With `place_box` the empty place's box takes the keyboard: Esc puts it aside, so the splits are terminals.
+{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"split","axis":"right"}
 {"cmd":"split","axis":"right"}
 {"cmd":"type","text":"echo left\r","pane":1}

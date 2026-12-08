@@ -7,7 +7,8 @@ takes its window, by window id only.
   scripts/shot --list
 
 Feature flags: the user's own (those `features` in `$OTTOSPACE_HOME/settings.json`, default
-`~/.ottospace`, sets true; nothing else of it is read) and the scenario's, both,
+`~/.ottospace`, sets true, and the build's previews it leaves unset, as the user's app has them;
+nothing else of it is read) and the scenario's, both,
 put in the instance's settings (or its env, if it names its own). `OTTOSPACE_FEATURES` set replaces
 the user's; `--no-my-flags` drops them. Flags the build does not know are left out.
 
@@ -120,26 +121,27 @@ def settings_features(path=None, text=None):
 
 
 def my_flags(no_my_flags=False):
-    """The run's flags as asked, said once: `OTTOSPACE_FEATURES`'s if set, else those the user's
-    settings set true (a preview one left unset, on for the user, is not: a scenario may not expect it)."""
+    """The run's flags as asked, said once: `(features, previews)`. `OTTOSPACE_FEATURES`'s if set,
+    else the user's settings', with each build's previews they leave unset (on in their app too)."""
     if "OTTOSPACE_FEATURES" in os.environ:
         say("flags: from OTTOSPACE_FEATURES")
-        return split_flags(os.environ["OTTOSPACE_FEATURES"])
+        return {f: True for f in split_flags(os.environ["OTTOSPACE_FEATURES"])}, False
     if no_my_flags:
         say("flags: none of yours (--no-my-flags)")
-        return []
+        return {}, False
     home = os.environ.get("OTTOSPACE_HOME") or os.path.join(os.path.expanduser("~"), ".ottospace")
     path = os.path.join(home, "settings.json")
     features = settings_features(path)
     if features is None:
         say(f"flags: none of yours ({path} missing or unreadable)")
-        return []
-    say("flags: from your settings")
-    return [f for f, on in features.items() if on]
+        return {}, False
+    say("flags: from your settings, and the previews it leaves unset")
+    return features, True
 
 
 def registry(ref=None):
-    """The flags of the tree at `ref` (None: this checkout): `(names, retired)`; None if unread."""
+    """The flags of the tree at `ref` (None: this checkout): `(names, previews, retired)`, previews
+    those on when the settings leave them unset; None if unread."""
     path = "crates/ottospace-core/src/features.rs"
     try:
         if ref:
@@ -152,20 +154,26 @@ def registry(ref=None):
         return None
     # `Feature::name`'s arms alone (`title` has `Feature::Skills => "Skills"`).
     body = re.search(r"fn name\(self\)[^{]*\{(.*?)\n    \}", text, re.S)
-    names = set(re.findall(r'Feature::\w+ => "(\w+)"', body.group(1))) if body else set()
+    names = dict(re.findall(r'Feature::(\w+) => "(\w+)"', body.group(1))) if body else {}
+    # `stage`'s arm, e.g. `Feature::PlaceBox | Feature::PaneTabs => Stage::Preview`.
+    arm = re.search(r"((?:\|?\s*Feature::\w+\s*)+)=> Stage::Preview", text)
+    previews = {names[v] for v in re.findall(r"Feature::(\w+)", arm.group(1)) if v in names} if arm else set()
     lists = re.findall(r"pub const (?:RETIRED|ORPHANED): &\[&str\] = &\[(.*?)\];", text, re.S)
-    return (names, set(re.findall(r'"(\w+)"', "".join(lists)))) if names else None
+    retired = set(re.findall(r'"(\w+)"', "".join(lists)))
+    return (set(names.values()), previews, retired) if names else None
 
 
 def build_flags(asked, ref=None):
-    """Of `asked`, those the build of `ref` has; one it lacks left out, said (a retired one quietly)."""
+    """The flags on for the build of `ref`, of `my_flags`'s: those it has, set true or (`previews`)
+    one of its previews left unset; one it lacks left out, said (a retired one quietly)."""
+    features, previews = asked
     known = registry(ref)
     if known is None:
-        return sorted(set(asked))
-    names, retired = known
-    if lacked := sorted(f for f in set(asked) if f not in names and f not in retired):
+        return sorted(f for f, on in features.items() if on)
+    names, preview, retired = known
+    if lacked := sorted(f for f, on in features.items() if on and f not in names and f not in retired):
         say(f"flags not in {ref or 'this tree'}, left out: {', '.join(lacked)}")
-    return sorted(f for f in set(asked) if f in names)
+    return sorted(f for f in names if features.get(f, previews and f in preview))
 
 
 def with_flags(text, flags):
