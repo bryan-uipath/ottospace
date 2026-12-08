@@ -372,14 +372,25 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         // Claude Code's own records as a user's (a slash command, its output, bash mode, an
         // interrupt): a message, never words the user wrote.
         let own = |text: &str| OWN.iter().any(|mark| text.trim_start().starts_with(mark));
-        let said =
-            cursor.said(true, typed).filter(|what| !matches!(what, What::Words { text, .. } if own(text.text())));
+        let said = cursor
+            .said_with(true, typed, || pictures(blocks))
+            .filter(|what| !matches!(what, What::Words { text, .. } if own(text.text())));
         emit(said.unwrap_or(What::UserMessage));
     }
 }
 
 /// How Claude Code's own records written as the user's begin.
 const OWN: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
+
+/// The pictures of a message's content: its base64 image blocks, at most `MAX_IMAGES`.
+fn pictures(blocks: &[Value]) -> Vec<crate::Image> {
+    let image = |b: &Value| {
+        let source = &b["source"];
+        (b["type"] == "image" && source["type"] == "base64")
+            .then(|| crate::Image::of(source["media_type"].as_str()?, source["data"].as_str()?))?
+    };
+    blocks.iter().filter_map(image).take(crate::MAX_IMAGES).collect()
+}
 
 /// The text blocks of a message's content, one after another: not a picture, call or thinking.
 fn texts(blocks: &[Value]) -> String {
@@ -657,6 +668,36 @@ mod tests {
         assert_eq!(read(Cursor::with_edits()), (Some("echo secret".into()), Some("secret out".into())));
     }
 
+    /// A prompt's pictures come with its words, only for the watch view's cursor: a picture alone
+    /// is a message too; a tool result's picture is none of the user's.
+    #[test]
+    fn a_prompts_pictures_come_with_its_words() {
+        let image = |data: &str| serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } });
+        let prompt =
+            |content: Value| serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } });
+        let read = |record: &Value, mut cursor: Cursor| {
+            let mut events = Vec::new();
+            record_events(record, false, &mut cursor, &mut events);
+            events.into_iter().map(|e| e.what).collect::<Vec<_>>()
+        };
+        let with = prompt(serde_json::json!([{ "type": "text", "text": "this [Image #1]" }, image("aGk=")]));
+        let png = crate::Image { media: "image/png".into(), base64: "aGk=".into() };
+        assert_eq!(read(&with, Cursor::default()), [What::UserMessage]);
+        let text = ottospace_core::transcript::Text::new;
+        let words = What::Words { user: true, text: text("this [Image #1]"), images: vec![png.clone()] };
+        assert_eq!(read(&with, Cursor::with_words()), [words]);
+        assert!(!format!("{png:?}").contains("aGk="), "never printed");
+        let alone = prompt(serde_json::json!([image("aGk=")]));
+        assert_eq!(read(&alone, Cursor::with_words()), [What::Words { user: true, text: text(""), images: vec![png] }]);
+        let result =
+            prompt(serde_json::json!([{ "type": "tool_result", "tool_use_id": "t", "content": [image("aGk=")] }]));
+        assert!(read(&result, Cursor::with_words()).iter().all(|what| !matches!(what, What::Words { .. })));
+        // Not an image's type: left out.
+        let odd = serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": "text/html", "data": "aGk=" } });
+        let odd = prompt(serde_json::json!([{ "type": "text", "text": "x" }, odd]));
+        assert!(matches!(&read(&odd, Cursor::with_words())[..], [What::Words { images, .. }] if images.is_empty()));
+    }
+
     /// What the user and the model wrote leaves the crate only for the watch view's cursor; a
     /// thinking block never does.
     #[test]
@@ -670,7 +711,7 @@ mod tests {
             record_events(&prompt, false, &mut cursor, &mut events);
             record_events(&reply, false, &mut cursor, &mut events);
             let words = events.iter().filter_map(|e| match &e.what {
-                What::Words { user, text } => Some((*user, text.text().to_string())),
+                What::Words { user, text, .. } => Some((*user, text.text().to_string())),
                 _ => None,
             });
             let messages = events.iter().filter(|e| e.what == What::UserMessage).count();

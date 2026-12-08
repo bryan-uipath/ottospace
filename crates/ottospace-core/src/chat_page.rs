@@ -35,10 +35,14 @@ pub struct View {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
-    /// The user's message.
+    /// The user's message, and the images it carried (the shell sends their pictures, never
+    /// their names).
     You {
         id: u64,
+        born: u64,
         text: String,
+        #[serde(skip)]
+        images: Vec<crate::tasks::Pasted>,
     },
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
@@ -252,7 +256,9 @@ pub fn view(t: &Transcript, look: &Look) -> View {
 fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
-        Entry::User { text } => Row::You { id, text: clean(text.text()) },
+        Entry::User { text, images } => {
+            Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
+        }
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
@@ -808,7 +814,8 @@ pub enum Ask {
     Keys,
     /// A pasted image's ×.
     ImageRemove(String),
-    /// Picture `n` of reply `id`, as its click: Quick Look (`⌘`: beside the conversation).
+    /// Picture `n` of reply `id` (or image `n` of message `id`), as its click: Quick Look (`⌘`:
+    /// beside the conversation).
     Picture {
         id: u64,
         n: usize,
@@ -1051,7 +1058,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            drawn(says().collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, or one of a message's images.
+            let yours = view.rows.iter().filter_map(|row| match row {
+                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
+                _ => None,
+            });
+            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -1256,6 +1268,23 @@ mod tests {
                 Row::Denied { .. } => "denied",
             })
             .collect()
+    }
+
+    /// A message's images ride on its row for the shell to draw; the page's JSON never names them.
+    #[test]
+    fn a_messages_images_are_on_its_row_never_in_its_json() {
+        let mut t = Transcript::default();
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        t.send_with("look", vec![image.clone()], 1);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(matches!(&view.rows[..], [Row::You { images, .. }] if *images == [image.clone()]));
+        assert!(!serde_json::to_string(&view.rows[0]).unwrap_or_default().contains(image.id()));
+        // Its click names it by place: one past its images is none.
+        let id = t.items().map(|item| item.id).next().unwrap_or_default();
+        let click =
+            |n: u64| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(0), Ok(Ask::Picture { id, n: 0, cmd: false }));
+        assert!(click(1).is_err());
     }
 
     #[test]

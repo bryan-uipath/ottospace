@@ -362,7 +362,11 @@ impl Gen<'_> {
             14 if self.rng.coin() => Said::Hook,
             14 => Said::Recorded { at: self.rng.pick(&[0, 5, 2_000]) },
             12 if self.rng.coin() => Said::MessageElsewhere,
-            12 => Said::UserText { text },
+            // Now and then with an image, a name the shell made (`tasks::Pasted`).
+            12 => {
+                let image = crate::tasks::Pasted::new(&format!("{:016x}", self.rng.below(4)), "png");
+                Said::UserText { text, images: image.into_iter().filter(|_| self.rng.coin()).collect() }
+            }
             13 if self.rng.coin() => Said::CaughtUp,
             13 => Said::WatchFromStart,
             0 | 1 => Said::TurnStarted,
@@ -3621,6 +3625,10 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!chat.armed || t.turn.is_some(), "{subject:?} waits for a second Esc with no turn");
         // Built from a file: another program's (read-only) or a task's past, never both, never live.
         ensure!(!t.past || (!t.watched && !t.live && subject.task().is_some()), "{subject:?} is past and more");
+        // A message's image is kept while it shows: its file is not dropped under it.
+        for image in t.images() {
+            ensure!(m.images_held.contains(image), "{subject:?} shows {image:?}, not held");
+        }
     }
     // A stop asked for is of an agent that runs, until its process is gone.
     for subject in &m.ending {
@@ -8378,7 +8386,13 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
-        Said::UserText { text: t } => format!("Said::UserText {{ text: {} }}", text(t)),
+        Said::UserText { text: t, images } => {
+            let images: Vec<String> = images
+                .iter()
+                .map(|i| format!("crate::tasks::Pasted::new({:?}, {:?}).expect(\"a name\")", i.id(), i.kind()))
+                .collect();
+            format!("Said::UserText {{ text: {}, images: vec![{}] }}", text(t), images.join(", "))
+        }
         Said::WatchFromStart => "Said::WatchFromStart".into(),
         Said::CaughtUp => "Said::CaughtUp".into(),
         Said::Recorded { at } => format!("Said::Recorded {{ at: {at} }}"),

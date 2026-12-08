@@ -248,9 +248,31 @@ fn row_id(row: &Row) -> u64 {
     }
 }
 
+impl Workspace {
+    /// The images of `subject`'s message `id`, if it is the user's and carried some.
+    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
+        let item = self.model.chat(subject)?.transcript.items().find(|item| item.id == id)?;
+        match &item.entry {
+            ottospace_core::transcript::Entry::User { images, .. } if !images.is_empty() => Some(images.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// A read picture as the page draws it: a `data:` URL, and its size as the native drawer's.
 fn picture_json(image: &gpui::Image) -> Option<Value> {
-    if image.bytes.len() > MAX_PICTURE {
+    sized_json(image, MAX_PICTURE, crate::picture::MAX, crate::picture::shown)
+}
+
+/// A message's image as the page draws it under its words: as the native thumbnail, any size a
+/// message's image may be read at (`read_message_image`).
+fn thumb_json(image: &gpui::Image) -> Option<Value> {
+    sized_json(image, usize::MAX, crate::picture::THUMB, crate::picture::thumb)
+}
+
+/// `image` as a `data:` URL of at most `most` bytes, drawn at `size` of its own (`or`: unread).
+fn sized_json(image: &gpui::Image, most: usize, or: (f32, f32), size: fn(u32, u32) -> (f32, f32)) -> Option<Value> {
+    if image.bytes.len() > most {
         return None;
     }
     let mime = match image.format {
@@ -260,7 +282,7 @@ fn picture_json(image: &gpui::Image) -> Option<Value> {
         gpui::ImageFormat::Webp => "image/webp",
         _ => return None,
     };
-    let (w, h) = crate::picture::size(&image.bytes).map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
+    let (w, h) = crate::picture::size(&image.bytes).map_or(or, |(w, h)| size(w, h));
     Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h }))
 }
 
@@ -863,6 +885,21 @@ impl Workspace {
                 // The words are in the blocks.
                 value.as_object_mut().map(|row| row.remove("text"));
             }
+            // Each image under its words, by its place: null until it is read (the page draws its number).
+            Row::You { images, .. } if !images.is_empty() => {
+                let Some(dir) = crate::config::images_dir() else { return value };
+                let pics: Vec<Value> = images
+                    .iter()
+                    .map(|image| {
+                        let path = crate::conversation::message_image(&dir, image);
+                        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.thumbs.get(&path) else {
+                            return Value::Null;
+                        };
+                        pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
+                    })
+                    .collect();
+                value["pics"] = json!(pics);
+            }
             // A divider says one word on a rule; another notice, its sentence.
             Row::Notice { notice, .. } => {
                 let word = divider(notice).map(|(word, _)| word);
@@ -1252,6 +1289,20 @@ impl Workspace {
             Ask::Unread => {
                 let look = self.drawer.looks.entry(subject.clone()).or_default();
                 look.unread = !look.unread;
+            }
+            // A message's image: its read ones, from this one, as a native click on it.
+            Ask::Picture { id, n, cmd } if self.message_images_of(subject, id).is_some() => {
+                let Some(dir) = crate::config::images_dir() else { return };
+                let images = self.message_images_of(subject, id).unwrap_or_default();
+                let paths: Vec<String> =
+                    images.iter().map(|image| crate::conversation::message_image(&dir, image)).collect();
+                let ready = |path: &&String| {
+                    matches!(self.drawer.thumbs.get(*path), Some(crate::conversation::Thumb::Ready(_)))
+                };
+                let shown: Vec<String> = paths.iter().filter(ready).cloned().collect();
+                if let Some(path) = paths.get(n).filter(|path| shown.contains(path)).cloned() {
+                    self.open_message_image(&path, &shown, cmd, window, cx);
+                }
             }
             Ask::Picture { id, n, cmd } => {
                 let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
