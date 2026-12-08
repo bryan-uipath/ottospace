@@ -254,6 +254,7 @@ impl Event {
                 | Event::UserText { .. }
                 | Event::Text { .. }
                 | Event::SubtaskEnded { .. }
+                | Event::Note { .. }
                 | Event::WatchFromStart
                 | Event::CaughtUp
         )
@@ -1644,6 +1645,7 @@ mod tests {
         // A background agent's end (a session file's `<task-notification>`): its note shows.
         let ended = Event::SubtaskEnded { id: None, status: Status::Completed, summary: Text::default() };
         assert!(ended.shows_when_watched());
+        assert!(Event::Note { text: Text::default() }.shows_when_watched());
         t.fold(start(diff.clone()), 1);
         t.fold(start(None), 2);
         let kept: Vec<Option<&Diff>> = t

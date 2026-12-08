@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::cache::Cache;
 use crate::station;
-use crate::{Batch, Cursor, Event, SessionReader, SessionRef, Usage, What, id_of, jsonl, recorded_cwd, track};
+use crate::{Batch, Cursor, Event, SessionReader, SessionRef, Usage, What, id_of, jsonl, opaque, recorded_cwd, track};
 use ottospace_core::activity::Station;
 
 /// The most bytes a process or sub-agent record (`*.json`) is read with.
@@ -365,17 +365,14 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
             emit(What::SubAgentEnd { id });
         }
     }
+    // A background task's notice, which Claude Code writes as the user's: a note, not a message.
+    if results.is_empty() && notice(record, cursor, emit) {
+        return;
+    }
     // What is left is a prompt, unless Claude Code wrote it itself (`isMeta`, a compaction summary).
     let written = content.is_string() || !blocks.is_empty();
     if results.is_empty() && written && record["isMeta"] != true && record["isCompactSummary"] != true {
         let typed = || content.as_str().map(str::to_string).unwrap_or_else(|| texts(blocks));
-        // A background agent's end, which Claude Code writes as the user's: a note, not a message.
-        if let Some(notice) = Some(typed()).filter(|text| text.trim_start().starts_with("<task-notification>")) {
-            let status = ottospace_core::transcript::Status::named(tag(&notice, "status"));
-            let summary = cursor.words.then(|| tag(&notice, "summary").unwrap_or_default());
-            emit(What::TaskEnded { status, summary: summary.map(ottospace_core::transcript::Text::new) });
-            return;
-        }
         // Claude Code's own records as a user's (a slash command, its output, bash mode, an
         // interrupt): a message, never words the user wrote.
         let own = |text: &str| OWN.iter().any(|mark| text.trim_start().starts_with(mark));
@@ -388,10 +385,48 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
 /// How Claude Code's own records written as the user's begin.
 const OWN: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
 
+/// A `<task-notification>` record: its end (with a `<status>`) or another notice of it (progress,
+/// a resume). Told by its `origin`, or in older records by a whole envelope. True if it was one.
+fn notice(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) -> bool {
+    let content = &record["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let first = content.as_str().or_else(|| blocks.iter().find_map(|b| b["text"].as_str())).unwrap_or("");
+    let marked = record["origin"]["kind"] == "task-notification";
+    if !marked && !first.trim_start().starts_with("<task-notification>") {
+        return false;
+    }
+    let text = content.as_str().map(str::to_string).unwrap_or_else(|| texts(blocks));
+    if !marked && !text.trim_end().ends_with("</task-notification>") {
+        return false;
+    }
+    // Its own fields come before its `<result>`, the task's output: never read as them.
+    let head = text.split("<result>").next().unwrap_or_default();
+    let status = tag(head, "status").map(|status| ottospace_core::transcript::Status::named(Some(status)));
+    if status.is_some()
+        && let Some(id) = tag(head, "tool-use-id").and_then(opaque)
+        && cursor.agents.remove(&id)
+    {
+        emit(What::SubAgentEnd { id });
+    }
+    let summary = cursor.words.then(|| {
+        let summary = unescape(tag(head, "summary").unwrap_or_default());
+        let cut = ottospace_core::transcript::cut(&summary, ottospace_core::glance::MAX_DETAIL);
+        ottospace_core::transcript::Text::new(cut)
+    });
+    emit(What::TaskNotice { status, summary });
+    true
+}
+
 /// The text between `<name>` and `</name>`, its first.
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let rest = &text[text.find(&format!("<{name}>"))? + name.len() + 2..];
     Some(rest[..rest.find(&format!("</{name}>"))?].trim())
+}
+
+/// XML's escapes undone, as Claude Code writes a notice's fields: `A &amp; B` is `A & B`.
+fn unescape(text: &str) -> String {
+    let text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'");
+    text.replace("&amp;", "&")
 }
 
 /// The text blocks of a message's content, one after another: not a picture, call or thinking.
@@ -670,6 +705,42 @@ mod tests {
         assert_eq!(read(Cursor::with_edits()), (Some("echo secret".into()), Some("secret out".into())));
     }
 
+    /// A background task's `<task-notification>`, written as the user's: a notice, never their words.
+    #[test]
+    fn a_task_notification_is_a_notice() {
+        use ottospace_core::transcript::{Status, Text};
+        let read = |content: &str, origin: bool, mut cursor: Cursor| {
+            let mut record = serde_json::json!({ "type": "user", "message": { "content": content } });
+            if origin {
+                record["origin"] = serde_json::json!({ "kind": "task-notification" });
+            }
+            let mut events = Vec::new();
+            record_events(&record, false, &mut cursor, &mut events);
+            events.into_iter().map(|e| e.what).collect::<Vec<_>>()
+        };
+        let notice = |summary: Option<&str>| summary.map(Text::new);
+        // Its end: the agent's call ends, its summary unescaped, its result never read.
+        let ended = "<task-notification>\n<task-id>a3b</task-id>\n<tool-use-id>toolu_9</tool-use-id>\n\
+            <status>completed</status>\n<summary>Agent \"A &amp; B\" finished</summary>\n\
+            <result>secret</result>\n</task-notification>";
+        let mut cursor = Cursor::with_words();
+        let id = opaque("toolu_9").unwrap_or_default();
+        cursor.agents.insert(id.clone());
+        let summary = notice(Some("Agent \"A & B\" finished"));
+        let status = Some(Status::Completed);
+        assert_eq!(read(ended, true, cursor), [What::SubAgentEnd { id }, What::TaskNotice { status, summary }]);
+        assert_eq!(read(ended, false, Cursor::with_edits()), [What::TaskNotice { status, summary: None }]);
+        // Progress, no status: a notice, not an end; a `<summary>` in its result is not its own.
+        let progress = "<task-notification><task-id>a3b</task-id><event>progress</event>\
+            <result><summary>internal</summary></result></task-notification>";
+        let summary = notice(Some(""));
+        assert_eq!(read(progress, true, Cursor::with_words()), [What::TaskNotice { status: None, summary }]);
+        // The user's own words that begin with the tag: theirs.
+        let typed = "<task-notification> what is this tag?";
+        let words = What::Words { user: true, text: Text::new(typed) };
+        assert_eq!(read(typed, false, Cursor::with_words()), [words]);
+    }
+
     /// What the user and the model wrote leaves the crate only for the watch view's cursor; a
     /// thinking block never does.
     #[test]
@@ -704,19 +775,6 @@ mod tests {
             record_events(&record, false, &mut cursor, &mut events);
             assert_eq!(events.into_iter().map(|e| e.what).collect::<Vec<_>>(), [What::UserMessage], "{own}");
         }
-        // A background agent's end: a note of its status and summary, never the user's words.
-        let notice = "<task-notification>\n<task-id>a3b</task-id>\n<status>completed</status>\n\
-            <summary>Agent \"Latency\" finished</summary>\n<result>secret</result>\n</task-notification>";
-        let record = serde_json::json!({ "type": "user", "message": { "content": notice } });
-        let ended = |mut cursor: Cursor| {
-            let mut events = Vec::new();
-            record_events(&record, false, &mut cursor, &mut events);
-            events.into_iter().map(|e| e.what).collect::<Vec<_>>()
-        };
-        let summary = Some(ottospace_core::transcript::Text::new("Agent \"Latency\" finished"));
-        let completed = ottospace_core::transcript::Status::Completed;
-        assert_eq!(ended(Cursor::with_words()), [What::TaskEnded { status: completed, summary }]);
-        assert_eq!(ended(Cursor::with_edits()), [What::TaskEnded { status: completed, summary: None }]);
         // A reply, a call, a reply: in that order, as a live chat shows them.
         let blocks = serde_json::json!([{ "type": "text", "text": "before" },
             { "type": "tool_use", "id": "t", "name": "Read", "input": { "file_path": "/w/a.rs" } },

@@ -214,10 +214,11 @@ pub enum What {
     SubAgentEnd {
         id: String,
     },
-    /// A background agent or task ended, as Claude Code tells its model (`<task-notification>`).
-    /// `summary`: what it said of it, only for a cursor `with_words`.
-    TaskEnded {
-        status: ottospace_core::transcript::Status,
+    /// A background agent or task's notice, as Claude Code tells its model (`<task-notification>`):
+    /// with a `status`, its end; with none, progress or a resume. `summary`: what it said of it,
+    /// only for a cursor `with_words`.
+    TaskNotice {
+        status: Option<ottospace_core::transcript::Status>,
         summary: Option<ottospace_core::transcript::Text>,
     },
     Compaction {
