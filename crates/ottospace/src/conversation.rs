@@ -4044,7 +4044,13 @@ mod tests {
         follow.session = Some(ottospace_sessions::SessionRef { path: file.with_extension("gone"), ..found });
         assert!(follow.step(&reader).is_err());
         let (events, _) = follow.step(&reader).unwrap();
-        assert!(matches!(events[..], [Event::WatchFromStart, Event::Recorded { .. }, Event::UserText { .. }, Event::CaughtUp]), "{events:?}");
+        assert!(
+            matches!(
+                events[..],
+                [Event::WatchFromStart, Event::Recorded { .. }, Event::UserText { .. }, Event::CaughtUp]
+            ),
+            "{events:?}"
+        );
     }
 
     /// A large file (the owner's was 45 MB) is read whole in budget-sized looks, then followed.
