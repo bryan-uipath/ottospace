@@ -1097,6 +1097,8 @@ mod cef_pages {
                 _error_string: Option<&CefString>,
             ) {
                 self.painter.frame.borrow_mut().failed = true;
+                // No paint follows: the workspace draws the stop now.
+                super::PAINTED.ring();
             }
 
             // A link the user followed out of a page of ours opens in the browser; the page stays.
@@ -1508,9 +1510,9 @@ mod cef_pages {
             CHAT.with_borrow(|chat| chat.get(&host).map_or(0, |page| page.frame.borrow().seq))
         }
 
-        /// The conversation page at `host` is open (loading, or warm).
+        /// The conversation page at `host` is open (loading, or warm), its renderer not quit.
         pub(crate) fn chat_open(&self, host: ChatHost) -> bool {
-            CHAT.with_borrow(|chat| chat.contains_key(&host))
+            CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| !page.frame.borrow().failed))
         }
 
         /// The newest paint of the conversation page at `host` is of its size: drawn, it is not stretched.
@@ -1625,7 +1627,7 @@ mod cef_pages {
         let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
-        if off || (frame.train == 0 && !waits && !frame.moving) {
+        if off || frame.failed || (frame.train == 0 && !waits && !frame.moving) {
             return None;
         }
         let wait = hold(&frame, REFRESH);
@@ -2331,9 +2333,13 @@ mod cef_pages {
             local.clone().map(|url| Local::new(url, !chat, painter)),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
-        let mut ours = local.as_ref().and_then(|_| dictionary_value_create());
-        if let Some(ours) = &ours {
-            ours.set_bool(Some(&crate::web_scheme::OURS.into()), 1);
+        // Unmarked, its renderer would leave WebRTC in: no page instead.
+        let mut ours = match &local {
+            Some(_) => Some(dictionary_value_create()?),
+            None => None,
+        };
+        if ours.as_ref().is_some_and(|ours| ours.set_bool(Some(&crate::web_scheme::OURS.into()), 1) == 0) {
+            return None;
         }
         let browser = browser_host_create_browser_sync(
             Some(&window_info),

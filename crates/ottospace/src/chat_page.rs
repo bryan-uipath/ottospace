@@ -1036,7 +1036,10 @@ impl Workspace {
 
     /// The page's transcript has text selected: ⌘C has something to copy.
     pub(crate) fn chat_page_selected(&self) -> bool {
-        self.drawer.page.borrow().selection && self.chat_page_subject().is_some() && self.chat_page_keyed()
+        self.drawer.page.borrow().selection
+            && self.chat_page_subject().is_some()
+            && self.chat_page_keyed()
+            && self.web.chat_open(ChatHost::Talk)
     }
 
     /// The drawer has the keyboard (its field, or the drawer itself): ⌘C is its, not a terminal's
