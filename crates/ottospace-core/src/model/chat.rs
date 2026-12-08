@@ -44,8 +44,6 @@ pub struct Chat {
     pub draft: Field,
     /// The composer holds the user's words for a Deny: ↵ denies the card with them.
     pub deny: bool,
-    /// Esc was pressed once while a turn ran: a second stops the turn.
-    pub armed: bool,
     /// A message ↵ sent while its agent was not running: sent once the agent it started has.
     pub queued: Option<String>,
     /// Its btw column, while open (`btw`): side questions to its running agent.
@@ -135,7 +133,6 @@ impl Chat {
             transcript,
             draft,
             deny: false,
-            armed: false,
             queued,
             btw,
             untrusted: false,
@@ -475,7 +472,7 @@ impl Model {
         let now = self.now;
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.started(resumed);
-            (chat.deny, chat.armed, chat.btw) = (false, false, None);
+            (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send(&line, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
@@ -664,9 +661,6 @@ impl Model {
                 queue.insert(0, queued);
             }
             if running && !carded && !ending {
-                if let Some(chat) = self.chat_mut(&subject) {
-                    chat.armed = false;
-                }
                 effects.push(Effect::AgentInterrupt { task: subject.clone() });
             }
         }
@@ -686,7 +680,7 @@ impl Model {
         }
         // A btw is of its process: it ends with it; so does a sub-agent's view, and the list.
         if let Some(chat) = self.chat_mut(subject) {
-            (chat.deny, chat.armed, chat.btw, chat.drilled, chat.switcher) = (false, false, None, None, false);
+            (chat.deny, chat.btw, chat.drilled, chat.switcher) = (false, None, None, false);
         }
         let switching = self.switching.contains(subject);
         self.switching.retain(|of| of != subject);
@@ -994,15 +988,12 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
-                let finished = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
                         chat.transcript.fold(event, at);
                     }
                 }
-                // A turn that ended in this batch takes its Esc with it, also when the next starts.
-                chat.armed &= chat.transcript.turn.is_some() && !finished;
                 // Its agent gone: the agent's view again. The list closes once none of it runs.
                 if !chat.transcript.live {
                     (chat.drilled, chat.switcher) = (None, false);
@@ -1226,12 +1217,9 @@ impl Model {
                 if chat.transcript.turn.is_none() {
                     return self.talk_keys(false, effects);
                 }
-                // Esc, Esc: the turn stops, and what is queued waits for the user. One Esc only says so.
-                chat.armed = !chat.armed;
-                if !chat.armed {
-                    chat.held = true;
-                    effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
-                }
+                // Esc stops the turn, as in the agent's own CLI; what is queued waits for the user.
+                chat.held = true;
+                effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
             }
             Action::TalkDrill { id } => {
                 let Some(chat) = self.shown_chat_mut() else { return };
@@ -1252,7 +1240,7 @@ impl Model {
             }
             Action::TalkInterrupt => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
-                    (chat.armed, chat.held) = (false, true);
+                    chat.held = true;
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
             }
@@ -1573,9 +1561,8 @@ pub(in crate::model) mod tests {
         assert_eq!(depth(&m), Some(1), "Esc closes the list first");
         m.update(Action::TalkBack);
         assert_eq!(depth(&m), Some(0));
-        // At the agent's level Esc is the turn's again: one Esc arms.
-        m.update(Action::TalkEscape);
-        assert!(m.chat(&one).is_some_and(|chat| chat.armed));
+        // At the agent's level Esc is the turn's again: one Esc stops it.
+        assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
     }
 
     /// Found in review: Esc leaves a sub-agent's view before it declines a question; a call its
@@ -2617,12 +2604,11 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn esc_esc_interrupts_a_turn_and_esc_leaves_an_idle_one() {
+    fn esc_interrupts_a_turn_and_leaves_an_idle_one() {
         let mut m = two_live();
         let one = first(&m);
         typed(&mut m, "go");
         m.update(Action::TalkSend);
-        assert_eq!(m.update(Action::TalkEscape), []);
         assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
         assert_eq!(m.update(Action::TalkInterrupt.sent_by(Origin::Socket)), []);
         assert_eq!(m.update(Action::TalkInterrupt), [Effect::AgentInterrupt { task: one.clone() }]);

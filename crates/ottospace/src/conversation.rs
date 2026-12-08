@@ -3041,23 +3041,14 @@ impl Workspace {
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
             // No task keeps a queue: ↵ goes into the turn.
-            _ if chat.transcript.turn.is_some() && subject.task().is_none() => (
-                "Write the next message",
-                if chat.armed { "esc again stops" } else { "↵ sends into the turn · esc esc stops" },
-            ),
+            _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
+                ("Write the next message", "↵ sends into the turn · esc stops")
+            }
             // ↵ queues; ⌘↵ sends now: into the turn, or after stopping it (the runner's capability).
-            _ if chat.transcript.turn.is_some() && self.model.send_now_stops(subject) => (
-                "Write the next message",
-                if chat.armed {
-                    "esc again stops"
-                } else {
-                    "↵ queues · ⌘↵ stops the turn and sends · esc esc stops"
-                },
-            ),
-            _ if chat.transcript.turn.is_some() => (
-                "Write the next message",
-                if chat.armed { "esc again stops" } else { "↵ queues · ⌘↵ sends now · esc esc stops" },
-            ),
+            _ if chat.transcript.turn.is_some() && self.model.send_now_stops(subject) => {
+                ("Write the next message", "↵ queues · ⌘↵ stops the turn and sends · esc stops")
+            }
+            _ if chat.transcript.turn.is_some() => ("Write the next message", "↵ queues · ⌘↵ sends now · esc stops"),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
@@ -3341,7 +3332,6 @@ impl Workspace {
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,
-                    "armed": chat.armed,
                     "away": look.is_some_and(|look| look.away),
                     // That the ended agent left details, and whether they show: never what they say.
                     "details": self.drawer.details.contains_key(&subject),

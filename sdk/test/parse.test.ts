@@ -332,7 +332,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
             held: false,
             editing: false,
             deny: false,
-            armed: false,
             away: false,
             details: false,
             details_open: false,

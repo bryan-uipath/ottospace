@@ -344,7 +344,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
-   stops its agent, mid-turn too; the composer's Stop (or Esc Esc) stops only the turn. The
+   stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
    drawer folds into its rail and the task leaves the rail, its workspace stays on the top row.
    In about 0.8 s, no sound: the drawer
    seals into a green ring with a tick that draws itself and a few sparks, slides into the rail,
@@ -471,7 +471,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
    says it takes none). Each is kept privately in `~/.ottospace/images` until it is sent (from the
    new-task box: until its task is done), then removed. Stop sits in the header, in
-   Done's place: it, or Esc Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
+   Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
    divider (`stopped · resumed`) in the same conversation; "Earlier turns are in its file" only

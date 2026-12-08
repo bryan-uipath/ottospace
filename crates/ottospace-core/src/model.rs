@@ -20273,12 +20273,8 @@ mod tests {
         );
         assert_eq!(send(&mut m, "steer"), [Effect::AgentSend { task: idle.clone(), text: "steer".into() }]);
         assert_eq!(m.chat(&idle).map(|chat| chat.draft.text()), Some(""));
-        // One Esc on the first turn: the steer's own turn, started in the same batch, is not armed.
-        m.update(Action::TalkEscape);
-        let next = vec![Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, Event::TurnStarted];
-        m.update(Action::AgentEvents { task: idle.clone(), events: next, at: 2 }.sent_by(Origin::System));
-        assert_eq!(m.update(Action::TalkEscape), [], "one Esc only says so");
-        m.update(Action::TalkEscape);
+        // One Esc stops the turn.
+        assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: idle.clone() }]);
         // Written, then a card waits: nowhere to queue it, so it stays in the box, never lost.
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "later".into() } });
         let card = Event::Permission {
