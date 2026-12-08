@@ -422,8 +422,8 @@ mod cef_pages {
     /// Our pages' context: WebRTC sends no UDP, Chromium preconnects nowhere, and every connection
     /// (WebRTC's TCP, WebSocket) goes through a proxy that is not there, so it reaches nothing;
     /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). But `https:` on 443,
-    /// so a report's public images load (`super::report_loads` refuses the rest); WebRTC's TCP to a
-    /// port 443 then connects too, as it asks the proxy for `https://host:port`.
+    /// so a report's public images load (`super::report_loads` refuses the rest). WebRTC's TCP would
+    /// pass there too, so a page of ours has no WebRTC (`web_scheme::OURS`).
     fn shut(context: &RequestContext) {
         let policy = value_create();
         let proxy = value_create();
@@ -2297,12 +2297,17 @@ mod cef_pages {
             Keys::new(Host),
             local.clone().map(|url| Local::new(url, !chat)),
         );
+        // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
+        let mut ours = local.as_ref().and_then(|_| dictionary_value_create());
+        if let Some(ours) = &ours {
+            ours.set_bool(Some(&crate::web_scheme::OURS.into()), 1);
+        }
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
             Some(&url.into()),
             Some(&settings),
-            None,
+            ours.as_mut(),
             // A profile's own; none: the default one (the browser's folder).
             context.as_mut(),
         )?;
