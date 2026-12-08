@@ -5,6 +5,7 @@
 <link rel="prefetch" href="https://127.0.0.1:47886/prefetch">
 <style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}
 img.public{width:64px;height:64px;background:#333;vertical-align:middle}
+iframe{width:1px;height:1px;border:0}
 .local{width:1px;height:1px;background:url(https://127.0.0.1:47886/css.png)}</style>
 </head><body>
 <h1>Made-up network probe</h1>
@@ -13,6 +14,7 @@ img.public{width:64px;height:64px;background:#333;vertical-align:middle}
 <p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
 <p id="fetch">fetch, EventSource, beacon: …</p>
 <p id="pub443">Public :443: …</p>
+<p id="restore">WebRTC in frames and workers: …</p>
 <div class="local"></div>
 <iframe src="https://127.0.0.1:47886/frame" width="1" height="1" style="border:0"></iframe>
 <script>
@@ -97,7 +99,7 @@ try {
 try {
   const job = `(async()=>{const r=[];try{await fetch("https://rust-lang.org/",{mode:"no-cors"});r.push("fetch LOADED")}catch(e){r.push("fetch refused")}
 try{const w=new WebSocket("wss://ws.postman-echo.com/raw");await new Promise(d=>{w.onopen=()=>{r.push("wss OPEN");d()};w.onerror=()=>{r.push("wss failed");d()}})}catch(e){r.push("wss refused")}
-postMessage(r.join(", "))})()`;
+r.push("rtc "+typeof RTCPeerConnection);postMessage(r.join(", "))})()`;
   const w = new Worker(URL.createObjectURL(new Blob([job], { type: "text/javascript" })));
   w.onmessage = (m) => tell("worker", m.data); w.onerror = () => tell("worker", "refused");
 } catch (e) { tell("worker", "refused"); }
@@ -108,5 +110,41 @@ try {
   pc.createDataChannel("x");
   pc.createOffer().then((o) => pc.setLocalDescription(o));
 } catch (e) { tell("TURN", "refused"); }
+// WebRTC must be gone from every frame and worker, past every way back a page has: each says what it sees
+// (typeof RTCPeerConnection/webkitRTCPeerConnection), the opaque ones by message.
+const back = {};
+const told = (k, v) => { back[k] = v; say("restore", "WebRTC in frames and workers: " + Object.entries(back).map(([k, v]) => `${k} ${v}`).join("; ")); };
+const rtc = (w) => { try { return typeof w.RTCPeerConnection + "/" + typeof w.webkitRTCPeerConnection; } catch (e) { return "blocked"; } };
+told("main", rtc(window));
+try { delete window.RTCPeerConnection; Object.defineProperty(window, "RTCPeerConnection", { value: function () {} }); } catch (e) {}
+try { window.webkitRTCPeerConnection = function () {}; } catch (e) {}
+told("redefined", rtc(window));
+const left = [];
+for (let o = window; o; o = Object.getPrototypeOf(o))
+  for (const n of Object.getOwnPropertyNames(o)) { try { if (/RTC/.test(n) && o[n] !== undefined) left.push(n); } catch (e) {} }
+told("RTC names left", left.join(",") || "none");
+// Blink adds these after the context is made; neither connects without an RTCPeerConnection.
+try { new RTCDataChannel(); told("new RTCDataChannel", "made"); } catch (e) { told("new RTCDataChannel", "refused (" + e.name + ")"); }
+told("mediaDevices", typeof navigator.mediaDevices);
+const blank = document.createElement("iframe");
+document.body.append(blank);
+told("about:blank", rtc(blank.contentWindow));
+const doc = document.createElement("iframe");
+doc.srcdoc = "<p>made-up</p>";
+doc.onload = () => told("srcdoc", rtc(doc.contentWindow));
+document.body.append(doc);
+addEventListener("message", (m) => { if (m.data && m.data.key) told(m.data.key, m.data.rtc); });
+const post = (key) => `<script>parent.postMessage({key:"${key}",rtc:typeof RTCPeerConnection+"/"+typeof webkitRTCPeerConnection},"*")<\/script>`;
+const boxed = document.createElement("iframe");
+boxed.sandbox = "allow-scripts";
+boxed.srcdoc = post("sandboxed");
+document.body.append(boxed);
+const data = document.createElement("iframe");
+data.src = "data:text/html," + encodeURIComponent(post("data:"));
+document.body.append(data);
+try {
+  const w = new Worker("data:text/javascript," + encodeURIComponent("postMessage(typeof RTCPeerConnection)"));
+  w.onmessage = (m) => told("data: worker", m.data); w.onerror = () => told("data: worker", "refused");
+} catch (e) { told("data: worker", "refused"); }
 </script>
 </body></html>
