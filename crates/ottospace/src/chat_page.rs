@@ -1014,7 +1014,6 @@ impl Workspace {
         let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
-        // A press focuses the pane (`click_pane`), so its conversation is the shown one.
         Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(body).into_any_element())
     }
 

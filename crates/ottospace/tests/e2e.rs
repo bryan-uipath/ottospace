@@ -15106,14 +15106,12 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
         let held = |p: &&Value| p["kind"]["type"] == "conversation" && p["kind"]["subject"].to_string().contains(id);
         panes.iter().find(held).and_then(|p| p["id"].as_u64())
     };
-    for (n, id) in ids.into_iter().enumerate() {
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    for id in ids {
         otto.call(json!({"cmd": "split", "kind": "empty"}));
-        // The sidebar, which a row chosen closes; its sessions' group opened once.
+        // The sidebar, which a row chosen closes.
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-        if n == 0 {
-            otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
-            otto.call(json!({"cmd": "sessions_range", "range": "all"}));
-        }
         let row = format!("session:claude:{id}");
         let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
         otto.user_click(at(at_row, 0.3, 0.3));
@@ -15136,8 +15134,11 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
     assert!(shown["ready"] == true && shown["rows"]["says"] == 2, "the shown one's page: {shown}");
     // The user's click on the first: shown now, the second kept, each page with its conversation.
     let bounds = otto.drawn()["bounds"][first.to_string()].clone();
-    // Its right side: clear of the sidebar, which may still be sliding away.
-    otto.user_click(at(rect(&bounds), 0.9, 0.5));
+    // Once the sidebar has slid away: a click on it would not reach the pane.
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    otto.user_click(at(rect(&bounds), 0.5, 0.5));
     otto.wait_for("the second pane's page", drawn(second, 2));
     let shown = otto.wait_for("the first, shown", |o| {
         let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
