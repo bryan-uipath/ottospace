@@ -106,8 +106,8 @@ One line of JSON, parsed by `summary::Summary::parse`:
   held from the moment the turn ends: `chat_working` gives its height up when the turn ends, so
   the row takes it at once, with `…`, then the summary, so nothing moves when it lands. It shows
   `—` when none will come (flag off, budget spent, failed), never a `…` that waits forever.
-- **Collapsed** (default): `status · next`.
-- **Expanded** (the user's click or key only): floats up over the transcript, as dictation's
+- **Collapsed** (the user's click or key; until the next brief is read): `status · next`.
+- **Expanded** (default: a new brief comes open): floats up over the transcript, as dictation's
   strip does. Next step, what it needs from you, artifact chips, Copy, ↻. Scroll, focus and the
   composer stay put; a waiting card is never covered.
 - **Stale**: `previous turn · 2h`, muted; the old text stays until replaced.

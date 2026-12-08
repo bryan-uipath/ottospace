@@ -87,7 +87,7 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - A page selection over 256 KiB copies in parts (`Ask::Copied`, 32 K characters each, at most
   `MAX_COPY_PARTS`); past that, or a part lost, the error bar says so: never a silent miss
   (`a_selection_over_256_kib_copies_whole_from_the_page`).
-- The stale brief row opens the previous brief (the mockup's ▴) on the user's toggle
+- The stale brief row shows the previous brief (the mockup's ▴) open unless the user folded it
   (`Model::brief_act`, `a_folded_brief_opens_again_with_the_next`); no refresh or copy on it.
 - No folder in the foot: the drawer's header shows it.
 - Image chips carry their thumbnail, as the native chips (PNG, JPEG, WebP; none for a GIF)

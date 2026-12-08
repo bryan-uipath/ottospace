@@ -14706,9 +14706,12 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     otto.click(middle(otto.control("talk:brief-toggle")), 1);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(page_foot(&otto)["brief"]["open"], true, "a client's click");
-    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    let open_at = otto.control("talk:brief-toggle");
+    otto.user_click(middle(open_at));
     otto.wait_for("the brief folded", |o| (page_foot(o)["brief"]["open"] == false).then_some(()));
-    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    // The page reports the folded row's bounds on its own frame: click where it is now.
+    let folded_at = otto.wait_for("the row moved", |o| o.control_opt("talk:brief-toggle").filter(|r| *r != open_at));
+    otto.user_click(middle(folded_at));
     otto.wait_for("the brief open", |o| (page_foot(o)["brief"]["open"] == true).then_some(()));
     // Its link opens; Copy puts it on the clipboard.
     let link = otto.wait_for("its link", |o| o.control_opt("talk:brief-link:0"));

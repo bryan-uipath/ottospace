@@ -18,8 +18,6 @@
 {"shot":"folded"}
 {"click":"talk:brief-toggle"}
 {"until":"drawer.page.foot.brief.open","is":true}
-{"settle":600}
-{"shot":"open"}
 {"click":"talk:brief-refresh"}
 {"until":"drawer.page.foot.chips","is":3}
 {"settle":800}

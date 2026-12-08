@@ -242,7 +242,7 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
     const box = el("div", "brief" + (b.open ? " open" : ""));
