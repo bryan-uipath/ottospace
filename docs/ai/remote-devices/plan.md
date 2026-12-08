@@ -1,7 +1,7 @@
 # Remote devices: a headset on the home network (design note, 2026-12-07)
 
 Status: proposed. Nothing built. Slice 0's checks decide whether it is built as written.
-Guidelines for the app that uses it: [vr-app.md](vr-app.md).
+Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
@@ -94,7 +94,8 @@ security type and the gateway's hardware address are readable without more permi
 Started on the Mac, by the user, for one device at a time. A pairing window is open for two
 minutes.
 
-1. The Mac shows a QR code: its address, its public key, and a one-time secret of 128 bits. The
+1. The Mac shows a QR code: its address, its public key, and a one-time secret of 256 bits
+   (the size Noise's pre-shared key is). The
    secret travels through the headset's camera only.
 2. The device makes its own key pair, keeps the private key, and starts the handshake of §3
    with the secret mixed in.
@@ -334,8 +335,8 @@ The device's microphone, the Mac's recogniser. The Mac is the transcriber and no
 - One speech stream a device, five minutes at most, ended when its connection ends.
 - The model missing: the stream fails saying so, as dictation's start does.
 
-To check in slice 0: that the shim takes sound pushed to it from outside (it takes an app's from
-ScreenCaptureKit and the microphone's today).
+The shim takes pushed sound already (`Recogniser::feed`, as dictation feeds it). To check in
+slice 0: that 16 kHz 16-bit sound gives words as good as the microphone's.
 
 ## 8. The Devices tool
 
@@ -472,9 +473,10 @@ bottom:
 
 ## Slices
 
-0. **Checks, before the listener.** What reading the Wi-Fi's name, security and gateway needs;
-   binding to an interface. On the Quest: a Noise library, reading a QR code, a microphone
-   stream. The speech shim taking pushed sound.
+0. **Checks, before the listener** ([slice-0.md](slice-0.md): each with how to run it and what
+   changes if it fails). What reading the Wi-Fi's name, security and gateway needs; binding to
+   an interface. On the Quest: a Noise library, reading a QR code, a microphone stream. The
+   speech shim taking pushed sound.
 1. **The rules.** `Origin::Remote(Grants)` in the core with its tests; `ottospace-remote`:
    messages, handshakes, pairing rules, routes. No listener.
 2. **Listen, pair, read.** The Devices tool: turning it on, trusted networks, the sealed file,
