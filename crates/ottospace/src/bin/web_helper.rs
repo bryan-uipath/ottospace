@@ -13,7 +13,7 @@ const NO_WEBRTC: &str = r#"for (const name of Object.getOwnPropertyNames(globalT
     Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });"#;
 
 thread_local! {
-    /// The browsers of pages of ours in this renderer (`web_scheme::OURS`), by id.
+    /// The browsers of pages of ours in this renderer (`web_scheme::OURS`), by id; CEF never reuses one.
     static OURS: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
 }
 
@@ -39,12 +39,6 @@ wrap_render_process_handler! {
             let ours = extra_info.is_some_and(|info| info.bool(Some(&web_scheme::OURS.into())) == 1);
             if let Some(browser) = browser.filter(|_| ours) {
                 OURS.with_borrow_mut(|all| all.insert(browser.identifier()));
-            }
-        }
-
-        fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
-            if let Some(browser) = browser {
-                OURS.with_borrow_mut(|all| all.remove(&browser.identifier()));
             }
         }
 
