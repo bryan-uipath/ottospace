@@ -2494,7 +2494,7 @@ function model(value: unknown, at: string): Model {
     viewers: map(viewer)(o.viewers, `${at}.viewers`),
     // Absent from an older build's reply: none.
     diff_comments: o.diff_comments === undefined ? [] : list(diffComment)(o.diff_comments, `${at}.diff_comments`),
-    comments_discarded: o.comments_discarded === undefined ? null : orNull(commentsDiscarded)(o.comments_discarded, `${at}.comments_discarded`),
+    comments_discarded: o.comments_discarded === undefined ? [] : list(commentsDiscarded)(o.comments_discarded, `${at}.comments_discarded`),
     // Absent from an older build's reply: none open.
     decisions: o.decisions === undefined ? null : orNull(decisions)(o.decisions, `${at}.decisions`),
     // Absent from an older build's reply: not open.

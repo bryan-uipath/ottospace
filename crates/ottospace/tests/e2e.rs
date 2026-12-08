@@ -19424,10 +19424,10 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
     // × discards both; Undo brings them back.
     otto.user_click(centre(&tray(&reply)["discard"]));
     let reply = otto.drawn();
-    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]["count"]), (0, &json!(2)));
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"][0]["count"]), (0, &json!(2)));
     otto.user_click(centre(&tray(&reply)["undo"]));
     let reply = otto.drawn();
-    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]), (2, &Value::Null));
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]), (2, &json!([])));
     assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
     // ⌘↵, no agent: one message in the new-task box, the tray empty.
     let reply = otto.user_key("cmd-enter");

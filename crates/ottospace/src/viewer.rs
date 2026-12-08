@@ -854,7 +854,7 @@ impl Workspace {
     fn comment_foot_shows(&self, id: PaneId) -> bool {
         let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let view = self.model.viewer(id).filter(|view| view.selectable());
-        let tray = !self.model.space_comments().is_empty() || self.model.comments_discarded.is_some();
+        let tray = !self.model.space_comments().is_empty() || self.model.space_discarded().is_some();
         typing || view.is_some_and(|view| view.select.is_some() || tray)
     }
 
@@ -957,7 +957,7 @@ impl Workspace {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
         } else if !self.model.space_comments().is_empty() {
             self.comment_tray(cx).into_any_element()
-        } else if let Some(gone) = &self.model.comments_discarded {
+        } else if let Some(gone) = self.model.space_discarded() {
             let n = gone.count;
             let said = format!("{n} comment{} discarded", if n == 1 { "" } else { "s" });
             let undo =

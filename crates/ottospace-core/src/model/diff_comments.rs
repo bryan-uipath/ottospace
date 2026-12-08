@@ -417,19 +417,24 @@ impl Model {
             return;
         }
         // A second × keeps the first's in the one Undo.
-        if let Some(gone) = self.comments_discarded.take().filter(|gone| gone.space == space) {
-            comments.extend(gone.comments);
+        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == space) {
+            comments.extend(self.comments_discarded.remove(at).comments);
         }
         let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
-        self.comments_discarded = Some(Discarded { space, count: comments.len(), comments, until });
+        self.comments_discarded.push(Discarded { space, count: comments.len(), comments, until });
     }
 
-    /// The tray's Undo: the comments discarded back in their workspace.
+    /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(gone) = self.comments_discarded.take() {
-            self.diff_comments.extend(gone.comments);
+        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
+            self.diff_comments.extend(self.comments_discarded.remove(at).comments);
             self.comments_anchor_all(effects);
         }
+    }
+
+    /// The workspace on show's × a moment ago, while Undo brings it back.
+    pub fn space_discarded(&self) -> Option<&Discarded> {
+        self.comments_discarded.iter().find(|gone| gone.space == *self.space())
     }
 
     /// Each viewer with comments found again by their quotes: a read may have come meanwhile
@@ -478,9 +483,10 @@ impl Model {
         }
         let spaces = &self.spaces;
         self.diff_comments.retain(|c| on && spaces.iter().any(|space| space.of == c.space));
-        let (now, space) = (self.now, self.space().clone());
-        self.comments_discarded =
-            self.comments_discarded.take().filter(|gone| on && now < gone.until && gone.space == space);
+        // Each workspace's Undo lasts its while, shown or not, while the workspace is there.
+        let now = self.now;
+        self.comments_discarded
+            .retain(|gone| on && now < gone.until && spaces.iter().any(|space| space.of == gone.space));
         if self
             .comment_quote
             .as_ref()
@@ -727,7 +733,7 @@ mod tests {
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.viewer_comments(pane).len(), 1);
         m.update(Action::DiffCommentsDiscard);
-        let until = m.comments_discarded.as_ref().map_or(0, |gone| gone.until);
+        let until = m.space_discarded().map_or(0, |gone| gone.until);
         m.update(Action::Tick { now: until });
         m.update(Action::DiffCommentsUndo);
         assert!(m.diff_comments.is_empty(), "too late");
@@ -736,8 +742,16 @@ mod tests {
         m.update(Action::DiffCommentsDiscard);
         comment(&mut m, pane, [2, 2], "b");
         m.update(Action::DiffCommentsDiscard);
-        assert_eq!(m.comments_discarded.as_ref().map(|gone| gone.count), Some(2));
+        assert_eq!(m.space_discarded().map(|gone| gone.count), Some(2));
         assert_eq!(m.update(Action::DiffCommentsUndo), [Effect::CommentsAnchor { pane }]);
+        assert_eq!(m.diff_comments.len(), 2);
+        // Another workspace shown meanwhile: Undo waits for its own, its while.
+        m.update(Action::DiffCommentsDiscard);
+        let home = m.space().clone();
+        m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
+        assert!(*m.space() != home && m.space_discarded().is_none() && m.comments_discarded.len() == 1);
+        m.update(Action::SpaceOpen { space: home });
+        m.update(Action::DiffCommentsUndo);
         assert_eq!(m.diff_comments.len(), 2);
     }
 

@@ -4185,9 +4185,13 @@ fn check(m: &Model) -> Result<(), String> {
     ids.sort_unstable();
     ids.dedup();
     ensure!(ids.len() == m.diff_comments.len(), "two comments share an id");
-    if let Some(gone) = &m.comments_discarded {
-        ensure!(gone.count > 0 && m.now < gone.until && gone.space == *m.space(), "discarded comments kept: {gone:?}");
+    for gone in &m.comments_discarded {
+        let there = m.spaces.iter().any(|space| space.of == gone.space);
+        ensure!(gone.count > 0 && m.now < gone.until && there, "discarded comments kept: {gone:?}");
     }
+    let gone = &m.comments_discarded;
+    let twice = gone.iter().enumerate().any(|(i, one)| gone[..i].iter().any(|other| other.space == one.space));
+    ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
         let on = m.features.on(crate::features::Feature::DiffComments);
         ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);

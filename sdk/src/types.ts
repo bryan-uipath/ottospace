@@ -1880,8 +1880,8 @@ export interface Model {
   viewers: Record<string, Viewer>;
   /** Comments on viewers' rows, every workspace's. */
   diff_comments: DiffComment[];
-  /** The tray's × a moment ago, while Undo can bring them back. */
-  comments_discarded: CommentsDiscarded | null;
+  /** Each workspace's tray × a moment ago, while Undo can bring them back. */
+  comments_discarded: CommentsDiscarded[];
   /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */

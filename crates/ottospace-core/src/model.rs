@@ -5509,7 +5509,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) comment_quote: Option<diff_comments::Quote>,
     /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
-    pub comments_discarded: Option<diff_comments::Discarded>,
+    pub comments_discarded: Vec<diff_comments::Discarded>,
     /// Each explorer pane's tree: names, never in the state (`explorer_shape` says its shape).
     #[serde(skip)]
     pub(crate) explorers: std::collections::BTreeMap<PaneId, crate::explorer::Explorer>,
@@ -5798,7 +5798,7 @@ impl Default for Model {
             diff_comments: Vec::new(),
             next_comment: 0,
             comment_quote: None,
-            comments_discarded: None,
+            comments_discarded: Vec::new(),
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
@@ -11361,7 +11361,7 @@ impl Model {
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
-            || self.comments_discarded.as_ref().is_some_and(|gone| gone.until <= now)
+            || self.comments_discarded.iter().any(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
@@ -11387,7 +11387,7 @@ impl Model {
     /// slow step while the calendar is on. Its loop sleeps until then.
     pub fn next_due(&self) -> Option<u64> {
         let offer = self.undo_offer.as_ref().map(|offer| offer.until);
-        let comments = self.comments_discarded.as_ref().map(|gone| gone.until);
+        let comments = self.comments_discarded.iter().map(|gone| gone.until).min();
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
