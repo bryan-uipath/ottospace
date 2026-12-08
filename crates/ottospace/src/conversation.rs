@@ -2342,7 +2342,7 @@ impl Workspace {
     /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
     /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
     /// the foot never shifts.
-    /// A click on it opens the brief over the transcript (`brief_panel`); never by itself.
+    /// A new brief comes open over the transcript (`brief_panel`); a click folds or opens it.
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;

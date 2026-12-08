@@ -16,7 +16,8 @@ that context would be worth sharing."
   never badges, never pings. It is there when the person opens the task.
 - **Out of the way.** One row of fixed height, held from the turn's end; expanding floats over
   the transcript; nothing moves, nothing takes focus. Pending is a static `…`, no animation.
-- **Joy follows the user.** It marks an outcome (a turn ended), and the person opens it.
+- **Joy follows the user.** It marks an outcome (a turn ended). A new brief comes open: it is
+  what the person comes back to (task 203). A fold holds until the next brief is read.
 
 ## 1. When it runs
 

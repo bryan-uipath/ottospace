@@ -14660,11 +14660,11 @@ fn the_page_composer_types_queues_and_sends_now() {
 }
 
 /// The brief's readout in the page's composer (mockup §4) and its suggestion (§5): ⇥ takes the
-/// ghost text, the user's click opens the brief over the transcript, its link opens, Copy copies,
+/// ghost text, the brief comes open over the transcript and the user's click folds it, its link opens, Copy copies,
 /// ↻ asks again; then choices, ⌥2 or a click takes one. A client's click does nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken() {
+fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken() {
     use std::os::unix::fs::PermissionsExt;
     let Some(bin) = web_bin() else { return };
     const PR: &str = "https://github.com/made-up/app/pull/12";
@@ -14693,7 +14693,7 @@ fn the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken() {
     let draft = |o: &Otto| now(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     let foot = otto.wait_for("the ghost", |o| Some(page_foot(o)).filter(|f| f["ghost"] == true));
-    assert_eq!(foot["brief"], json!({"state": "ready", "open": false, "needs": true}), "{foot}");
+    assert_eq!(foot["brief"], json!({"state": "ready", "open": true, "needs": true}), "{foot}");
     // ⇥ takes the ghost text; emptied, it shows again.
     page_field(&otto);
     otto.user_key("tab");
@@ -14702,10 +14702,12 @@ fn the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken() {
     otto.user_key("cmd-a backspace");
     otto.wait_for("the ghost again", |o| (page_foot(o)["ghost"] == true).then_some(()));
     assert!(!now(&otto).to_string().contains("CI is green"), "its words in the state");
-    // A client's click opens nothing; the user's opens it. Never by itself.
+    // It comes open. A client's click folds nothing; the user's folds it and opens it again.
     otto.click(middle(otto.control("talk:brief-toggle")), 1);
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(page_foot(&otto)["brief"]["open"], false, "a client's click");
+    assert_eq!(page_foot(&otto)["brief"]["open"], true, "a client's click");
+    otto.user_click(middle(otto.control("talk:brief-toggle")));
+    otto.wait_for("the brief folded", |o| (page_foot(o)["brief"]["open"] == false).then_some(()));
     otto.user_click(middle(otto.control("talk:brief-toggle")));
     otto.wait_for("the brief open", |o| (page_foot(o)["brief"]["open"] == true).then_some(()));
     // Its link opens; Copy puts it on the clipboard.
@@ -24800,7 +24802,6 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
     otto.user_key("backspace");
     // Asked again: choices over the composer, the first recommended; ⌥2 or a click takes one.
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-    otto.user_click(middle(otto.control("talk:brief-toggle")));
     otto.user_click(middle(otto.control("talk:brief-refresh")));
     suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
     // ⇥ is the field's as before, never a choice.
@@ -24877,7 +24878,7 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     assert_eq!(shown["group"], "needs_you", "{shown}");
     assert_eq!(
         summary(&state),
-        json!({"state": "ready", "artifacts": ["pr"], "open": false, "links": 1, "suggestion": null}),
+        json!({"state": "ready", "artifacts": ["pr"], "open": true, "links": 1, "suggestion": null}),
         "{state}"
     );
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");
@@ -24886,13 +24887,12 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
     assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
-    // A client's click opens nothing; the user's opens it over the transcript, which stays put.
+    // It came open over the transcript, which stays put; a client's click folds nothing.
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     let now = |o: &Otto| o.call(json!({"cmd": "state"}));
     otto.click(middle(otto.control("talk:brief-toggle")), 1);
-    assert_eq!(summary(&now(&otto))["open"], false, "a client's click");
-    otto.user_click(middle(otto.control("talk:brief-toggle")));
-    let open = otto.wait_for("the brief open", |o| Some(now(o)).filter(|s| summary(s)["open"] == true));
+    let open = now(&otto);
+    assert_eq!(summary(&open)["open"], true, "a client's click");
     assert_eq!(texts(&open), texts(&pending), "the transcript moved");
     // Its checked link opens in the browser; Copy puts it on the clipboard as Markdown.
     otto.click(middle(otto.control("talk:brief-link:0")), 1);
@@ -24908,12 +24908,12 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
     assert_eq!(summary(&now(&otto))["open"], false, "folded by its label");
     otto.user_click(middle(otto.control("talk:brief-toggle")));
-    // ↻ asks again: folded, on its way, and the stand-in is called once more.
+    // ↻ asks again: on its way, the stand-in called once more, and the new brief comes open.
     otto.user_click(middle(otto.control("talk:brief-refresh")));
     otto.wait_for("asked again", |o| {
         (summary(&now(o))["state"] == "ready"
             && std::fs::read_to_string(&given).unwrap().matches("<task>").count() == 2)
             .then_some(())
     });
-    assert_eq!(summary(&now(&otto))["open"], false);
+    assert_eq!(summary(&now(&otto))["open"], true);
 }
