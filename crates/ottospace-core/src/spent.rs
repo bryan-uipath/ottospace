@@ -87,8 +87,14 @@ impl Spent {
         &mut self.accounts[at]
     }
 
-    fn seen(&mut self, at: Option<u64>) {
+    /// An event happened at `at`: a conversation no process runs is counted to the newest.
+    pub(crate) fn seen(&mut self, at: Option<u64>) {
         self.last = self.last.max(at);
+    }
+
+    /// The newest event's time.
+    pub(crate) fn last(&self) -> Option<u64> {
+        self.last
     }
 
     fn model_stops(&mut self, at: Option<u64>) {
