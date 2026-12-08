@@ -1,0 +1,15 @@
+# The Project view lists projects in the Repos section's order (notes, canvas-app, design-system),
+# then the others by name (docs), then the tasks of none.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the canvas zoom #canvas-app"}
+{"cmd":"task_new","line":"Socket guide for agents #docs"}
+{"cmd":"task_new","line":"Tokens for dark mode #design-system"}
+{"cmd":"task_new","line":"Weekly review #notes"}
+{"cmd":"task_new","line":"Slack bug from Ana"}
+{"section":"repos"}
+{"until":"repos_bar.2"}
+{"shot":"repos"}
+{"section":"tasks"}
+{"click":"tasks-view:project"}
+{"settle":300}
+{"shot":"project"}
