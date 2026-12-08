@@ -84,13 +84,15 @@ fn plain_token(word: &str) -> bool {
 }
 
 /// A word that reads as a path, not base64 (which has `/` but never `.`, `-` or `_`): `/`, `~/`,
-/// `./` or `../` first, two names or more, one with `.`, `-` or `_`, no `+` or `=`.
+/// `./` or `../` first (not `//`, a URL's), two names or more, one with `.`, `-` or `_` (not a
+/// sentence's last `.`), no `+` or `=`.
 fn path(word: &str) -> bool {
-    let anchored = ["/", "~/", "./", "../"].iter().any(|start| word.starts_with(start));
-    let names: Vec<&str> = word.split('/').filter(|name| !name.is_empty()).collect();
-    anchored
+    let names: Vec<&str> = word.trim_end_matches('.').split('/').filter(|name| !name.is_empty()).collect();
+    let named = |name: &&str| !matches!(*name, "." | "..") && name.contains(['.', '-', '_']);
+    crate::compose::path_shaped(word)
+        && !word.starts_with("//")
         && names.len() >= 2
-        && names.iter().any(|name| name.contains(['.', '-', '_']))
+        && names.iter().any(named)
         && !word.contains(['+', '='])
 }
 
@@ -117,7 +119,7 @@ fn hide_word(word: &str, before: &[&str]) -> String {
         && userinfo.contains(':')
         && !userinfo.contains('/')
     {
-        return format!("{scheme}://{HIDDEN}@{host}");
+        return format!("{scheme}://{HIDDEN}@{}", hide_word(host, &[]));
     }
     // `KEY=sk-…`: a secret key's value, or a token's.
     if let Some((key, value)) = bare.split_once('=')
@@ -258,6 +260,14 @@ mod tests {
             ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
             ("~/npm_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
             ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz+x", "[hidden]"),
+            // Not paths: a URL's `//`, base64 ending a sentence.
+            ("https://hooks.example.com/services/T0123ABCD/B0123ABCDE/AbCdEfGh1234IjKlMnOp5678", "https:[hidden]"),
+            ("Value was /Ab1cDef/Gh2iJkl/Mn3oPqr/St4uVwx.", "Value was [hidden]"),
+            ("VALUE=/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0.", "VALUE=[hidden]"),
+            ("(/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0.)", "([hidden])"),
+            ("./Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0", "[hidden]"),
+            // A URL's user and password, and a token after its host, in one pass.
+            ("https://u:p@host?file=/tmp/ghp_0123456789ab/out.txt", "https://[hidden]@host?file=[hidden]"),
         ];
         for (line, shown) in cases {
             assert_eq!(hide(line), shown, "{line}");
