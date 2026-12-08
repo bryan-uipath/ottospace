@@ -11068,10 +11068,10 @@ impl Model {
         }
     }
 
-    /// The Project view as drawn: a group a project, by name, then the tasks of none
-    /// (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
+    /// The Project view as drawn: a group a project, in the Repos section's order, then by name,
+    /// then the tasks of none (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
     pub fn project_groups(&self, now: u64) -> Vec<ProjectGroup> {
-        let groups = tasks::by_project(self.tasks.inbox());
+        let groups = tasks::by_project(self.tasks.inbox(), &self.repo_order());
         let row = |(group, task): &(tasks::Group, &Task)| self.task_row(task, *group, now);
         groups
             .into_iter()
@@ -11612,6 +11612,11 @@ impl Model {
         sessions::Bar { count: shown.len(), total: shown.len() + out.len(), range, collapsed, rows }
     }
 
+    /// The listed repositories' names, as the Repos section orders them: the Project view's order.
+    fn repo_order(&self) -> Vec<&str> {
+        self.repos.iter().map(|r| r.name.as_str()).collect()
+    }
+
     /// Every listed repository and worktree, as (name, path).
     pub fn repo_names(&self) -> impl Iterator<Item = (&str, &str)> {
         self.repos.iter().flat_map(|r| {
@@ -11798,7 +11803,7 @@ impl Model {
                 }
             }
             TasksView::Project => {
-                for (project, places) in tasks::by_project(self.tasks.inbox()) {
+                for (project, places) in tasks::by_project(self.tasks.inbox(), &self.repo_order()) {
                     rows.push(ListRow::Project(project.clone()));
                     if folded(&project) {
                         continue;
@@ -18592,6 +18597,31 @@ mod tests {
             let id = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
             m.update(Action::TaskSetState { id, state: *state });
         }
+    }
+
+    #[test]
+    fn the_project_view_lists_projects_in_the_repos_order() {
+        let mut m = Model::default();
+        // The Repos section lists web before api: not by name.
+        let dirs = [repos::RepoDir::new("~/code/web", "/code/web"), repos::RepoDir::new("~/code/api", "/code/api")];
+        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs { dirs: dirs.to_vec(), ..Default::default() } });
+        let repo =
+            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo("api"), repo("web")] });
+        use State::*;
+        filed(&mut m, &[("a", Some("api"), Running), ("b", Some("Beta"), Running), ("c", Some("Web"), Running)]);
+        filed(&mut m, &[("d", None, Running), ("e", Some("alpha"), Running)]);
+        let groups = m.project_groups(0);
+        let names: Vec<Option<&str>> = groups.iter().map(|g| g.project.as_deref()).collect();
+        assert_eq!(names, [Some("Web"), Some("api"), Some("alpha"), Some("Beta"), None], "repos' order, then by name");
+        let (project, task) = (|p: &str| ListRow::Project(Some(p.into())), ListRow::Task);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::TasksView { view: TasksView::Project });
+        assert_eq!(
+            m.list_rows()[..4],
+            [project("Web"), task(3), project("api"), task(1)],
+            "list mode walks the same order"
+        );
     }
 
     #[test]

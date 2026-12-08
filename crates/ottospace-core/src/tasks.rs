@@ -184,10 +184,11 @@ pub struct TaskSection {
     pub cards: Vec<crate::sessions::Card>,
 }
 
-/// The listed tasks by project, as the Project view groups them: projects by name (whatever the
-/// case of the letters), then the tasks of no project. In each: needs you, running, later, done;
-/// within those, most urgent first, then oldest first. Every task of `inbox` once.
-pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+/// The listed tasks by project, as the Project view groups them: projects named as a repository in
+/// the Repos section's order (`repos`, whatever the case of the letters), the others by name, then
+/// the tasks of no project. In each: needs you, running, later, done; within those, most urgent
+/// first, then oldest first. Every task of `inbox` once.
+pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>, repos: &[&str]) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
         match groups.iter_mut().find(|(project, _)| *project == task.project) {
@@ -199,7 +200,10 @@ pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec
     for (_, tasks) in &mut groups {
         tasks.sort_by_key(|(group, task)| (state(*group), task.priority, task.id));
     }
-    let key = |project: &Option<String>| (project.is_none(), project.as_deref().map(str::to_lowercase));
+    let place = |p: &str| repos.iter().position(|r| r.eq_ignore_ascii_case(p)).unwrap_or(usize::MAX);
+    let key = |project: &Option<String>| {
+        (project.is_none(), project.as_deref().map(place), project.as_deref().map(str::to_lowercase))
+    };
     groups.sort_by(|a, b| key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.cmp(&b.0)));
     groups
 }
