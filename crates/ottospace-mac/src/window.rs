@@ -77,7 +77,7 @@ pub unsafe fn visible(ns_view: *mut c_void) -> bool {
 /// it may be for a display that is gone, or fail and be none. Two of GPUI's own paths, as AppKit
 /// would take them: its delegate's `windowDidChangeScreen:` (the window is its own delegate)
 /// makes a new link for the screen the window is on now; the layer marked for display has
-/// GPUI's `displayLayer:` draw a frame at the next commit, link or none, and make a link again.
+/// GPUI's `displayLayer:` draw a frame at the next commit, link or none, and start a link if none.
 /// False: the window lacks one of them (not GPUI 0.2's), and what it has was still done.
 ///
 /// # Safety
@@ -92,12 +92,7 @@ pub unsafe fn redraw(ns_view: *mut c_void) -> bool {
     if relinks {
         let _: () = unsafe { msg_send![delegate, windowDidChangeScreen: std::ptr::null_mut::<AnyObject>()] };
     }
-    let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
-    let draws = !layer.is_null() && unsafe { msg_send![view, respondsToSelector: sel!(displayLayer:)] };
-    if draws {
-        let _: () = unsafe { msg_send![layer, setNeedsDisplay] };
-    }
-    relinks && draws
+    relinks & unsafe { display_soon(ns_view) }
 }
 
 /// Has GPUI draw and present its window at this run loop pass's commit (its `displayLayer:`), not

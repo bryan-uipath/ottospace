@@ -164,8 +164,8 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   idle. A change's goes at once.
 - While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
   one when its text changes. At rest none: no paint, no frame.
-- A paint draws the window at once (`window.draw`, 1–3 ms), as a native key's echo is, not at the
-  next display-link frame.
+- A paint has the window drawn and presented at that run loop pass's commit (`display_soon`, GPUI's
+  `displayLayer:`), not at the next display-link tick (below).
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
 - The warm page opens with the flag, sized from the drawer until laid out; the native drawer is

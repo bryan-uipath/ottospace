@@ -18,7 +18,7 @@ unused = { level = "warn", priority = -1 }
 # for web panes, its app speaks Chromium's CrAppProtocol, key events carry the native key code, and
 # a surface may be BGRA; and its `displayLayer:` pauses the display link, not a new one each call (it leaked one).
 [patch.crates-io]
-gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "a6a1b078fb0317e7ed60115acb608938ded9a047" }
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "eae6a2b9b73e15192af9d76d842b58acc53ac3ca" }
 
 # Smaller build folders: several worktrees build at once. Line numbers in backtraces stay for
 # our crates; dependencies carry no debug info.

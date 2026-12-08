@@ -109,14 +109,10 @@ def to_app_clock(events):
 
 def off_link(events, render):
     """A frame drawn outside the display link: forced by an injected event or the drawer page's
-    paint (`forced_draw`; with `soon`, drawn at the commit after its mark and presented then: the
-    model's on screen is then an upper bound, `--record` measures it), or at once by a key's
-    dispatch (presented at the next refresh)."""
+    paint (`forced_draw`), or at once by a key's dispatch (presented at the next refresh)."""
     if render.get("forced"):
         return True
     if any(e["ev"] == "forced_draw" and e["us"] - e["ms"] * 1000 <= render["us"] <= e["us"] for e in events):
-        return True
-    if any(e["ev"] == "forced_draw" and e.get("soon") and e["us"] <= render["us"] <= e["us"] + 5000 for e in events):
         return True
     return any(e["ev"] == "key" and render["us"] - 1000 <= e["us"] <= render["us"] for e in events)
 
