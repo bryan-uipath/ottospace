@@ -2305,11 +2305,11 @@ impl Workspace {
                         (this.web.chat_seq(), this.chat_page_shown())
                     });
                     let Ok((seq, draw)) = told else { return };
-                    // The drawer page's new frame drawn at once, as a native key's echo is: not a
-                    // display-link wait (~8 ms). The draw takes 1-3 ms.
+                    // The drawer page's new frame drawn and presented at once: presented at the next
+                    // display-link tick, a mid-refresh paint shows a refresh late. The draw takes 1-3 ms.
                     if draw && seq != chat_seen {
                         let t = Instant::now();
-                        if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                        if cx.update(|window, cx| window.draw_and_present(cx)).is_err() {
                             return;
                         }
                         chat_trace::mark("forced_draw", || serde_json::json!({"ms": t.elapsed().as_secs_f64() * 1e3}));
