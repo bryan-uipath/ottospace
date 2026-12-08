@@ -706,7 +706,7 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
         Dot { station: of, lit, tip }
     });
     let calling = t.calling_station();
-    let spent = t.spent.view(now, calling, state == HeadState::Need);
+    let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
     let calls = spent.as_ref().map_or(0, |w| w.calls);
     let now_line = dial.lines.now.clone();
     let last = t.last_station().map_or(Station::Model, cell);
@@ -1608,7 +1608,7 @@ mod tests {
         let spent = r.spent.unwrap();
         let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
         assert_eq!(rows, [("Shell", Some(89), true), ("Files", Some(11), false)]);
-        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("11s"), 2, Some(18)));
+        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("9s"), 2, Some(18)));
     }
 
     /// A question waits: the badge amber, You's dot amber, its icon and why on the line.
@@ -1661,7 +1661,7 @@ mod tests {
         let s = &r.status;
         assert_eq!(
             (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
-            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("5s"))
+            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("3s"))
         );
         let context = r.context.unwrap();
         assert_eq!(

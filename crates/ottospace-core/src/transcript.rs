@@ -2267,11 +2267,11 @@ mod tests {
         // The first answered at 30 s: the second still waits; the last at 41 s.
         assert_eq!(t.answer(true, 30_000), Some(8));
         assert_eq!(t.answer(true, 41_000), Some(9));
-        let w = t.spent.view(50_000, None, false).unwrap_or_else(|| panic!("a wait"));
+        let w = t.spent.view(50_000, None, false, true).unwrap_or_else(|| panic!("a wait"));
         let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
         assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
-        // The model 0–1 s and 41–50 s, of 50 s.
-        assert_eq!((w.total.as_deref(), w.model), (Some("50s"), Some(20)));
+        // No call ran: no total; the model's 0–1 s and 41–50 s, the waits not its.
+        assert_eq!((w.total.as_deref(), w.model), (None, Some(100)));
     }
 
     #[test]

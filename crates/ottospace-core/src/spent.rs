@@ -2,7 +2,7 @@
 //! station's calls, the time spent in them (each call of the agent's own, its start to its end, as
 //! `Entry::took`), its most-run labels, and the model's time between calls in a turn. Time a prompt
 //! (a permission or a question) waits on the user is You's, neither the model's nor the call's. The
-//! total is the time that passed: calls running at once count once. Folded from
+//! total is the time calls ran, calls at once counted once (`busy`). Folded from
 //! the transcript's events with their times (`Transcript::time`): a file read with no times counts
 //! calls, no time. Labels are the session reader's (`ottospace_sessions::station`): a program's
 //! name, a file's last parts, a host, a skill's name; never a command line.
@@ -44,20 +44,20 @@ pub struct Spent {
     waiting: bool,
     wait_from: Option<u64>,
     waits: u32,
-    /// The prompts' waits, ended.
-    waited: u64,
+    /// The newest event's time: what a conversation no process runs is counted to.
+    last: Option<u64>,
 }
 
-/// The hover as drawn at one moment: the time that passed (`total`: the model's, calls running,
-/// at once counted once, and prompts waiting), each station used (not the model: the footer says
-/// it), most time first, each with its share of the time in calls.
+/// The hover as drawn at one moment: the time calls ran (`total`, calls at once counted once), each
+/// station used (not the model: the footer says it), most time first, each with its share of the
+/// time in calls.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Where {
     /// `12m 40s`; none with no time known.
     pub total: Option<String>,
     pub rows: Vec<Spend>,
     pub calls: u32,
-    /// The model's share of the total, in percent.
+    /// The model's share of its time and the calls', in percent.
     pub model: Option<u32>,
 }
 
@@ -87,6 +87,10 @@ impl Spent {
         &mut self.accounts[at]
     }
 
+    fn seen(&mut self, at: Option<u64>) {
+        self.last = self.last.max(at);
+    }
+
     fn model_stops(&mut self, at: Option<u64>) {
         if let (Some(from), Some(at)) = (self.model_from.take(), at) {
             self.model += at.saturating_sub(from);
@@ -101,6 +105,7 @@ impl Spent {
 
     /// A prompt waits on the user from `at`: the model's and the running calls' clocks stop.
     pub(crate) fn ask(&mut self, at: Option<u64>) {
+        self.seen(at);
         self.waits = self.waits.saturating_add(1);
         if std::mem::replace(&mut self.waiting, true) {
             return;
@@ -113,13 +118,13 @@ impl Spent {
     /// No prompt waits any more, from `at`: the wait is You's; the calls (moved on by it) or the
     /// model go on.
     pub(crate) fn answered(&mut self, at: Option<u64>) {
+        self.seen(at);
         if !std::mem::replace(&mut self.waiting, false) {
             return;
         }
         if let (Some(from), Some(at)) = (self.wait_from.take(), at) {
             let waited = at.saturating_sub(from);
             self.account(Station::You).ms += waited;
-            self.waited += waited;
             // Each call moved on by the part of the wait it ran through (one started during it, from its start).
             for (_, _, since) in &mut self.running {
                 *since = since.saturating_add(at.saturating_sub(from.max(*since)));
@@ -134,6 +139,7 @@ impl Spent {
 
     /// A turn starts (the user's message, or one read from a file): the model has it.
     pub(crate) fn turn(&mut self, at: Option<u64>) {
+        self.seen(at);
         if !std::mem::replace(&mut self.turn, true) && self.running.is_empty() {
             self.model_from = at;
         }
@@ -141,6 +147,7 @@ impl Spent {
 
     /// A call starts. A sub-agent's (`parent`) is inside its agent's call: neither counted nor timed.
     pub(crate) fn start(&mut self, id: &str, parent: Option<&str>, station: Station, label: &str, at: Option<u64>) {
+        self.seen(at);
         if parent.is_some() {
             return;
         }
@@ -178,6 +185,7 @@ impl Spent {
 
     /// A call ends: its time counted; the last running, the model has the turn again.
     pub(crate) fn end(&mut self, id: &str, at: Option<u64>) {
+        self.seen(at);
         let Some(place) = self.running.iter().position(|(of, ..)| of == id) else { return };
         let (_, station, since) = self.running.remove(place);
         // Ended while a prompt waits: its time stopped when the prompt came.
@@ -206,9 +214,12 @@ impl Spent {
         self.turn = false;
     }
 
-    /// How it was spent as of `now`: a running call and the model's turn counted to then. `lit`:
-    /// the station a call runs on now; `waits`: a question waits on the user. None before a call.
-    pub fn view(&self, now: u64, lit: Option<Station>, waits: bool) -> Option<Where> {
+    /// How it was spent as of `now`: a running call and the model's turn counted to then, or with
+    /// no process running it (`live` false: a file read, its process gone) to its newest event.
+    /// `lit`: the station a call runs on now; `waits`: a question waits on the user. None before a call.
+    pub fn view(&self, now: u64, lit: Option<Station>, waits: bool, live: bool) -> Option<Where> {
+        // An old session left unsettled says the time its events saw, not the days since.
+        let now = if live { now } else { self.last.map_or(now, |last| last.min(now)) };
         let mut accounts = self.accounts.clone();
         // While a prompt waits, the running calls' time stopped at its start and the wait is You's.
         let wait = self.wait_from.filter(|_| self.waiting);
@@ -247,14 +258,12 @@ impl Spent {
             on: lit == Some(a.station),
             wait: waits && a.station == Station::You,
         });
-        // The time that passed: the model's, calls running (at once, once) and the user's waits. A
-        // question call's own time outside its prompt is the call's, so it counts in `busy`.
-        let total = model + busy + self.waited + waited;
+        // The time calls ran: two at once count once; neither the model's gaps nor the user's waits.
         Some(Where {
-            total: (total > 0).then(|| crate::transcript::lasted(total)),
+            total: (busy > 0).then(|| crate::transcript::lasted(busy)),
             rows: rows.collect(),
             calls: accounts.iter().map(|a| a.calls).sum(),
-            model: share(model, total),
+            model: share(model, model + busy),
         })
     }
 }
@@ -288,12 +297,12 @@ mod tests {
         call(&mut s, "b", Station::Files, "src/a.rs", 50_000, 60_000);
         call(&mut s, "c", Station::Shell, "git", 60_000, 70_000);
         s.settle(Some(100_000));
-        let w = s.view(200_000, None, false).unwrap();
+        let w = s.view(200_000, None, false, true).unwrap();
         let rows: Vec<_> = w.rows.iter().map(|r| (r.name, r.calls, r.pct, r.tops.as_str())).collect();
         assert_eq!(rows, [("Shell", 2, Some(80), "cargo · git"), ("Files", 1, Some(20), "src/a.rs")]);
         assert_eq!((w.rows[0].bar, w.rows[1].bar), (1., 0.25), "against the largest");
         // 50 s in calls, 50 s the model's (0–10, 40–50, 70–100): half; the turn over, no more.
-        assert_eq!((w.total.as_deref(), w.calls, w.model), (Some("1m 40s"), 3, Some(50)));
+        assert_eq!((w.total.as_deref(), w.calls, w.model), (Some("50s"), 3, Some(50)));
     }
 
     #[test]
@@ -301,12 +310,12 @@ mod tests {
         let mut s = Spent::default();
         s.turn(Some(0));
         s.start("a", None, Station::Skills, "xreview", Some(4_000));
-        let w = s.view(10_000, Some(Station::Skills), false).unwrap();
+        let w = s.view(10_000, Some(Station::Skills), false, true).unwrap();
         assert_eq!((w.rows[0].pct, w.rows[0].on, w.model), (Some(100), true, Some(40)));
-        assert_eq!(w.total.as_deref(), Some("10s"));
+        assert_eq!(w.total.as_deref(), Some("6s"), "the call's 6 s so far");
         s.end("a", Some(12_000));
         // The model's again from the call's end.
-        let w = s.view(20_000, None, false).unwrap();
+        let w = s.view(20_000, None, false, true).unwrap();
         assert_eq!((w.rows[0].on, w.model), (false, Some(60)));
     }
 
@@ -321,7 +330,7 @@ mod tests {
         for (n, label) in ["git", "cargo", "cargo", "ffmpeg", "cargo", "git", "make"].iter().enumerate() {
             call(&mut s, &format!("s{n}"), Station::Shell, label, 20_000, 20_000);
         }
-        let w = s.view(30_000, None, false).unwrap();
+        let w = s.view(30_000, None, false, true).unwrap();
         let rows: Vec<_> = w.rows.iter().map(|r| (r.name, r.calls)).collect();
         assert_eq!(rows, [("Agents", 1), ("Shell", 8)], "the sub-agent's read is its agent's");
         assert_eq!(w.rows[1].tops, "cargo · git · ls");
@@ -336,7 +345,7 @@ mod tests {
         for n in 0..100 {
             call(&mut s, &format!("c{n}"), Station::Shell, "cargo", 0, 0);
         }
-        let w = s.view(1_000, None, false).unwrap();
+        let w = s.view(1_000, None, false, true).unwrap();
         assert_eq!(w.rows[0].calls as usize, MOST_LABELS + 100);
         assert!(w.rows[0].tops.starts_with("cargo"), "{}", w.rows[0].tops);
     }
@@ -351,10 +360,37 @@ mod tests {
         s.end("a", Some(20_000));
         s.end("b", Some(20_000));
         s.settle(Some(30_000));
-        let w = s.view(40_000, None, false).unwrap();
-        // 30 s passed, not 40: the model's 20 of them; each call half the time in calls.
-        assert_eq!((w.total.as_deref(), w.model), (Some("30s"), Some(67)));
+        let w = s.view(40_000, None, false, true).unwrap();
+        // 10 s of calls, not 20; the model's 20 s two thirds of its and the calls'; each call half.
+        assert_eq!((w.total.as_deref(), w.model), (Some("10s"), Some(67)));
         assert_eq!((w.rows[0].pct, w.rows[1].pct), (Some(50), Some(50)));
+    }
+
+    #[test]
+    fn the_gaps_between_calls_are_not_in_the_total() {
+        let mut s = Spent::default();
+        s.turn(Some(0));
+        call(&mut s, "a", Station::Shell, "cargo", 10_000, 20_000);
+        // An hour between calls: never the calls'.
+        call(&mut s, "b", Station::Files, "a.rs", 3_620_000, 3_625_000);
+        s.settle(Some(3_630_000));
+        let w = s.view(9_000_000, None, false, false).unwrap();
+        assert_eq!(w.total.as_deref(), Some("15s"));
+    }
+
+    #[test]
+    fn an_unsettled_call_with_no_process_counts_to_its_newest_event_not_to_now() {
+        let mut s = Spent::default();
+        s.turn(Some(0));
+        call(&mut s, "a", Station::Shell, "cargo", 1_000, 3_000);
+        s.start("b", None, Station::Shell, "sleep", Some(5_000));
+        s.start("c", None, Station::Files, "a.rs", Some(8_000));
+        // A file read a month on, its last calls never ended: 2 s, then 5–8 s; not 5 s to now.
+        let month = 30 * 24 * 3_600_000;
+        let w = s.view(month, None, false, false).unwrap();
+        assert_eq!(w.total.as_deref(), Some("5s"));
+        // Run by a live process, it counts to now.
+        assert_eq!(s.view(12_000, None, false, true).unwrap().total.as_deref(), Some("9s"));
     }
 
     #[test]
@@ -364,7 +400,7 @@ mod tests {
         // A shell call asks leave at 5 s; the user answers at 65 s; it ends at 70 s.
         s.start("a", None, Station::Shell, "rm", Some(2_000));
         s.ask(Some(5_000));
-        let w = s.view(35_000, None, true).unwrap();
+        let w = s.view(35_000, None, true, true).unwrap();
         let you = w.rows.iter().find(|r| r.station == Station::You).unwrap();
         assert_eq!((you.tops.as_str(), you.wait), ("1 prompt", true), "waiting, counted to now");
         s.answered(Some(65_000));
@@ -373,11 +409,11 @@ mod tests {
         s.ask(Some(80_000));
         s.answered(Some(100_000));
         s.settle(Some(110_000));
-        let w = s.view(200_000, None, false).unwrap();
+        let w = s.view(200_000, None, false, true).unwrap();
         let rows: Vec<_> = w.rows.iter().map(|r| (r.name, r.pct, r.tops.as_str())).collect();
-        // You 60 + 20 s, Shell 3 + 5 s; the model 2 + 10 + 10 s; 110 s passed.
+        // You 60 + 20 s, Shell 3 + 5 s; the model 2 + 10 + 10 s: the calls ran 8 s, the waits not counted.
         assert_eq!(rows, [("You", Some(91), "2 prompts"), ("Shell", Some(9), "rm")]);
-        assert_eq!((w.total.as_deref(), w.model), (Some("1m 50s"), Some(20)));
+        assert_eq!((w.total.as_deref(), w.model), (Some("8s"), Some(73)));
     }
 
     #[test]
@@ -388,7 +424,7 @@ mod tests {
         s.start("a", None, Station::Shell, "ls", Some(50_000));
         s.answered(Some(60_000));
         s.end("a", Some(70_000));
-        let w = s.view(70_000, None, false).unwrap();
+        let w = s.view(70_000, None, false, true).unwrap();
         let shell = w.rows.iter().find(|r| r.station == Station::Shell).map(|r| r.pct);
         // You 50 s, Shell 10 s (after the answer).
         assert_eq!(shell, Some(Some(17)));
@@ -397,12 +433,12 @@ mod tests {
     #[test]
     fn with_no_times_calls_count_and_no_share_is_said() {
         let mut s = Spent::default();
-        assert_eq!(s.view(0, None, false), None, "no call yet");
+        assert_eq!(s.view(0, None, false, true), None, "no call yet");
         s.turn(None);
         s.start("a", None, Station::You, "question", None);
         s.end("a", None);
         s.settle(None);
-        let w = s.view(9_000, None, true).unwrap();
+        let w = s.view(9_000, None, true, true).unwrap();
         assert_eq!((w.total, w.model, w.calls), (None, None, 1));
         assert_eq!((w.rows[0].tops.as_str(), w.rows[0].pct, w.rows[0].wait), ("1 prompt", None, true));
     }
