@@ -64,10 +64,9 @@ fn token_char(c: char) -> bool {
 
 /// A word that is a token by itself: a known prefix with something after it, or 32 or more
 /// characters of a token's alphabet with upper case, lower case and digits (not a git hash).
-/// A path (`/`, `~/`, `./`, `../` first) is one only if a segment is: `/Users/me/agent-ad56e3…`,
-/// also as a value, `BIN=/Users/me/…`.
+/// A path (`path`) is one only if a segment is: `/Users/me/agent-ad56e3…`, also as a value,
+/// `BIN=/Users/me/…`.
 fn token(word: &str) -> bool {
-    let path = |word: &str| ["/", "~/", "./", "../"].iter().any(|start| word.starts_with(start));
     if path(word) {
         return word.split('/').any(token);
     }
@@ -84,6 +83,17 @@ fn token(word: &str) -> bool {
         && word.chars().any(|c| c.is_ascii_lowercase())
         && word.chars().any(|c| c.is_ascii_digit());
     prefixed || mixed
+}
+
+/// A word that reads as a path, not base64 (which has `/` but never `.`, `-` or `_`): `/`, `~/`,
+/// `./` or `../` first, two names or more, one with `.`, `-` or `_`, no `+` or `=`.
+fn path(word: &str) -> bool {
+    let anchored = ["/", "~/", "./", "../"].iter().any(|start| word.starts_with(start));
+    let names: Vec<&str> = word.split('/').filter(|name| !name.is_empty()).collect();
+    anchored
+        && names.len() >= 2
+        && names.iter().any(|name| name.contains(['.', '-', '_']))
+        && !word.contains(['+', '='])
 }
 
 /// One word with its secret part hidden. `before`: the words before it on the line.
@@ -239,6 +249,11 @@ mod tests {
             ("echo Bearer  abc", "echo Bearer  [hidden]"),
             ("cat /tmp/Zx9Qm2Lp8Rt4Vw6Yb1Nc3Kd5Hf7Jg0Ts", "cat [hidden]"),
             ("cat ~/sk-ant-api03-abcdefghijk", "cat [hidden]"),
+            // Base64 has `/`: with one first, or as a value, still a token.
+            ("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key [hidden]"),
+            ("key /wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key [hidden]"),
+            ("KEY=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "KEY=[hidden]"),
+            ("raw /Zx9Qm2Lp8Rt4/Vw6Yb1Nc3Kd5Hf7Jg0Ts+a==", "raw [hidden]"),
         ];
         for (line, shown) in cases {
             assert_eq!(hide(line), shown, "{line}");
@@ -254,6 +269,7 @@ mod tests {
             "OTTOSPACE_E2E_WEB_BIN=/Users/Me/code/app/target/web/App.app scripts/e2e-for",
             "/Users/Me/.ottospace/worktrees/app/noble-ember/crates/core/src/Model2.rs",
             "Read ./Docs/Plan2.md",
+            "cat /tmp/x.txt ~/code/App2/Sources/Main.swift",
             "Author: Bryan <b@example.com>",
             r#"{"author":"me","state":"open"}"#,
         ] {
