@@ -369,6 +369,13 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
     let written = content.is_string() || !blocks.is_empty();
     if results.is_empty() && written && record["isMeta"] != true && record["isCompactSummary"] != true {
         let typed = || content.as_str().map(str::to_string).unwrap_or_else(|| texts(blocks));
+        // A background agent's end, which Claude Code writes as the user's: a note, not a message.
+        if let Some(notice) = Some(typed()).filter(|text| text.trim_start().starts_with("<task-notification>")) {
+            let status = ottospace_core::transcript::Status::named(tag(&notice, "status"));
+            let summary = cursor.words.then(|| tag(&notice, "summary").unwrap_or_default());
+            emit(What::TaskEnded { status, summary: summary.map(ottospace_core::transcript::Text::new) });
+            return;
+        }
         // Claude Code's own records as a user's (a slash command, its output, bash mode, an
         // interrupt): a message, never words the user wrote.
         let own = |text: &str| OWN.iter().any(|mark| text.trim_start().starts_with(mark));
@@ -380,6 +387,12 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
 
 /// How Claude Code's own records written as the user's begin.
 const OWN: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
+
+/// The text between `<name>` and `</name>`, its first.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let rest = &text[text.find(&format!("<{name}>"))? + name.len() + 2..];
+    Some(rest[..rest.find(&format!("</{name}>"))?].trim())
+}
 
 /// The text blocks of a message's content, one after another: not a picture, call or thinking.
 fn texts(blocks: &[Value]) -> String {
@@ -691,6 +704,19 @@ mod tests {
             record_events(&record, false, &mut cursor, &mut events);
             assert_eq!(events.into_iter().map(|e| e.what).collect::<Vec<_>>(), [What::UserMessage], "{own}");
         }
+        // A background agent's end: a note of its status and summary, never the user's words.
+        let notice = "<task-notification>\n<task-id>a3b</task-id>\n<status>completed</status>\n\
+            <summary>Agent \"Latency\" finished</summary>\n<result>secret</result>\n</task-notification>";
+        let record = serde_json::json!({ "type": "user", "message": { "content": notice } });
+        let ended = |mut cursor: Cursor| {
+            let mut events = Vec::new();
+            record_events(&record, false, &mut cursor, &mut events);
+            events.into_iter().map(|e| e.what).collect::<Vec<_>>()
+        };
+        let summary = Some(ottospace_core::transcript::Text::new("Agent \"Latency\" finished"));
+        let completed = ottospace_core::transcript::Status::Completed;
+        assert_eq!(ended(Cursor::with_words()), [What::TaskEnded { status: completed, summary }]);
+        assert_eq!(ended(Cursor::with_edits()), [What::TaskEnded { status: completed, summary: None }]);
         // A reply, a call, a reply: in that order, as a live chat shows them.
         let blocks = serde_json::json!([{ "type": "text", "text": "before" },
             { "type": "tool_use", "id": "t", "name": "Read", "input": { "file_path": "/w/a.rs" } },
