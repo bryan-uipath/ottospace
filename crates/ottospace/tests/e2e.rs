@@ -20162,7 +20162,7 @@ fn with_a_conversation_typing_cmd_b_opens_a_web_page() {
     let reply = otto.user_key("cmd-b");
     let web = reply["state"]["focused"].as_u64().unwrap();
     let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
-    assert_eq!((kind, &reply["mode"]), (json!({"type": "web"}), &json!("mark")), "{reply}");
+    assert_eq!((kind, &reply["field"]["of"]), (json!({"type": "web"}), &json!("address")), "{reply}");
 }
 
 /// The user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to

@@ -5,6 +5,7 @@
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.transcript.model","is":"claude-opus-5-5"}
+{"settle":300}
 {"shot":"talk"}
 {"cmd":"key","keys":"cmd-b","as":"user"}
 {"settle":300}
