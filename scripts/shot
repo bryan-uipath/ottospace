@@ -108,15 +108,19 @@ def split_flags(text):
 
 def settings_features(path=None, text=None):
     """A settings.json's `features` (its `path` or `text`): name to bool, nothing else of it.
-    None: no file, or not JSON."""
+    None: no file, or not a JSON object (as the app refuses it; `NaN` too)."""
+    def refuse(token):
+        raise ValueError(token)
     try:
         if text is None:
             with open(path, encoding="utf-8-sig") as f:
                 text = f.read()
-        data = json.loads(text) if text.strip() else {}
+        data = json.loads(text, parse_constant=refuse) if text.strip() else {}
     except (OSError, ValueError):
         return None
-    features = data.get("features") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    features = data.get("features")
     return {k: v for k, v in features.items() if isinstance(v, bool)} if isinstance(features, dict) else {}
 
 
@@ -155,9 +159,10 @@ def registry(ref=None):
     # `Feature::name`'s arms alone (`title` has `Feature::Skills => "Skills"`).
     body = re.search(r"fn name\(self\)[^{]*\{(.*?)\n    \}", text, re.S)
     names = dict(re.findall(r'Feature::(\w+) => "(\w+)"', body.group(1))) if body else {}
-    # `stage`'s arm, e.g. `Feature::PlaceBox | Feature::PaneTabs => Stage::Preview`.
-    arm = re.search(r"((?:\|?\s*Feature::\w+\s*)+)=> Stage::Preview", text)
-    previews = {names[v] for v in re.findall(r"Feature::(\w+)", arm.group(1)) if v in names} if arm else set()
+    # `Feature::stage`'s Preview arms, e.g. `Feature::PlaceBox | Feature::PaneTabs => Stage::Preview`.
+    stage = re.search(r"fn stage\(self\)[^{]*\{(.*?)\n    \}", text, re.S)
+    arms = re.findall(r"((?:\|?\s*Feature::\w+\s*)+)=> Stage::Preview", stage.group(1)) if stage else []
+    previews = {names[v] for v in re.findall(r"Feature::(\w+)", "".join(arms)) if v in names}
     lists = re.findall(r"pub const (?:RETIRED|ORPHANED): &\[&str\] = &\[(.*?)\];", text, re.S)
     retired = set(re.findall(r'"(\w+)"', "".join(lists)))
     return (set(names.values()), previews, retired) if names else None

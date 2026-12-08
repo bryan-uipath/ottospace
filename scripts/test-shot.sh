@@ -89,10 +89,14 @@ check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"
 run "$shot" pane-tabs --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: the scenario's own flags kept" says "  flags: pane_tabs"
+check "and pane-tabs runs without place_box" [ "$status" = 0 ]
 echo '{"features": ' >"$HOME/.ottospace/settings.json"
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "unreadable settings: runs" [ "$status" = 0 ]
 check "unreadable settings: no flags, said" says "missing or unreadable"
+echo 'null' >"$HOME/.ottospace/settings.json"
+run "$shot" first-run --bin "$bin" --out "$work/flags"
+check "settings not an object (as the app refuses it): no previews either" says "  flags: none"
 check "no temp folder left" [ "$(leftovers)" = 0 ]
 rm -rf "$HOME/.ottospace"
 
