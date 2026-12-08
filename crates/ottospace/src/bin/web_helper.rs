@@ -8,9 +8,22 @@ mod web_scheme;
 
 /// Takes every `RTC*` and `webkitRTC*` global out, for good (not configurable, not writable): a page
 /// of ours has no WebRTC, whose TCP no request handler sees and the dead proxy lets through to 443.
+/// Its value, `true`, confirms none is left.
 const NO_WEBRTC: &str = r#"for (const name of Object.getOwnPropertyNames(globalThis))
   if (/^(webkit)?RTC/.test(name))
-    Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });"#;
+    Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
+Object.getOwnPropertyNames(globalThis).every(name => !/^(webkit)?RTC/.test(name) || globalThis[name] === undefined)"#;
+
+/// A test run's stand-in for an eval that runs nothing (`OTTOSPACE_E2E_WEBRTC_STAYS`).
+static SKIP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEBRTC_STAYS").is_some()
+});
+
+/// The eval confirmed no WebRTC is left: it said `true` and threw nothing. One that ran nothing
+/// (cef 158 with an out-param missing) says nothing.
+fn confirmed(said: Option<bool>, threw: bool) -> bool {
+    said == Some(true) && !threw
+}
 
 thread_local! {
     /// The browsers of pages of ours in this renderer (`web_scheme::OURS`), by id; CEF never reuses one.
@@ -54,7 +67,16 @@ wrap_render_process_handler! {
             if let Some(context) = context.filter(|_| ours) {
                 // CEF evaluates nothing without both out-params.
                 let (mut value, mut thrown) = (None, None);
-                context.eval(Some(&NO_WEBRTC.into()), None, 0, Some(&mut value), Some(&mut thrown));
+                if !*SKIP {
+                    context.eval(Some(&NO_WEBRTC.into()), None, 0, Some(&mut value), Some(&mut thrown));
+                }
+                let said = value.filter(|value| value.is_bool() == 1).map(|value| value.bool_value() == 1);
+                // Fails closed: unconfirmed, the renderer quits before the frame's first script; its
+                // pages then say they stopped (`web::cef_pages::Local`).
+                if !confirmed(said, thrown.is_some()) {
+                    // SAFETY: `_exit` ends the process at once, running nothing more of it.
+                    unsafe { libc::_exit(1) };
+                }
             }
         }
     }
@@ -73,4 +95,17 @@ fn main() {
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     std::process::exit(execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), std::ptr::null_mut()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirmed;
+
+    #[test]
+    fn only_a_clean_true_confirms() {
+        assert!(confirmed(Some(true), false));
+        assert!(!confirmed(None, false), "an eval that ran nothing");
+        assert!(!confirmed(Some(false), false), "an RTC global left");
+        assert!(!confirmed(Some(true), true), "it threw");
+    }
 }

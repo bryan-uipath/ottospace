@@ -149,6 +149,10 @@ impl Pages {
         None
     }
 
+    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<AnyElement> {
+        None
+    }
+
     pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
 
     pub(crate) fn chat_cursor(&self, _host: ChatHost) -> gpui::CursorStyle {
@@ -308,6 +312,8 @@ mod cef_pages {
         waiting: Option<u32>,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
+        /// A page of ours whose renderer quit (`Local`): shown no more.
+        failed: bool,
     }
 
     struct Dragging {
@@ -1044,6 +1050,9 @@ mod cef_pages {
         }
     }
 
+    /// Why a page of ours whose renderer quit is not shown.
+    const STOPPED: &str = "This page stopped: its renderer quit, or WebRTC could not be taken out of it";
+
     /// What a report may load from the network: images, fonts, stylesheets and media.
     const REPORT_PARTS: [ResourceType; 4] =
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
@@ -1075,9 +1084,21 @@ mod cef_pages {
     }
 
     wrap_request_handler! {
-        struct Local { allowed: String, report: bool }
+        struct Local { allowed: String, report: bool, painter: Painter }
 
         impl RequestHandler {
+            // Its renderer quit: also the helper's own exit when it could not confirm WebRTC gone
+            // (`bin/web_helper.rs`). The page says so from then on, never shown again.
+            fn on_render_process_terminated(
+                &self,
+                _browser: Option<&mut Browser>,
+                _status: TerminationStatus,
+                _error_code: ::std::os::raw::c_int,
+                _error_string: Option<&CefString>,
+            ) {
+                self.painter.frame.borrow_mut().failed = true;
+            }
+
             // A link the user followed out of a page of ours opens in the browser; the page stays.
             fn on_before_browse(
                 &self,
@@ -1449,9 +1470,17 @@ mod cef_pages {
                 .unwrap_or_default()
         }
 
-        /// The conversation page at `host`, following its place's size; None while it is not open.
+        /// The conversation page at `host`, following its place's size; None while it is not open, or
+        /// once its renderer quit (`chat_stopped`).
         pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.get(&host).map(draw))
+            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| !page.frame.borrow().failed).map(draw))
+        }
+
+        /// Why the conversation page at `host` is not shown: its renderer quit (`Local`). None: it
+        /// did not.
+        pub(crate) fn chat_stopped(&self, host: ChatHost) -> Option<AnyElement> {
+            let failed = CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| page.frame.borrow().failed));
+            failed.then(|| unavailable(STOPPED, ""))
         }
 
         /// The pointer over the conversation page at `host`, at `at` in the window.
@@ -1889,6 +1918,9 @@ mod cef_pages {
                 }
                 return unavailable("Chromium did not open the page", url);
             };
+            if page.frame.borrow().failed {
+                return unavailable(STOPPED, url);
+            }
             draw(page)
         }
     }
@@ -2278,6 +2310,7 @@ mod cef_pages {
             begun: None,
             waiting: None,
             laid: false,
+            failed: false,
         }));
         // The conversation's page begins a frame when the app says (`pace`): at once after a change,
         // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.
@@ -2293,9 +2326,9 @@ mod cef_pages {
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some()),
             Shapes::new(painter.clone(), chat),
-            Menus::new(painter),
+            Menus::new(painter.clone()),
             Keys::new(Host),
-            local.clone().map(|url| Local::new(url, !chat)),
+            local.clone().map(|url| Local::new(url, !chat, painter)),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         let mut ours = local.as_ref().and_then(|_| dictionary_value_create());

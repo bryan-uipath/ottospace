@@ -1008,6 +1008,10 @@ impl Workspace {
         let host = ChatHost::Pane(pane);
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
+        // Its renderer quit: says so, never a blank pane.
+        if let Some(stopped) = self.web.chat_stopped(host) {
+            return Some(stopped);
+        }
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
             return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());
         };
