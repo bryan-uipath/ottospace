@@ -64,17 +64,15 @@ fn token_char(c: char) -> bool {
 
 /// A word that is a token by itself: a known prefix with something after it, or 32 or more
 /// characters of a token's alphabet with upper case, lower case and digits (not a git hash).
-/// A path (`path`) is one only if a segment is: `/Users/me/agent-ad56e3…`, also as a value,
-/// `BIN=/Users/me/…`.
+/// Also any `/` segment of it (`/tmp/ghp_…`, `~/AKIA…`). A path (`path`),
+/// also as a value (`BIN=/Users/me/…`), skips the whole-word check: `/Users/me/agent-ad56e3…`.
 fn token(word: &str) -> bool {
-    if path(word) {
-        return word.split('/').any(token);
-    }
-    if let Some((key, value)) = word.split_once('=')
-        && path(value)
-    {
-        return token(key) || token(value);
-    }
+    let value_path = word.split_once('=').is_some_and(|(_, value)| path(value));
+    word.split('/').any(plain_token) || (!path(word) && !value_path && plain_token(word))
+}
+
+/// `token` of the word whole, as it is.
+fn plain_token(word: &str) -> bool {
     let alphabet = token_char;
     let prefixed = PREFIXES.iter().any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 8);
     let mixed = word.len() >= 32
@@ -254,6 +252,12 @@ mod tests {
             ("key /wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key [hidden]"),
             ("KEY=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "KEY=[hidden]"),
             ("raw /Zx9Qm2Lp8Rt4/Vw6Yb1Nc3Kd5Hf7Jg0Ts+a==", "raw [hidden]"),
+            // A token after a path's start, or as a segment.
+            ("cat /tmp/AKIAIOSFODNN7EXAMPLE", "cat [hidden]"),
+            ("cat /tmp/ghp_0123456789abcdefghij/x.txt", "cat [hidden]"),
+            ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
+            ("~/npm_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
+            ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz+x", "[hidden]"),
         ];
         for (line, shown) in cases {
             assert_eq!(hide(line), shown, "{line}");
