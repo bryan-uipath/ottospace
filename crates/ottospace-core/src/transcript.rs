@@ -638,6 +638,10 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
                     title: description(parent.as_deref(), gist),
                     open: false,
                 });
+                // Led by a call with none (SendMessage): its first resumed sub-agent's.
+                if group.title.is_none() && parent.is_some() {
+                    group.title = description(parent.as_deref(), gist);
+                }
                 group.calls.push(state.with(*task));
             }
             Entry::Tool { .. } => {}
@@ -1793,7 +1797,7 @@ mod tests {
         // Titled by the sub-agent's description, its call found earlier; else the first call's.
         let mut items = run("ctoo");
         items[1].entry = Entry::User { text: Text::new("go on") };
-        items[0].entry = Entry::Tool {
+        let agent = Entry::Tool {
             id: "gone".into(),
             parent: None,
             tool: "Agent".into(),
@@ -1807,10 +1811,20 @@ mod tests {
             since: None,
             ended: None,
         };
+        items[0].entry = agent.clone();
         let refs: Vec<&Item> = items.iter().collect();
         assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Map the city"));
         let refs: Vec<&Item> = items[2..].iter().collect();
         assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Look 2"));
+        // Led by a call with no description (SendMessage): the sub-agent's still.
+        let mut items = run("ctcoo");
+        items[0].entry = agent.clone();
+        items[1].entry = Entry::User { text: Text::new("go on") };
+        if let Entry::Tool { gist, .. } = &mut items[2].entry {
+            *gist = None;
+        }
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Map the city"));
     }
 
     #[test]

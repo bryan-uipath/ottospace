@@ -1147,7 +1147,11 @@ impl Workspace {
         };
         let all: Vec<&Item> = t.items().filter(mine).collect();
         // A closed group's rows are not drawn: its head stands for them.
-        let groups = ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id)));
+        // A sub-agent's view: its calls as rows (`chat_page::view` decides the same).
+        let groups = match &drilled {
+            Some(_) => Vec::new(),
+            None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
+        };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()

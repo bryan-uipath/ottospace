@@ -1,14 +1,15 @@
 # A resumed sub-agent's calls, its Agent call far back (not in this turn): one closed group after
 # the SendMessage that resumed it, native (`native`) and as the page (`page`, `web_conversation`,
 # the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`). The stand-in
-# `claude` replays chat-resumed/fixtures.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+# `claude` replays chat-resumed/fixtures. The before picture shows nine rows.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"check the city renderer >app"}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"until":"drawer.native.chats.1.transcript.entries","len":12}
 {"settle":1500}
 {"shot":"native"}
 {"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"web_conversation\": true}}"}

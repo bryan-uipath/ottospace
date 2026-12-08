@@ -14583,10 +14583,10 @@ fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
     let (otto, root, _) = web_chat("page-resumed", &bin, &resumed_fixtures(), "web_conversation", &[]);
     let rows = otto.wait_for("the page's rows", |o| {
         let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-        (page["ready"] == true && page["rows"]["groups"] == 1).then(|| page["rows"].clone())
+        let heads = drawn_by_id(o, "chat-group:1:").len();
+        (page["ready"] == true && page["rows"]["groups"] == 1 && heads == 1).then(|| page["rows"].clone())
     });
     assert_eq!((&rows["calls"], &rows["open"]), (&json!(0), &json!(0)), "{rows}");
-    assert_eq!(drawn_by_id(&otto, "chat-group:1:").len(), 1);
     assert!(drawn_by_id(&otto, "chat-row:1:").is_empty(), "no row of them drawn");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

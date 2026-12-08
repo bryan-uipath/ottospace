@@ -210,7 +210,8 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         _ => false,
     };
     let all: Vec<&Item> = t.items().filter(mine).collect();
-    let groups = transcript::groups(&all, look.group_open);
+    // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
+    let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
@@ -1339,11 +1340,13 @@ mod tests {
         let mut t = Transcript::default();
         t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
         t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        t.fold(start("u", "Read", json!({"file_path": "/r/y"}), Some("a")), 1);
         let mut l = look(&|_| false, &|_| false);
         l.drilled = Some("a");
         let view = view(&t, &l);
         let Row::Call(call) = &view.rows[0] else { panic!() };
-        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+        assert_eq!((view.rows.len(), call.sub, call.icon), (2, true, Icon::Read));
+        assert!(matches!(view.rows[1], Row::Call(_)), "rows, no group");
     }
 
     #[test]
