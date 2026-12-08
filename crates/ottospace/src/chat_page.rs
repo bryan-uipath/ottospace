@@ -13,7 +13,7 @@ use gpui::{
     MouseMoveEvent, ParentElement, ScrollWheelEvent, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, Row, View};
+use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
@@ -1107,17 +1107,7 @@ impl Workspace {
                 continue;
             }
             // The user's acts only while the drawer shows it: one queued as it closed does nothing.
-            let told = matches!(
-                asked,
-                Ok(Ask::Controls(_)
-                    | Ask::Caret { .. }
-                    | Ask::Selection(_)
-                    | Ask::Copied { .. }
-                    | Ask::Drew(_)
-                    | Ask::Moving(_)
-                    | Ask::Frame
-                    | Ask::Frames { .. })
-            );
+            let told = asked.as_ref().is_ok_and(|ask| ask.reach() == Reach::Told);
             // When Chromium said it: a paint after that shows what it drew.
             self.drawer.page.borrow_mut().said = Some(at);
             match asked {
@@ -1164,21 +1154,8 @@ impl Workspace {
                 let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
                 sent.said = Some(at);
                 drop(sent);
-                let reads = matches!(
-                    asked,
-                    Ok(Ask::Controls(_)
-                        | Ask::Drew(_)
-                        | Ask::Moving(_)
-                        | Ask::Frame
-                        | Ask::Frames { .. }
-                        | Ask::Group(_)
-                        | Ask::Row(_)
-                        | Ask::Link { .. }
-                        | Ask::Picture { .. }
-                        | Ask::DiffPath { .. }
-                        // A copy begun before its pane was left: its next parts.
-                        | Ask::Copied { .. })
-                );
+                // Not the user's acts (`Reach::Act`): those wait for its pane to be focused.
+                let reads = asked.as_ref().is_ok_and(|ask| ask.reach() != Reach::Act);
                 match asked {
                     Ok(ask) if reads => {
                         self.with_origin(Origin::User, |this| this.chat_page_asked(host, &subject, ask, window, cx))
