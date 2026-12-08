@@ -100,6 +100,22 @@ pub unsafe fn redraw(ns_view: *mut c_void) -> bool {
     relinks && draws
 }
 
+/// Has GPUI draw and present its window at this run loop pass's commit (its `displayLayer:`), not
+/// at the next display-link tick: a frame ready mid-refresh shows a refresh sooner. False: the view
+/// has no `displayLayer:` (not GPUI 0.2's), and nothing was asked.
+///
+/// # Safety
+/// `ns_view` must point to a live GPUI `NSView`, on the main thread.
+pub unsafe fn display_soon(ns_view: *mut c_void) -> bool {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+    let draws = !layer.is_null() && unsafe { msg_send![view, respondsToSelector: sel!(displayLayer:)] };
+    if draws {
+        let _: () = unsafe { msg_send![layer, setNeedsDisplay] };
+    }
+    draws
+}
+
 /// Hands the view a pointer event as AppKit would, by calling its own handler (`mouseDown:` and
 /// the like). The event is made here and never posted: the window server, other apps and the
 /// real pointer do not see it. The handler runs before this returns.

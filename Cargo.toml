@@ -16,9 +16,9 @@ unused = { level = "warn", priority = -1 }
 # gpui 0.2.2 with patches (https://github.com/bryan-uipath/gpui, branch present-now): alpha blends
 # "over", not added up, so translucent quads stay translucent over the code city's live layer; and
 # for web panes, its app speaks Chromium's CrAppProtocol, key events carry the native key code, and
-# a surface may be BGRA; and a frame may be presented at once (`draw_and_present`).
+# a surface may be BGRA; and its `displayLayer:` pauses the display link, not a new one each call (it leaked one).
 [patch.crates-io]
-gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "fbc3e6968eb34f3d59ef79a476e4398e148bd544" }
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "a6a1b078fb0317e7ed60115acb608938ded9a047" }
 
 # Smaller build folders: several worktrees build at once. Line numbers in backtraces stay for
 # our crates; dependencies carry no debug info.
