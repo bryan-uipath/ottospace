@@ -1584,7 +1584,6 @@ function nativeChat(value: unknown, at: string): NativeChat {
     held: bool(o.held, `${at}.held`),
     editing: bool(o.editing, `${at}.editing`),
     deny: bool(o.deny, `${at}.deny`),
-    armed: bool(o.armed, `${at}.armed`),
     away: bool(o.away, `${at}.away`),
     details: bool(o.details, `${at}.details`),
     details_open: bool(o.details_open, `${at}.details_open`),

@@ -375,7 +375,7 @@ pub struct Foot {
     pub placeholder: String,
     /// The placeholder is the suggested reply: ⇥ takes it.
     pub ghost: bool,
-    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc esc stops".
+    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc stops".
     pub hint: String,
     /// The user's editor has the draft: what the composer says instead.
     pub editing: Option<String>,

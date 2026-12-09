@@ -564,11 +564,11 @@ impl Workspace {
         if buttons.is_some_and(|b| b.snooze) {
             controls.push(control("talk-snooze", "Snooze", None, crate::finish::SNOOZE_TIP.into(), ControlLook::Plain));
         }
-        // Stop while a turn runs (esc esc), as the native header's.
+        // Stop while a turn runs (esc), as the native header's.
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
         if open && self.model.composer_button() == Some(chat::Primary::Stop) {
-            let tip = "Stop this turn; the session goes on (esc esc)".into();
-            controls.push(control("chat-stop", "Stop", Some("esc esc"), tip, ControlLook::Stop));
+            let tip = "Stop this turn; the session goes on (esc)".into();
+            controls.push(control("chat-stop", "Stop", Some("esc"), tip, ControlLook::Stop));
         }
         if let (Some(id), true) = (subject.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));

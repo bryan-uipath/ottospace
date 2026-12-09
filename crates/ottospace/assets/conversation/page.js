@@ -236,7 +236,7 @@
     meta.appendChild(time);
     if (w.tokens) meta.appendChild(el("span", null, w.tokens));
     const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" ")); stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
     meta.appendChild(stop);
     d.appendChild(meta);
     return d;

@@ -13414,11 +13414,9 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     // The edit after it: a card under its call, in the state by counts only.
     assert_edit_card(&allowed);
 
-    // A turn that runs: Esc once arms, twice interrupts.
+    // A turn that runs: one Esc interrupts.
     otto.user_key("g o enter");
     otto.wait_for("a running turn", |o| chat(o)["transcript"]["turn"].is_string().then_some(()));
-    otto.user_key("escape");
-    assert_eq!(chat(&otto)["armed"], true);
     otto.user_key("escape");
     otto.wait_for("the interrupt", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
     assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());

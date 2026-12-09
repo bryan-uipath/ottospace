@@ -55,8 +55,6 @@ export interface NativeChat {
   editing: boolean;
   /** The draft is the message of a Deny. */
   deny: boolean;
-  /** Esc pressed once while a turn runs. */
-  armed: boolean;
   /** Scrolled up: new text does not pull the view down. */
   away: boolean;
   /** The ended agent left stderr to show (never in the state), and whether it is shown. */
