@@ -64,7 +64,7 @@ pub(crate) fn main(args: &[String]) -> ! {
                 replay.step(vec![Event::TurnFinished { outcome: Outcome::Completed }], at);
             }
             wire = ottospace_agents::claude::Claude::new();
-            replay.step(vec![Event::UserText { text: Text::default() }], at);
+            replay.step(vec![Event::UserText { text: Text::default(), images: Vec::new() }], at);
             continue;
         }
         let events = wire.read(line).events.into_iter().filter_map(|said| crate::conversation::event_of(said, false));

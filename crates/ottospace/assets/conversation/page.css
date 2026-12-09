@@ -23,6 +23,10 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 /* The user's own message: a raised card, a mono caps label. */
 .you { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 12px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .you .lbl { display: block; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; }
+.you .shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
+.you .shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
+.you .shot:hover { opacity: .85; }
+.you .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
