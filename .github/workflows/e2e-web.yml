@@ -1,4 +1,5 @@
 name: E2E web
+# Baseline run on main (throwaway; not to merge).
 
 # The e2e tests that need the web bundle (Chromium inside, `scripts/web-bundle`), by label:
 # `pr-e2e-web` builds it and runs them with `OTTOSPACE_E2E_WEB_BIN` naming its binary. `cargo e2e`
