@@ -9080,8 +9080,9 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
         otto.user_key("cmd-l");
         otto.user_key("cmd-ctrl-1");
         assert_eq!(selected(&goto_place(&otto, "w o r k")), its);
-        otto.call(json!({"cmd": "quit"}));
-        otto.user_key("enter"); // its agent runs: the quit question
+        // Its agent runs: the user's ⌘Q asks, ↵ quits. (A client's `quit` asks nothing.)
+        assert_eq!(otto.user_key("cmd-q")["mode"], "confirm");
+        otto.user_key("enter");
         exits(&mut otto);
         task
     };
@@ -9181,8 +9182,9 @@ fn several_tasks_share_a_workspace_and_the_drawers_rail_switches_between_them() 
         let boxed = otto.user_click(at(otto.control("drawer-rail:new"), 0.5, 0.5));
         assert_eq!(boxed["state"]["compose"], "");
         otto.user_key("escape");
-        otto.call(json!({"cmd": "quit"}));
-        otto.user_key("enter"); // their agents run: the quit question
+        // Their agents run: the user's ⌘Q asks, ↵ quits. (A client's `quit` asks nothing.)
+        assert_eq!(otto.user_key("cmd-q")["mode"], "confirm");
+        otto.user_key("enter");
         exits(&mut otto);
         (one, two)
     };
