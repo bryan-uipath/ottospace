@@ -10807,7 +10807,8 @@ impl Model {
     /// default worktree of the workspace it joins, else those of the task in front there.
     fn shared_place(&self) -> (Option<String>, Option<String>) {
         let joins = self.joins();
-        if let Some(default) = joins.as_ref().and_then(|of| self.space_worktree(of)) {
+        let default = joins.as_ref().and_then(|of| self.space_book(of)).and_then(|book| book.worktree.as_deref());
+        if let Some(default) = default.map(|path| self.made_from(path)).filter(|path| self.repo_listed(path)) {
             // One Done is removing: its repository, not a folder about to go.
             let gone = self.removing(default).map(|made| made.repo.clone());
             return (Some(gone.unwrap_or_else(|| default.to_string())), None);
@@ -10822,8 +10823,20 @@ impl Model {
             .and_then(|task| task.made.as_ref().filter(|made| made.removed && task.repo.as_ref() == Some(&made.path)))
         {
             Some(made) => (Some(made.repo.clone()), None),
-            None => front.map_or((None, None), |task| (task.repo.clone(), task.folder.clone())),
+            None => front.map_or((None, None), |task| {
+                (task.repo.as_deref().map(|repo| self.made_from(repo).to_string()), task.folder.clone())
+            }),
         }
+    }
+
+    /// `path`, else, no longer listed (removed outside ottospace), the listed repository a task's
+    /// box made that worktree of: `~/code/app`, not the gone `~/.ottospace/worktrees/app/swift-robin`.
+    fn made_from<'a>(&'a self, path: &'a str) -> &'a str {
+        if self.repo_listed(path) {
+            return path;
+        }
+        let mut made = self.tasks.list.iter().filter_map(|task| task.made.as_ref());
+        made.find(|made| made.path == path && self.repo_listed(&made.repo)).map_or(path, |made| made.repo.as_str())
     }
 
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).
