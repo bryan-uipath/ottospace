@@ -1194,7 +1194,7 @@ mod tests {
         // Its history, read in two batches: nothing plays while it comes, nor after.
         session(&mut m, vec![Event::WatchFromStart, read("h", "src/old.rs")], 900);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history, coming in, plays nothing");
-        let said = Event::UserText { text: Text::new("made-up words") };
+        let said = Event::UserText { text: Text::new("made-up words"), images: Vec::new() };
         session(&mut m, vec![end("h"), said, Event::CaughtUp], 1_000);
         assert_eq!(city(&m).map(|c| c.glimpses.len()), Some(0), "its history plays nothing");
         assert_eq!(city(&m).map(|c| c.agents[0].mood), Some(None), "its last message, history: not just sent");
@@ -1534,7 +1534,7 @@ mod tests {
         // A reply streams while the call runs: still the call's, no mood.
         at(&mut m, vec![Event::TextDelta { text: Text::new("so") }], 10_400);
         assert_eq!(mood(&m), None, "a call runs, a reply beside it");
-        at(&mut m, vec![end("s"), Event::UserText { text: Text::new("and the docs") }], 20_000);
+        at(&mut m, vec![end("s"), Event::UserText { text: Text::new("and the docs"), images: Vec::new() }], 20_000);
         assert_eq!(mood(&m), Some(Mood::Sent));
         let until = 20_000 + crate::transcript::SENT_MS;
         assert_eq!(m.next_due(), Some(until), "the shell looks again when it ends");

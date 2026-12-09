@@ -174,10 +174,10 @@ impl Gist {
                 let first = lines.next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
                 if lines.next().is_some() || self.cut { format!("{first} …") } else { first }
             }
-            Kind::Path => one_line(&shown_path(what, repo)),
+            Kind::Path => path_line(what, repo),
             Kind::Pattern => match &self.within {
-                Some(within) => format!("{} in {}", one_line(what), one_line(&shown_path(within.text(), repo))),
-                None => one_line(what),
+                Some(within) => format!("{} in {}", hide(&one_line(what)), path_line(within.text(), repo)),
+                None => hide(&one_line(what)),
             },
             // No plain host: said first, so a cut URL cannot pass for one that names its host.
             Kind::Host => match host(what) {
@@ -188,7 +188,8 @@ impl Gist {
                 source(what).split_whitespace().collect::<Vec<_>>().join(" ")
             }
         };
-        let line = hide(&line);
+        // A path is hidden as written, in `path_line`.
+        let line = if matches!(self.kind, Kind::Path | Kind::Pattern) { line } else { hide(&line) };
         let shown = cut(&line, MAX_LINE);
         if shown.len() < line.len() { format!("{shown}…") } else { line }
     }
@@ -252,6 +253,17 @@ pub fn output(content: &Value) -> Text {
         _ => {}
     }
     Text::new(cut(&out, MAX_OUTPUT))
+}
+
+/// A path as its row shows it, relative to `repo`, only if neither form holds a secret; the short
+/// one is read by its names too: `src/Feature2/…/main.rs` alone reads as a token.
+fn path_line(path: &str, repo: Option<&str>) -> String {
+    let (full, short) = (one_line(path), one_line(&shown_path(path, repo)));
+    match (hide(&full), hide(&short)) {
+        (hidden, _) if hidden != full => hidden,
+        (_, hidden) if hidden != short && !crate::secrets::named(&short) => hidden,
+        _ => short,
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +330,16 @@ mod tests {
     #[test]
     fn files_show_relative_to_the_repository_else_as_written() {
         assert_eq!(shows("Read", json!({"file_path": "/w/app/src/main.rs"})), "src/main.rs");
+        // Relative, it alone would read as a token: judged as written.
+        let long = "/w/app/Packages/Feature2/Sources/Workspace/Settings.swift";
+        assert_eq!(shows("Read", json!({"file_path": long})), "Packages/Feature2/Sources/Workspace/Settings.swift");
+        let grep = json!({"pattern": "x", "path": "/w/app/Packages/Feature-2/Sources/Workspace"});
+        assert_eq!(shows("Grep", grep), "x in Packages/Feature-2/Sources/Workspace");
+        assert_eq!(shows("Read", json!({"file_path": "/w/app/ghp_0123456789abcdefghij.txt"})), "[hidden]");
+        assert_eq!(shows("Read", json!({"file_path": "/w/app/AKIAIOSFODNN7EXAMPLE"})), "[hidden]");
+        // Under a repository named with `-`, base64 split by `/` is still no path.
+        let split = claude("Read", &json!({"file_path": "/w/my-app/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0ab"}));
+        assert_eq!(split.map(|gist| gist.line(Some("/w/my-app"))).as_deref(), Some("[hidden]"));
         assert_eq!(shows("Edit", json!({"file_path": "/etc/hosts", "old_string": "a"})), "/etc/hosts");
         assert_eq!(shows("Write", json!({"file_path": "/w/app2/a.rs"})), "/w/app2/a.rs", "not inside by prefix");
         assert_eq!(shows("MultiEdit", json!({"file_path": "/w/app/a.rs", "edits": []})), "a.rs");

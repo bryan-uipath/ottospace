@@ -35,10 +35,14 @@ pub struct View {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
-    /// The user's message.
+    /// The user's message, and the images it carried (the shell sends their pictures, never
+    /// their names).
     You {
         id: u64,
+        born: u64,
         text: String,
+        #[serde(skip)]
+        images: Vec<crate::tasks::Pasted>,
     },
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
@@ -210,7 +214,8 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         _ => false,
     };
     let all: Vec<&Item> = t.items().filter(mine).collect();
-    let groups = transcript::groups(&all, look.group_open);
+    // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
+    let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
@@ -252,7 +257,9 @@ pub fn view(t: &Transcript, look: &Look) -> View {
 fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
-        Entry::User { text } => Row::You { id, text: clean(text.text()) },
+        Entry::User { text, images } => {
+            Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
+        }
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
@@ -368,7 +375,7 @@ pub struct Foot {
     pub placeholder: String,
     /// The placeholder is the suggested reply: ⇥ takes it.
     pub ghost: bool,
-    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc esc stops".
+    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc stops".
     pub hint: String,
     /// The user's editor has the draft: what the composer says instead.
     pub editing: Option<String>,
@@ -389,7 +396,7 @@ pub struct Foot {
     pub btw: bool,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
-    /// Under the last reply: "Got what you needed?" and its buttons, or a usage limit's way on.
+    /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
     /// Lines from the agent no rule reads: how many, and their kinds for the hover.
     pub unread: Option<(usize, String)>,
@@ -397,12 +404,10 @@ pub struct Foot {
     pub unread_open: bool,
 }
 
-/// The offer line (`done_offer_line`): which of its links show.
+/// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
-    pub done: bool,
-    pub snooze: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -558,7 +563,7 @@ pub struct Head {
     pub pulled: bool,
     /// Room under it for the native strip drawn over the page (the context dot).
     pub strip: bool,
-    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station, time, Snooze and Done.
     pub collapsed: bool,
 }
 
@@ -706,7 +711,7 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
         Dot { station: of, lit, tip }
     });
     let calling = t.calling_station();
-    let spent = t.spent.view(now, calling, state == HeadState::Need);
+    let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
     let calls = spent.as_ref().map_or(0, |w| w.calls);
     let now_line = dial.lines.now.clone();
     let last = t.last_station().map_or(Station::Model, cell);
@@ -802,13 +807,14 @@ pub enum Ask {
     Model,
     Btw,
     Start,
-    /// The offer line's links: `offer-done`, `offer-snooze`, `offer-restart`.
+    /// The offer line's link: `offer-restart`.
     Offer(&'static str),
     /// A press in the composer: the keyboard to it.
     Keys,
     /// A pasted image's ×.
     ImageRemove(String),
-    /// Picture `n` of reply `id`, as its click: Quick Look (`⌘`: beside the conversation).
+    /// Picture `n` of reply `id` (or image `n` of message `id`), as its click: Quick Look (`⌘`:
+    /// beside the conversation).
     Picture {
         id: u64,
         n: usize,
@@ -1004,8 +1010,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("offer") => {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
-                Some("done") if offer.done => Ok(Ask::Offer("offer-done")),
-                Some("snooze") if offer.snooze => Ok(Ask::Offer("offer-snooze")),
                 Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
                 _ => Err("not the offer's".into()),
             }
@@ -1035,9 +1039,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || name == "dial")
+                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
             (pressable && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
@@ -1051,7 +1055,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            drawn(says().collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, or one of a message's images.
+            let yours = view.rows.iter().filter_map(|row| match row {
+                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
+                _ => None,
+            });
+            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -1110,6 +1119,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let n: usize = n.parse().ok()?;
                     return foot.filter(|foot| n < foot.images.len()).map(|_| ());
                 }
+                // A message's image, by its row and place: `chat-image:<key>:<id>:<n>`.
+                if let Some(rest) = name.strip_prefix("chat-image:") {
+                    let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
+                    let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
+                    let mut yours = view.rows.iter().filter_map(|row| match row {
+                        Row::You { id, images, .. } => Some((*id, images.len())),
+                        _ => None,
+                    });
+                    return yours.any(|(of, len)| of == id && n < len).then_some(());
+                }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
                 match kind {
@@ -1148,8 +1167,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let brief = foot.brief.as_ref();
     match name {
         "field" | "composer" | "caret" | "dock" => true,
-        "offer-done" => foot.offer.is_some_and(|o| o.done),
-        "offer-snooze" => foot.offer.is_some_and(|o| o.snooze),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
@@ -1208,7 +1225,7 @@ mod tests {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
         let press = Ask::Press { at: 0, count: 1, shift: false };
-        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-done")] {
+        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-restart")] {
             assert_eq!(reach(act.clone()), Reach::Act, "{act:?}");
         }
     }
@@ -1256,6 +1273,27 @@ mod tests {
                 Row::Denied { .. } => "denied",
             })
             .collect()
+    }
+
+    /// A message's images ride on its row for the shell to draw; the page's JSON never names them.
+    #[test]
+    fn a_messages_images_are_on_its_row_never_in_its_json() {
+        let mut t = Transcript::default();
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        t.send_with("look", vec![image.clone()], 1);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(matches!(&view.rows[..], [Row::You { images, .. }] if *images == [image.clone()]));
+        assert!(!serde_json::to_string(&view.rows[0]).unwrap_or_default().contains(image.id()));
+        // Its click names it by place: one past its images is none.
+        let id = t.items().map(|item| item.id).next().unwrap_or_default();
+        let click =
+            |n: u64| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(0), Ok(Ask::Picture { id, n: 0, cmd: false }));
+        assert!(click(1).is_err());
+        // Its thumbnail is a control the page may report, with the composer's.
+        let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
+        assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
     }
 
     #[test]
@@ -1339,11 +1377,13 @@ mod tests {
         let mut t = Transcript::default();
         t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
         t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        t.fold(start("u", "Read", json!({"file_path": "/r/y"}), Some("a")), 1);
         let mut l = look(&|_| false, &|_| false);
         l.drilled = Some("a");
         let view = view(&t, &l);
         let Row::Call(call) = &view.rows[0] else { panic!() };
-        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+        assert_eq!((view.rows.len(), call.sub, call.icon), (2, true, Icon::Read));
+        assert!(matches!(view.rows[1], Row::Call(_)), "rows, no group");
     }
 
     #[test]
@@ -1608,7 +1648,7 @@ mod tests {
         let spent = r.spent.unwrap();
         let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
         assert_eq!(rows, [("Shell", Some(89), true), ("Files", Some(11), false)]);
-        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("11s"), 2, Some(18)));
+        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("9s"), 2, Some(18)));
     }
 
     /// A question waits: the badge amber, You's dot amber, its icon and why on the line.
@@ -1661,7 +1701,7 @@ mod tests {
         let s = &r.status;
         assert_eq!(
             (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
-            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("5s"))
+            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("3s"))
         );
         let context = r.context.unwrap();
         assert_eq!(
@@ -1715,7 +1755,12 @@ mod tests {
         if let Some(head) = view.head.as_mut() {
             head.collapsed = true;
         }
-        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-chat"}).to_string(), &view, "k").is_err());
+        // Done stays: the header is its only place.
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k"),
+            Ok(Ask::Head("talk-done".into()))
+        );
         assert_eq!(
             ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
             Ok(Ask::Head("dial".into()))
