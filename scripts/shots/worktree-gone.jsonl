@@ -10,7 +10,7 @@
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"repos_bar.0.rows.1"}
 # The repository's terminal removes it, as git elsewhere would.
-{"cmd":"type","pane":1,"text":"git worktree remove --force {ROOT}/home/worktrees/canvas/{BRANCH}\r"}
+{"cmd":"type","pane":1,"text":"git worktree remove --force '{ROOT}/home/worktrees/canvas/{BRANCH}'\r"}
 {"settle":2000}
 {"cmd":"repos"}
 {"until":"repos_bar.0.rows.1","is":null}

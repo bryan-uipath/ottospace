@@ -10808,7 +10808,9 @@ impl Model {
     fn shared_place(&self) -> (Option<String>, Option<String>) {
         let joins = self.joins();
         let default = joins.as_ref().and_then(|of| self.space_book(of)).and_then(|book| book.worktree.as_deref());
-        if let Some(default) = default.map(|path| self.made_from(path)).filter(|path| self.repo_listed(path)) {
+        if let Some(default) =
+            default.map(|path| self.made_from(joins.as_ref(), path)).filter(|path| self.repo_listed(path))
+        {
             // One Done is removing: its repository, not a folder about to go.
             let gone = self.removing(default).map(|made| made.repo.clone());
             return (Some(gone.unwrap_or_else(|| default.to_string())), None);
@@ -10824,18 +10826,19 @@ impl Model {
         {
             Some(made) => (Some(made.repo.clone()), None),
             None => front.map_or((None, None), |task| {
-                (task.repo.as_deref().map(|repo| self.made_from(repo).to_string()), task.folder.clone())
+                (task.repo.as_deref().map(|repo| self.made_from(of, repo).to_string()), task.folder.clone())
             }),
         }
     }
 
-    /// `path`, else, no longer listed (removed outside ottospace), the listed repository a task's
-    /// box made that worktree of: `~/code/app`, not the gone `~/.ottospace/worktrees/app/swift-robin`.
-    fn made_from<'a>(&'a self, path: &'a str) -> &'a str {
+    /// `path`, else, unlisted (removed elsewhere), the listed repository the newest task of `of` made it of
+    /// (`~/code/app`). Only `of`'s own tasks: a shared tasks folder's records are not trusted.
+    fn made_from<'a>(&'a self, of: Option<&Owner>, path: &'a str) -> &'a str {
         if self.repo_listed(path) {
             return path;
         }
-        let mut made = self.tasks.list.iter().filter_map(|task| task.made.as_ref());
+        let members = of.map(|of| self.members(of)).unwrap_or_default();
+        let mut made = members.into_iter().rev().filter_map(|id| self.tasks.get(id)?.made.as_ref());
         made.find(|made| made.path == path && self.repo_listed(&made.repo)).map_or(path, |made| made.repo.as_str())
     }
 
