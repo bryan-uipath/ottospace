@@ -777,6 +777,8 @@ pub struct Transcript {
     open: Vec<String>,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
+    /// Where its time went, by station: the header's matrix hover.
+    pub spent: crate::spent::Spent,
     /// The time of the session file's record being folded (`Event::Recorded`; 0: none): its
     /// calls' times are its records'. `None`: a live stream's, timed as folded.
     recorded: Option<u64>,
@@ -887,6 +889,7 @@ impl Transcript {
             self.push(Entry::User { text: Text::new(text) });
             self.turn = Some(Turn { since: at, tool: None, tokens: None });
         }
+        self.spent.turn(Some(at));
         self.activity.message(at);
     }
 
@@ -938,6 +941,11 @@ impl Transcript {
     pub fn context_used(&self) -> Option<(f32, crate::activity::Level)> {
         let (used, level) = crate::activity::context_used(self.context, self.window);
         used.map(|used| (used, level))
+    }
+
+    /// The station of its last call or message, running or not.
+    pub fn last_station(&self) -> Option<Station> {
+        self.activity.last_station()
     }
 
     /// The station of its agent's newest call that runs now.
@@ -1104,6 +1112,7 @@ impl Transcript {
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
+        self.spent.settle(None);
         if !resumed {
             return;
         }
@@ -1133,11 +1142,12 @@ impl Transcript {
         }
     }
 
-    /// The user's answer to the first card: its ticket, or `None` (no card; Allow on a cut card
-    /// not yet expanded). A card is answered once: it is gone after.
-    pub fn answer(&mut self, allow: bool) -> Option<u64> {
+    /// The user's answer to the first card, at `at` (0: unknown): its ticket, or `None` (no card;
+    /// Allow on a cut card not yet expanded). A card is answered once: it is gone after.
+    pub fn answer(&mut self, allow: bool, at: u64) -> Option<u64> {
         let card = self.cards.front().filter(|card| !allow || card.allowable())?.clone();
         self.cards.pop_front();
+        self.prompts_answered((at > 0).then_some(at));
         let (tool, label) = (card.tool, card.label);
         let notice = match (allow, card.ask.is_some()) {
             (_, true) => Notice::Declined,
@@ -1148,6 +1158,13 @@ impl Transcript {
         Some(card.ticket)
     }
 
+    /// The last card gone: the user's wait on prompts ends (`Spent::answered`).
+    fn prompts_answered(&mut self, at: Option<u64>) {
+        if self.cards.is_empty() {
+            self.spent.answered(at);
+        }
+    }
+
     /// The first card's question form, to move or pick in.
     pub fn form_mut(&mut self) -> Option<&mut Form> {
         self.cards.front_mut()?.ask.as_mut()
@@ -1155,9 +1172,10 @@ impl Transcript {
 
     /// ↵ on the first card, a question card: its ticket and the answers, once each question has
     /// one; it is gone after. Else `None`, and the cursor on the question unanswered.
-    pub fn reply(&mut self) -> Option<(u64, Vec<Chosen>)> {
+    pub fn reply(&mut self, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let chosen = self.form_mut()?.submit()?;
         let card = self.cards.pop_front()?;
+        self.prompts_answered((at > 0).then_some(at));
         let form = card.ask.as_ref()?;
         // The card folds to a line: how many were answered, and the answers (drawn only).
         let note = NoteKind::Answered { answered: form.answers(), of: form.questions.len() };
@@ -1202,6 +1220,7 @@ impl Transcript {
             Event::TurnStarted => {
                 if self.turn.is_none() {
                     self.activity.turn(at);
+                    self.spent.turn(self.time(at));
                     self.glances.clear();
                 }
                 self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
@@ -1234,6 +1253,7 @@ impl Transcript {
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
                 self.activity.start_of(&id, parent.as_deref(), station, &label, at);
+                self.spent.start(&id, parent.as_deref(), station, &label, self.time(at));
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
                 // one face; a call its own parent has none (no loop to walk).
@@ -1276,6 +1296,7 @@ impl Transcript {
             }
             Event::ToolEnd { id, failed, output } => {
                 self.activity.end(&id, failed, at);
+                self.spent.end(&id, self.time(at));
                 self.glances.end(&id, output.as_ref().map(Text::text));
                 self.shells.retain(|(of, _)| *of != id);
                 if let Some(face) = self.subs.iter_mut().find(|face| face.id == id) {
@@ -1353,9 +1374,13 @@ impl Transcript {
                     self.settle();
                     let ask = Form::new(questions);
                     self.cards.push_back(Card { ticket, tool, label, detail, len, cut, claim, expanded: false, ask });
+                    self.spent.ask(self.time(at));
                 }
             }
-            Event::PermissionClosed { ticket } => self.cards.retain(|card| card.ticket != ticket),
+            Event::PermissionClosed { ticket } => {
+                self.cards.retain(|card| card.ticket != ticket);
+                self.prompts_answered(self.time(at));
+            }
             Event::AutoDenied { tool, label, reason, detail } => {
                 self.push(Entry::AutoDenied { tool, label, reason, detail })
             }
@@ -1382,6 +1407,7 @@ impl Transcript {
                     _ => None,
                 };
                 self.activity.settle(failed, at);
+                self.spent.settle(self.time(at));
                 match outcome {
                     Outcome::Completed => {}
                     Outcome::Interrupted => self.push(Entry::Notice(Notice::Interrupted)),
@@ -1409,6 +1435,7 @@ impl Transcript {
                     _ => None,
                 };
                 self.activity.settle(fault.filter(|_| !by_user), at);
+                self.spent.settle(when);
                 self.push(Entry::Notice(Notice::Ended { code, signal, replied: self.replied, details, by_user }));
             }
             Event::Unknown { kind } => {
@@ -1456,6 +1483,9 @@ impl Transcript {
     fn message_there(&mut self, at: u64) {
         self.activity.settle(None, at);
         self.activity.message(at);
+        let when = self.time(at);
+        self.spent.settle(when);
+        self.spent.turn(when);
         self.settle();
     }
 
@@ -2229,18 +2259,34 @@ mod tests {
     /// A cut request is not allowed until opened in full; each is answered once; a second
     /// request queues behind the first; a withdrawn one goes.
     #[test]
+    fn the_time_a_card_waits_is_the_users_in_where_the_time_went() {
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(permission(8, false), 1_000);
+        t.fold(permission(9, false), 2_000);
+        // The first answered at 30 s: the second still waits; the last at 41 s.
+        assert_eq!(t.answer(true, 30_000), Some(8));
+        assert_eq!(t.answer(true, 41_000), Some(9));
+        let w = t.spent.view(50_000, None, false).unwrap_or_else(|| panic!("a wait"));
+        let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
+        assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
+        // The model 0–1 s and 41–50 s, of 50 s.
+        assert_eq!((w.total.as_deref(), w.model), (Some("50s"), Some(20)));
+    }
+
+    #[test]
     fn cards_are_answered_once_in_order_and_a_cut_one_only_once_expanded() {
         let mut t = Transcript::default();
         t.fold(permission(7, true), 1);
         t.fold(permission(8, false), 2);
         t.fold(permission(7, true), 3);
         assert_eq!(t.cards.len(), 2, "the same request twice is one card");
-        assert_eq!(t.answer(true), None, "cut and not opened: no Allow");
+        assert_eq!(t.answer(true, 0), None, "cut and not opened: no Allow");
         t.expand();
-        assert_eq!(t.answer(true), Some(7));
+        assert_eq!(t.answer(true, 0), Some(7));
         assert_eq!(t.cards.front().map(|c| c.ticket), Some(8));
-        assert_eq!(t.answer(false), Some(8));
-        assert_eq!((t.answer(false), t.answer(true)), (None, None), "nothing left to answer");
+        assert_eq!(t.answer(false, 0), Some(8));
+        assert_eq!((t.answer(false, 0), t.answer(true, 0)), (None, None), "nothing left to answer");
         t.fold(permission(9, false), 4);
         t.fold(Event::PermissionClosed { ticket: 9 }, 5);
         assert!(t.cards.is_empty());

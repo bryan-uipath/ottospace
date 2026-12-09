@@ -76,6 +76,8 @@ pub struct Drawer {
     pub texts: crate::chat_select::Texts,
     /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
+    /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
+    pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -467,6 +469,12 @@ impl Workspace {
                 _ => return true,
             },
             ("talk", "talk-close", _) => Action::TalkToggle,
+            ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
+            // The page header's pull request (`chat_page`): the native one's id names its checkout.
+            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
+                Some(path) => Action::PrOpen { path },
+                None => return true,
+            },
             ("talk", "talk-wide", _) => Action::TalkWide,
             // The sub-agents' faces, their list and the way back: what a click on each does.
             ("talk", "talk-back", _) => Action::TalkBack,
@@ -669,8 +677,13 @@ impl Workspace {
 
     /// A task's letters (`Model::badges`).
     fn mono(&self, id: TaskId) -> Option<String> {
+        self.mono_of(&Subject::Task(id))
+    }
+
+    /// A conversation's letters (`Model::badges`), a session's too when it has some.
+    pub(crate) fn mono_of(&self, subject: &Subject) -> Option<String> {
         let badges = self.badges.borrow();
-        badges.iter().find(|(of, _)| *of == Subject::Task(id)).map(|(_, mono)| mono.clone())
+        badges.iter().find(|(of, _)| of == subject).map(|(_, mono)| mono.clone())
     }
 
     fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {
@@ -781,7 +794,7 @@ impl Workspace {
 
     /// The folder `subject`'s agent runs in: its process's; not running, where the core would
     /// start it (a session gone on with: where it started), else the task's, else the home folder.
-    fn agent_dir(&self, subject: &Subject) -> Option<String> {
+    pub(crate) fn agent_dir(&self, subject: &Subject) -> Option<String> {
         let ran = self.drawer.native.get(subject).and_then(|native| native.cwd.clone());
         let ran = ran.or_else(|| self.drawer.agents.get(subject).and_then(|agent| agent.cwd.clone()));
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
@@ -851,7 +864,7 @@ impl Workspace {
 
     /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
     /// workspace selected.
-    fn header_says_where(&self, subject: &Subject) -> bool {
+    pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
         let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
         task.is_some() && self.header_checkout().is_some()
     }
@@ -1162,7 +1175,11 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        let header = self.talk_header(&talk.task, cx)?;
+        // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
+        let header = match self.chat_page_heads(&talk.task) {
+            true => None,
+            false => Some(self.talk_header(&talk.task, cx)?),
+        };
         let editor = self.model.editor_shown();
         // Not the editor: a fold drops it, the conversation would show in its place.
         if !editor {
@@ -1202,7 +1219,7 @@ impl Workspace {
                     }
                 }),
             )
-            .child(header)
+            .children(header)
             .children(
                 self.model
                     .talk_note()
@@ -1348,7 +1365,12 @@ impl Workspace {
             "agents": agents,
             "native": self.chats_snapshot(),
             // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
-            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page),
+            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
+                let at = self.drawer.body.get().origin;
+                [f32::from(at.x), f32::from(at.y)]
+            }),
+            // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
+            "kept_pages": self.chat_kept_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),

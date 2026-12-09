@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::payload::Payload;
 use crate::{
-    Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Refused, Start, Ticket, TicketKind, Untrusted, Wire,
-    kind_of, model_of, opaque, session_of,
+    Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Race, Refused, Start, Ticket, TicketKind, Untrusted,
+    Wire, kind_of, model_of, opaque, session_of,
 };
 
 /// Flags every session gets. Streams in and out, partial text, and permission prompts to us.
@@ -86,6 +86,17 @@ pub struct Claude {
     pending: usize,
     /// `TurnStarted` was said for the turn running now.
     announced: bool,
+    /// A message sent while another was pending: it may run as a turn of its own after the
+    /// `result` (probe 2026-12-07).
+    steered: bool,
+    /// The last turn ended `steered`, and none has started since: the next may be the steer's.
+    after_steer: bool,
+    /// An interrupt sent while `steered`: the steer's turn is the user's stop's too.
+    stopping: bool,
+    /// A stop for a steered message's turn, sent as it starts (#525). `true`: asked between turns.
+    held: Option<bool>,
+    /// What a write saw, said with the next line read.
+    noted: Vec<Event>,
     /// Our own control requests are numbered.
     next: u64,
     /// The error code an assistant message of this turn carried: a failed `result` names it.
@@ -203,10 +214,22 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        if matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true) {
+        let starts =
+            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
+            self.after_steer = false;
             emit.push(Event::TurnStarted);
+        }
+        // The CLI runs a message sent before a stop after it (races 1 and 3): stopped as its turn
+        // starts, at its `init` (2.1.337 says one each turn) or its first output.
+        let init = kind == Some("system") && record["subtype"] == "init";
+        if (starts || init)
+            && let Some(between) = self.held.take()
+        {
+            out.replies.push(self.interrupt());
+            emit.push(Event::Race(Race::StopCarried { between }));
         }
         if let Some(output) = self.tally.read(record) {
             emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
@@ -295,6 +318,10 @@ impl Claude {
                 emit.push(Event::Usage { context: None, window, cost_micro_usd, output: None });
                 // Messages sent mid-turn were folded in, or start a turn of their own (above).
                 self.pending = 0;
+                self.after_steer = std::mem::take(&mut self.steered);
+                if std::mem::take(&mut self.stopping) {
+                    self.held = Some(false);
+                }
                 self.tally = Tally::default();
                 self.announced = false;
                 // The CLI says a turn was cut short: `terminal_reason: aborted_streaming` (seen
@@ -330,6 +357,14 @@ impl Claude {
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
         }
+    }
+
+    /// An interrupt of the turn running: it ends interrupted.
+    fn interrupt(&mut self) -> String {
+        self.interrupting = true;
+        self.next += 1;
+        let id = format!("ottospace-{}", self.next);
+        json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}).to_string()
     }
 
     /// The side question a line names by its `request_id` (`btw-<id>`), if it is one waiting.
@@ -594,7 +629,7 @@ impl Wire for Claude {
     }
 
     fn read(&mut self, line: &str) -> Output {
-        let mut out = Output::default();
+        let mut out = Output { events: std::mem::take(&mut self.noted), replies: Vec::new() };
         if line.trim().is_empty() {
             return out;
         }
@@ -618,6 +653,13 @@ impl Wire for Claude {
                 });
                 let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
                 let content: Vec<Value> = text.into_iter().chain(images).collect();
+                // Behind a message not run yet, or a steer's turn that may be starting: either may run first.
+                self.steered |= self.pending > 0 || self.after_steer;
+                if self.after_steer {
+                    self.noted.push(Event::Race(Race::QueueEarly));
+                }
+                // A new message after a stop: its turn is wanted.
+                (self.stopping, self.held) = (false, None);
                 self.pending += 1;
                 json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null, "session_id": ""})
             }
@@ -639,12 +681,16 @@ impl Wire for Claude {
                     "response": {"subtype": "success", "request_id": ticket.id, "response": result}})
             }
             // Idle: nothing to interrupt, and no flag left to mark the next turn interrupted.
-            Input::Interrupt if self.pending == 0 => return Ok(Vec::new()),
+            // Idle, but a steered message's turn may be starting: stopped as it starts (race 1).
+            Input::Interrupt if self.pending == 0 => {
+                if self.after_steer {
+                    self.held = Some(true);
+                }
+                return Ok(Vec::new());
+            }
             Input::Interrupt => {
-                self.interrupting = true;
-                self.next += 1;
-                let id = format!("ottospace-{}", self.next);
-                json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}})
+                self.stopping = self.steered;
+                return Ok(vec![self.interrupt()]);
             }
             Input::SetModel { .. } if !RunnerId::Claude.spec().structured.set_model => {
                 return Err(Refused("no model change"));
@@ -936,8 +982,106 @@ mod tests {
         claude.write(send()).unwrap();
         claude.read(done);
         assert_eq!(claude.write(Input::Interrupt), Ok(vec![]), "folded in: nothing runs");
-        assert_eq!(claude.read(output).events, [Event::TurnStarted], "or the second message's own turn");
+        let carried = claude.read(output);
+        assert_eq!(carried.events[0], Event::TurnStarted, "or the second message's own turn");
+        assert!(carried.replies[0].contains(r#""subtype":"interrupt""#), "the stop reaches it (race 1)");
         assert!(claude.write(Input::Interrupt).unwrap()[0].contains(r#""subtype":"interrupt""#));
+    }
+
+    /// A stop while a steered message waits: the CLI ends the turn, then runs the message as a turn
+    /// of its own (probe 2026-12-07, 2.1.337, races 1 and 3 of #525). The stop reaches that turn as
+    /// it starts; never one the user sent after the stop, or one with no steer before it.
+    #[test]
+    fn a_stop_reaches_a_steered_messages_own_turn() {
+        let send = || Input::Send { text: "go".into(), images: vec![] };
+        let output = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#;
+        let aborted = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let interrupted = Event::TurnFinished { outcome: Outcome::Interrupted };
+        let steered = |claude: &mut Claude| {
+            claude.write(send()).unwrap();
+            claude.read(output);
+            claude.write(send()).unwrap();
+        };
+        // Race 3: stopped during the turn.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        assert_eq!(claude.write(Input::Interrupt).unwrap().len(), 1);
+        assert_eq!(claude.read(aborted).events.last(), Some(&interrupted));
+        let next = claude.read(output);
+        assert_eq!(next.events, [Event::TurnStarted, Event::Race(Race::StopCarried { between: false })]);
+        assert!(next.replies[0].contains(r#""subtype":"interrupt""#));
+        assert_eq!(claude.read(aborted).events.last(), Some(&interrupted));
+        assert_eq!(claude.read(output).replies, Vec::<String>::new(), "once");
+        // Race 1: stopped after the turn's `result`, before the steer's turn said anything.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.read(done);
+        assert_eq!(claude.write(Input::Interrupt), Ok(vec![]));
+        let next = claude.read(output);
+        assert_eq!(next.events, [Event::TurnStarted, Event::Race(Race::StopCarried { between: true })]);
+        assert_eq!(next.replies.len(), 1);
+        // Stopped at the steer's `init`, before any output; once.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        let init = claude.read(r#"{"type":"system","subtype":"init"}"#);
+        assert_eq!(init.replies.len(), 1);
+        assert!(init.events.contains(&Event::Race(Race::StopCarried { between: false })));
+        assert_eq!(claude.read(output).replies, Vec::<String>::new());
+        // A message written after the turn's `result`, before the steer's turn: also before the
+        // stop asked as the steer's turn runs, so its own turn is stopped too.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        claude.read(output);
+        assert_eq!(claude.write(Input::Interrupt).unwrap().len(), 1);
+        claude.read(aborted);
+        assert_eq!(claude.read(output).replies.len(), 1);
+        // A message sent after the stop: its turn runs.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).replies, Vec::<String>::new());
+        // No steer: a stop holds nothing for the next turn.
+        let mut claude = Claude::new();
+        claude.write(send()).unwrap();
+        claude.read(output);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        assert_eq!(claude.write(Input::Interrupt), Ok(vec![]));
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output), Output { events: vec![Event::TurnStarted], replies: vec![] });
+    }
+
+    /// Race 2 of #525: a message written after a turn that a steer went into, before another turn
+    /// started, is noted with the next line read. Never after a turn with no steer.
+    #[test]
+    fn a_message_written_as_a_steered_turn_may_start_is_noted() {
+        let send = || Input::Send { text: "go".into(), images: vec![] };
+        let output = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let mut claude = Claude::new();
+        claude.write(send()).unwrap();
+        claude.read(output);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).events, [Event::TurnStarted], "no steer");
+        claude.write(send()).unwrap();
+        claude.read(done);
+        claude.write(send()).unwrap();
+        claude.write(send()).unwrap();
+        let early = Event::Race(Race::QueueEarly);
+        assert_eq!(claude.read(output).events, [early.clone(), early, Event::TurnStarted], "each");
+        claude.read(done);
+        claude.read(output);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).events, [Event::TurnStarted], "said once");
     }
 
     /// The path that made the CLI ask is part of what is allowed: shown with the command.

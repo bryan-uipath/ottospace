@@ -1035,6 +1035,30 @@ export interface ChatPage {
   echo: Spread | null;
   /** Test runs only: the last scroll's frame times, in ms. */
   frames: Spread | null;
+  /** The task header it draws (mockup §7), once sent; never a word. */
+  head: ChatPageHead | null;
+}
+
+export interface ChatPageHead {
+  /** `run`, `need`, `done`, `idle` or `fail`. */
+  state: string;
+  /** The line's state and station, as `run:skills`. */
+  key: string;
+  /** The station whose icon the line shows. */
+  icon: string;
+  /** The matrix's stations lit: running, waiting on the user, used before. */
+  on: string[];
+  wait: string[];
+  used: string[];
+  /** Where the time went: stations by time in calls, the calls, the model's share in percent. */
+  spent: { rows: string[]; calls: number; model: number | null } | null;
+  /** The share of the context window used. */
+  context: number | null;
+  controls: string[];
+  /** In the side drawer: ⇤ and ⇥ show. */
+  drawer: boolean;
+  /** Test runs only: where its parts were drawn, in the window's points. */
+  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
 }
 
 export interface ChatPageFoot {
@@ -2856,6 +2880,8 @@ export interface Snapshot {
      * reported. Never a word.
      */
     page: ChatPage;
+    /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
+    kept_pages: (ChatPage & { pane: number })[];
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the

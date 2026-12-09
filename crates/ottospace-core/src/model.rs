@@ -20753,6 +20753,34 @@ mod tests {
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
 
+    /// Tabs in panes: two conversation panes on show; the one not shown is kept, to read, until
+    /// the user focuses it. One behind a pane's shown tab is not on show.
+    #[test]
+    fn with_tabs_in_panes_a_second_conversation_on_show_is_kept_until_focused() {
+        let mut m = conversations();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        let a = m.talk_pane(&idle).unwrap_or_default();
+        assert_eq!(m.talks_kept(), [], "the one shown");
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: ASTRAY.into() });
+        let b = m.talk_pane(&astray).unwrap_or_default();
+        assert_ne!(a, b, "a pane each");
+        assert_eq!(m.talks_kept(), [(a, idle.clone())]);
+        // The user focuses the first: it is shown, the second kept.
+        m.update(Action::Focus { pane: a });
+        assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&idle));
+        assert_eq!(m.talks_kept(), [(b, astray)]);
+        // A tab over the second: behind it, not on show.
+        m.update(Action::Focus { pane: b });
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.talks_kept(), [(a, idle)]);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        assert_eq!(m.talks_kept(), []);
+    }
+
     /// Tabs in panes: an open session's conversation pane is the task's once adopted, never left
     /// on a session no longer there.
     #[test]

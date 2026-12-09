@@ -9,3 +9,7 @@ pub(crate) fn register(registrar: Option<&mut cef::SchemeRegistrar>) {
         registrar.add_custom_scheme(Some(&"ottospace".into()), standard);
     }
 }
+
+/// A key of a page of ours' `extra_info` at its browser's creation: its helper takes WebRTC out of
+/// each of its frames (`bin/web_helper.rs`).
+pub(crate) const OURS: &str = "ottospace_page";

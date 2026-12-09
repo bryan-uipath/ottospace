@@ -19,7 +19,7 @@ use gpui::{
     Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
-use ottospace_agents::{Answer, Event as Said, Input, Process, Ticket};
+use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
@@ -653,6 +653,11 @@ impl Workspace {
                         sides.push(Action::BtwFailed { task, id });
                         continue;
                     }
+                    Said::Race(race) => {
+                        let (name, fields) = race_fields(&task, race);
+                        crate::event_log::event(name, fields);
+                        continue;
+                    }
                     _ => {}
                 }
                 let mut kept = false;
@@ -970,7 +975,13 @@ impl Workspace {
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
     /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
-    fn context_dot(&self, subject: &Subject, key: &str, added: &agents::Added, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn context_dot(
+        &self,
+        subject: &Subject,
+        key: &str,
+        added: &agents::Added,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let control = format!("chat-context:{key}");
         let count = added.count();
@@ -1060,17 +1071,23 @@ impl Workspace {
         let key = crate::talk::key(subject);
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
+            let heads = self.chat_page_heads(subject);
             // The page draws the composer too (slice 2): what docks on it, the offer line, the
             // brief; native stay the context dot, the watch banner and an ended agent's details.
             if self.chat_page_placed(subject) {
                 let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-                let drilled = chat.drilled().is_some();
+                // With the page's header the context dot is over the page, under it (`chat_page_body`).
+                let drilled = chat.drilled().is_some() || heads;
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+                let shown = self.chat_page_shown();
                 // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces): never a blank or stretched frame.
-                let cover = (!self.chat_page_shown()).then(|| {
-                    let native = div().size_full().flex().flex_col().child(self.chat_body_native(subject, chat, cx));
+                // foot line, which the page's composer replaces; its header, which the page draws):
+                // never a blank or stretched frame.
+                let cover = (!shown).then(|| {
+                    let header = heads.then(|| self.talk_header(subject, cx)).flatten();
+                    let native = div().size_full().flex().flex_col().children(header);
+                    let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
                     div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
                 });
@@ -1093,8 +1110,9 @@ impl Workspace {
             // What ottospace added stays native, over the page, and the offer and unread lines under
             // it: slice 1's page draws neither.
             let drilled = chat.drilled().is_some();
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            // The page's header leaves the context dot's room under it (`head_strip`).
+            let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
+                .map(|added| self.context_dot(subject, &key, added, cx));
             let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
             let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
             let foot = (offer.is_some() || unread.is_some())
@@ -3448,8 +3466,22 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Unknown { kind } if kind == "system.hook_started" => Event::Hook,
         Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => return None,
         Said::Unknown { kind } => Event::Unknown { kind },
-        Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } => return None,
+        Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
     })
+}
+
+/// A steering race's log line (#525): its name, the race's number in the issue and whose it was.
+fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Value) {
+    let (name, n) = match race {
+        Race::StopCarried { between: true } => ("steer_stop_carried", 1),
+        Race::StopCarried { between: false } => ("steer_stop_carried", 3),
+        Race::QueueEarly => ("steer_queue_early", 2),
+    };
+    let whose = match subject {
+        Subject::Task(id) => serde_json::json!({ "race": n, "task": id }),
+        Subject::Session { runner, id } => serde_json::json!({ "race": n, "runner": runner, "session": id }),
+    };
+    (name, whose)
 }
 
 /// The file of a pasted image in `dir`, checked again here: its name is one component ottospace
@@ -3842,6 +3874,25 @@ const TABLE_CHAR: f32 = 7.6;
 
 #[cfg(test)]
 mod tests {
+
+    /// Each race of #525 is logged by its name and number, with ids alone.
+    #[test]
+    fn a_steering_race_is_logged_by_name_and_id() {
+        use super::*;
+        let task = Subject::Task(7);
+        let fields = |race| race_fields(&task, race);
+        assert_eq!(
+            fields(Race::StopCarried { between: true }),
+            ("steer_stop_carried", serde_json::json!({"race": 1, "task": 7}))
+        );
+        assert_eq!(fields(Race::StopCarried { between: false }).1["race"], 3);
+        assert_eq!(fields(Race::QueueEarly), ("steer_queue_early", serde_json::json!({"race": 2, "task": 7})));
+        let session = Subject::Session { runner: "claude".into(), id: "8f14e45f".into() };
+        assert_eq!(
+            race_fields(&session, Race::QueueEarly).1,
+            serde_json::json!({"race": 2, "runner": "claude", "session": "8f14e45f"})
+        );
+    }
 
     /// A pasted image's file is only a regular file named as ottospace names one, in the folder
     /// itself: a symlink planted there (to a file outside) is neither read nor removed through.

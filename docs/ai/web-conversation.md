@@ -130,6 +130,24 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   Scrolling 400
   kept replies with code: p50 16.7 ms, p95 16.8 ms (60 Hz) at rest; p95 33 ms under a load average of 30 (one missed refresh).
 
+## The task header as built
+
+Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed; the matrix's hover.
+
+- **The core reads out** (`chat_page::Head`, `Readout`): state, the 3×3 station matrix (`MATRIX`;
+  Other folds into MCP, Apps into Agents, Hooks into Skills), the line (the running station's
+  icon, its text, time) and the context bar. Where the time went is `spent::Spent`, folded from the
+  transcript's events with their record times: per station its calls, time in calls and top
+  labels; the model's time between them; a prompt's wait (a permission, a question) is You's.
+  The hover's `%` is a share of time in calls; its total the time that passed (calls at once
+  counted once).
+- **The page draws** it by `textContent` alone; a change of line flips (520 ms, instant under
+  Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
+- **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
+- The native header and context dot are not drawn while the page's header shows
+  (`chat_page_heads`); the cover draws the native one until the page painted.
+- Not yet: Reopen on a done task (no action), a row's own calls in the hover.
+
 ## The page draws on the app's frames
 
 `external_begin_frame_enabled`: Chromium paints only when the app sends a begin frame (`web.rs`,
@@ -168,6 +186,17 @@ link began, a frame drawn outside it a refresh after the next. Native varies by 
 | warm reopen (page on screen) | 16.6 / 16.6, its fresh paint 33.2 | 16.6 / 16.6, no repaint | |
 | at rest, per second | 2 renders, 0 paints | 2 renders, 0 paints, 0 begin frames | |
 
+`--record` measures on screen instead: ScreenCaptureKit films the window, and each click or key is
+timed to the first frame the window server showed (`displayTime`) with a pixel changed. Three runs
+on main after #823, ms p50: page key 32.2–34.6 against native 25.2–28.0, page click 32.3–36.2
+against native 26.7–32.2. The page's frame is ready about 6.5 ms after a key (paint 5.3, then the
+draw), sooner than native's display-link frame (7.6–8.3), but `window.draw` presents only at the next
+display-link tick, so a mid-refresh paint shows a refresh later. Presenting it at once in a Core
+Animation transaction (a GPUI change: `presents_with_transaction` for that one draw) measured page
+key 23.7–26.5 and click 23.0–24.4: native or better. GPUI's own `displayLayer:` path does the same
+without a GPUI change but leaks a CVDisplayLink (about 4.5 KB) per call; a plain present (no
+transaction) queues behind the tick's and gains 1–2 ms.
+
 ### Beyond the drawer: a page per conversation pane
 
 The drawer is expected to go (conversations in panes, `pane_tabs`). What is the page's own is
@@ -185,6 +214,16 @@ conversation pane's id):
 - The warm size hint (`drawer.body`) → the pane's rect, or the last size the spare was laid out at.
 - `Ask` dispatch stays as it is: every ask is checked against the view that page was sent, and user
   acts only while its pane shows.
+
+As built (first slice): `CHAT` is a map by `web::ChatHost`: `Talk` (the shown conversation's page,
+in the drawer or its pane, kept warm) and `Pane(id)` for each other conversation pane on show
+(`Model::talks_kept`), opened at first show and closed when its pane shows it no more. `paced` walks
+them all. `drawer.kept` holds each kept page's `Sent`. A kept page draws its transcript and header,
+no composer, and hears only what changes how it reads (groups, rows, links, pictures, its rects and
+paints). A press focuses its pane, so it becomes the shown conversation: `chat_kept_sync` swaps the
+two pages and their `Sent`s, so each page stays with its conversation, already drawn, and the press
+lands on the same page. No warm spare yet: a kept page's first open shows the pane's ground until it
+paints. State: `drawer.kept_pages`, each with its `pane`.
 
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
 the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
@@ -232,7 +271,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `the_stale_brief_opens_on_the_users_toggle` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | stays native | as today |
+| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face); back stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`; `chat_page` unit tests |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
@@ -259,4 +298,4 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
   label `pr-e2e-web` runs them on a pull request).
 - Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
-  readout with ghost text, opened, choices).
+  readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).

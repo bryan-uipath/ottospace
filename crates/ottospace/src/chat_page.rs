@@ -4,20 +4,20 @@
 //! The page is built into the app (`assets/conversation`), loads nothing, and speaks only through
 //! the closed set `chat_page::ask` reads. Design: `docs/ai/web-conversation.md`.
 
-use std::cell::RefCell;
+use std::cell::RefMut;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, canvas, div,
+    MouseMoveEvent, ParentElement, ScrollWheelEvent, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, Row, View};
+use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
-use ottospace_core::model::chat;
+use ottospace_core::model::{PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, Origin, theme};
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
 use crate::markdown::{self, Block, Span};
-use crate::web::Pointer;
+use crate::web::{ChatHost, Pointer};
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
@@ -52,6 +52,10 @@ pub(crate) fn url() -> &'static str {
     })
 }
 
+/// The header's parts the page reports for the drawer and tests, never controls (no sneak label):
+/// the header, the matrix, the open hover, the room for the native strip.
+const PARTS: [&str; 4] = ["talk:head", "talk:matrix", "talk:spent", "talk:strip"];
+
 /// What the page was last sent, and what it said back.
 #[derive(Default)]
 pub(crate) struct Sent {
@@ -71,6 +75,8 @@ pub(crate) struct Sent {
     draft_at: u64,
     /// The composer's JSON as sent (`Foot`).
     foot: String,
+    /// The header's JSON as sent (`Head`).
+    head: String,
     view: Option<View>,
     /// Each reply's links, in the order its page lists them, as of each of the last pushes (by
     /// revision): a click reads the ones the page drew, though the reply grew since.
@@ -116,6 +122,11 @@ pub(crate) struct Sent {
 }
 
 impl Sent {
+    /// Where the page drew `name` (`Ask::Controls`), from its top-left.
+    pub(crate) fn rect(&self, name: &str) -> Option<[f32; 4]> {
+        self.rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at)
+    }
+
     /// The page drew this conversation's view.
     fn shown(&self) -> bool {
         self.ready && self.painted >= self.began && self.painted > 0
@@ -276,6 +287,20 @@ fn spread(times: &[f32]) -> Value {
 }
 
 impl Workspace {
+    /// The kept conversation panes' pages for the socket (`snapshot`), each with its pane.
+    pub(crate) fn chat_kept_snapshot(&self) -> Value {
+        let kept = self.drawer.kept.borrow();
+        let mut panes: Vec<_> = kept.iter().collect();
+        panes.sort_by_key(|(pane, _)| **pane);
+        let page = |(pane, sent): (&PaneId, &Sent)| {
+            let at = self.cells.get(pane).map(|cell| cell.get().origin).unwrap_or_default();
+            let mut page = snapshot(true, sent, [f32::from(at.x), f32::from(at.y)]);
+            page["pane"] = json!(pane);
+            page
+        };
+        Value::Array(panes.into_iter().map(page).collect())
+    }
+
     /// The transcript is the page: the flag is on and Chromium runs (the web build).
     pub(crate) fn chat_page_on(&self) -> bool {
         self.on(Feature::WebConversation) && self.web.running()
@@ -304,7 +329,7 @@ impl Workspace {
     /// the drawer open on it. Until the page painted it (`Sent::shown`) the native drawer covers it.
     pub(crate) fn chat_page_placed(&self, subject: &Subject) -> bool {
         self.drawer.page.borrow().ready
-            && self.web.chat_open()
+            && self.web.chat_open(ChatHost::Talk)
             && self.chat_page_subject().as_ref() == Some(subject)
             && self.chat_page_foots(subject)
     }
@@ -316,16 +341,93 @@ impl Workspace {
 
     /// The page painted the conversation it holds, at its size: it shows in place of the native drawer.
     pub(crate) fn chat_page_shown(&self) -> bool {
-        let mut sent = self.drawer.page.borrow_mut();
+        self.page_shown(ChatHost::Talk)
+    }
+
+    /// The page at `host` painted the conversation it holds, at its size.
+    fn page_shown(&self, host: ChatHost) -> bool {
+        let Some(mut sent) = self.sent_at(host) else { return false };
         // A paint after the page said it drew a push shows that push.
         if let Some((serial, heard)) = sent.heard
-            && self.web.chat_painted().is_some_and(|painted| painted > heard)
+            && self.web.chat_painted(host).is_some_and(|painted| painted > heard)
         {
             sent.painted = sent.painted.max(serial);
             sent.heard = None;
         }
-        sent.fitted |= sent.shown() && self.web.chat_fits();
+        sent.fitted |= sent.shown() && self.web.chat_fits(host);
         sent.shown() && sent.fitted
+    }
+
+    /// What the page at `host` was sent: the shown conversation's, or a kept pane's.
+    fn sent_at(&self, host: ChatHost) -> Option<RefMut<'_, Sent>> {
+        match host {
+            ChatHost::Talk => Some(self.drawer.page.borrow_mut()),
+            ChatHost::Pane(pane) => RefMut::filter_map(self.drawer.kept.borrow_mut(), |kept| kept.get_mut(&pane)).ok(),
+        }
+    }
+
+    /// The conversation panes on show but the shown conversation's (`pane_tabs`), each drawn by a
+    /// page of its own.
+    fn chat_pages_kept(&self) -> Vec<(PaneId, Subject)> {
+        if !self.chat_page_on() {
+            return Vec::new();
+        }
+        let held = self.chat_page_held();
+        let kept = self.model.talks_kept().into_iter();
+        kept.filter(|(_, subject)| Some(subject) != held.as_ref() && self.is_native(subject)).collect()
+    }
+
+    /// The shown conversation was a kept pane's: that page is its now, the old one that pane's.
+    /// Before any push to the shown one's page, which would load it there anew.
+    fn chat_talk_follows(&self) {
+        let talk = self.chat_page_held().map(|subject| crate::talk::key(&subject));
+        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return };
+        let mut kept = self.drawer.kept.borrow_mut();
+        if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
+            let mut page = self.drawer.page.borrow_mut();
+            std::mem::swap(&mut *page, sent);
+            // Each shows once it painted its next push, which adds or drops the composer: never a
+            // frame of the other's (the native drawer covers the shown one, the ground the kept one).
+            for sent in [&mut *page, sent] {
+                sent.began = sent.serial + 1;
+            }
+            self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
+        }
+    }
+
+    /// One page for each kept conversation pane (`chat_pages_kept`), laid out at its pane's size.
+    /// Focus moving between conversation panes, the shown conversation's page and a kept one trade
+    /// places: each page stays with its conversation, drawn already.
+    pub(crate) fn chat_kept_sync(&mut self) {
+        let wanted = self.chat_pages_kept();
+        self.chat_talk_follows();
+        // A page whose pane shows it no more: to the pane on show holding its conversation, if that
+        // has none, else closed. One whose pane holds another conversation now is reset by its push.
+        let held: Vec<(PaneId, String)> =
+            self.drawer.kept.borrow().iter().map(|(pane, sent)| (*pane, sent.key.clone())).collect();
+        for (pane, key) in held {
+            let to = wanted.iter().find(|(_, subject)| crate::talk::key(subject) == key).map(|(at, _)| *at);
+            let mut kept = self.drawer.kept.borrow_mut();
+            match to.filter(|to| *to != pane && !kept.contains_key(to)) {
+                Some(to) => {
+                    if let Some(sent) = kept.remove(&pane) {
+                        kept.insert(to, sent);
+                    }
+                    self.web.chat_swap(ChatHost::Pane(pane), ChatHost::Pane(to));
+                }
+                None if wanted.iter().any(|(at, _)| *at == pane) => {}
+                None => {
+                    kept.remove(&pane);
+                    self.web.chat_close(ChatHost::Pane(pane));
+                }
+            }
+        }
+        for (pane, _) in &wanted {
+            let size = self.cells.get(pane).map(|cell| cell.get().size);
+            let size = size.map(|size| (f32::from(size.width) as i32, f32::from(size.height) as i32));
+            self.drawer.kept.borrow_mut().entry(*pane).or_default();
+            self.web.chat_sync(ChatHost::Pane(*pane), true, true, size.filter(|(w, h)| *w > 0 && *h > 0));
+        }
     }
 
     /// An action may have changed the conversation: the page told once this update is done, a
@@ -347,8 +449,139 @@ impl Workspace {
     /// The page told what changed in the conversation it holds, at once: not at the next frame.
     pub(crate) fn chat_page_sync(&self) {
         if let Some(subject) = self.chat_page_held() {
-            self.chat_page_push(&subject);
+            self.chat_page_push(ChatHost::Talk, &subject);
         }
+        for (pane, subject) in self.chat_pages_kept() {
+            self.chat_page_push(ChatHost::Pane(pane), &subject);
+        }
+    }
+
+    /// The page draws `subject`'s task header (mockup §7), from its first push: it holds the
+    /// composer too, its own conversation (not a sub-agent's), not under the editor, not a watched
+    /// session's (its banner stays native, over the transcript). A kept pane's page always draws its
+    /// own: no native header is drawn there.
+    fn chat_page_heads_held(&self, host: ChatHost, subject: &Subject) -> bool {
+        if host != ChatHost::Talk {
+            return self.model.chat(subject).is_some();
+        }
+        let chat = self.model.chat(subject);
+        // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
+        let own = chat.is_some_and(|chat| {
+            chat.drilled().is_none()
+                && !(chat.transcript.watched && !chat.transcript.live)
+                && chat.transcript.faces(None).is_empty()
+        });
+        own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
+    }
+
+    /// The drawer lays `subject` out with the page's header: the page is drawn (`chat_page_body`),
+    /// so the native header is not drawn above it (until the page painted, the native drawer covers
+    /// the page, its header too).
+    pub(crate) fn chat_page_heads(&self, subject: &Subject) -> bool {
+        let drawn = self.chat_page_on()
+            && self.drawer.page.borrow().ready
+            && self.web.chat_open(ChatHost::Talk)
+            && self.chat_page_subject().as_ref() == Some(subject);
+        drawn
+            && self.chat_page_heads_held(ChatHost::Talk, subject)
+            && (self.chat_page_placed(subject) || self.chat_page_shown())
+    }
+
+    /// The context dot over the room the page's header left under it (`talk:strip`), once the page
+    /// showed it: the native strip, not above the page.
+    fn head_strip(&self, host: ChatHost, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let drawn = match host {
+            ChatHost::Talk => self.chat_page_heads(subject) && self.chat_page_shown(),
+            ChatHost::Pane(_) => self.page_shown(host),
+        };
+        if !drawn {
+            return None;
+        }
+        let sent = self.sent_at(host)?;
+        // The matrix's hover floats over the strip: the native dot would cover it.
+        if sent.rect("talk:spent").is_some() {
+            return None;
+        }
+        let [x, y, w, h] = sent.rect("talk:strip")?;
+        drop(sent);
+        let added = self.model.chat(subject)?.added.clone()?;
+        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
+        // Opened, its list drops over the transcript on the drawer's ground, as a menu does.
+        let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
+        Some(strip.bg(rgb(theme::BACKGROUND)).occlude().child(dot))
+    }
+
+    /// The header as the page draws it (`chat_page::Head`): the core's readout; the title, place
+    /// and buttons decided as the native header decides them (`talk_header`).
+    fn chat_page_head(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Head> {
+        use chat_page::{Control, ControlLook};
+        if !self.chat_page_heads_held(host, subject) {
+            return None;
+        }
+        let chat = self.model.chat(subject)?;
+        let title = match subject {
+            Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
+            Subject::Session { runner, id } => self.model.session_title(runner, id),
+        };
+        let title = title.replace('\n', " ");
+        let line = self.agent_line(subject);
+        // Not its running time: the line shows it, and a tip that changes each second is a push each second.
+        let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
+        let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
+        let tip = [vec![title.clone()], facts].concat().join("\n");
+        let badge = self.mono_of(subject).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
+        let mut controls = Vec::new();
+        let control = |id, label: &str, kbd, tip: String, look| Control { id, label: label.into(), kbd, tip, look };
+        if let Subject::Session { runner, id } = subject
+            && self.model.session_listed(runner, id)
+        {
+            controls.push(control("talk-adopt", "Track", None, "Track as a task".into(), ControlLook::Plain));
+            controls.push(control("talk-hide", "Hide", None, "Until it asks again".into(), ControlLook::Plain));
+        }
+        let buttons = self.model.finish(subject).filter(|_| subject.task().is_some());
+        if buttons.is_some_and(|b| b.snooze) {
+            controls.push(control("talk-snooze", "Snooze", None, crate::finish::SNOOZE_TIP.into(), ControlLook::Plain));
+        }
+        // Stop while a turn runs (esc esc), as the native header's.
+        let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
+        if open && self.model.composer_button() == Some(chat::Primary::Stop) {
+            let tip = "Stop this turn; the session goes on (esc esc)".into();
+            controls.push(control("chat-stop", "Stop", Some("esc esc"), tip, ControlLook::Stop));
+        }
+        if let (Some(id), true) = (subject.task(), buttons.is_some_and(|b| b.done)) {
+            controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
+        }
+        Some(chat_page::Head {
+            // To the second: its times and shares move once a second, so the head does too.
+            readout: chat_page::readout(&chat.transcript, crate::now_ms() / 1000 * 1000),
+            badge,
+            title,
+            tip,
+            place: self.head_place(subject),
+            controls,
+            view: self.model.drawable(subject).then(|| self.model.talk_switchable()),
+            drawer: self.model.talk_pane(subject).is_none(),
+            pulled: self.model.talk_pulled(),
+            strip: chat.added.is_some(),
+            collapsed: self.model.dial_collapsed(subject),
+        })
+    }
+
+    /// Where `subject`'s agent works, as the header's place line says it: repository › path, its
+    /// checkout's pull request and worktree (`talk_where`).
+    fn head_place(&self, subject: &Subject) -> Option<chat_page::Place> {
+        let dir = self.agent_dir(subject)?;
+        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+        let place = self.model.where_at(&dir, home.as_deref());
+        // What the top row already says (repository, worktree, pull request) is not said again, as natively.
+        let said = self.header_says_where(subject);
+        let checkout = self.chat_checkout(subject).filter(|_| !said);
+        let pr = checkout
+            .as_deref()
+            .and_then(|path| self.model.checkout_pr(path))
+            .map(|pr| format!("#{}", pr.summary().number));
+        let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
+        Some(chat_page::Place { repo, path: place.path, pr, branch, full: place.full })
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
@@ -464,14 +697,20 @@ impl Workspace {
 
     /// Sends the page what changed in `subject`'s view since it was last sent: each row whose JSON
     /// differs, the order of all, the working line, the composer. Nothing while the page has not loaded.
-    fn chat_page_push(&self, subject: &Subject) {
+    fn chat_page_push(&self, host: ChatHost, subject: &Subject) {
+        if host == ChatHost::Talk {
+            self.chat_talk_follows();
+        }
         let still = self.working_still(subject);
         let foot = self.chat_page_foot(subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
-        let signature = self.signature(subject, still, &foot_text);
+        let head = self.chat_page_head(host, subject);
+        let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
+        let head_text = head_json.to_string();
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}"));
         let rows_signature = self.signature(subject, still, "");
-        let mut sent = self.drawer.page.borrow_mut();
+        let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
             return;
         }
@@ -495,6 +734,7 @@ impl Workspace {
             },
         );
         view.foot = foot;
+        view.head = head;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -502,6 +742,7 @@ impl Workspace {
             sent.rows.clear();
             sent.links.clear();
             sent.foot.clear();
+            sent.head.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
         }
@@ -542,14 +783,17 @@ impl Workspace {
             "rows": changed,
             "working": view.working,
             "still": view.still,
+            "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
         });
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
-        sent.thumbs.retain(|id, _| chat.images.iter().any(|image| image.id() == id));
+        // No composer (a kept pane's page): the page forgets them all, so they are sent again with one.
+        let images = if foot_json.is_null() { &[][..] } else { &chat.images[..] };
+        sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
         let mut thumbs = serde_json::Map::new();
-        for image in &chat.images {
+        for image in images {
             if !sent.thumbs.contains_key(image.id()) {
                 let thumb = image_thumb(image);
                 sent.thumbs.insert(image.id().to_string(), thumb.is_some());
@@ -560,6 +804,10 @@ impl Workspace {
         }
         if !thumbs.is_empty() {
             patch["thumbs"] = Value::Object(thumbs);
+        }
+        if sent.head != head_text {
+            patch["head"] = head_json;
+            sent.head = head_text;
         }
         if sent.foot != foot_text {
             let draft = foot_json["draft"].to_string();
@@ -581,9 +829,9 @@ impl Workspace {
             script = format!("window.__sent = {}; {script}", crate::chat_trace::now_us());
         }
         crate::chat_trace::mark("push_json", || json!({ "bytes": script.len(), "changed": changed_count(&patch) }));
-        self.web.chat_run(&script);
+        self.web.chat_run(host, &script);
         crate::chat_trace::mark("push_sent", || json!({}));
-        self.web.chat_frame();
+        self.web.chat_frame(host);
     }
 
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
@@ -634,7 +882,7 @@ impl Workspace {
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
-        let page = self.web.chat_body()?;
+        let page = self.web.chat_body(ChatHost::Talk)?;
         // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
         // takes the pointer; else the native drawer alone.
         let shown = self.chat_page_shown();
@@ -642,57 +890,18 @@ impl Workspace {
             return None;
         }
         self.chat_page_echo();
-        let send = |this: &mut Self, at, pointer, modifiers| {
-            if this.input == Origin::User && this.model.annotated().is_none() {
-                this.web.chat_pointer(at, pointer, modifiers)
-            }
-        };
         let rects = if shown { self.drawer.page.borrow().rects.clone() } else { Vec::new() };
         let footed = shown && self.chat_page_placed(subject);
         let rect = |name: &str| rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at);
         let (field, caret, composer) = (rect("talk:field"), rect("talk:caret"), rect("talk:composer"));
-        // As a web pane's (`web_body`): no page cursor while a click captures.
-        let cursor = if self.model.annotated().is_none() { self.web.chat_cursor() } else { CursorStyle::Arrow };
-        let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
-            crate::chat_trace::mark("up", || json!({}));
-            send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
-        };
-        // The left button only: Chromium's menu (Reload, Inspect) has no place in the transcript.
-        let left = MouseButton::Left;
-        let body = div()
-            .id("chat-page")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .cursor(cursor)
-            .on_mouse_down(
-                left,
-                cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                    send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
-                }),
-            )
-            .on_mouse_up(left, cx.listener(move |this, e, _, _| release(this, e)))
-            // Let go outside the drawer: a selection the page started still ends.
-            .on_mouse_up_out(left, cx.listener(move |this, e, _, _| release(this, e)));
+        let body = self.page_pointer(div().id("chat-page"), ChatHost::Talk, cx);
         let body = body
-            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
-                send(this, e.position, Pointer::Move(e.pressed_button), e.modifiers)
-            }))
-            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, _| {
-                let delta = e.delta.pixel_delta(px(16.));
-                send(this, e.position, Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) }, e.modifiers)
-            }))
-            .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
-                if !hovered {
-                    send(this, window.mouse_position(), Pointer::Leave, Modifiers::default())
-                }
-            }))
             .child(page)
-            .child(self.controls.marks(rects.clone()))
+            .child(self.controls.marks(rects.iter().filter(|(id, _)| !PARTS.contains(&id.as_str())).cloned().collect()))
+            .children(self.head_strip(ChatHost::Talk, subject, cx))
             .when(shown && crate::chat_trace::on(), |body| {
                 // The frame that shows the page's newest paint (`chat_trace`).
-                let seq = self.web.chat_seq();
+                let seq = self.web.chat_seq(ChatHost::Talk);
                 let paint = move |_, _, _: &mut Window, _: &mut gpui::App| {
                     crate::chat_trace::mark("chat_gpaint", || json!({ "seq": seq }))
                 };
@@ -744,11 +953,75 @@ impl Workspace {
         Some(body.child(input).children(ring).children(strip).into_any_element())
     }
 
+    /// `body`, the place of the page at `host`, handing it the pointer (only the user's hand, the
+    /// left button: Chromium's menu has no place in the transcript) and taking its cursor.
+    fn page_pointer(&self, body: Stateful<gpui::Div>, host: ChatHost, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let send = move |this: &mut Self, at, pointer, modifiers| {
+            if this.input == Origin::User && this.model.annotated().is_none() {
+                this.web.chat_pointer(host, at, pointer, modifiers)
+            }
+        };
+        // As a web pane's (`web_body`): no page cursor while a click captures.
+        let cursor = if self.model.annotated().is_none() { self.web.chat_cursor(host) } else { CursorStyle::Arrow };
+        let release = move |this: &mut Self, e: &gpui::MouseUpEvent| {
+            crate::chat_trace::mark("up", || json!({}));
+            send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
+        };
+        let left = MouseButton::Left;
+        body.relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .cursor(cursor)
+            .on_mouse_down(
+                left,
+                cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
+                }),
+            )
+            .on_mouse_up(left, cx.listener(move |this, e, _, _| release(this, e)))
+            // Let go outside it: a selection the page started still ends.
+            .on_mouse_up_out(left, cx.listener(move |this, e, _, _| release(this, e)))
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
+                send(this, e.position, Pointer::Move(e.pressed_button), e.modifiers)
+            }))
+            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, _| {
+                let delta = e.delta.pixel_delta(px(16.));
+                send(this, e.position, Pointer::Wheel { x: f32::from(delta.x), y: f32::from(delta.y) }, e.modifiers)
+            }))
+            .on_hover(cx.listener(move |this, hovered: &bool, window, _| {
+                if !hovered {
+                    send(this, window.mouse_position(), Pointer::Leave, Modifiers::default())
+                }
+            }))
+    }
+
+    /// A kept conversation pane's page (`chat_kept_sync`): its transcript and header, to read; a
+    /// press focuses the pane, making it the shown conversation. Until it painted, the pane's ground;
+    /// None for a pane with no page.
+    pub(crate) fn chat_page_kept_body(
+        &self,
+        pane: PaneId,
+        subject: &Subject,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let host = ChatHost::Pane(pane);
+        // Loading: the pane's ground.
+        let ready = self.sent_at(host)?.ready;
+        let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
+            return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());
+        };
+        let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
+        let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
+        let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
+        Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(body).into_any_element())
+    }
+
     /// A key's echo, the page's: drawn once the page drew the push that carried it and Chromium
     /// painted a frame since the push (that frame's: a still page paints only on a change). This
     /// frame shows it.
     fn chat_page_echo(&self) {
-        let painted = self.web.chat_painted();
+        let painted = self.web.chat_painted(ChatHost::Talk);
         let mut sent = self.drawer.page.borrow_mut();
         let (Some(at), Some(pushed), Some(_)) = (sent.keyed, sent.pushed, sent.drew) else { return };
         if painted.is_some_and(|painted| painted >= pushed) {
@@ -785,16 +1058,16 @@ impl Workspace {
         let serial = sent.serial;
         (sent.copy, sent.copying) = (Some(serial), Vec::new());
         drop(sent);
-        self.web.chat_run(&format!("window.chatCopy({serial})"));
+        self.web.chat_run(ChatHost::Talk, &format!("window.chatCopy({serial})"));
         true
     }
 
     /// What the page said since the last look, each read against what it shows (`chat_page::ask`)
     /// and carried out as the user's: only the user's hand reaches it.
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let heard = self.web.chat_take();
+        let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
-            return;
+            return self.chat_kept_heard(window, cx);
         }
         crate::chat_trace::mark("heard", || json!({ "n": heard.len() }));
         // Its messages are about the conversation it holds, open or warm; clicks come only on show.
@@ -804,12 +1077,14 @@ impl Workspace {
             // Loaded (again), the drawer open or not: everything is sent anew.
             if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
                 *self.drawer.page.borrow_mut() = Sent { ready: true, ..Default::default() };
-                self.web.chat_run(&format!("window.__shown = {}", self.chat_page_subject().is_some()));
+                let shown = self.chat_page_subject().is_some();
+                self.web.chat_run(ChatHost::Talk, &format!("window.__shown = {shown}"));
                 // Measuring: the page traces too, and pings bound its clock's offset from the app's.
                 if crate::chat_trace::on() {
-                    self.web.chat_run("window.__trace = true");
+                    self.web.chat_run(ChatHost::Talk, "window.__trace = true");
                     for _ in 0..20 {
-                        self.web.chat_run(&format!("window.__ping({})", crate::chat_trace::now_us()));
+                        let ping = format!("window.__ping({})", crate::chat_trace::now_us());
+                        self.web.chat_run(ChatHost::Talk, &ping);
                     }
                 }
                 continue;
@@ -817,7 +1092,7 @@ impl Workspace {
             let Some(subject) = subject.clone() else { continue };
             // Read against the model as it is now: a click queued across a file read anew names an
             // entry since replaced, whose revision is newer than the one drawn (`ask` refuses it).
-            self.chat_page_push(&subject);
+            self.chat_page_push(ChatHost::Talk, &subject);
             let sent = self.drawer.page.borrow();
             let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
@@ -832,44 +1107,79 @@ impl Workspace {
                 continue;
             }
             // The user's acts only while the drawer shows it: one queued as it closed does nothing.
-            let told = matches!(
-                asked,
-                Ok(Ask::Controls(_)
-                    | Ask::Caret { .. }
-                    | Ask::Selection(_)
-                    | Ask::Copied { .. }
-                    | Ask::Drew(_)
-                    | Ask::Moving(_)
-                    | Ask::Frame
-                    | Ask::Frames { .. })
-            );
+            let told = asked.as_ref().is_ok_and(|ask| ask.reach() == Reach::Told);
             // When Chromium said it: a paint after that shows what it drew.
             self.drawer.page.borrow_mut().said = Some(at);
             match asked {
                 Ok(_) if !told && self.chat_page_subject().as_ref() != Some(&subject) => {}
-                Ok(ask) => self.with_origin(Origin::User, |this| this.chat_page_asked(&subject, ask, window, cx)),
+                Ok(ask) => self
+                    .with_origin(Origin::User, |this| this.chat_page_asked(ChatHost::Talk, &subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
             }
-            self.chat_page_clicked(&message);
+            self.chat_page_clicked(ChatHost::Talk, &message);
         }
         // What it asked shown at once, on a frame of its own: not at the app's next frame. Off show
         // nothing of it is drawn.
         self.chat_page_sync();
-        self.web.chat_frame();
+        self.web.chat_frame(ChatHost::Talk);
         if self.chat_page_subject().is_some() {
+            cx.notify();
+        }
+        // After the shown one's: a key's echo first.
+        self.chat_kept_heard(window, cx);
+    }
+
+    /// What each kept pane's page said: its loading, where it drew, and what only changes how it reads
+    /// (a group opened, a link or picture followed). Its pane's press makes it the shown
+    /// conversation's page, which hears the rest.
+    fn chat_kept_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        for (pane, subject) in self.chat_pages_kept() {
+            let host = ChatHost::Pane(pane);
+            let heard = self.web.chat_take(host);
+            if heard.is_empty() {
+                continue;
+            }
+            let key = crate::talk::key(&subject);
+            for (message, at) in heard {
+                if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
+                    if let Some(mut sent) = self.sent_at(host) {
+                        *sent = Sent { ready: true, ..Default::default() };
+                    }
+                    self.web.chat_run(host, "window.__shown = true");
+                    continue;
+                }
+                self.chat_page_push(host, &subject);
+                let Some(mut sent) = self.sent_at(host) else { continue };
+                let empty = View::default();
+                let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
+                sent.said = Some(at);
+                drop(sent);
+                // Not the user's acts (`Reach::Act`): those wait for its pane to be focused.
+                let reads = asked.as_ref().is_ok_and(|ask| ask.reach() != Reach::Act);
+                match asked {
+                    Ok(ask) if reads => {
+                        self.with_origin(Origin::User, |this| this.chat_page_asked(host, &subject, ask, window, cx))
+                    }
+                    Ok(_) => {}
+                    Err(why) => log::warn!("a conversation pane's page asked what it may not: {why}"),
+                }
+                self.chat_page_clicked(host, &message);
+            }
+            self.chat_page_push(host, &subject);
+            self.web.chat_frame(host);
             cx.notify();
         }
     }
 
     /// A group's click: the page drew it opened or closed at once, so its row is sent again (as the
     /// core has it, refused or not) and the page told it was read (`clicks`).
-    fn chat_page_clicked(&self, message: &str) {
+    fn chat_page_clicked(&self, host: ChatHost, message: &str) {
         let Ok(value) = serde_json::from_str::<Value>(message) else { return };
         let (Some("group"), Some(id), Some(n)) = (value["t"].as_str(), value["id"].as_u64(), value["n"].as_u64())
         else {
             return;
         };
-        let mut sent = self.drawer.page.borrow_mut();
+        let Some(mut sent) = self.sent_at(host) else { return };
         sent.rows.remove(&id);
         (sent.signature, sent.rows_signature, sent.clicks) = (None, None, sent.clicks.max(n));
     }
@@ -883,7 +1193,14 @@ impl Workspace {
     }
 
     /// One ask of the page's, as the native control's click or key does it.
-    fn chat_page_asked(&mut self, subject: &Subject, ask: Ask, window: &Window, cx: &mut Context<Self>) {
+    fn chat_page_asked(
+        &mut self,
+        host: ChatHost,
+        subject: &Subject,
+        ask: Ask,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let task = subject.task();
         let byte = |this: &Self, at: usize| this.model.chat(subject).map_or(0, |chat| chat.draft.byte(at));
         match ask {
@@ -894,7 +1211,7 @@ impl Workspace {
             }
             Ask::Row(id) => self.toggle_row(subject, id, cx),
             Ask::Link { id, n, rev, cmd } => {
-                let sent = self.drawer.page.borrow();
+                let Some(sent) = self.sent_at(host) else { return };
                 let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);
                 let target = drawn.and_then(|links| links.get(&id)).and_then(|links| links.get(n).cloned());
                 drop(sent);
@@ -902,7 +1219,11 @@ impl Workspace {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
                 }
             }
-            Ask::Controls(rects) => self.drawer.page.borrow_mut().rects = rects,
+            Ask::Controls(rects) => {
+                if let Some(mut sent) = self.sent_at(host) {
+                    sent.rects = rects;
+                }
+            }
             Ask::Press { at, count, shift } => {
                 self.chat_page_edit(Edit::Click { at: byte(self, at), count, shift }, window, cx)
             }
@@ -956,9 +1277,13 @@ impl Workspace {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
                 }
             }
-            Ask::Selection(has) => self.drawer.page.borrow_mut().selection = has,
+            Ask::Selection(has) => {
+                if let Some(mut sent) = self.sent_at(host) {
+                    sent.selection = has;
+                }
+            }
             Ask::Copied { serial, part, of, text } => {
-                let mut sent = self.drawer.page.borrow_mut();
+                let Some(mut sent) = self.sent_at(host) else { return };
                 if sent.copy != Some(serial) {
                     return;
                 }
@@ -981,7 +1306,7 @@ impl Workspace {
                 if sent.copying.len() < of {
                     let next = sent.copying.len();
                     drop(sent);
-                    self.web.chat_run(&format!("window.chatCopyPart({serial}, {next})"));
+                    self.web.chat_run(host, &format!("window.chatCopyPart({serial}, {next})"));
                     return;
                 }
                 let whole = std::mem::take(&mut sent.copying).concat();
@@ -992,7 +1317,7 @@ impl Workspace {
                 }
             }
             Ask::Drew(serial) => {
-                let mut sent = self.drawer.page.borrow_mut();
+                let Some(mut sent) = self.sent_at(host) else { return };
                 sent.drawn = sent.drawn.max(serial);
                 let said = sent.said.unwrap_or_else(std::time::Instant::now);
                 sent.heard = Some((sent.drawn, said));
@@ -1004,20 +1329,33 @@ impl Workspace {
                 let covered = serial >= sent.began && sent.painted < sent.began;
                 drop(sent);
                 if covered {
-                    self.web.chat_repaint();
+                    self.web.chat_repaint(host);
                 }
             }
-            Ask::Frames { n, p50, p95, max } => self.drawer.page.borrow_mut().frames = Some((n, p50, p95, max)),
-            Ask::Moving(on) => self.web.chat_moving(on),
+            Ask::Frames { n, p50, p95, max } => {
+                if let Some(mut sent) = self.sent_at(host) {
+                    sent.frames = Some((n, p50, p95, max));
+                }
+            }
+            Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
+            Ask::Head(id) => match id.as_str() {
+                "talk-wide" => self.drawer_pull(window, cx),
+                "talk-close" => self.drawer_toggle(window, cx),
+                "talk-pr" => {
+                    if let Some(path) = self.chat_checkout(subject) {
+                        self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
+                    }
+                }
+                name => drop(self.activate_drawer("talk", name, window, cx)),
+            },
         }
     }
 }
 
 /// The page's state for the socket: never a word, only that it is on and what it drew; in a test
 /// run, its keys' echo times (the native field's too) and its last scroll's frame times.
-pub(crate) fn snapshot(on: bool, sent: &RefCell<Sent>) -> Value {
-    let sent = sent.borrow();
+pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let rows = sent.view.as_ref().map(|view| {
         let count = |kind: fn(&Row) -> bool| view.rows.iter().filter(|row| kind(row)).count();
         json!({
@@ -1042,12 +1380,47 @@ pub(crate) fn snapshot(on: bool, sent: &RefCell<Sent>) -> Value {
         })
     });
     let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+    // The header: its state, the line's key (state and station), the lit dots, the hover's rows
+    // and controls, where its parts are; never a word.
+    // In the window's points, as other controls' (the page's top-left is its host's, `origin`).
+    let rect = |name: &str| sent.rect(name).map(|[x, y, w, h]| json!([x + origin[0], y + origin[1], w, h]));
+    let head = sent.view.as_ref().and_then(|view| view.head.as_ref()).map(|head| {
+        let lit = |of: chat_page::DotLit| {
+            head.readout.dots.iter().filter(|dot| dot.lit == of).map(|dot| dot.station).collect::<Vec<_>>()
+        };
+        let spent = head.readout.spent.as_ref().map(|w| {
+            let rows: Vec<_> = w.rows.iter().map(|row| row.station).collect();
+            json!({ "rows": rows, "calls": w.calls, "model": w.model })
+        });
+        let rects = test.then(|| {
+            json!({
+                "head": rect("talk:head"),
+                "matrix": rect("talk:matrix"),
+                "spent": rect("talk:spent"),
+                "strip": rect("talk:strip"),
+            })
+        });
+        json!({
+            "state": head.readout.state,
+            "key": head.readout.status.key,
+            "icon": head.readout.status.icon,
+            "on": lit(chat_page::DotLit::On),
+            "wait": lit(chat_page::DotLit::Wait),
+            "used": lit(chat_page::DotLit::Used),
+            "spent": spent,
+            "context": head.readout.context.as_ref().map(|c| c.used),
+            "controls": head.controls.iter().map(|c| c.id).collect::<Vec<_>>(),
+            "drawer": head.drawer,
+            "rects": rects,
+        })
+    });
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "on": on,
         "ready": sent.ready,
         "rows": rows,
         "foot": foot,
+        "head": head,
         "selection": sent.selection,
         "controls": sent.rects.len(),
         "echo": if test { spread(&sent.echoes) } else { Value::Null },
