@@ -416,6 +416,13 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             }]
         }
         What::SubAgentEnd { id } => vec![Event::ToolEnd { id: id.clone(), failed: false, output: None }],
+        What::TaskNotice { status, summary } => {
+            let summary = summary.clone().unwrap_or_default();
+            match status {
+                Some(status) => vec![Event::SubtaskEnded { id: None, status: *status, summary }],
+                None => vec![Event::Note { text: summary }],
+            }
+        }
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
         What::Cwd { .. } => Vec::new(),
