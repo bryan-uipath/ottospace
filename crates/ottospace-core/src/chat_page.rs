@@ -35,10 +35,14 @@ pub struct View {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
-    /// The user's message.
+    /// The user's message, and the images it carried (the shell sends their pictures, never
+    /// their names).
     You {
         id: u64,
+        born: u64,
         text: String,
+        #[serde(skip)]
+        images: Vec<crate::tasks::Pasted>,
     },
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
@@ -210,7 +214,8 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         _ => false,
     };
     let all: Vec<&Item> = t.items().filter(mine).collect();
-    let groups = transcript::groups(&all, look.group_open);
+    // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
+    let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
@@ -252,7 +257,9 @@ pub fn view(t: &Transcript, look: &Look) -> View {
 fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
-        Entry::User { text } => Row::You { id, text: clean(text.text()) },
+        Entry::User { text, images } => {
+            Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
+        }
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
@@ -808,7 +815,8 @@ pub enum Ask {
     Keys,
     /// A pasted image's ×.
     ImageRemove(String),
-    /// Picture `n` of reply `id`, as its click: Quick Look (`⌘`: beside the conversation).
+    /// Picture `n` of reply `id` (or image `n` of message `id`), as its click: Quick Look (`⌘`:
+    /// beside the conversation).
     Picture {
         id: u64,
         n: usize,
@@ -1051,7 +1059,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            drawn(says().collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, or one of a message's images.
+            let yours = view.rows.iter().filter_map(|row| match row {
+                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
+                _ => None,
+            });
+            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -1109,6 +1122,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(n) = name.strip_prefix("talk-image:") {
                     let n: usize = n.parse().ok()?;
                     return foot.filter(|foot| n < foot.images.len()).map(|_| ());
+                }
+                // A message's image, by its row and place: `chat-image:<key>:<id>:<n>`.
+                if let Some(rest) = name.strip_prefix("chat-image:") {
+                    let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
+                    let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
+                    let mut yours = view.rows.iter().filter_map(|row| match row {
+                        Row::You { id, images, .. } => Some((*id, images.len())),
+                        _ => None,
+                    });
+                    return yours.any(|(of, len)| of == id && n < len).then_some(());
                 }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
@@ -1258,6 +1281,27 @@ mod tests {
             .collect()
     }
 
+    /// A message's images ride on its row for the shell to draw; the page's JSON never names them.
+    #[test]
+    fn a_messages_images_are_on_its_row_never_in_its_json() {
+        let mut t = Transcript::default();
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        t.send_with("look", vec![image.clone()], 1);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(matches!(&view.rows[..], [Row::You { images, .. }] if *images == [image.clone()]));
+        assert!(!serde_json::to_string(&view.rows[0]).unwrap_or_default().contains(image.id()));
+        // Its click names it by place: one past its images is none.
+        let id = t.items().map(|item| item.id).next().unwrap_or_default();
+        let click =
+            |n: u64| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(0), Ok(Ask::Picture { id, n: 0, cmd: false }));
+        assert!(click(1).is_err());
+        // Its thumbnail is a control the page may report, with the composer's.
+        let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
+        assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
+    }
+
     #[test]
     fn a_run_of_calls_is_one_closed_group_and_a_lone_call_a_row() {
         let t = transcript();
@@ -1339,11 +1383,13 @@ mod tests {
         let mut t = Transcript::default();
         t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
         t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        t.fold(start("u", "Read", json!({"file_path": "/r/y"}), Some("a")), 1);
         let mut l = look(&|_| false, &|_| false);
         l.drilled = Some("a");
         let view = view(&t, &l);
         let Row::Call(call) = &view.rows[0] else { panic!() };
-        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+        assert_eq!((view.rows.len(), call.sub, call.icon), (2, true, Icon::Read));
+        assert!(matches!(view.rows[1], Row::Call(_)), "rows, no group");
     }
 
     #[test]

@@ -116,7 +116,7 @@ impl Model {
         if !self.features.on(Feature::TaskSummaries) {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
-            (self.briefs_open, self.briefs_before) = (Vec::new(), Vec::new());
+            (self.briefs_folded, self.briefs_before) = (Vec::new(), Vec::new());
             let open = |at: &(TaskId, u64)| {
                 let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
@@ -150,8 +150,6 @@ impl Model {
                 self.briefs_before.push((id, read, old));
             }
             self.briefs.retain(|(task, _, _)| *task != id);
-            // Never open by itself: a new brief comes folded.
-            self.briefs_open.retain(|open| *open != id);
             self.brief_urls.push((id, item, urls));
             let suggest = self.features.on(Feature::SuggestedReply);
             effects.push(Effect::SummarizeTask { id, item, input, suggest });
@@ -170,7 +168,7 @@ impl Model {
         let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
         for item in items.into_iter().flatten() {
             let (tag, text) = match &item.entry {
-                Entry::User { text } => ("user", text.text()),
+                Entry::User { text, .. } => ("user", text.text()),
                 Entry::Assistant { text, streaming: false } => ("agent", text.text()),
                 _ => continue,
             };
@@ -213,6 +211,8 @@ impl Model {
         self.needs_lines.extend(line.map(|line| (id, item, line)));
         self.briefs.retain(|(task, _, _)| *task != id);
         self.briefs.push((id, item, Some(brief)));
+        // A new brief comes open, even one the user folded before: it is what they come back to.
+        self.briefs_folded.retain(|folded| *folded != id);
         self.briefs_before.retain(|(task, _, _)| *task != id);
         self.brief_read.retain(|(task, _)| *task != id);
         self.brief_read.push((id, self.now));
@@ -227,10 +227,10 @@ impl Model {
         }
     }
 
-    /// Whether the user opened task `id`'s summary row (while it has a brief, or the previous
-    /// reply's while the next is on its way: `brief_stale`).
+    /// Whether task `id`'s summary row is open: unless the user folded it (while it has a brief,
+    /// or the previous reply's while the next is on its way: `brief_stale`).
     pub fn brief_open(&self, id: TaskId) -> bool {
-        self.briefs_open.contains(&id) && (self.brief(id).is_some() || self.brief_stale(id).is_some())
+        !self.briefs_folded.contains(&id) && (self.brief(id).is_some() || self.brief_stale(id).is_some())
     }
 
     /// Artifact `n`'s link in task `id`'s brief, if its host is still allowed (`summary::on_hosts`).
@@ -251,16 +251,17 @@ impl Model {
         use crate::summary::{Act, Row};
         let Some(row) = self.brief_row(id) else { return };
         match act {
-            Act::Toggle if self.briefs_open.contains(&id) => self.briefs_open.retain(|open| *open != id),
-            // The previous reply's too, while the next's is on its way: the user asked to see it.
-            Act::Toggle if matches!(row, Row::Ready(_)) || self.brief_stale(id).is_some() => self.briefs_open.push(id),
+            Act::Toggle if self.briefs_folded.contains(&id) => self.briefs_folded.retain(|folded| *folded != id),
+            // The previous reply's too, while the next's is on its way.
+            Act::Toggle if matches!(row, Row::Ready(_)) || self.brief_stale(id).is_some() => {
+                self.briefs_folded.push(id)
+            }
             Act::Toggle => {}
             // Asked again at the next tick, as at the reply (one at a time: none while one is on its way).
             Act::Refresh if !matches!(row, Row::Pending) => {
                 let Some((item, _)) = self.last_reply(id) else { return };
                 self.needs_asked.retain(|at| *at != (id, item));
                 self.briefs.retain(|(task, _, _)| *task != id);
-                self.briefs_open.retain(|open| *open != id);
             }
             Act::Refresh => {}
             Act::Copy => {
@@ -575,7 +576,7 @@ mod tests {
         assert_eq!(m.needs_line(id), None);
         m.restore_views(vec![(id, View::Native)]);
         // Answered in a terminal of the user's own: the reply needs nothing more.
-        let events = vec![Event::UserText { text: Text::new("yes") }];
+        let events = vec![Event::UserText { text: Text::new("yes"), images: Vec::new() }];
         m.update(Action::AgentEvents { task: crate::talk::Subject::Task(id), events, at: 6 }.sent_by(Origin::System));
         assert_eq!(m.needs_line(id), None);
     }
@@ -686,11 +687,14 @@ mod tests {
             r##"{{"status":"PR open","next":"Merge","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}},{{"kind":"ticket","ref":"APP-4","url":"{JIRA}"}}]}}"##
         );
         summarized(&mut m, id, item, &answer, &["made-up.atlassian.net"], Origin::System);
+        assert!(m.brief_open(id), "a new brief comes open");
         for origin in [Origin::Socket, Origin::System] {
             assert!(act(&mut m, Act::Open(1), origin).is_empty() && act(&mut m, Act::Copy, origin).is_empty());
             act(&mut m, Act::Toggle, origin);
-            assert!(!m.brief_open(id), "a client opens none");
+            assert!(m.brief_open(id), "a client folds none");
         }
+        act(&mut m, Act::Toggle, Origin::User);
+        assert!(!m.brief_open(id), "the user folds it");
         act(&mut m, Act::Toggle, Origin::User);
         assert!(m.brief_open(id));
         assert_eq!(act(&mut m, Act::Open(1), Origin::User), [Effect::OpenWeb { url: JIRA.into() }]);
@@ -701,7 +705,7 @@ mod tests {
         let copied = act(&mut m, Act::Copy, Origin::User);
         let [Effect::CopyText { text }] = &copied[..] else { panic!("{copied:?}") };
         assert!(text.contains(&format!(r"[\#12]({PR})")) && text.contains("- APP-4") && !text.contains(JIRA), "{text}");
-        // Asked again: folded, on its way, then asked at the next tick, once.
+        // Asked again: none to show while on its way, then asked at the next tick, once.
         act(&mut m, Act::Refresh, Origin::User);
         assert_eq!((m.brief_open(id), m.brief_row(id)), (false, Some(crate::summary::Row::Pending)));
         assert_eq!(brief_asked(&m.update(Action::Tick { now: 8 })).iter().filter(|(t, _, _)| *t == id).count(), 1);
@@ -726,10 +730,9 @@ mod tests {
         assert!(m.brief_stale(id).is_none(), "the new one read");
     }
 
-    /// The stale row opens on the user's toggle: the previous brief shows until the next is read,
-    /// then the next in its place. Never by itself.
+    /// The stale row folds on the user's toggle; the next brief read comes open again.
     #[test]
-    fn the_stale_brief_opens_on_the_users_toggle() {
+    fn a_folded_brief_opens_again_with_the_next() {
         use crate::summary::Act;
         let mut m = crate::model::chat::tests::two_live();
         let id = m.tasks.list[0].id;
@@ -740,17 +743,14 @@ mod tests {
         summarized(&mut m, id, item, r#"{"status":"Done","next":"Merge"}"#, &[], Origin::System);
         said(&mut m, id, "Pushed. Merge now?");
         let next = asked(&m.update(Action::Tick { now: 60_000 })).unwrap_or_default();
-        assert!(m.brief_stale(id).is_some() && !m.brief_open(id), "never open by itself");
-        act(&mut m, Act::Toggle, Origin::Socket);
-        assert!(!m.brief_open(id), "a client opens none");
-        act(&mut m, Act::Toggle, Origin::User);
-        assert!(m.brief_open(id), "the previous brief opened");
         let foot = crate::chat_page::brief(&m, id).expect("its row");
         assert_eq!((foot.state, foot.open, foot.status.as_str()), (crate::chat_page::BriefState::Stale, true, "Done"));
-        summarized(&mut m, id, next, r#"{"status":"Pushed","next":"Merge"}"#, &[], Origin::System);
-        assert!(m.brief_open(id), "the next in its place");
+        act(&mut m, Act::Toggle, Origin::Socket);
+        assert!(m.brief_open(id), "a client folds none");
         act(&mut m, Act::Toggle, Origin::User);
-        assert!(!m.brief_open(id));
+        assert!(m.brief_stale(id).is_some() && !m.brief_open(id), "the user folded it");
+        summarized(&mut m, id, next, r#"{"status":"Pushed","next":"Merge"}"#, &[], Origin::System);
+        assert!(m.brief_open(id), "the next comes open");
     }
 
     /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.

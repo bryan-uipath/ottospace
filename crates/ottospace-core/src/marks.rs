@@ -1515,6 +1515,8 @@ impl Model {
             Some(MarkInput::Comment { pane, comment, text }) => {
                 let (pane, comment, words) = (*pane, *comment, text.text().to_string());
                 self.comment_keep(pane, comment, &words);
+                // A read while it was written: found again.
+                self.comments_anchor_all(effects);
             }
             _ => {}
         }

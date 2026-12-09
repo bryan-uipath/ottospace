@@ -23,6 +23,10 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 /* The user's own message: a raised card, a mono caps label. */
 .you { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 12px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .you .lbl { display: block; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; }
+.you .shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
+.you .shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
+.you .shot:hover { opacity: .85; }
+.you .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
@@ -59,9 +63,9 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .offerline a.done { color: var(--ok); }
 .offerline a.again { color: var(--brand-hi); }
 .offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
-/* The brief's slot: its row in flow; opened, it floats over the transcript's foot, the row's bottom kept. */
-.briefslot { position: relative; margin: 0 12px 8px; height: 32px; }
-.briefslot > .brief { margin: 0; position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-height: 60vh; overflow-y: auto; }
+/* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
+.briefslot { margin: 0 12px 8px; min-height: 32px; }
+.briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
 .brief-row.still:hover { background: none; }

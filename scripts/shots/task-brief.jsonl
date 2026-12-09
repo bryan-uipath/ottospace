@@ -1,6 +1,6 @@
 # A task that needs you is briefed (`task_summaries`, with `task_names`, on in home/settings.json): one
-# call of the brief's stand-in; its needs is the row's line, not the needs summarizer's. Then opened
-# by a click on its row: next, needs, a checked link and a ticket as text, Copy and ↻.
+# call of the brief's stand-in; its needs is the row's line, not the needs summarizer's. It comes
+# open: next, needs, a checked link and a ticket as text, Copy and ↻. Then folded by a click on its row.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"hi, can you help me fix the made-up login redirect so it keeps the return path >app"}
@@ -14,4 +14,4 @@
 {"shot":"list"}
 {"click":"talk:brief-toggle"}
 {"sleep_ms":500}
-{"shot":"open"}
+{"shot":"toggled"}

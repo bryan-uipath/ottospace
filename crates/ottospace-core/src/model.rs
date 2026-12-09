@@ -1009,10 +1009,12 @@ pub enum Action {
     ToggleKeys,
     CloseKeys,
     /// The user's click on a chat's picture: that message's pictures (checked by the shell), the
-    /// one clicked on show over the window (`quick_look`). The user's alone.
+    /// one clicked on show over the window (`quick_look`). The user's alone. `pane`: Open in Pane
+    /// is offered (a reply's picture, in the checkout; never a message's image, a private file).
     QuickLookOpen {
         pictures: Vec<String>,
         at: usize,
+        pane: bool,
     },
     /// The next (positive) or an earlier picture of its message; it stops at either end.
     QuickLookStep {
@@ -1936,6 +1938,27 @@ pub enum Action {
     ChangesBase {
         base: Option<String>,
     },
+    /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
+    /// the file's lines they are, for the comment being written on them. The shell's alone.
+    DiffCommentQuote {
+        pane: PaneId,
+        rows: [u32; 2],
+        quote: Vec<String>,
+        lines: Option<[u32; 2]>,
+    },
+    /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
+    /// their quote, or outdated. The shell's alone.
+    DiffCommentsAnchored {
+        pane: PaneId,
+        moved: Vec<diff_comments::Anchored>,
+    },
+    /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
+    /// (queued while it works), else the new-task box with them. Only the user's.
+    DiffCommentsSend,
+    /// The tray's ×: the workspace's comments discarded, Undo offered a while. Only the user's.
+    DiffCommentsDiscard,
+    /// The tray's Undo: the discarded comments back. Only the user's.
+    DiffCommentsUndo,
     /// The shell read the uncommitted files of checkout `root` (none: git could not). The shell's alone.
     SetChanges {
         root: String,
@@ -3191,7 +3214,8 @@ impl Action {
             | Action::CloneOpen
             | Action::CloneMove { .. }
             | Action::CloneChoose { .. }
-            | Action::CloneClose { .. } => true,
+            | Action::CloneClose { .. }
+            | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
@@ -3585,6 +3609,10 @@ impl Action {
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -3684,6 +3712,11 @@ impl Action {
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ChangesBase { .. } => Some(Feature::Changes),
+            Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -4376,6 +4409,15 @@ pub enum Effect {
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
+    },
+    /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
+    CommentQuote {
+        pane: PaneId,
+        rows: [u32; 2],
+    },
+    /// Viewer `pane`'s file was read again: find its comments' quotes in it, `Action::DiffCommentsAnchored`.
+    CommentsAnchor {
+        pane: PaneId,
     },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
@@ -5176,9 +5218,9 @@ pub struct Model {
     /// When each task's brief was read, in ms.
     #[serde(skip)]
     brief_read: Vec<(TaskId, u64)>,
-    /// Tasks whose summary row the user opened.
+    /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
-    briefs_open: Vec<TaskId>,
+    briefs_folded: Vec<TaskId>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -5466,6 +5508,10 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    #[serde(skip)]
+    pub(crate) comment_quote: Option<diff_comments::Quote>,
+    /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
+    pub comments_discarded: Vec<diff_comments::Discarded>,
     /// Each explorer pane's tree: names, never in the state (`explorer_shape` says its shape).
     #[serde(skip)]
     pub(crate) explorers: std::collections::BTreeMap<PaneId, crate::explorer::Explorer>,
@@ -5629,7 +5675,7 @@ impl Default for Model {
             briefs: Vec::new(),
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
-            briefs_open: Vec::new(),
+            briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
@@ -5753,6 +5799,8 @@ impl Default for Model {
             viewers: Default::default(),
             diff_comments: Vec::new(),
             next_comment: 0,
+            comment_quote: None,
+            comments_discarded: Vec::new(),
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
@@ -6244,6 +6292,14 @@ impl Model {
                 Some(web::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
+                Some(diff_comments::SHELLS_ALONE)
+            }
+            Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo
+                if origin != Origin::User =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
             Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
@@ -7159,11 +7215,13 @@ impl Model {
                 | Action::ToggleSection { .. }
                 | Action::FocusList
                 | Action::RepoAdd { .. }
-                | Action::CloneDone { .. }
                 | Action::SessionClick { .. }
                 | Action::TerminalAgentGo
                 | Action::CalendarDay { .. }
         );
+        // A clone selects its repository only while its dialog is open; a hidden one's new repository
+        // may move the Project view's rows, so the selection follows its row.
+        let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -8912,7 +8970,16 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerRead { pane, path, read } => self.viewer_read(pane, &path, read),
+            Action::ViewerRead { pane, path, read } => {
+                self.viewer_read(pane, &path, read);
+                // Read again: its comments found again by what they quote; none left, outdated.
+                let view = self.viewers.get(&pane);
+                if view.is_some_and(crate::viewer::Viewer::selectable) && !self.viewer_comments(pane).is_empty() {
+                    effects.push(Effect::CommentsAnchor { pane });
+                } else if view.is_some_and(|view| view.rows() == 0) {
+                    self.comments_emptied(pane);
+                }
+            }
             Action::ViewerEdit { pane } => self.viewer_edit(pane, effects),
             Action::ViewerZoom { pane, step, fit } => self.viewer_zoom(pane, step, fit),
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
@@ -8929,6 +8996,11 @@ impl Model {
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
+            Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
+            Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
+            Action::DiffCommentsSend => self.comments_send(effects),
+            Action::DiffCommentsDiscard => self.comments_discard(),
+            Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -11293,6 +11365,7 @@ impl Model {
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
+            || self.comments_discarded.iter().any(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
@@ -11318,6 +11391,7 @@ impl Model {
     /// slow step while the calendar is on. Its loop sleeps until then.
     pub fn next_due(&self) -> Option<u64> {
         let offer = self.undo_offer.as_ref().map(|offer| offer.until);
+        let comments = self.comments_discarded.iter().map(|gone| gone.until).min();
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
@@ -11326,10 +11400,22 @@ impl Model {
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
-        [self.tasks.next_due(), offer, clip, self.workbooks.next_due(), done, window, filed, hold, routine, names]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.tasks.next_due(),
+            offer,
+            comments,
+            clip,
+            self.workbooks.next_due(),
+            done,
+            window,
+            filed,
+            hold,
+            routine,
+            names,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Everything the marks need: what the shell looks for on this machine
@@ -11742,7 +11828,7 @@ impl Model {
         match self.tasks_view {
             TasksView::State => self.run_folds_of(&self.task_places()).hidden,
             TasksView::Project => {
-                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
                 self.project_folds(&groups).hidden
             }
         }
@@ -11856,10 +11942,10 @@ impl Model {
         }
     }
 
-    /// The Project view as drawn: a group a project (a task of none: its repository), by name,
-    /// then the tasks of neither (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
+    /// The Project view as drawn: a group a project (a task of none: its repository), in the Repos
+    /// section's order, then by name, then the tasks of neither (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
     pub fn project_groups(&self, now: u64) -> Vec<ProjectGroup> {
-        let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+        let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
         let folds = self.project_folds(&groups);
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
@@ -12397,6 +12483,11 @@ impl Model {
         sessions::Bar { count: shown.len(), total: shown.len() + out.len(), range, collapsed, rows }
     }
 
+    /// The listed repositories' names, as the Repos section orders them: the Project view's order.
+    fn repo_order(&self) -> Vec<&str> {
+        self.repos.iter().map(|r| r.name.as_str()).collect()
+    }
+
     /// Every listed repository and worktree, as (name, path).
     pub fn repo_names(&self) -> impl Iterator<Item = (&str, &str)> {
         self.repos.iter().flat_map(|r| {
@@ -12578,7 +12669,7 @@ impl Model {
                 }
             }
             TasksView::Project => {
-                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task));
+                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
                 let folds = if unfolded { RunFolds::default() } else { self.project_folds(&groups) };
                 for (project, places) in groups {
                     rows.push(ListRow::Project(project.clone()));
@@ -12632,7 +12723,9 @@ impl Model {
         if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }
-        let empty = target.filter(|t| self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
+        // An empty pane takes the new one's kind, but never becomes its own inspector: that goes beside it.
+        let own = |t: &PaneId| matches!(kind, Kind::Inspector { of } if of == *t);
+        let empty = target.filter(|t| !own(t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
         let id = match empty.and_then(|t| self.panes.iter_mut().find(|p| p.id == t)) {
             Some(pane) => {
                 pane.kind = kind;
@@ -14038,6 +14131,11 @@ mod tests {
         Action::ReviewClick { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
+        Action::DiffCommentQuote { .. },
+        Action::DiffCommentsAnchored { .. },
+        Action::DiffCommentsSend,
+        Action::DiffCommentsDiscard,
+        Action::DiffCommentsUndo,
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -14322,7 +14420,7 @@ mod tests {
             Action::InspectorFilter { on: true },
             Action::ToggleKeys,
             Action::CloseKeys,
-            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 },
+            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0, pane: true },
             Action::QuickLookStep { delta: 1 },
             Action::QuickLookClose,
             Action::QuickLookPane,
@@ -14539,6 +14637,11 @@ mod tests {
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
+            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
+            Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
+            Action::DiffCommentsSend,
+            Action::DiffCommentsDiscard,
+            Action::DiffCommentsUndo,
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
@@ -15481,6 +15584,14 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(diff_comments::SHELLS_ALONE)
+                    }
+                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
+                        Some(diff_comments::USERS_ALONE)
+                    }
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -19754,6 +19865,36 @@ mod tests {
             let id = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
             m.update(Action::TaskSetState { id, state: *state });
         }
+    }
+
+    #[test]
+    fn the_project_view_lists_projects_in_the_repos_order() {
+        let mut m = Model::default();
+        // The Repos section lists web, api, Éclair, old: not by name.
+        let dir = |name: &str| repos::RepoDir::new(&format!("~/code/{name}"), &format!("/code/{name}"));
+        let dirs = vec![dir("web"), dir("api"), dir("Éclair"), dir("old")];
+        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs { dirs, ..Default::default() } });
+        let repo =
+            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo("api"), repo("Éclair"), repo("old"), repo("web")] });
+        use State::*;
+        filed(&mut m, &[("a", Some("api"), Running), ("b", Some("Beta"), Running), ("c", Some("Web"), Running)]);
+        filed(&mut m, &[("d", None, Running), ("e", Some("alpha"), Running), ("f", Some("éclair"), Running)]);
+        // Only done tasks: after every project with an open one, even a repository's.
+        filed(&mut m, &[("g", Some("zeta"), Done), ("h", Some("old"), Done), ("i", Some("api"), Done)]);
+        let groups = m.project_groups(0);
+        let names: Vec<Option<&str>> = groups.iter().map(|g| g.project.as_deref()).collect();
+        let open = [Some("Web"), Some("api"), Some("éclair"), Some("alpha"), Some("Beta")];
+        let idle = [Some("old"), Some("zeta"), None];
+        assert_eq!(names, [&open[..], &idle[..]].concat(), "open first; repos' order, then by name; none last");
+        let (project, task) = (|p: &str| ListRow::Project(Some(p.into())), ListRow::Task);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::TasksView { view: TasksView::Project });
+        assert_eq!(
+            m.list_rows()[..4],
+            [project("Web"), task(3), project("api"), task(1)],
+            "list mode walks the same order"
+        );
     }
 
     #[test]
@@ -24093,6 +24234,14 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(diff_comments::SHELLS_ALONE)
+                    }
+                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
+                        Some(diff_comments::USERS_ALONE)
+                    }
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

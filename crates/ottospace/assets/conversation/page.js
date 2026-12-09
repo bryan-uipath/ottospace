@@ -198,9 +198,22 @@
     return d;
   }
 
+  // A message's images under its words, by place: a thumbnail once read, else its number.
+  function shots(r) {
+    const s = el("div", "shots"); s.dataset.you = r.id;
+    r.pics.forEach((p, n) => {
+      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
+      const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
+      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.title = "Show it big";
+      s.appendChild(img);
+    });
+    return s;
+  }
+
   function row(r) {
     switch (r.kind) {
-      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); return d; }
+      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0 }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
       case "group": return group(r);
       case "call": return call(r);
@@ -242,7 +255,7 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
     const box = el("div", "brief" + (b.open ? " open" : ""));
@@ -259,7 +272,7 @@
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "stale") {
-      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
+      // The previous reply's brief, dim: open unless the user folded it, while the next is on its way.
       txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
@@ -855,7 +868,12 @@
       return;
     }
     const pic = e.target.closest("img[data-pic]");
-    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic, cmd: e.metaKey }); return; }
+    if (pic) {
+      const say = pic.closest("[data-say]"), you = pic.closest("[data-you]");
+      const id = say ? +say.dataset.say : you ? +you.dataset.you : null;
+      if (id !== null) post({ t: "picture", id, n: +pic.dataset.pic, cmd: e.metaKey });
+      return;
+    }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
     const head = e.target.closest("summary");

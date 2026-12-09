@@ -64,7 +64,15 @@ fn token_char(c: char) -> bool {
 
 /// A word that is a token by itself: a known prefix with something after it, or 32 or more
 /// characters of a token's alphabet with upper case, lower case and digits (not a git hash).
+/// Also any `/` segment of it (`/tmp/ghp_…`, `~/AKIA…`). A path (`path`),
+/// also as a value (`BIN=/Users/me/…`), skips the whole-word check: `/Users/me/agent-ad56e3…`.
 fn token(word: &str) -> bool {
+    let value_path = word.split_once('=').is_some_and(|(_, value)| path(value));
+    word.split('/').any(plain_token) || (!path(word) && !value_path && plain_token(word))
+}
+
+/// `token` of the word whole, as it is.
+fn plain_token(word: &str) -> bool {
     let alphabet = token_char;
     let prefixed = PREFIXES.iter().any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 8);
     let mixed = word.len() >= 32
@@ -73,6 +81,20 @@ fn token(word: &str) -> bool {
         && word.chars().any(|c| c.is_ascii_lowercase())
         && word.chars().any(|c| c.is_ascii_digit());
     prefixed || mixed
+}
+
+/// A word that reads as a path, not base64: `/`, `~/`, `./` or `../` first (not `//`, a URL's),
+/// and `named`.
+fn path(word: &str) -> bool {
+    crate::compose::path_shaped(word) && !word.starts_with("//") && named(word)
+}
+
+/// Names that read as a path's, not base64 (which has `/` but never `.`, `-` or `_`): two or more,
+/// one with `.`, `-` or `_` (not a sentence's last `.`), no `+` or `=`. `src/Feature2/main.rs`.
+pub(crate) fn named(word: &str) -> bool {
+    let names: Vec<&str> = word.trim_end_matches('.').split('/').filter(|name| !name.is_empty()).collect();
+    let marked = |name: &&str| !matches!(*name, "." | "..") && name.contains(['.', '-', '_']);
+    names.len() >= 2 && names.iter().any(marked) && !word.contains(['+', '='])
 }
 
 /// One word with its secret part hidden. `before`: the words before it on the line.
@@ -98,7 +120,7 @@ fn hide_word(word: &str, before: &[&str]) -> String {
         && userinfo.contains(':')
         && !userinfo.contains('/')
     {
-        return format!("{scheme}://{HIDDEN}@{host}");
+        return format!("{scheme}://{HIDDEN}@{}", hide_word(host, &[]));
     }
     // `KEY=sk-…`: a secret key's value, or a token's.
     if let Some((key, value)) = bare.split_once('=')
@@ -226,6 +248,27 @@ mod tests {
             ("KEY=sk-ant-api03-abcdefghijk", "KEY=[hidden]"),
             ("Server=x;User Id=sa;Password=hunter2;", "Server=x;User Id=sa;Password=[hidden];"),
             ("echo Bearer  abc", "echo Bearer  [hidden]"),
+            ("cat /tmp/Zx9Qm2Lp8Rt4Vw6Yb1Nc3Kd5Hf7Jg0Ts", "cat [hidden]"),
+            ("cat ~/sk-ant-api03-abcdefghijk", "cat [hidden]"),
+            // Base64 has `/`: with one first, or as a value, still a token.
+            ("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key [hidden]"),
+            ("key /wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key [hidden]"),
+            ("KEY=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "KEY=[hidden]"),
+            ("raw /Zx9Qm2Lp8Rt4/Vw6Yb1Nc3Kd5Hf7Jg0Ts+a==", "raw [hidden]"),
+            // A token after a path's start, or as a segment.
+            ("cat /tmp/AKIAIOSFODNN7EXAMPLE", "cat [hidden]"),
+            ("cat /tmp/ghp_0123456789abcdefghij/x.txt", "cat [hidden]"),
+            ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
+            ("~/npm_0123456789abcdefghijklmnopqrstuvwxyz", "[hidden]"),
+            ("/ghp_0123456789abcdefghijklmnopqrstuvwxyz+x", "[hidden]"),
+            // Not paths: a URL's `//`, base64 ending a sentence.
+            ("https://hooks.example.com/services/T0123ABCD/B0123ABCDE/AbCdEfGh1234IjKlMnOp5678", "https:[hidden]"),
+            ("Value was /Ab1cDef/Gh2iJkl/Mn3oPqr/St4uVwx.", "Value was [hidden]"),
+            ("VALUE=/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0.", "VALUE=[hidden]"),
+            ("(/Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0.)", "([hidden])"),
+            ("./Ab3dEf7Gh9JkLm2/Pq4RsTu6Vw8XyZ0", "[hidden]"),
+            // A URL's user and password, and a token after its host, in one pass.
+            ("https://u:p@host?file=/tmp/ghp_0123456789ab/out.txt", "https://[hidden]@host?file=[hidden]"),
         ];
         for (line, shown) in cases {
             assert_eq!(hide(line), shown, "{line}");
@@ -237,6 +280,11 @@ mod tests {
             "psql -p 5432",
             "npm run dev",
             "cd ~/code/app",
+            "cd /Users/Me/code/app/.claude/worktrees/agent-ad56e35e77b504028 && git status",
+            "OTTOSPACE_E2E_WEB_BIN=/Users/Me/code/app/target/web/App.app scripts/e2e-for",
+            "/Users/Me/.ottospace/worktrees/app/noble-ember/crates/core/src/Model2.rs",
+            "Read ./Docs/Plan2.md",
+            "cat /tmp/x.txt ~/code/App2/Sources/Main.swift",
             "Author: Bryan <b@example.com>",
             r#"{"author":"me","state":"open"}"#,
         ] {
