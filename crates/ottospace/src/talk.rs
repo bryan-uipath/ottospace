@@ -1171,6 +1171,16 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// `subject`'s conversation pane lets the city behind its tab show (`city_behind`).
+    pub(crate) fn talk_clear(&self, subject: &Subject) -> bool {
+        self.talk_through(subject) > 0.
+    }
+
+    /// How much of the city behind shows through `subject`'s conversation pane: 0 opaque, or not in a pane.
+    pub(crate) fn talk_through(&self, subject: &Subject) -> f32 {
+        self.model.talk_pane(subject).map_or(0., |pane| 1. - self.model.pane_opacity(pane))
+    }
+
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
     /// keyboard. No width: drawn in its pane (`pane_tabs`), which gives the keyboard itself.
     pub(crate) fn render_talk(&self, width: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1200,7 +1210,10 @@ impl Workspace {
         let watched = !editor
             && self.is_native(&talk.task)
             && self.model.chat(&talk.task).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
-        let drawer = div().id("talk").relative().h_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
+        // In its pane under 1, the city behind its tab shows through (`city_behind`).
+        let clear = width.is_none() && self.talk_clear(&talk.task);
+        let drawer = div().id("talk").relative().h_full().flex().flex_col();
+        let drawer = drawer.when(!clear, |d| d.bg(rgb(theme::BACKGROUND)));
         let drawer = match width {
             Some(width) => drawer.flex_none().w(px(width)).border_l_1().border_color(rgb(theme::BORDER)),
             None => drawer.w_full(),

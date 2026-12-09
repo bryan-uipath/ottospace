@@ -107,7 +107,7 @@ pub struct Look {
     /// Text selected in it (`chat_select`).
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
-    context: bool,
+    pub(crate) context: bool,
     /// The rows drawn last, to measure from (`Rows`).
     rows: std::cell::RefCell<Rows>,
 }
@@ -1150,6 +1150,14 @@ impl Workspace {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        // Its page stopped (`web::PageStop`): why, in place of the conversation.
+        if self.chat_page_subject().as_ref() == Some(subject)
+            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
+        {
+            // The transcript's place only: its cards and composer stay native, the user's to answer.
+            let rows = self.page_stop_body(None, stop, cx);
+            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
+        }
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);
@@ -1361,8 +1369,9 @@ impl Workspace {
             &format!("chat:{key}"),
             Axis::Down,
             &scroll,
-            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then.
-            Fade { within: LATEST, ..Fade::to(theme::BACKGROUND) },
+            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then. In a
+            // see-through pane, as see-through (`city_behind`).
+            Fade { within: LATEST, through: self.talk_through(subject), ..Fade::to(theme::BACKGROUND) },
             !away,
             moved,
         );

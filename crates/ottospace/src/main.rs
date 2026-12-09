@@ -2765,6 +2765,7 @@ impl Workspace {
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step } => self.web.go(*pane, *step),
+                Effect::PageReload { pane } => self.page_reload(*pane),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -4990,6 +4991,8 @@ impl Workspace {
             // Each hosted pane's title-bar crop in points (0: none).
             "crop": crop,
             "terminals": terminals,
+            // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
+            "page_stops": self.page_stops(),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -8917,7 +8920,11 @@ impl Workspace {
             self.web_body(id, url, cx)
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
-                Some(url) => self.web_body(id, &url, cx),
+                // Its renderer ended: why, and Reload after a crash.
+                Some(url) => match self.web.stopped(id) {
+                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    None => self.web_body(id, &url, cx),
+                },
                 None => {
                     div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
                 }

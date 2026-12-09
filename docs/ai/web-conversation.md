@@ -25,6 +25,12 @@ of its own.
   annotated.
 - Keys: slice 1 gives the page none; the composer stays native and keeps the keyboard. Slice 2
   routes keys to the page while the composer is the page's (below), the shell's ⌘ bindings first.
+- Over the city (`city_behind`): a conversation pane is see-through at `opacity`, as a terminal
+  (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
+  windowless pages paint transparent where the page does not); the window's background under it is
+  the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
+  straight before its blend (the fork's `surface-premultiplied`), so glows and text edges keep their
+  brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
   `prefers-reduced-motion` stop the spinner, the shimmer, the caret's blink and every transition.
 - Controls: after each render, scroll and resize the page reports its controls' rects

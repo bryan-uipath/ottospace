@@ -4,6 +4,7 @@
 
 import type {
   ChatPage,
+  PageStopped,
   ChatPageFoot,
   ChatPageHead,
   CopyAsk,
@@ -1758,6 +1759,17 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
   };
 }
 
+function pageStopped(value: unknown, at: string): PageStopped {
+  const o = fields(value, at);
+  const end = fields(o.end, `${at}.end`);
+  return {
+    pane: orNull(num)(o.pane, `${at}.pane`),
+    stop: oneOf(["webrtc", "crashed"] as const, "a page's stop")(o.stop, `${at}.stop`),
+    reload: bool(o.reload, `${at}.reload`),
+    end: { how: str(end.how, `${at}.end.how`), ...(end.code === undefined ? {} : { code: num(end.code, `${at}.end.code`) }) },
+  };
+}
+
 function chatPage(value: unknown, at: string): ChatPage {
   const o = fields(value, at);
   const rows = (value: unknown, at: string) => {
@@ -3230,6 +3242,8 @@ export function snapshot(value: unknown): Snapshot {
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),
     terminals: map(terminal)(o.terminals, "terminals"),
+    // Absent from an older build: none.
+    page_stops: o.page_stops === undefined ? [] : list(pageStopped)(o.page_stops, "page_stops"),
     viewers: map(viewerDrawn)(o.viewers, "viewers"),
     explorers: map(explorerShape)(o.explorers, "explorers"),
     reviews: map(reviewShape)(o.reviews, "reviews"),
