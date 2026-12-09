@@ -1820,7 +1820,7 @@ mod tests {
         assert!(grouped("tot").is_empty());
         // Titled by the sub-agent's description, its call found earlier; else the first call's.
         let mut items = run("ctoo");
-        items[1].entry = Entry::User { text: Text::new("go on") };
+        items[1].entry = Entry::User { text: Text::new("go on"), images: Vec::new() };
         let agent = Entry::Tool {
             id: "gone".into(),
             parent: None,
@@ -1843,7 +1843,7 @@ mod tests {
         // Led by a call with no description (SendMessage): the sub-agent's still.
         let mut items = run("ctcoo");
         items[0].entry = agent.clone();
-        items[1].entry = Entry::User { text: Text::new("go on") };
+        items[1].entry = Entry::User { text: Text::new("go on"), images: Vec::new() };
         if let Entry::Tool { gist, .. } = &mut items[2].entry {
             *gist = None;
         }
