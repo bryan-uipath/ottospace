@@ -5218,9 +5218,9 @@ pub struct Model {
     /// When each task's brief was read, in ms.
     #[serde(skip)]
     brief_read: Vec<(TaskId, u64)>,
-    /// Tasks whose summary row the user opened.
+    /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
-    briefs_open: Vec<TaskId>,
+    briefs_folded: Vec<TaskId>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -5675,7 +5675,7 @@ impl Default for Model {
             briefs: Vec::new(),
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
-            briefs_open: Vec::new(),
+            briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
             found: Vec::new(),
             at_work: Vec::new(),
