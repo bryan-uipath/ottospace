@@ -367,6 +367,22 @@ mod cef_pages {
         relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
 
+    impl Frame {
+        /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
+        fn fits(&self) -> bool {
+            let Some(surface) = self.surface.as_ref() else { return false };
+            let want = |points: i32| (points as f32 * self.scale).round() as i64;
+            let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
+            near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
+        }
+    }
+
+    /// Chromium reads the page's size and scale again (`view_rect`, `screen_info`).
+    fn resync(host: &BrowserHost) {
+        host.notify_screen_info_changed();
+        host.was_resized();
+    }
+
     #[derive(Default)]
     pub(crate) enum Pages {
         /// Not started yet.
@@ -673,6 +689,13 @@ mod cef_pages {
                     (true, None) => return,
                 }
                 frame.seq += 1;
+                // Not of the page's size or scale (a change Chromium let go while a frame was in
+                // flight; CI's 1x display): asked again, or it stays stale with nothing to repaint.
+                let stale = !popup && frame.laid && !frame.fits();
+                if stale {
+                    crate::chat_trace::mark("diag_stale", || serde_json::json!({}));
+                }
+                let host = _browser.and_then(|browser| browser.host()).filter(|_| stale);
                 if frame.chat {
                     let seq = frame.seq;
                     let (w, h) = frame.surface.as_ref().map_or((0, 0), |s| (s.get_width(), s.get_height()));
@@ -685,15 +708,25 @@ mod cef_pages {
                     let wait = hold(&frame, REFRESH);
                     drop(frame);
                     pace_at(wait);
+                    if let Some(host) = &host {
+                        resync(host);
+                        begin_on(&self.painter.frame, host);
+                    }
                     return super::PAINTED.ring();
                 }
                 drop(frame);
+                if let Some(host) = &host {
+                    resync(host);
+                }
                 super::PAINTED.ring();
             }
         }
     }
 
     thread_local! {
+        /// The window's scale, as a page last drew: a new page's first paint is at it, not a 2x
+        /// one repainted at 1x (a 1x display's).
+        static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(2.) };
         /// Every browser made and not yet closed, popups too: a quit closes them and waits.
         static BROWSERS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
         /// A quit is held until then, or until every browser closed (`quitting`).
@@ -1565,13 +1598,10 @@ mod cef_pages {
         /// The newest paint of the conversation page at `host` is of its size: drawn, it is not stretched.
         pub(crate) fn chat_fits(&self, host: ChatHost) -> bool {
             CHAT.with_borrow(|chat| {
-                let Some(frame) = chat.get(&host).map(|page| page.frame.borrow()).filter(|frame| frame.laid) else {
-                    return false;
-                };
-                let Some(surface) = frame.surface.as_ref() else { return false };
-                let want = |points: i32| (points as f32 * frame.scale).round() as i64;
-                let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
-                near(surface.get_width(), frame.size.0) && near(surface.get_height(), frame.size.1)
+                chat.get(&host).is_some_and(|page| {
+                    let frame = page.frame.borrow();
+                    frame.laid && frame.fits()
+                })
             })
         }
 
@@ -1993,13 +2023,14 @@ mod cef_pages {
                             frame.origin = bounds.origin;
                             frame.view = ns_view(window);
                         }
-                        let scale = window.scale_factor();
+                        let scale = std::env::var("OTTOSPACE_DIAG_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(window.scale_factor());
                         // The conversation's page off show (the drawer sliding out) keeps its size:
                         // a reopen then shows its last frame at once, not a repaint.
                         let hidden = |page: &Page| Rc::ptr_eq(&page.frame, &frame) && page.hidden;
                         if frame.borrow().chat && CHAT.with_borrow(|chat| chat.values().any(hidden)) {
                             return;
                         }
+                        SCALE.set(scale);
                         let changed = {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);
@@ -2351,7 +2382,7 @@ mod cef_pages {
             went: None,
             posted: Vec::new(),
             painted: None,
-            scale: 2.,
+            scale: SCALE.get(),
             surface: None,
             seq: 0,
             chat,
