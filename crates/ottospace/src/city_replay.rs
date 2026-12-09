@@ -47,8 +47,7 @@ pub(crate) fn main(args: &[String]) -> ! {
     }
     let folder = ran.rsplit('/').next().unwrap_or("").to_string();
     let mut run = Run { plan, folder, ..Run::default() };
-    // The user's flags, the city's on.
-    let features = crate::features::startup().with(ottospace_core::features::Feature::CodeCity, true);
+    let features = crate::features::startup();
     let mut replay = ottospace_core::city_replay::Replay::new(&ran, features);
     let mut wire = ottospace_agents::claude::Claude::new();
     let (mut at, mut turn) = (0, false);
@@ -65,7 +64,7 @@ pub(crate) fn main(args: &[String]) -> ! {
                 replay.step(vec![Event::TurnFinished { outcome: Outcome::Completed }], at);
             }
             wire = ottospace_agents::claude::Claude::new();
-            replay.step(vec![Event::UserText { text: Text::default() }], at);
+            replay.step(vec![Event::UserText { text: Text::default(), images: Vec::new() }], at);
             continue;
         }
         let events = wire.read(line).events.into_iter().filter_map(|said| crate::conversation::event_of(said, false));

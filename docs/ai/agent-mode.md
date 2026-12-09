@@ -37,7 +37,9 @@ Decided, and built:
 - **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
   read back it is the pane's again once a window of the same app fills it, whoever fills it. No
   offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
-  while its window is away.
+  while its window is away. Any free window of an app may fill any empty pane waiting for it (a title is
+  only a hint), so those panes take the strictest of their levels, an unpicked one beside a pick
+  too; a slot keeps its own (`wait_for_kept`, #820).
 - **`workspace` lists the rest** (`elsewhere`): every other workspace's app panes with their
   grants, so an agent with only the MCP tools can find a pane to read.
 - **Gone:** the offer (`AgentOfferAccept`, the header's "Let … see this?"), the level picked ahead
@@ -280,7 +282,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   then `Page.navigate`). The core decides (`app_access`: See and act, a web pane, one of a kind each
   300 ms); the shell checks the grant again before each DevTools step. Every act is an
   `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
-  (`MCP_ACTS`), so the CLI asks the user per its own mode; the tool list's cap is 6000 bytes.
+  (`MCP_ACTS`), so the CLI asks the user per its own mode; the tool list's cap is 6200 bytes.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

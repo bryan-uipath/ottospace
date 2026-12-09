@@ -1,4 +1,4 @@
-# × on a temporary workspace whose terminal runs a program: "Close this workspace?", as ⌘Q asks.
+# × on a workspace whose terminal runs a program: "Close this workspace?", as ⌘Q asks.
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","text":"sh -c 'echo go; exec sleep 60'\r"}

@@ -1,6 +1,5 @@
-# The code city's names (`city_wall_names`) through a slow turn of about 90°, for --record: a
+# The code city's names through a slow turn of about 90°, for --record: a
 # made-up tree of 2,000, zoomed in twice (city-walls' big-zoom-2), turned by the user's ⌥ and trackpad scroll.
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_wall_names"}}
 {"tree":"repos/big","files":2000}
 {"cmd":"repo_add","path":"{ROOT}/repos/big"}
 {"until":"repos_bar.0"}

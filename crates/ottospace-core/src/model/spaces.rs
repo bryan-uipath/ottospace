@@ -6,8 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
+use crate::features::Feature;
 use crate::talk::{Subject, Talk};
-use crate::tasks::{Task, TaskId};
+use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
 
 /// Whose a space is.
@@ -71,11 +72,16 @@ pub struct Space {
     /// It has its place on the row: false until the step that made it ends (`settle_space_order`).
     #[serde(skip)]
     pub(crate) placed: bool,
+    /// Made for a task (from Home, a session's, the user's ↵, a new worktree), never by a bind:
+    /// it closes with its last pane (`pane_tabs`).
+    #[serde(skip)]
+    pub(crate) from_task: bool,
 }
 
 impl Space {
     pub(crate) fn new(of: Owner) -> Self {
-        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false }
+        let from_task = matches!(of, Owner::Task { .. });
+        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task }
     }
 }
 
@@ -96,8 +102,6 @@ pub struct SpaceRow {
     pub glyph: Glyph,
     /// What its item says of the work in it (`space_activity`): idle, working or needs you.
     pub indicator: super::repo_dots::Activity,
-    /// False for a temporary workspace: closing it discards it. Every other space is true.
-    pub kept: bool,
 }
 
 /// What a space's item on the top row shows before its name (`Model::glyph`).
@@ -145,6 +149,16 @@ impl Model {
         &self.tabs[self.active].space
     }
 
+    /// The tree of the tab at `at`: the live one for `active`, else the one it keeps.
+    pub fn tree_at(&self, at: usize) -> Option<&super::Node> {
+        if at == self.active { self.layout.as_ref() } else { self.tabs.get(at)?.layout.as_ref() }
+    }
+
+    /// The panes the window shows: the tab on show's.
+    pub fn shown_panes(&self) -> Vec<super::PaneId> {
+        self.layout.as_ref().map(super::Node::leaves).unwrap_or_default()
+    }
+
     /// The spaces in row order, hidden ones too.
     pub fn spaces(&self) -> &[Space] {
         &self.spaces
@@ -165,28 +179,65 @@ impl Model {
         let row = |space: &Space| SpaceRow {
             of: space.of.clone(),
             hidden: space.hidden,
-            selected: *self.shown_space() == space.of,
+            selected: *self.space() == space.of,
             tabs: self.space_tabs(&space.of),
             tasks: self.space_tasks(&space.of),
             front: self.front(&space.of),
             worktree: self.space_worktree(&space.of).map(String::from),
             glyph: self.glyph(&space.of),
             indicator: self.space_activity(&space.of),
-            kept: self.space_kept(&space.of),
         };
         self.spaces.iter().filter(|space| space.of != Owner::Home).map(row).collect()
     }
 
-    /// Whether a space is kept: all but a temporary workspace's and Decisions.
-    pub fn space_kept(&self, of: &Owner) -> bool {
-        match of {
-            Owner::Workbook { id } => self.workbooks.is_kept(*id),
-            Owner::Decisions => false,
-            _ => true,
+    /// Tabs in panes: before the user's step, the spaces made for a task that hold a pane, each
+    /// with its panes.
+    pub(crate) fn task_spaces_held(&self, origin: Origin) -> Vec<(Owner, Vec<PaneId>)> {
+        if origin != Origin::User || !self.features.on(Feature::PaneTabs) {
+            return Vec::new();
+        }
+        let panes = self.tab_panes();
+        let held = |of: &Owner| self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect::<Vec<_>>();
+        let spaces = self.spaces.iter().filter(|space| space.from_task);
+        spaces.map(|space| (space.of.clone(), held(&space.of))).filter(|(_, panes)| !panes.is_empty()).collect()
+    }
+
+    /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
+    /// (`held`: those holding one before it, and their panes). A pane moved out closes none. The
+    /// task stays, its row opens it again. Any other space, or one a client or a shell's exit
+    /// emptied, stays on show, empty. So does one with a task not done, snoozed or held: ⌘W on its
+    /// conversation must not lose it; its header's badge opens it again (task 183).
+    pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
+        let mut closed = false;
+        for (of, panes) in held {
+            let tabs = self.space_tabs(of);
+            if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
+                continue;
+            }
+            if self.space_pending(of) {
+                continue;
+            }
+            let ids: Vec<u32> = tabs.iter().map(|at| self.tabs[*at].id).collect();
+            for id in ids {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    self.act(Action::CloseTab { index: Some(index) }, effects);
+                    closed = true;
+                }
+            }
+        }
+        // Another space is on show after the step's slots were settled: once more.
+        if closed {
+            self.settle_slots(effects);
         }
     }
 
-    /// Whether a space is a temporary workspace's the user closed, its Undo offered: no tab goes there.
+    /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
+    pub(crate) fn space_pending(&self, of: &Owner) -> bool {
+        let pending = |task: &Task| matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Captured));
+        self.members(of).iter().any(|id| self.tasks.get(*id).is_some_and(pending))
+    }
+
+    /// Whether a space is a workspace's the user closed, its Undo offered: no tab goes there.
     pub(crate) fn closing(&self, of: &Owner) -> bool {
         matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id))
     }
@@ -309,7 +360,7 @@ impl Model {
     pub fn space_title(&self, of: &Owner) -> String {
         match of {
             Owner::Home => HOME.into(),
-            // Several tasks in a kept workspace, or none not done: the workspace's name, else `NO_TASK`.
+            // Several tasks in a workspace, or none not done: the workspace's name, else `NO_TASK`.
             Owner::Task { id } => {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
@@ -330,15 +381,12 @@ impl Model {
 
     /// The place in `tabs` of the main window's space's `n`th tab, as its tab row draws them (⌘1…).
     pub fn visible_tab(&self, n: usize) -> Option<usize> {
-        self.space_tabs(self.shown_space()).get(n).copied()
+        self.space_tabs(self.space()).get(n).copied()
     }
 
-    /// The place in `tabs` of the tab a space shows when selected: its last, else its first; one
-    /// that is not out on another display before one that is.
+    /// The place in `tabs` of the tab a space shows when selected: its last, else its first.
     fn space_tab(&self, of: &Owner) -> Option<usize> {
-        let all = self.space_tabs(of);
-        let here: Vec<usize> = all.iter().copied().filter(|at| !self.is_out(self.tabs[*at].id)).collect();
-        let tabs = if here.is_empty() { all } else { here };
+        let tabs = self.space_tabs(of);
         let last = self.spaces.iter().find(|space| space.of == *of).and_then(|space| space.last);
         let last = last.and_then(|id| tabs.iter().copied().find(|at| self.tabs[*at].id == id));
         last.or(tabs.first().copied())
@@ -424,27 +472,22 @@ impl Model {
     /// closed, opens it, as ⌘⇧R does; any other click only selects.
     pub(crate) fn space_click(&self, sent: Envelope) -> Envelope {
         let Action::SpaceClick { index } = sent.action else { return sent };
-        let opens = sent.origin == Origin::User && self.agent_chip().is_some_and(|chip| chip.space == index);
+        let opens = sent.origin == Origin::User && self.agent_chip().is_some_and(|chip| chip.space == Some(index));
         let action = if opens { Action::TalkToggle } else { Action::SpaceSelect { index } };
         action.sent_by(sent.origin)
     }
 
-    /// The user's close of the last tab of a temporary workspace whose terminals there run
-    /// something asks first, as its × does (`SpaceHideAsked`): yes closes the workspace, with its
-    /// Undo. Any other `CloseTabAsked` is `CloseTab`.
+    /// The user's close of the last tab of a workspace is its × (`SpaceHideAsked`): it asks
+    /// first if its terminals run something, and closes the workspace with its Undo, its panes
+    /// kept until that runs out (#784). Any other `CloseTabAsked` is `CloseTab`.
     pub(crate) fn close_tab_asked(&self, sent: Envelope) -> Envelope {
         let Action::CloseTabAsked { index, running } = sent.action else { return sent };
         let at = index.unwrap_or(self.active);
-        let panes = self.tab_panes().get(at).cloned().unwrap_or_default();
-        let asks = |tab: &Tab| match tab.space {
-            Owner::Workbook { id } => {
-                self.closable(id)
-                    && self.space_tabs(&tab.space).len() == 1
-                    && running.iter().any(|r| panes.contains(&r.pane))
-            }
+        let last = |tab: &Tab| match tab.space {
+            Owner::Workbook { id } => self.closable(id) && self.space_tabs(&tab.space).len() == 1,
             _ => false,
         };
-        let tab = self.tabs.get(at).filter(|tab| sent.origin == Origin::User && asks(tab));
+        let tab = self.tabs.get(at).filter(|tab| sent.origin == Origin::User && last(tab));
         let place = tab.and_then(|tab| self.shown_spaces().iter().position(|space| space.of == tab.space));
         let action = match place {
             Some(place) => Action::SpaceHideAsked { index: Some(place), running },
@@ -461,7 +504,7 @@ impl Model {
             return;
         }
         // From Home, as if just before the first (+1: the first) or after the last (-1: the last).
-        let at = shown.iter().position(|space| space.of == *self.shown_space());
+        let at = shown.iter().position(|space| space.of == *self.space());
         let at = at.map_or(if delta > 0 { -1 } else { len }, |at| at as i64);
         let to = (at + i64::from(delta)).rem_euclid(len) as usize;
         self.select_space(to, effects);
@@ -471,7 +514,7 @@ impl Model {
     /// selected one gives way to its right neighbour, else its left.
     pub(crate) fn hide_space(&mut self, place: Option<usize>, effects: &mut Vec<Effect>) {
         let Some(of) = self.space_to_hide(place) else { return };
-        if *self.shown_space() == of
+        if *self.space() == of
             && let Some(tab) = self.space_after(&of)
         {
             self.select_tab(tab, effects);
@@ -484,11 +527,11 @@ impl Model {
     /// The space `hide_space` takes off the row: at `place`, else the selected one. Never Home.
     fn space_to_hide(&self, place: Option<usize>) -> Option<Owner> {
         let shown = self.shown_spaces();
-        let at = place.or_else(|| shown.iter().position(|space| space.of == *self.shown_space()))?;
+        let at = place.or_else(|| shown.iter().position(|space| space.of == *self.space()))?;
         shown.get(at).map(|space| space.of.clone())
     }
 
-    /// The user's × or ⌘⌃W. A temporary workspace whose terminals run something (`running`) is
+    /// The user's × or ⌘⌃W. A workspace whose terminals run something (`running`) is
     /// asked about first, as quit is: closed, they end once its Undo runs out. Else `hide_space`.
     pub(crate) fn hide_space_asked(
         &mut self,
@@ -522,42 +565,38 @@ impl Model {
     }
 
     /// The tab to show instead of space `of`, hidden or left with no tab: its right neighbour's
-    /// on the row, else its left one's. None, or one out on another display: Home's.
+    /// on the row, else its left one's. None: Home's.
     pub(crate) fn space_after(&self, of: &Owner) -> Option<usize> {
         let shown = self.shown_spaces();
         let at = shown.iter().position(|space| space.of == *of)?;
-        let home = || self.tabs.iter().position(|tab| tab.id == HOME_TAB);
         // The last one on the row: Home.
-        let Some(next) = shown.get(at + 1).or(shown.get(at.wrapping_sub(1))) else { return home() };
-        let tab = self.space_tab(&next.of)?;
-        match self.is_out(self.tabs[tab].id) {
-            true => home(),
-            false => Some(tab),
-        }
+        let Some(next) = shown.get(at + 1).or(shown.get(at.wrapping_sub(1))) else {
+            return self.tabs.iter().position(|tab| tab.id == HOME_TAB);
+        };
+        self.space_tab(&next.of)
     }
 
     /// Whether a selection would change the selected space: what a client may not do while the
     /// user types in the chat.
     pub(crate) fn changes_space(&self, action: &Action) -> bool {
         let shown = self.shown_spaces();
-        let selected = shown.iter().position(|space| space.of == *self.shown_space());
-        let other = |of: Option<&Owner>| of.is_some_and(|of| of != self.shown_space());
+        let selected = shown.iter().position(|space| space.of == *self.space());
+        let other = |of: Option<&Owner>| of.is_some_and(|of| of != self.space());
         match action {
             Action::SelectTab { index } => other(self.tabs.get(*index).map(|tab| &tab.space)),
             Action::SpaceSelect { index } | Action::SpaceClick { index } => {
                 other(shown.get(*index).map(|space| &space.of))
             }
             // From Home, even one space on the row is another.
-            Action::SpaceCycle { .. } => shown.iter().any(|space| space.of != *self.shown_space()),
-            Action::SpaceHide { index } => index.or(selected) == selected && *self.shown_space() != Owner::Home,
+            Action::SpaceCycle { .. } => shown.iter().any(|space| space.of != *self.space()),
+            Action::SpaceHide { index } => index.or(selected) == selected && *self.space() != Owner::Home,
             Action::SpaceOpen { space: of } => other(Some(of)),
             Action::TaskGo { id } => id.is_none_or(|id| other(Some(&self.task_space(id)))),
-            Action::OpenRepo { .. } | Action::RepoClick { .. } => *self.shown_space() != Owner::Home,
-            // The selected space's last tab closed (its tabs out on other displays do not count): the space goes.
+            Action::OpenRepo { .. } | Action::RepoClick { .. } => *self.space() != Owner::Home,
+            // The selected space's last tab closed: the space goes.
             Action::CloseTab { index } => {
                 let at = index.unwrap_or(self.active);
-                let here = self.space_tabs(self.shown_space()).into_iter().filter(|at| !self.is_out(self.tabs[*at].id));
-                at == self.active && here.count() == 1
+                at == self.active && self.space_tabs(self.space()).len() == 1
             }
             _ => false,
         }
@@ -607,10 +646,10 @@ impl Model {
         self.regroup();
     }
 
-    /// After every step, once the tabs out settled: the main window's space shown, its tab that
-    /// space's last, and the workspace selected last. A tab out is no space's selection.
+    /// After every step: the space on show shown, its tab that space's last, and the workspace
+    /// selected last.
     pub(crate) fn settle_selected(&mut self) {
-        let main = self.main_at();
+        let main = self.active;
         let (of, id) = (self.tabs[main].space.clone(), self.tabs[main].id);
         // The workspace selected last: where a stray tab goes.
         let before = std::mem::take(&mut self.last_spaces);
@@ -619,11 +658,9 @@ impl Model {
             self.last_spaces.push(of.clone());
         }
         let tabs: Vec<(Owner, u32)> = self.tabs.iter().map(|tab| (tab.space.clone(), tab.id)).collect();
-        let out = self.is_out(id);
         let mut shown_again = false;
         for space in &mut self.spaces {
-            // Never a tab out (the main window's tab closed mid-step: `settle_out` picks another).
-            if space.of == of && !out {
+            if space.of == of {
                 shown_again |= space.hidden;
                 (space.hidden, space.last) = (false, Some(id));
             }
@@ -666,9 +703,9 @@ impl Model {
             let kept =
                 |space: &&Space| !space.hidden && matches!(space.of, Owner::Task { .. } | Owner::Workbook { .. });
             let any = || self.spaces.iter().filter(|space| open(&&space.of)).find(kept).map(|space| space.of.clone());
-            // Then the last one still kept, though closed: no file is made while one is.
+            // Then the last one still open, though hidden: none is made while one is.
             let kept_last = || self.last_spaces.iter().rfind(|of| self.owner_valid(of) && !self.closing(of)).cloned();
-            // Then any kept workspace of no task: one is made only while there is none.
+            // Then any workspace of no task: one is made only while there is none.
             let book =
                 || self.workbooks.listed().find(|book| book.task.is_none()).map(|book| Owner::Workbook { id: book.id });
             // One on the row before a hidden one: a step of another's unhides none it need not.
@@ -680,12 +717,11 @@ impl Model {
                 Some(of) => of,
                 None => {
                     let to = self.stray_workspace(hint.as_ref().map(|(name, _)| name.clone()));
-                    if let Owner::Workbook { id } = to {
-                        self.workbooks.note_made(&ids, id);
-                        // The user's, for a folder of the Repos list: it is its default.
-                        if made {
-                            self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
-                        }
+                    // The user's, for a folder of the Repos list: it is its default.
+                    if let Owner::Workbook { id } = to
+                        && made
+                    {
+                        self.workbooks.set_worktree(id, hint.map(|(_, path)| path));
                     }
                     to
                 }
@@ -723,7 +759,6 @@ impl Model {
                 space: Owner::Home,
                 layout: None,
                 focused: None,
-                display: None,
                 folder: None,
                 auto: None,
             };
@@ -743,7 +778,6 @@ impl Model {
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
             self.marks.forget_tab(id);
-            self.workbooks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {
@@ -757,14 +791,14 @@ impl Model {
     pub(crate) fn follow_space(&mut self, origin: Origin, drawer_keys: bool) {
         // A session looked at in place goes with the space it was opened over, or once a task has it.
         let adopted = |s: &Subject| matches!(s, Subject::Session { runner, id } if self.tasks.adopted(runner, id));
-        if self.glance.as_ref().is_some_and(|(over, s)| over != self.shown_space() || adopted(s)) {
+        if self.glance.as_ref().is_some_and(|(over, s)| over != self.space() || adopted(s)) {
             self.glance = None;
         }
         if let Some(talk) = &self.talk {
             self.drawer_open = talk.open;
         }
         // The main window's drawer: one per conversation, and the main window has it.
-        let Some(subject) = self.space_subject(self.shown_space()) else {
+        let Some(subject) = self.space_subject(self.space()) else {
             self.talk = None;
             return;
         };
@@ -773,6 +807,11 @@ impl Model {
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
         let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
+        // Tabs in panes: Decisions opens on its card alone; a card's conversation open beside it stays (the next card's).
+        let open = match self.features.on(Feature::PaneTabs) && *self.space() == Owner::Decisions {
+            true => !self.talk_panes_of(self.active).is_empty(),
+            false => open,
+        };
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
@@ -780,7 +819,7 @@ impl Model {
         let keys = open
             && drawer_keys
             && free
-            && *self.shown_space() != Owner::Decisions
+            && *self.space() != Owner::Decisions
             && origin == Origin::User
             && self.talk_live(&subject)
             && self.compose_host() != Some(Host::Drawer);

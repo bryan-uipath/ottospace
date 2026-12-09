@@ -437,7 +437,7 @@ guide): `slot_windows` (a fixture of what a look finds: a test run hosts no wind
   no pane; a declined window is not offered in that slot; no Socket action changes a slot or fills
   one; a filled slot's pane holds a window of its app; the serialized state never holds a title or
   identifier the fixture facts carried.
-- **e2e** (`cargo e2e`, `OTTOSPACE_FEATURES=slots`): `slot_make` and `slot_windows` drive the three
+- **e2e** (`cargo e2e`): `slot_make` and `slot_windows` drive the three
   unfilled states and their drawing (pictures for the PR); `Bring it here` by `"as":"user"`;
   a client's `close`, `swap`, `move_pane` and `open_app` into a slot refused or split; the reply's
   JSON holds none of the fixture's titles.

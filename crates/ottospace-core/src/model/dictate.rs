@@ -5,7 +5,6 @@
 use super::{Action, Effect, Model};
 use crate::dictation::{self, Card, On, Press, Proposal, Stage, Target};
 use crate::edit::{Edit, Field};
-use crate::features::Feature;
 
 impl Model {
     /// The box that would take the words now: the one with the keyboard. A question card's
@@ -27,7 +26,7 @@ impl Model {
     pub(super) fn dictate_open(&self, target: &Target) -> bool {
         match target {
             Target::Terminal(pane) => {
-                let shown = self.tab_panes().get(self.active).is_some_and(|panes| panes.contains(pane));
+                let shown = self.shown_panes().contains(pane);
                 shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
             }
             field => self.dictate_field(field).is_some(),
@@ -210,19 +209,15 @@ impl Model {
         }
     }
 
-    /// After each step: one whose box closed ends, keeping nothing. With the flag off it is gone
-    /// at once: its `DictateClosed` would be of a flag that is off.
+    /// After each step: one whose box closed ends, keeping nothing.
     pub(super) fn settle_dictation(&mut self, effects: &mut Vec<Effect>) {
-        // A card goes with its terminal, and with the flag.
+        // A card goes with its terminal.
         let card_open = self.dictate_card.as_ref().map(|card| Target::Terminal(card.pane));
-        if card_open.is_some_and(|target| !self.dictate_open(&target) || !self.features.on(Feature::Dictation)) {
+        if card_open.is_some_and(|target| !self.dictate_open(&target)) {
             self.dictate_card = None;
         }
         let Some(on) = &self.dictation else { return };
-        if !self.features.on(Feature::Dictation) {
-            self.dictate_stop(false, effects);
-            self.dictation = None;
-        } else if on.keep && !self.dictate_open(&on.target) {
+        if on.keep && !self.dictate_open(&on.target) {
             self.dictate_stop(false, effects);
         }
     }
@@ -470,15 +465,6 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         system(&mut m, closed());
         assert_eq!(line(&m), "");
-    }
-
-    #[test]
-    fn the_flag_off_ends_it() {
-        let mut m = composing();
-        m.update(key(true, 0));
-        let features = crate::features::Features::default();
-        assert!(m.update(Action::SetFeatures { features }).contains(&close()));
-        assert!(m.dictation.is_none());
     }
 
     #[test]

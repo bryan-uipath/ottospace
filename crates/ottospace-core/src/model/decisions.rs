@@ -1,4 +1,4 @@
-//! Decisions (`decisions` flag): an ephemeral workspace that walks the person through the
+//! Decisions: an ephemeral workspace that walks the person through the
 //! questions their agents wait on, one card at a time. One pane, the card; the drawer and the right
 //! rail are on the card's task. It closes itself after the last card. Only the user opens it,
 //! answers, skips, puts off or closes it. Design: `docs/ai/attention/decisions.md`.
@@ -8,7 +8,6 @@ use serde::Serialize;
 use super::chat::{self, Key};
 use super::{Action, Effect, Kind, Model, Owner, PaneId};
 use crate::ask::Form;
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
@@ -127,13 +126,10 @@ pub enum On {
 }
 
 impl Model {
-    /// ⌘J, what needs the person next (owner, 2026-11-19): with `decisions` on, Decisions, which
-    /// with no card waiting is the next task too; off, the next task.
+    /// ⌘J, what needs the person next (owner, 2026-11-19): Decisions, which with no card waiting
+    /// is the next task too.
     pub fn next_needs_you(&self) -> Action {
-        match self.features.on(Feature::Decisions) {
-            true => Action::DecisionsOpen,
-            false => Action::TaskGo { id: None },
-        }
+        Action::DecisionsOpen
     }
 
     /// The card on show in Decisions: its task and ticket. None while triage shows.
@@ -141,9 +137,9 @@ impl Model {
         self.decisions.as_ref().and_then(|run| run.task.zip(run.ticket))
     }
 
-    /// Items wait in triage (`decision_sources`): Decisions has a sort card to show.
+    /// Items wait in triage: Decisions has a sort card to show.
     pub fn sortable(&self) -> bool {
-        self.features.on(Feature::DecisionSources) && self.filed.to_sort(self.now) > 0
+        self.filed.to_sort(self.now) > 0
     }
 
     /// The sort card's run state at item `item`: its claims off, its role as suggested.
@@ -191,11 +187,11 @@ impl Model {
         queue
     }
 
-    /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first (`decision_sources`),
+    /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first,
     /// those the user snoozed last, then as before: P1 first, then the oldest.
     pub fn task_inbox(&self) -> Vec<(crate::tasks::Group, &crate::tasks::Task)> {
         let mut rows = self.tasks.inbox();
-        let focus = self.features.on(Feature::DecisionSources) && !self.focus.areas().is_empty();
+        let focus = !self.focus.areas().is_empty();
         let out = |task: &crate::tasks::Task| focus && self.task_area(task).is_none();
         // Stable: within each tier the inbox's own order.
         rows.sort_by_key(|(group, task)| {
@@ -216,24 +212,24 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the first under Needs you, in focus first, snoozed last.
+    /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one, nor a
+    /// run its routine's cap folds away in the view on show (`routines::OPEN_CAP`).
     pub fn next_task(&self) -> Option<TaskId> {
-        let rows = self.task_inbox().into_iter();
-        rows.into_iter().find(|(group, _)| *group == crate::tasks::Group::NeedsYou).map(|(_, task)| task.id)
+        let hidden = self.runs_hidden();
+        let needs = |(group, task): &(crate::tasks::Group, &crate::tasks::Task)| {
+            *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id) && !hidden.contains(&task.id)
+        };
+        self.task_inbox().into_iter().find(needs).map(|(_, task)| task.id)
     }
 
-    /// Every card that needs the person, in order (`rank::order`): the agents' questions and,
-    /// with `decision_sources`, the filed decisions sorted or trusted. Focus counts only with
-    /// that flag on.
+    /// Every card that needs the person, in order (`rank::order`): the agents' questions and the
+    /// filed decisions sorted or trusted.
     pub fn ranked(&self) -> Vec<crate::rank::Entry> {
         use crate::filed::{Role, Triage};
         use crate::rank::{Card, Entry, Why};
-        let on = self.features.on(Feature::DecisionSources);
-        let focus_set = on && !self.focus.areas().is_empty();
-        let area = |project: Option<&str>, repo: Option<&str>| {
-            if on { self.focus.area_of(project, repo) } else { None }
-        };
-        let task_area = |id: TaskId| self.tasks.get(id).filter(|_| on).and_then(|task| self.task_area(task));
+        let focus_set = !self.focus.areas().is_empty();
+        let area = |project: Option<&str>, repo: Option<&str>| self.focus.area_of(project, repo);
+        let task_area = |id: TaskId| self.tasks.get(id).and_then(|task| self.task_area(task));
         let since = |task, ticket| {
             let seen = self.waiting.iter().find(|seen| seen.task == task && seen.ticket == ticket);
             seen.map_or(self.now, |seen| seen.since)
@@ -262,7 +258,7 @@ impl Model {
                 }
             })
             .collect();
-        let ready = self.filed.list.iter().filter(|d| on && d.open() && d.triage != Triage::Pending);
+        let ready = self.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending);
         entries.extend(ready.map(|d| {
             // Sorted: what the user accepted. Trusted: the filer's word, as filed.
             let trusted = d.triage == Triage::Skipped;
@@ -439,12 +435,10 @@ impl Model {
     fn settle_sort(&mut self) -> bool {
         let now = self.now;
         let Some(sort) = self.decisions.as_ref().and_then(|run| run.sort.as_ref()) else { return false };
-        let on = self.features.on(Feature::DecisionSources);
         let waits = |id: u64| self.filed.get(id).is_some_and(|d| d.to_sort(now));
         // With nothing left it says "All sorted" while Z can still take the last back.
         let all_sorted = || (!sort.undo.is_empty()).then_some(None);
         let item = match sort.item {
-            _ if !on => None,
             Some(id) if waits(id) => Some(Some(id)),
             Some(_) => self.filed.next_to_sort(now).map(Some).or_else(all_sorted),
             None => {
@@ -475,7 +469,7 @@ impl Model {
         let Some(run) = &self.decisions else { return false };
         let tab_at = |index: &Option<usize>| self.tabs.get(index.unwrap_or(self.active)).map(|tab| &tab.space);
         let shown = self.shown_spaces();
-        let selected = shown.iter().position(|space| space.of == *self.shown_space());
+        let selected = shown.iter().position(|space| space.of == *self.space());
         let off_show = self.tabs[self.active].space != Owner::Decisions;
         let at_decisions = |index: &usize| self.tabs.get(*index).is_some_and(|tab| tab.space == Owner::Decisions);
         match action {
@@ -495,8 +489,7 @@ impl Model {
         }
     }
 
-    /// Whether a step would take the card pane out of its tab, or its tab out to another display:
-    /// it does nothing, whoever sent it.
+    /// Whether a step would take the card pane out of its tab: it does nothing, whoever sent it.
     pub(crate) fn moves_decision_out(&self, action: &Action) -> bool {
         let Some(run) = &self.decisions else { return false };
         let home = self.tab_of(run.pane);
@@ -506,10 +499,6 @@ impl Model {
             }
             Action::DropPane { source, target, .. } => {
                 (*source == run.pane || *target == run.pane) && self.tab_of(*source) != self.tab_of(*target)
-            }
-            Action::TabOut { tab } => {
-                let id = tab.unwrap_or(self.tabs[self.active].id);
-                self.tabs.iter().any(|t| t.id == id && t.space == Owner::Decisions)
             }
             _ => false,
         }
@@ -564,10 +553,6 @@ impl Model {
         if queue.is_empty() && !sortable && week.is_none() {
             return self.act(Action::TaskGo { id: None }, effects);
         }
-        // Not from a window out: Decisions is the main window's.
-        if self.away.is_some() {
-            return;
-        }
         let from = Some(self.tabs[self.active].id);
         self.leave(effects);
         self.leave_visual(effects);
@@ -575,6 +560,10 @@ impl Model {
         self.push_tab_of(Owner::Decisions);
         let pane = self.add(Kind::Decision, None, Axis::Right);
         effects.push(Effect::Opened(pane));
+        // Tabs in panes: the card alone; ⌘L splits its conversation beside it (`settle_talk_pane`).
+        if let Some(talk) = self.talk.as_mut().filter(|_| self.features.on(crate::features::Feature::PaneTabs)) {
+            (talk.open, talk.keys) = (false, false);
+        }
         let tab = self.tabs[self.active].id;
         // The agents' questions in focus first (all, with no focus set); then the week's card;
         // triage as one card; then the questions out of focus.
@@ -615,20 +604,30 @@ impl Model {
         let run = self.decisions.take();
         let (from, task) = (run.as_ref().and_then(|run| run.from), run.and_then(|run| run.task));
         // A pane the person added stays on show, its tab a workspace's now: nothing moves under them.
+        // The card's conversation beside it (tabs in panes) is no pane the person added: it closes,
+        // and open, it goes on in its task's workspace, as one typed to does.
+        let talks =
+            self.tabs.iter().position(|t| t.space == Owner::Decisions).map_or(Vec::new(), |at| self.talk_panes_of(at));
+        let talked = self.talk.as_ref().filter(|talk| talk.open && !talks.is_empty()).map(|talk| talk.task.clone());
+        self.close_talk_panes(talks, effects);
         let card = |id: &PaneId| self.pane(*id).is_some_and(|p| p.kind == Kind::Decision);
         let at = self.tabs.iter().position(|t| t.space == Owner::Decisions);
         let added =
             at.and_then(|at| self.tab_panes().get(at).cloned()).is_some_and(|panes| panes.iter().any(|id| !card(id)));
         // The person types to the card's agent in the drawer: they go on, in its task's workspace.
-        let typing = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+        let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let typing = self.talk.as_ref().filter(|_| keys).map(|talk| talk.task.clone()).or(talked);
         if let Some(subject) = typing.filter(|_| self.tabs[self.active].space == Owner::Decisions && !added) {
             self.open_space(self.subject_space(&subject), effects);
             if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == subject) {
-                talk.keys = true;
+                (talk.open, talk.keys) = (true, keys);
             }
         }
         if self.tabs[self.active].space == Owner::Decisions && !added {
-            let back = from.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions));
+            // Never back to a workspace the user closed meanwhile: it would be on the row again (seed 1752).
+            let back = from.and_then(|id| {
+                self.tabs.iter().position(|t| t.id == id && t.space != Owner::Decisions && !self.closing(&t.space))
+            });
             let home = || self.tabs.iter().position(|t| t.id == super::HOME_TAB);
             if let Some(to) = back.or_else(|| self.space_after(&Owner::Decisions)).or_else(home) {
                 self.select_tab(to, effects);
@@ -648,6 +647,7 @@ impl Model {
         // What was of the card goes with it, as at the end of a step: this may come after it.
         let panes = &self.panes;
         self.inspector = self.inspector.take().filter(|i| panes.iter().any(|p| p.id == i.pane));
+        self.settle_inspector_pane(effects);
         self.settle_offers();
         self.settle_slots(effects);
         self.prune_unfilled();
@@ -660,8 +660,9 @@ impl Model {
     /// Only the person's own act on the card (an answer, a skip, a later) closes the panes they
     /// added (`decisions_act`): a card that leaves by another's step leaves them as they are.
     /// While the person types in the drawer to the card's task (`typing`: when the step began),
-    /// another's step moves no card: it is held (`decision_held`) until their own next step.
-    pub(super) fn settle_decisions(&mut self, origin: super::Origin, typing: bool, effects: &mut Vec<Effect>) {
+    /// another's step moves no card: it is held (`decision_held`) until their own next step
+    /// (`own`), a zoom step not counted.
+    pub(super) fn settle_decisions(&mut self, own: bool, typing: bool, effects: &mut Vec<Effect>) {
         let asking = self.asking();
         self.waiting.retain(|seen| asking.contains(&(seen.task, seen.ticket)));
         for (task, ticket) in asking.iter().copied() {
@@ -680,7 +681,7 @@ impl Model {
         let at_home = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|t| t.id == id));
         let hidden = self.spaces.iter().any(|s| s.of == Owner::Decisions && s.hidden);
         let held = at_home.is_some_and(|tab| tab.space == Owner::Decisions);
-        if !self.features.on(Feature::Decisions) || !held || hidden {
+        if !held || hidden {
             return self.end_decisions(effects);
         }
         // One tab: another made or moved here is a stray, for `settle_home` to give a workspace.
@@ -726,7 +727,7 @@ impl Model {
             let on_card = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(shown.0));
             // Only when the card would move: it left the queue.
             let was = self.decision_held();
-            let held = origin != super::Origin::User
+            let held = !own
                 && (typing || was)
                 && (was || !asking.contains(&shown))
                 && on_card
@@ -788,7 +789,11 @@ impl Model {
         let Some(tab) = self.tab_of(pane) else { return };
         let at = self.tabs.iter().position(|t| t.id == tab);
         let added: Vec<PaneId> = match at.and_then(|at| self.tab_panes().get(at).cloned()) {
-            Some(panes) => panes.into_iter().filter(|id| *id != pane).collect(),
+            // Not the card's conversation (tabs in panes): it is the next card's (`settle_card_talk`).
+            Some(panes) => {
+                let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
+                panes.into_iter().filter(|id| *id != pane && !talk(id)).collect()
+            }
             None => Vec::new(),
         };
         for id in added {
@@ -968,8 +973,7 @@ mod tests {
         );
     }
 
-    /// ⌘J with no card waiting goes to the next task that needs the person, by `TaskGo`'s rule;
-    /// with the flag off ⌘J is that rule alone.
+    /// ⌘J with no card waiting goes to the next task that needs the person, by `TaskGo`'s rule.
     #[test]
     fn with_nothing_waiting_it_goes_to_the_next_task_as_next_task_does() {
         let (mut m, a, b) = two();
@@ -990,14 +994,12 @@ mod tests {
         m.update(Action::DecisionsOpen);
         assert!(m.decisions.is_none() && !on_show(&m));
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(c)));
-        assert_eq!(*m.shown_space(), m.task_space(c));
-        // Nothing needs the person either: nothing happens, as for ⌘J with the flag off.
+        assert_eq!(*m.space(), m.task_space(c));
+        // Nothing needs the person either: nothing happens.
         let mut m = Model::in_workspace();
         let (tabs, active) = (m.tabs.len(), m.active);
         m.update(Action::DecisionsOpen);
         assert_eq!((m.decisions.is_none(), m.talk.is_none(), m.tabs.len(), m.active), (true, true, tabs, active));
-        m.update(Action::SetFeatures { features: crate::features::Features::all().with(Feature::Decisions, false) });
-        assert_eq!(m.next_needs_you(), Action::TaskGo { id: None });
     }
 
     #[test]
@@ -1055,8 +1057,68 @@ mod tests {
         assert!(m.decisions.is_none() && !on_show(&m));
     }
 
+    /// Tabs in panes: Decisions opens on its card alone; ⌘L splits the card's conversation
+    /// beside it, never behind it, the keys in it. An answer, skip or later leaves it, the next
+    /// card's; Decisions' end closes it, the talk going on in its task's workspace, not where
+    /// Decisions was opened from.
     #[test]
-    fn a_client_neither_closes_nor_hides_it_and_the_flag_off_ends_it() {
+    fn with_tabs_in_panes_the_cards_conversation_splits_beside_the_card() {
+        let (mut m, ..) = two();
+        m.update(Action::SetFeatures {
+            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
+        });
+        let talks = |m: &Model| m.talk_panes_of(m.active);
+        let subject = |m: &Model, id: PaneId| match m.pane(id).map(|p| &p.kind) {
+            Some(Kind::Conversation { subject }) => Some(subject.clone()),
+            _ => None,
+        };
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::DecisionsOpen);
+        let card = m.decisions.as_ref().map(|run| run.pane).unwrap_or_default();
+        assert_eq!((talks(&m), m.focused), (vec![], Some(card)), "the card alone");
+        m.update(Action::TalkKeys { on: true });
+        let leaves = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let pane = talks(&m).first().copied().unwrap_or_default();
+        assert_eq!((leaves, m.mode()), (vec![card, pane], crate::model::Mode::Talk), "beside the card, the keys in it");
+        assert!(m.stack_of(card).is_none(), "not behind it");
+        // The person's skip: the same pane, the next card's.
+        m.update(Action::Focus { pane: card });
+        let (first, ticket) = m.decision_card().unwrap_or_default();
+        m.update(Action::DecisionsSkip { task: first, ticket });
+        let next = m.decision_card().map(|(task, _)| Subject::Task(task));
+        assert_ne!(next, Some(Subject::Task(first)));
+        assert_eq!((talks(&m), subject(&m, pane)), (vec![pane], next.clone()), "the next card's");
+        // Esc on the card ends Decisions: the conversation goes on in its task's workspace, not Home.
+        m.update(Action::Focus { pane: card });
+        m.update(Action::DecisionsClose);
+        assert!(m.decisions.is_none() && !on_show(&m));
+        assert_ne!(*m.space(), Owner::Home);
+        assert_eq!(m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open)), next.map(|s| (s, true)));
+        assert_eq!(talks(&m).len(), 1, "in its workspace");
+        assert!(m.panes.iter().all(|p| p.kind != Kind::Decision));
+    }
+
+    /// Tabs in panes: the card's task deleted while its conversation is open beside it: the pane
+    /// is the next card's, no empty place left beside the card.
+    #[test]
+    fn with_tabs_in_panes_a_deleted_cards_conversation_is_the_next_cards() {
+        let (mut m, ..) = two();
+        m.update(Action::SetFeatures {
+            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
+        });
+        m.update(Action::DecisionsOpen);
+        m.update(Action::TalkKeys { on: true });
+        let (first, _) = m.decision_card().unwrap_or_default();
+        m.tasks.list.retain(|task| task.id != first);
+        m.update(Action::Tick { now: 3_000 }.sent_by(Origin::System));
+        let kinds: Vec<Kind> =
+            m.with_stacked(m.leaves_of(m.active)).iter().filter_map(|id| m.pane(*id).map(|p| p.kind.clone())).collect();
+        assert!(kinds.iter().all(|kind| *kind != Kind::Empty), "{kinds:?}");
+        assert!(m.talk_panes_of(m.active).len() <= 1, "{kinds:?}");
+    }
+
+    #[test]
+    fn a_client_neither_closes_nor_hides_it() {
         let (mut m, ..) = two();
         m.update(Action::DecisionsOpen);
         for action in
@@ -1069,11 +1131,6 @@ mod tests {
         // The user's ⌘W on the card closes it.
         m.update(Action::Close { pane: None });
         assert!(m.decisions.is_none());
-        m.update(Action::DecisionsOpen);
-        m.update(Action::SetFeatures { features: crate::features::Features::all().with(Feature::Decisions, false) });
-        assert!(m.decisions.is_none() && !m.tabs.iter().any(|t| t.space == Owner::Decisions));
-        m.update(Action::DecisionsOpen);
-        assert!(m.decisions.is_none(), "off: nothing opens");
     }
 
     /// Task `id` is of project `project`; this week's focus is that project.
@@ -1144,7 +1201,12 @@ mod tests {
             name: "app".into(),
             path: "/code/app".into(),
             branch: None,
-            worktrees: vec![crate::repos::Worktree { name: "w".into(), path: "/wt/app/w".into(), branch: None }],
+            worktrees: vec![crate::repos::Worktree {
+                name: "w".into(),
+                path: "/wt/app/w".into(),
+                branch: None,
+                locked: false,
+            }],
         }];
         if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == a) {
             task.repo = Some("/wt/app/w".into());

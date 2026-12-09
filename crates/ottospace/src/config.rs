@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
-use ottospace_core::settings::{ListChange, Settings, expand_home, repos_of, with_changes, with_repos};
+use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
 
@@ -176,9 +176,45 @@ pub fn projects_dir() -> Option<PathBuf> {
 }
 
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
-/// None in a test run with no folder of its own: nothing is read.
+/// None in a test run with no folder of its own: nothing is read. None too in an instance that
+/// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    get().home.as_ref().and_then(|home| std::path::absolute(home.join("routines")).ok())
+    let home = get().home.as_ref()?;
+    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+}
+
+/// A routine run's folder, `<home>/runs/<routines::run_folder>`, as an absolute path: its agent
+/// writes its verdict and report there. None with no home.
+pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {
+    let home = get().home.as_ref()?;
+    std::path::absolute(home.join("runs").join(ottospace_core::routines::run_folder(task))).ok()
+}
+
+/// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
+/// until it starts again.
+fn routines_locked(home: &Path) -> bool {
+    static HELD: OnceLock<Option<fs::File>> = OnceLock::new();
+    let take = || {
+        use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+        let flags = libc::O_NOFOLLOW;
+        let mut open = fs::OpenOptions::new();
+        let file =
+            open.write(true).create(true).mode(0o600).custom_flags(flags).open(home.join("routines.lock")).ok()?;
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+    };
+    HELD.get_or_init(take).is_some()
+}
+
+/// Where the global skills are, for the Skills section and `$skill`: the user's home and the
+/// runners' config folders (`$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`). In a test run the folders of
+/// `$OTTOSPACE_SKILLS_HOME`, else none (a test never reads the user's skills).
+pub fn skills_globals() -> Option<ottospace_routines::skills::Globals> {
+    let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        return named("OTTOSPACE_SKILLS_HOME").map(|home| ottospace_routines::skills::Globals::of_home(&home));
+    }
+    let runners = ottospace_sessions::config_dirs();
+    Some(ottospace_routines::skills::Globals { home: named("HOME"), claude: runners.claude, codex: runners.codex })
 }
 
 /// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
@@ -224,7 +260,7 @@ pub fn session_dirs() -> Option<ConfigDirs> {
     Some(ConfigDirs { claude: claude.iter().map(path).collect(), codex: codex.as_ref().map(path) })
 }
 
-/// How many of a terminal's last lines a workbook keeps: `workbook_scrollback_lines` in the
+/// How many of a terminal's last lines the layout file keeps: `workbook_scrollback_lines` in the
 /// settings, else 500, at most 2000. 0: none.
 pub fn workbook_lines() -> usize {
     let lines = live().workbook_scrollback_lines.map(|lines| lines as usize);
@@ -408,22 +444,16 @@ pub fn save_task(task: &Task) -> io::Result<()> {
     write_whole(&dir, &format!("{}.json", task.id), &text)
 }
 
-/// Makes `changes` to `apps` and `apps_hidden` in `settings.json`, as the file is now: read
-/// again here, so an entry written since the start (by hand, by another ottospace) stays.
+/// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as the file is now:
+/// read again here, so a key written since the start (by hand, by another ottospace) stays.
 /// Nothing is written in a test run that named no folder, or if the file would not change.
-/// `Err`: the file could not be read as settings, a list in it is not a list of names, or it
-/// is a link to nowhere. It is left as it is.
-pub fn save_apps(changes: &[ListChange]) -> Result<(), String> {
-    save_settings(|text| with_changes(text, changes))
-}
-
-/// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as `save_apps`
-/// changes its lists. A `repos` that is not a list of entries is left as it is.
+/// `Err`: the file could not be read as settings, its `repos` is not a list of entries, or it is
+/// a link to nowhere. It is left as it is.
 pub fn save_repos(dirs: &[RepoDir]) -> Result<(), String> {
     save_settings(|text| with_repos(text, dirs))
 }
 
-/// Sets one key of `settings.json` to `value`, as `save_apps` changes its lists.
+/// Sets one key of `settings.json` to `value`, as `save_repos` writes its list.
 pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_value(text, key, value))
 }
@@ -523,72 +553,25 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
     write_mode(home, "focus.json", text.as_bytes(), Some(0o600))
 }
 
+/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file.
+pub fn routine_arms_bytes() -> Option<Vec<u8>> {
+    let file = get().home.as_ref().map(|home| home.join("routines.json"))?;
+    crate::collect::read_plain(&file, 256 * 1024)
+}
+
+/// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
+/// run that named no folder.
+pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Option<Vec<u8>>> {
+    let Some(home) = get().home.as_ref() else { return Ok(None) };
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
+    write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
+    Ok(Some(text.into_bytes()))
+}
+
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.
 pub fn save_keys(text: &str) -> io::Result<()> {
     let Some(home) = get().home.as_ref() else { return Ok(()) };
     write_whole(home, "keys.json", text)
-}
-
-/// The most workbook files read, and the largest one read: a folder is input, not trusted text.
-const MAX_WORKBOOKS: usize = 512;
-const MAX_WORKBOOK_BYTES: u64 = ottospace_core::workbook::MAX_FILE_BYTES as u64;
-
-/// Where workbooks are kept: `workbooks` in the user's folder. `None`: nothing is kept.
-fn workbooks_dir() -> Option<PathBuf> {
-    Some(get().home.as_ref()?.join("workbooks"))
-}
-
-/// A workbook's file name. `None` unless `uid` is 16 hex digits: no other id becomes a path.
-fn workbook_file(uid: &str) -> Option<String> {
-    ottospace_core::workbook::valid_uid(uid).then(|| format!("{uid}.json"))
-}
-
-/// What the workbooks folder held at start.
-#[derive(Default)]
-pub struct KeptWorkbooks {
-    /// Each `<id>.json`: the id in its name, and its text.
-    pub files: Vec<(String, String)>,
-    /// Files named `*.json` that are not that: another name, a link, a pipe, too large.
-    pub unread: usize,
-    pub error: Option<String>,
-}
-
-/// Reads the workbooks folder. Only a small regular file named for an id: not a link or a pipe.
-pub fn load_workbooks() -> KeptWorkbooks {
-    let Some(dir) = workbooks_dir() else { return KeptWorkbooks::default() };
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return KeptWorkbooks::default(),
-        Err(err) => return KeptWorkbooks { error: Some(format!("workspaces: {err}")), ..KeptWorkbooks::default() },
-    };
-    let json = |path: &PathBuf| path.extension().is_some_and(|ext| ext == "json");
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(json).collect();
-    paths.sort();
-    let mut kept = KeptWorkbooks::default();
-    for path in paths {
-        let uid = path.file_stem().and_then(|stem| stem.to_str()).filter(|stem| workbook_file(stem).is_some());
-        let read = || String::from_utf8(crate::collect::read_plain(&path, MAX_WORKBOOK_BYTES)?).ok();
-        let text = uid.filter(|_| kept.files.len() < MAX_WORKBOOKS).and_then(|_| read());
-        match (uid, text) {
-            (Some(uid), Some(text)) => kept.files.push((uid.to_string(), text)),
-            _ => kept.unread += 1,
-        }
-    }
-    kept
-}
-
-/// Writes one workbook to `<uid>.json` in the workbooks folder, as `save_task` writes a task.
-pub fn save_workbook(uid: &str, text: &str) -> io::Result<()> {
-    let Some(dir) = workbooks_dir() else { return Ok(()) };
-    let name = workbook_file(uid).ok_or_else(|| io::Error::other("not a workspace's id"))?;
-    write_whole(&dir, &name, text)
-}
-
-/// Removes a workbook's file. One that is gone already is removed.
-pub fn remove_workbook(uid: &str) -> io::Result<()> {
-    let Some(dir) = workbooks_dir() else { return Ok(()) };
-    let name = workbook_file(uid).ok_or_else(|| io::Error::other("not a workspace's id"))?;
-    removed(fs::remove_file(dir.join(name)))
 }
 
 /// Where filed decisions are kept: `decisions` in the user's folder. `None`: nothing is kept.

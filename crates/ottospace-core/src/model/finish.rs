@@ -141,19 +141,6 @@ impl Model {
         Some(Buttons { done: !ending, snooze })
     }
 
-    /// "Got what you needed? Snooze · ✓ Done" under the last reply: the shown conversation's agent
-    /// answered and idles, nothing waits on the user, and they have not begun to type.
-    pub fn done_offered(&self, subject: &Subject) -> bool {
-        let offered = self.finish(subject).is_some_and(|b| b.done) && !self.works(subject);
-        let Some(chat) = self.chat(subject).filter(|_| offered) else {
-            return false;
-        };
-        let t = &chat.transcript;
-        let quiet = t.live && t.turn.is_none() && t.cards.is_empty() && chat.draft.text().is_empty();
-        let said = t.items().rev().find(|item| matches!(item.entry, Entry::User { .. } | Entry::Assistant { .. }));
-        quiet && chat.queued.is_none() && said.is_some_and(|item| matches!(item.entry, Entry::Assistant { .. }))
-    }
-
     /// ⌘↵ in the conversation: its Done, while its agent idles. Mid-turn ⌘↵ sends now: a second
     /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
@@ -306,6 +293,20 @@ impl Model {
         self.set_aside(id, effects);
     }
 
+    /// A routine run whose verdict is `normal`, or one an earlier run's alert speaks for (or `normal`
+    /// cleared): done, its agent stopped, off the rail, with no
+    /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
+    /// away, its space would move the drawer on (`follow_space`) under the user.
+    pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // As Done's: a Later ends, else its agent stopped would wake it.
+        self.finish.snoozed.retain(|snooze| snooze.task != id);
+        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.tasks.set_state(id, State::Done);
+        if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
+            self.set_aside(id, effects);
+        }
+    }
+
     /// Done would close the task's workspace: the one made for it (with its own worktree,
     /// `Task::made`, or one git still makes), no other task there not done.
     fn done_closes(&self, id: TaskId) -> bool {
@@ -358,7 +359,7 @@ impl Model {
         }
         let of = Owner::Task { id };
         let at = self.shown_spaces().iter().position(|space| space.of == of)?;
-        let shown = *self.shown_space() == of;
+        let shown = *self.space() == of;
         self.hide_space(Some(at), effects);
         // What was open in it ends with the task: asked first if a terminal ran something.
         while let Some(at) = (0..self.tabs.len()).find(|at| self.tabs[*at].space == of && *at != self.active) {
@@ -699,7 +700,6 @@ mod tests {
     fn done_on_an_idle_task_stops_its_agent_seals_it_and_undo_brings_it_back() {
         let mut m = idle();
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert!(m.done_offered(&ONE), "the quiet offer under the reply");
         assert_eq!((m.rail(), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1 }]);
@@ -750,7 +750,6 @@ mod tests {
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert_eq!(m.composer_button(), Some(Primary::Stop));
-        assert!(!m.done_offered(&ONE), "the offer waits for a reply");
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
@@ -829,6 +828,33 @@ mod tests {
         assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
     }
 
+    /// Snoozed, in sight: under Snoozed, saying when it is back, until its agent's news or its time.
+    #[test]
+    fn a_snoozed_task_is_listed_under_snoozed_with_when_it_is_back() {
+        use crate::tasks::Heading;
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let shown = |m: &Model, now| {
+            let sections = m.task_sections(now);
+            let rows =
+                |s: &crate::tasks::TaskSection| s.rows.iter().map(|r| (r.id, r.fact.clone())).collect::<Vec<_>>();
+            sections.iter().map(|s| (s.heading, rows(s))).collect::<Vec<_>>()
+        };
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
+        let snoozed = vec![(1, Some("on reply".to_string())), (2, Some("in 1h".to_string()))];
+        assert_eq!((shown(&m, 0), m.needs_you(), m.agents().needs_you), ([(Heading::Snoozed, snoozed)].to_vec(), 0, 0));
+        // ⌘J opens neither; the card says where it is.
+        let card = m.card(2, 0).map(|c| c.state);
+        assert_eq!((m.next_task(), card), (None, Some("Snoozed")));
+        replied(&mut m);
+        let needs = |id| (Heading::NeedsYou, vec![(id, None)]);
+        assert_eq!(shown(&m, 0), [needs(1), (Heading::Snoozed, vec![(2, Some("in 1h".to_string()))])]);
+        m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
+        assert_eq!(shown(&m, 3_600_000), [(Heading::NeedsYou, vec![(1, None), (2, None)])]);
+    }
+
     #[test]
     fn a_snoozed_task_that_asks_comes_back() {
         let ask = Event::Permission {
@@ -882,17 +908,6 @@ mod tests {
         assert_eq!(m.refusal(&Action::TaskDone { id: 1 }, Origin::User), None);
     }
 
-    #[test]
-    fn the_offer_line_goes_once_the_user_types_and_comes_back_after_the_next_reply() {
-        let mut m = idle();
-        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "and".into() } });
-        assert!(!m.done_offered(&ONE));
-        m.update(Action::TalkSend);
-        assert!(!m.done_offered(&ONE), "the agent at work");
-        replied(&mut m);
-        assert!(m.done_offered(&ONE));
-    }
-
     /// Three tasks in one workspace: Done on the one in front folds the drawer, the next in front.
     #[test]
     fn in_a_workspace_of_several_the_next_task_comes_in_front() {
@@ -944,6 +959,7 @@ mod tests {
             name: "swift-robin".into(),
             path: path.to_string(),
             branch: Some("swift-robin".into()),
+            locked: false,
         };
         let worktrees = worktrees.iter().map(tree).collect();
         vec![crate::repos::Repo {
@@ -1674,7 +1690,7 @@ mod tests {
         let m = worktree_menu(WORKTREE);
         assert_eq!(
             m.row_menu().map(|(_, items)| items.to_vec()),
-            Some(vec![Item::DeleteWorktree, Item::ExplorerHere, Item::Review])
+            Some(vec![Item::DeleteWorktree, Item::LockWorktree, Item::ExplorerHere, Item::Review])
         );
         assert_eq!(Item::DeleteWorktree.label(), "Delete worktree…");
         assert_eq!(m.row_menu_action(Some(0)), Some(Action::WorktreeDelete { path: WORKTREE.into() }));
@@ -1772,6 +1788,43 @@ mod tests {
             (effects, m.confirm.is_none()),
             (vec![Effect::Notice { text: crate::repos::TERMINAL_IN.into() }], true)
         );
+    }
+
+    /// `worktree_menu`'s, its worktree locked or not, its menu opened again.
+    fn locked_menu(locked: bool) -> Model {
+        let mut m = worktree_menu(WORKTREE);
+        let mut repos = m.repos.clone();
+        repos.iter_mut().flat_map(|r| r.worktrees.iter_mut()).for_each(|w| w.locked = locked && w.path == WORKTREE);
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::RowMenuClose);
+        let row = crate::list::ListRow::Repo(WORKTREE.into());
+        m.update(Action::RowMenu { row: row.into(), dots: None, keys: false });
+        m
+    }
+
+    #[test]
+    fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
+        let mut m = locked_menu(true);
+        assert_eq!(m.row_menu_why(0), Some(crate::repos::LOCKED));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
+    }
+
+    #[test]
+    fn lock_and_unlock_ask_git_and_only_the_user_does() {
+        use crate::row_menu::Item;
+        let mut m = locked_menu(false);
+        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::LockWorktree));
+        let lock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: true };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![lock]);
+        let mut m = locked_menu(true);
+        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::UnlockWorktree));
+        let unlock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: false };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![unlock]);
+        // Already so, or a client's: nothing.
+        assert!(m.update(Action::WorktreeLock { path: WORKTREE.into(), lock: true }).is_empty());
+        let theirs = Action::WorktreeLock { path: WORKTREE.into(), lock: false };
+        assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::repos::LOCK_USERS));
     }
 
     #[test]

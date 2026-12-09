@@ -1,0 +1,90 @@
+//! Reads saved agents: each `<name>.md` in a folder (`~/.ottospace/agents`), its frontmatter's
+//! `runner:` and `model:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
+
+use std::path::{Path, PathBuf};
+
+use ottospace_core::agents::Saved;
+use ottospace_core::projects::md_stem;
+use serde::Deserialize;
+
+/// The most files read: a folder is input.
+const MAX_AGENTS: usize = 200;
+
+#[derive(Default, Deserialize)]
+struct Front {
+    runner: Option<String>,
+    model: Option<crate::Model>,
+}
+
+/// Each `<name>.md` in `dir`, by name, past hidden names; a link read as the file it points to. A
+/// file that does not read (too large, not UTF-8) or whose frontmatter does not, names no runner:
+/// it starts nothing.
+pub fn read(dir: &Path) -> Vec<Saved> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let stem = md_stem(&name).filter(|stem| !stem.is_empty() && !stem.starts_with('.'))?;
+            // A link (to a dotfiles repo): the file it points to, which `plain` opens.
+            let path = std::fs::canonicalize(entry.path()).ok().filter(|path| path.is_file())?;
+            Some((stem.to_string(), path))
+        })
+        .collect();
+    files.sort();
+    files.truncate(MAX_AGENTS);
+    files.into_iter().map(|(name, path)| saved(name, &crate::plain(&path).unwrap_or_default())).collect()
+}
+
+fn saved(name: String, text: &str) -> Saved {
+    let (front, body) = crate::frontmatter(text).unwrap_or(("", text));
+    let front: Front = serde_norway::from_str(front).unwrap_or_default();
+    let model = front.model.map(crate::Model::text);
+    Saved::new(name, front.runner.as_deref(), model.as_deref(), body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ottospace_core::runner::RunnerId;
+
+    #[test]
+    fn a_saved_agent_is_its_files_runner_model_and_body() {
+        let temp = crate::tests::temp("agents");
+        let dir = &temp.0;
+        std::fs::create_dir_all(dir.join("folder.md")).unwrap();
+        let files = [
+            ("bob.md", "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nBe Bob.\n"),
+            ("ana.md", "---\nmodel: [claude/claude-opus-5-5@high, codex/gpt-6-astra]\n---\nBe Ana."),
+            ("plain.md", "No frontmatter."),
+            ("odd.md", "---\nrunner: [\n---\nBody."),
+            (".hidden.md", "---\nrunner: codex\n---\n"),
+            ("notes.txt", "---\nrunner: codex\n---\n"),
+            ("Cy.MD", "---\nmodel: codex-gpt-6-astra\n---\nBe Cy."),
+            ("dee.md", "---\nmodel: claude/opus@high\n---\nBe Dee."),
+            ("real.txt", "---\nrunner: codex\n---\nBe Eve."),
+        ];
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("eve.md")).unwrap();
+        let read: Vec<_> =
+            read(dir).into_iter().map(|agent| (agent.name, agent.runner, agent.model, agent.instructions)).collect();
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            read,
+            [
+                // A model alone: a tag's id. An alias no tag names (`claude/opus`): the runner's default.
+                ("Cy".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Cy.".into()),
+                ("ana".into(), Some(RunnerId::Claude), some("claude-opus-5-5"), "Be Ana.".into()),
+                ("bob".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Bob.".into()),
+                ("dee".into(), Some(RunnerId::Claude), None, "Be Dee.".into()),
+                // A link: the file it points to.
+                ("eve".into(), Some(RunnerId::Codex), None, "Be Eve.".into()),
+                // Frontmatter that does not read: no runner, nothing starts.
+                ("odd".into(), None, None, "Body.".into()),
+                ("plain".into(), None, None, "No frontmatter.".into()),
+            ]
+        );
+    }
+}

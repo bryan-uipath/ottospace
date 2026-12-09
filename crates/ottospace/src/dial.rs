@@ -185,7 +185,7 @@ impl Workspace {
             // A task's badge; a session's, or one drawn in a terminal, its state's dot.
             let badge = chip.task.task().and_then(|id| self.task_badge(id, MARK));
             let dot = (badge.is_none() && marker.is_none()).then(|| crate::home::dot(theme::pulse(chip.state)));
-            let (tip, space) = (tip.clone(), chip.space);
+            let (tip, click) = (tip.clone(), chip.click());
             div()
                 .id(name)
                 .relative()
@@ -207,9 +207,9 @@ impl Workspace {
                 .children(marker)
                 .children(dot)
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::SpaceClick { index: space }, this.input, window, cx))
-                }))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| drop(this.dispatch(click.clone(), this.input, window, cx))),
+                )
         };
         // The badge alone, always at the row's end, under the whole chip when that fits.
         let short_pill = pill("agent-chip").child(self.controls.mark("agent-chip"));
@@ -239,7 +239,9 @@ impl Workspace {
     /// row): the badge and its widest state word (`Needs you`), the same for every label, so the
     /// spaces never move for a call (a longer label is cut to it, `agent_chip`).
     pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
-        if self.model.space_tabs(self.model.shown_space()).len() > 1 || self.model.agent_chip().is_none() {
+        // Tabs in panes: none; the header's badge is the chip (its click opens the conversation).
+        let header = self.on(ottospace_core::features::Feature::PaneTabs);
+        if header || self.model.space_tabs(self.model.space()).len() > 1 || self.model.agent_chip().is_none() {
             return 0.;
         }
         let words = [Pulse::Running, Pulse::NeedsYou, Pulse::Idle, Pulse::Ended, Pulse::Error];

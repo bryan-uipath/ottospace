@@ -1,0 +1,19 @@
+# A message sent with a pasted image (the clipboard's stand-in: chat-image/shot.jpeg, a picture of
+# ottospace's own task list): under its words, a thumbnail (before: the words alone). Native, or
+# the page with `web_conversation` in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
+# The stand-in `claude` replays chat-image/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_CLIPBOARD_IMAGE":"{ROOT}/shot.jpeg","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the task list's spacing >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk"}
+{"cmd":"key","keys":"cmd-v","as":"user"}
+{"cmd":"key","keys":"t h i s space i s space w h a t space i space s e e","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"settle":1500}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"sent"}
