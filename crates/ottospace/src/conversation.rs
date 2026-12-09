@@ -4104,7 +4104,7 @@ mod tests {
         let month = 30 * 24 * 3_600_000;
         let mut t = ottospace_core::transcript::Transcript::default();
         for (at, what) in file {
-            for event in watched(&ottospace_sessions::Event { at, what }, true) {
+            for event in watched(&ottospace_sessions::Event { at, what }, false) {
                 t.fold(event, month);
             }
         }
