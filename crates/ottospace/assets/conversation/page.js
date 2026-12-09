@@ -35,6 +35,10 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Spinners' shared frame (10 fps, the interval's). A spinner made by a push starts on it, not on
+  // frame 0: pushes many a second (streaming) would otherwise flick it back and spin it fast.
+  let frame = 0;
+  const spun = kind => reduced() ? (kind === "think" ? "●" : "⠿") : SPIN[frame % SPIN.length];
   // The header's motion: Reduce Motion alone (`still` also stills a working line while a card waits).
   let calm = false;
   const headStill = () => calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -43,7 +47,7 @@
 
   // A call's status cell: a running one spins, a done one is a still ⠿, a failed one a red ⠿.
   function dm(state) {
-    const d = el("span", "dm " + (state === "running" ? "run" : state === "failed" ? "fail" : "ok"), "⠿");
+    const d = el("span", "dm " + (state === "running" ? "run" : state === "failed" ? "fail" : "ok"), state === "running" ? spun("") : "⠿");
     if (state === "running") d.dataset.spin = "";
     return d;
   }
@@ -169,7 +173,7 @@
     const m = el("span", "meter");
     m.appendChild(el("span", "ok", cells(g.done)));
     if (g.failed) m.appendChild(el("span", "fail", cells(g.failed)));
-    if (g.running) { const r = el("span", "run", "⠋"); r.dataset.spin = ""; m.appendChild(r); }
+    if (g.running) { const r = el("span", "run", spun("")); r.dataset.spin = ""; m.appendChild(r); }
     return m;
   }
 
@@ -227,7 +231,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     const d = el("div", "think");
-    const g = el("span", "glyph", reduced() ? "●" : SPIN[0]);
+    const g = el("span", "glyph", spun("think"));
     g.dataset.spin = "think";
     d.appendChild(g);
     d.appendChild(el("span", "shimmer", w.label));
@@ -987,7 +991,6 @@
   }
 
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
-  let frame = 0;
   // Off show (`__shown`, the app's) its clock and spinners wait: nothing of it is drawn.
   setInterval(() => {
     if (window.__shown === false) return;
@@ -995,8 +998,7 @@
     tick();
     if (frame % 10 === 0) motion();
     frame++;
-    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; }
-    else for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin);
     if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
   }, 100);
 
