@@ -811,10 +811,42 @@ impl Workspace {
         pane.child(body).children(self.comment_foot(id, cx)).into_any_element()
     }
 
+    /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
+    fn comment_tray(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let comments = self.model.space_comments();
+        let n = comments.len();
+        let mut files: Vec<&str> = Vec::new();
+        for c in &comments {
+            let name = c.shown.rsplit('/').next().unwrap_or(&c.shown);
+            if !files.contains(&name) {
+                files.push(name);
+            }
+        }
+        let said = format!("{n} comment{} · {}", if n == 1 { "" } else { "s" }, files.join(" · "));
+        let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
+        let send = tray_button(go, true, &self.marks, 0).on_click(
+            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
+        );
+        let discard =
+            tray_button("×", false, &self.marks, 1).on_click(cx.listener(|this, _, window, cx| {
+                drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))
+            }));
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_color(rgb(theme::TEXT)).child(crate::cut_text(said)))
+            .child(send)
+            .child(discard)
+    }
+
     /// Viewer `id`'s selection and commented rows, as its rows draw them.
     fn row_notes(&self, id: PaneId) -> RowNotes {
         let picked = self.model.viewer(id).and_then(|view| view.selected());
-        RowNotes { picked, noted: Rc::new(self.model.viewer_comments(id).iter().map(|c| c.rows).collect()) }
+        let noted = self.model.viewer_comments(id).iter().filter(|c| !c.outdated).map(|c| c.rows).collect();
+        RowNotes { picked, noted: Rc::new(noted) }
     }
 
     /// The comment foot shows: a comment typed, or a selection or a comment where its keys work
@@ -822,7 +854,80 @@ impl Workspace {
     fn comment_foot_shows(&self, id: PaneId) -> bool {
         let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let view = self.model.viewer(id).filter(|view| view.selectable());
-        typing || view.is_some_and(|view| view.select.is_some() || !self.model.viewer_comments(id).is_empty())
+        let tray = !self.model.space_comments().is_empty() || self.model.space_discarded().is_some();
+        typing || view.is_some_and(|view| view.select.is_some() || tray)
+    }
+
+    /// Viewer `id`'s rows as a comment quotes them: a file's lines, a diff's rows with their sign
+    /// (`+`, `-`, ` `) or its hunk's header.
+    fn row_texts(&self, id: PaneId, rows: Option<[u32; 2]>) -> Option<Vec<String>> {
+        let range = |n: usize| match rows {
+            Some([a, b]) => a as usize..b as usize + 1,
+            None => 0..n,
+        };
+        match &self.viewers.get(&id)?.body {
+            Body::Lines(lines, ..) => lines.get(range(lines.len())).map(<[String]>::to_vec),
+            Body::Diff(patch, _) => Some(
+                patch
+                    .rows
+                    .get(range(patch.rows.len()))?
+                    .iter()
+                    .map(|row| match row {
+                        review::Row::Hunk { old, new, .. } => format!("@@ -{old} +{new}"),
+                        review::Row::Line { sign, text, .. } => {
+                            let mark = match sign {
+                                Sign::Added => '+',
+                                Sign::Removed => '-',
+                                _ => ' ',
+                            };
+                            format!("{mark}{text}")
+                        }
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The file's line viewer `id`'s `row` is, from 1: a diff's by its numbers (the new side's,
+    /// else the old's); none for a hunk's header.
+    fn row_line(&self, id: PaneId, row: u32) -> Option<u32> {
+        match self.viewers.get(&id).map(|view| &view.body) {
+            Some(Body::Diff(patch, _)) => match patch.rows.get(row as usize) {
+                Some(review::Row::Line { old, new, .. }) => new.or(*old),
+                _ => None,
+            },
+            _ => Some(row + 1),
+        }
+    }
+
+    /// The file's first and last line `rows` are.
+    fn rows_lines(&self, id: PaneId, [first, last]: [u32; 2]) -> Option<[u32; 2]> {
+        let line = |row| self.row_line(id, row);
+        Some([(first..=last).find_map(line)?, (first..=last).rev().find_map(line)?])
+    }
+
+    /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
+    pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+        let quote = self.row_texts(pane, Some(rows))?;
+        Some(Action::DiffCommentQuote { pane, rows, quote, lines: self.rows_lines(pane, rows) })
+    }
+
+    /// `Effect::CommentsAnchor`: where viewer `pane`'s comments' quotes are in what it read.
+    pub(crate) fn comments_anchor(&self, pane: PaneId) -> Option<Action> {
+        let texts = self.row_texts(pane, None)?;
+        let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
+            .map(|c| {
+                let rows = ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
+                let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
+                ottospace_core::model::diff_comments::Anchored { id: c.id, rows, lines }
+            })
+            .filter(|to| {
+                let was = self.model.diff_comments.iter().find(|c| c.id == to.id);
+                was.is_some_and(|c| to.rows != Some(c.rows) || c.outdated || to.lines != c.lines)
+            })
+            .collect();
+        (!moved.is_empty()).then_some(Action::DiffCommentsAnchored { pane, moved })
     }
 
     /// Over the viewer's foot: the comment being typed, else the one the selection is on, else
@@ -832,7 +937,6 @@ impl Workspace {
         if !self.comment_foot_shows(id) {
             return None;
         }
-        let comments = self.model.viewer_comments(id);
         let picked = self.model.viewer(id).and_then(|view| view.selected());
         let on = self.model.selected_comment(id);
         let said: gpui::AnyElement = if typing {
@@ -851,24 +955,30 @@ impl Workspace {
                 .into_any_element()
         } else if picked.is_some() {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
-        } else if !comments.is_empty() {
-            let n = comments.len();
-            let said = format!("{n} comment{} · ]n next · V selects", if n == 1 { "" } else { "s" });
-            div().text_color(rgb(theme::MUTED)).child(said).into_any_element()
+        } else if !self.model.space_comments().is_empty() {
+            self.comment_tray(cx).into_any_element()
+        } else if let Some(gone) = self.model.space_discarded() {
+            let n = gone.count;
+            let said = format!("{n} comment{} discarded", if n == 1 { "" } else { "s" });
+            let undo =
+                tray_button("Undo", false, &self.marks, 2).on_click(cx.listener(|this, _, window, cx| {
+                    drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx))
+                }));
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_2()
+                .text_color(rgb(theme::MUTED))
+                .child(said)
+                .child(undo)
+                .into_any_element()
         } else {
             return None;
         };
-        // Lines, not rows: a diff's by its rows' numbers (the new side's, else the old's).
-        let line = |row: u32| match self.viewers.get(&id).map(|view| &view.body) {
-            Some(Body::Diff(patch, _)) => match patch.rows.get(row as usize) {
-                Some(review::Row::Line { old, new, .. }) => new.or(*old),
-                _ => None,
-            },
-            _ => Some(row + 1),
-        };
-        let rows = picked.and_then(|[first, last]| {
-            let (first, last) = ((first..=last).find_map(line)?, (first..=last).rev().find_map(line)?);
-            Some(if first == last { format!("{first}") } else { format!("{first}–{last}") })
+        let rows = picked.and_then(|rows| self.rows_lines(id, rows)).map(|[first, last]| match first == last {
+            true => format!("{first}"),
+            false => format!("{first}–{last}"),
         });
         Some(
             div()
@@ -930,14 +1040,38 @@ impl Workspace {
                 "frame": view.frame.get(),
             }),
         };
-        let all: serde_json::Map<String, serde_json::Value> =
-            self.viewers.iter().map(|(id, view)| (id.to_string(), drawn(*id, view))).collect();
+        // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
+        let tray = |id: PaneId| {
+            std::env::var_os("OTTOSPACE_E2E")?;
+            (self.model.focused == Some(id) && self.comment_foot_shows(id)).then_some(())?;
+            let marks = self.marks.borrow();
+            let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
+            Some(serde_json::json!({ "send": at(0), "discard": at(1), "undo": at(2) }))
+        };
+        let all: serde_json::Map<String, serde_json::Value> = self
+            .viewers
+            .iter()
+            .map(|(id, view)| {
+                let mut shape = drawn(*id, view);
+                shape["tray"] = serde_json::json!(tray(*id));
+                (id.to_string(), shape)
+            })
+            .collect();
         serde_json::Value::Object(all)
     }
 }
 
-/// A diff's rows (`review`): a hunk's start says the unchanged lines folded before it; a line
-/// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
+/// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).
+fn tray_button(label: &'static str, primary: bool, marks: &crate::Marks, at: u8) -> gpui::Stateful<gpui::Div> {
+    let kind = match primary {
+        true => crate::ui::Button::Primary(label.into()),
+        false => crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+    };
+    crate::ui::button(("comment-tray", at as usize), kind, crate::ui::State::Rest)
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(crate::shown_mark(marks, crate::Mark::CommentTray(at)))
+}
+
 /// Blank rows after a viewer's last, while the comment foot is over them: it covers no line.
 const FOOT_ROWS: usize = 3;
 
@@ -962,6 +1096,8 @@ impl RowNotes {
     }
 }
 
+/// A diff's rows (`review`): a hunk's start says the unchanged lines folded before it; a line
+/// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
 fn diff_rows(
     id: PaneId,
     patch: Rc<review::Patch>,

@@ -21,6 +21,7 @@ use crate::layout_file;
 use crate::listen::Heard;
 use crate::marks::{Mark, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
+use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
@@ -2066,6 +2067,25 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
+    |g| {
+        let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
+        let quote = (0..=n + u32::from(g.rng.one_in(6))).map(|i| format!("+line {i}")).collect();
+        let lines = g.rng.coin().then_some([a + 1, a + n + 1]);
+        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines }
+    },
+    |g| {
+        let moved = (0..g.rng.below(3))
+            .map(|_| {
+                let at = g.rng.below(50) as u32;
+                let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
+                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None }
+            })
+            .collect();
+        Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
+    },
+    |_| Action::DiffCommentsSend,
+    |_| Action::DiffCommentsDiscard,
+    |_| Action::DiffCommentsUndo,
     |g| Action::ChangesBase {
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
@@ -4173,6 +4193,13 @@ fn check(m: &Model) -> Result<(), String> {
     ids.sort_unstable();
     ids.dedup();
     ensure!(ids.len() == m.diff_comments.len(), "two comments share an id");
+    for gone in &m.comments_discarded {
+        let there = m.spaces.iter().any(|space| space.of == gone.space);
+        ensure!(gone.count > 0 && m.now < gone.until && there, "discarded comments kept: {gone:?}");
+    }
+    let gone = &m.comments_discarded;
+    let twice = gone.iter().enumerate().any(|(i, one)| gone[..i].iter().any(|other| other.space == one.space));
+    ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
         let on = m.features.on(crate::features::Feature::DiffComments);
         ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);
@@ -6752,6 +6779,17 @@ impl Run {
                 Effect::ChooseFile { .. } => {
                     ensure!(matches!(action, Action::PickerChoose { .. }), "{action:?} asked for a file");
                 }
+                // A quote asked for the comment being written on the selection, of its rows.
+                Effect::CommentQuote { pane, rows } => {
+                    let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
+                    let picked = m.viewers.get(pane).and_then(|view| view.selected()) == Some(*rows);
+                    ensure!(writing && picked, "{action:?} asked a quote of {rows:?} in {pane}");
+                }
+                // After a read, a kept comment or Undo: a viewer that draws comments has some.
+                Effect::CommentsAnchor { pane } => {
+                    let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
+                    ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
+                }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
                     ensure!(file && m.viewer(*pane).is_some(), "{action:?} reads a file into pane {pane}, no viewer");
@@ -8007,6 +8045,7 @@ fn code(sent: &Envelope) -> String {
         "Saved",
         "ScreenWindow",
         "Arm",
+        "Anchored",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("verb", "Verb"),
