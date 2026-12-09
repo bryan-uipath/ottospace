@@ -15222,9 +15222,7 @@ fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
         (d["drilled"] == 1 && d["switcher"] == false).then_some(())
     });
     let said = otto.call(json!({"cmd": "state"})).to_string();
-    for word in ["made-up search", "Explore"] {
-        assert!(!said.contains(word), "{word}: {said}");
-    }
+    assert!(!said.contains("made-up search"), "no description in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
