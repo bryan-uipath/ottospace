@@ -557,7 +557,7 @@ pub struct Head {
     pub pulled: bool,
     /// Room under it for the native strip drawn over the page (the context dot).
     pub strip: bool,
-    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station, time, Snooze and Done.
     pub collapsed: bool,
 }
 
@@ -1032,9 +1032,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || name == "dial")
+                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
             (pressable && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
@@ -1712,7 +1712,12 @@ mod tests {
         if let Some(head) = view.head.as_mut() {
             head.collapsed = true;
         }
-        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-chat"}).to_string(), &view, "k").is_err());
+        // Done stays: the header is its only place.
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k"),
+            Ok(Ask::Head("talk-done".into()))
+        );
         assert_eq!(
             ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
             Ok(Ask::Head("dial".into()))

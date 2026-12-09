@@ -542,7 +542,16 @@
     return bar;
   }
 
-  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, ⌄ opens it.
+  // A header button, by its native id: its words, key hint and hover.
+  function act(c) {
+    const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
+    a.title = c.tip;
+    if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
+    return a;
+  }
+
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
+  // (the header is their only place), ⌄ opens it.
   function compact(h) {
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
@@ -550,6 +559,7 @@
     const s = h.status;
     row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
+    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
     row.appendChild(open);
     const bar = ctxBar(h);
@@ -586,12 +596,7 @@
       term.title = "Show this conversation natively, or in the CLI's own terminal";
     }
     const acts = r3.appendChild(el("span", "acts"));
-    for (const c of h.controls) {
-      const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
-      a.title = c.tip;
-      if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
-      acts.appendChild(a);
-    }
+    for (const c of h.controls) acts.appendChild(act(c));
     return box;
   }
 

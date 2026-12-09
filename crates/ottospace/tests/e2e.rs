@@ -15118,6 +15118,20 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
         (head["key"] == "need:you").then_some(head)
     });
     assert_eq!((&head["state"], &head["wait"]), (&json!("need"), &json!(["you"])), "{head}");
+    // Collapsed (⌘⇧A), the header keeps Snooze and Done, their only place; the rest goes.
+    otto.user_key("cmd-shift-a");
+    let ids = |o: &Otto| o.controls().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let kept = otto
+        .wait_for("the header collapsed", |o| Some(ids(o)).filter(|ids| !ids.iter().any(|id| id == "talk:talk-close")));
+    let finish = head["controls"].as_array().cloned().unwrap_or_default();
+    let finish: Vec<_> =
+        finish.iter().filter_map(Value::as_str).filter(|c| matches!(*c, "talk-snooze" | "talk-done")).collect();
+    assert!(finish.contains(&"talk-done"), "{head}");
+    for id in finish {
+        assert!(kept.contains(&format!("talk:{id}")), "{id}: {kept:?}");
+    }
+    otto.user_key("cmd-shift-a");
+    otto.wait_for("the header open", |o| ids(o).iter().any(|id| id == "talk:talk-close").then_some(()));
     // A client's click on ⇥ reaches no page; the user's folds the drawer into its rail.
     let fold = otto.control("talk:talk-close");
     otto.click(at(fold, 0.5, 0.5), 1);
@@ -15927,21 +15941,24 @@ fn finish(o: &Otto) -> Value {
     o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone()
 }
 
-/// The newest task's chat has a reply and no turn runs: its agent answered and idles.
-fn answered(o: &Otto) -> bool {
+/// The state and the chat of the conversation on show (`state.talk.task`).
+fn shown_chat(o: &Otto) -> (Value, Value) {
     let state = o.call(json!({"cmd": "state"}));
-    let chats = state["drawer"]["native"]["chats"].as_object().cloned().unwrap_or_default();
-    let newest = chats.iter().max_by_key(|(key, _)| key.parse::<u64>().unwrap_or_default());
-    newest
-        .is_some_and(|(_, chat)| chat["replies"].as_array().is_some_and(|r| !r.is_empty()) && chat["working"].is_null())
+    let task = state["state"]["talk"]["task"].as_u64().map(|id| id.to_string()).unwrap_or_default();
+    let chat = state["drawer"]["native"]["chats"][task.as_str()].clone();
+    (state, chat)
 }
 
-/// The newest task's chat is mid-turn.
+/// The chat on show has a reply and no turn runs: its agent answered and idles.
+fn answered(o: &Otto) -> bool {
+    let (_, chat) = shown_chat(o);
+    chat["replies"].as_array().is_some_and(|r| !r.is_empty()) && chat["working"].is_null()
+}
+
+/// The chat on show is mid-turn: its Later and Done.
 fn mid_turn(o: &Otto) -> Option<Value> {
-    let state = o.call(json!({"cmd": "state"}));
-    let chats = state["drawer"]["native"]["chats"].as_object().cloned().unwrap_or_default();
-    let newest = chats.iter().max_by_key(|(key, _)| key.parse::<u64>().unwrap_or_default());
-    newest.filter(|(_, chat)| !chat["working"].is_null()).map(|_| state["drawer"]["finish"].clone())
+    let (state, chat) = shown_chat(o);
+    (chat.is_object() && !chat["working"].is_null()).then(|| state["drawer"]["finish"].clone())
 }
 
 fn task_state(o: &Otto) -> Value {

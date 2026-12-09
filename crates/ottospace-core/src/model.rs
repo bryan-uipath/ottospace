@@ -2359,8 +2359,7 @@ pub enum Action {
     TaskStop {
         id: Subject,
     },
-    /// ✓ Done in a task's conversation header (mid-turn too), ⌘↵ in it while it idles, or its offer
-    /// under the last reply: the task is done, its agent stopped, it leaves the rail; the toast's
+    /// ✓ Done in a task's conversation header (mid-turn too), or ⌘↵ in it while it idles: the task is done, its agent stopped, it leaves the rail; the toast's
     /// Undo brings it back. Only the user's.
     TaskDone {
         id: TaskId,

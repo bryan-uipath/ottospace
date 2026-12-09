@@ -5,7 +5,7 @@ conversation. Since 2026-11-29 two choices: "I'm completely done", and "keep wor
 back to me with the next thing that needs my input". Later (stop the agent, park the task) is
 gone: it did not say how long, or whether it comes back.
 
-- **Snooze** (header and the offer, while the agent runs; `TaskAwait`): off the rail and out of
+- **Snooze** (the header, while the agent runs; `TaskAwait`): off the rail and out of
   front, its agent left running (`Finishing::snoozed`, with whether it has worked since). Back on
   the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
   since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
@@ -63,7 +63,7 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   once the removal is answered. A done task opened again (Done today) gets it back the same way,
   and its session goes on once it is (`Finishing::resume`).
 - Done while git still makes it: removed once made (`late_worktree`).
-- Done's tip (`done_tip`, the header's ✓ Done and the offer's) says it first, from the same
+- Done's tip (`done_tip`, the header's ✓ Done) says it first, from the same
   check (`done_worktree`): removes it unless it has changes (git's answer is not known before),
   keeps it and why, "once made" while git still makes it, or names a worktree it works in and
   Done never touches: one it made and changed since (branch switched), or one it did not make.
