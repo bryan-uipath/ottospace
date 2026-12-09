@@ -705,7 +705,7 @@ const TITLED_SPACE: f32 = 150.;
 const MAX_SPACE: f32 = 220.;
 /// Narrower than this, a space not selected has no ×.
 const NARROW_SPACE: f32 = 100.;
-/// Home's item on the top row: a house.
+/// Home's house, over the welcome screen's heading.
 const HOME_ICON: &str = "icons/home.svg";
 /// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
 const FILL_ICONS: [&str; 2] = ["icons/fill-expand.svg", "icons/fill-collapse.svg"];
@@ -9101,7 +9101,7 @@ impl Workspace {
                 if temporary { format!("{title} · {}", workbook::TEMPORARY_TIP) } else { title.clone() }.into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
-            // Home's house, a task's badge, a lone app's icon, a workbook's glyph; a session's chat
+            // A task's badge, a lone app's icon, a workbook's glyph; a session's chat
             // none. Which one is the core's (`Model::glyph`).
             let glyph = self.model.glyph(&of);
             let lead = match (&glyph, &of) {
@@ -9166,7 +9166,7 @@ impl Workspace {
                 (_, Owner::Session { .. }) if small => Some(div().child(letters[place].clone()).into_any_element()),
                 _ => None,
             };
-            let hide = Some(
+            let hide = (!small && (on || share >= NARROW_SPACE)).then(|| {
                 div()
                     .id(("space-hide", place))
                     .flex_none()
@@ -9190,8 +9190,8 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.hide_space(Some(place), window, cx);
-                    })),
-            );
+                    }))
+            });
             // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
             let dots = match &of {
                 Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
@@ -9288,7 +9288,7 @@ impl Workspace {
                 )
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
-                .children(hide.filter(|_| !small && (on || share >= NARROW_SPACE)))
+                .children(hide)
                 // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
                 .child(
                     self.controls.mark_key(

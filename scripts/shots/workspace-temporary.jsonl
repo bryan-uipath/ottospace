@@ -5,7 +5,7 @@
 {"click":"top:new_workspace"}
 {"cmd":"section","section":"workbook"}
 {"shot":"muted"}
-{"hover":"space:1","at":[0.5,0.5]}
+{"hover":"space:0","at":[0.5,0.5]}
 {"shot":"tip"}
 {"click":"space-menu:2"}
 {"shot":"top-menu-keep"}
@@ -15,5 +15,5 @@
 {"shot":"menu-keep"}
 {"click":"row-menu:1"}
 {"shot":"kept"}
-{"click":"space-hide:2"}
+{"click":"space-hide:1"}
 {"shot":"closed"}

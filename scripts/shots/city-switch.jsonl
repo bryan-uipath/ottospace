@@ -17,10 +17,10 @@
 {"until":"city.picture"}
 {"settle":1500}
 {"record":"start"}
-{"click":"space:1"}
-{"sleep_ms":900}
-{"click":"space:2"}
+{"click":"space:0"}
 {"sleep_ms":900}
 {"click":"space:1"}
+{"sleep_ms":900}
+{"click":"space:0"}
 {"sleep_ms":900}
 {"shot":"after"}

@@ -1350,8 +1350,8 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     assert_eq!(state()["state"]["back_to"], 1);
 
     // The window takes a title the rules say to leave alone: it is not captured again. (Back to
-    // the pane's space, after Home: the workspace made for the app.)
-    key("cmd-ctrl-2");
+    // the pane's space: the workspace made for the app.)
+    key("cmd-ctrl-1");
     canary.call(json!({"cmd": "retitle", "index": 0, "title": "Private notes"}));
     let refused = wait_for("the capture to be refused", || {
         let mut stream = UnixStream::connect(&otto.socket).ok()?;
@@ -1395,9 +1395,9 @@ fn a_workbook_hosts_its_apps_window_again_beside_its_terminal() {
     // The app's window beside a terminal, saved by the user's key under the tab's name. The
     // workspace made for the app alone shows the app on the top row; with the terminal, its name.
     let alone = otto.call(json!({"cmd": "open_app", "name": CANARY}));
-    assert_eq!(alone["spaces"][1]["glyph"], json!({"kind": "app", "name": CANARY}), "{}", alone["spaces"]);
+    assert_eq!(alone["spaces"][0]["glyph"], json!({"kind": "app", "name": CANARY}), "{}", alone["spaces"]);
     let beside = otto.call(json!({"cmd": "split"}));
-    assert_eq!(beside["spaces"][1]["glyph"], json!({"kind": "name"}));
+    assert_eq!(beside["spaces"][0]["glyph"], json!({"kind": "name"}));
     user_key("cmd-shift-s");
     let saved = user_key("enter");
     let book = &saved["workbooks"][0];

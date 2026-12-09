@@ -6400,6 +6400,8 @@ impl Model {
             {
                 Some(false)
             }
+            // A cycle with one space on the row goes nowhere: it leaves the box as it is.
+            Action::SpaceCycle { .. } => None,
             Action::WorkbookOpen { .. } => Some(false),
             Action::RepoClick { path, .. } if self.repo_space(path, true).is_some() => Some(false),
             // A mark that opens nothing takes no keyboard.
@@ -6413,7 +6415,6 @@ impl Model {
             Action::SelectTab { .. }
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
-            | Action::SpaceCycle { .. }
             | Action::TalkFront { .. }
             | Action::TalkCycle { .. }
             | Action::RailSelect { .. }
@@ -17041,6 +17042,16 @@ mod tests {
         assert_eq!(m.space(), &b);
         m.update(Action::SpaceHide { index: None });
         assert_eq!((m.space(), m.shown_spaces().len()), (&Owner::Home, 0));
+        // From Home, a cycle to the one space left changes space: what a client may not do under the user's typing.
+        m.update(Action::WorkbookNew { uid: "00000000000000e3".into() });
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        assert!(m.changes_space(&Action::SpaceCycle { delta: 1 }));
+        m.update(Action::SpaceSelect { index: 0 });
+        assert!(!m.changes_space(&Action::SpaceCycle { delta: 1 }));
+        // There, the user's draft stays: a cycle that goes nowhere puts nothing aside.
+        m.update(Action::OpenCompose { text: "half".into() });
+        m.update(Action::SpaceCycle { delta: 1 });
+        assert_eq!(m.compose.as_ref().map(Field::text), Some("half"));
     }
 
     #[test]

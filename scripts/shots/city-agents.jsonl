@@ -3,7 +3,7 @@
 # city-agents/fixtures (read f0, a shell line, read f49): one agent (`one`), both on one file
 # (`two`, fanned), one at a shell line (`no-file`, hovering over the city), moved on (`moved`), and the
 # user's pointer on an icon (`hover`: the task's title). The city is a workspace's the user made
-# (`space:1`, next to Home) and goes back to; the user folds the chat first.
+# (`space:0`, the first on the row) and goes back to; the user folds the chat first.
 {"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
@@ -23,7 +23,7 @@
 {"click": "task:2", "at": [0.3, 0.3]}
 {"click": "talk:talk-start"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
-{"click": "space:1"}
+{"click": "space:0"}
 {"until": "city.agents.1.fan", "is": [1, 2], "timeout_ms": 30000}
 {"settle": 500}
 {"shot": "two"}

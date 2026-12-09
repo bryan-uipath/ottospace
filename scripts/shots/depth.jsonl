@@ -12,7 +12,7 @@
 {"cmd":"key","keys":"cmd-shift-s","as":"user"}
 {"settle":300}
 {"click":"top:new_workspace"}
-{"click":"space:1"}
+{"click":"space:0"}
 {"cmd":"select_tab","index":1}
 {"settle":500}
 {"click":"workbook-fold:1"}

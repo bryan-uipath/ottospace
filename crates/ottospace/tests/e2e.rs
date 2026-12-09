@@ -2925,8 +2925,8 @@ fn the_new_task_box_files_a_line() {
     // ⌘1… count the selected space's tabs; ⌘⌃1… the spaces on the top row.
     assert_eq!(key("cmd-1")["state"]["active"], 2);
     assert_eq!(key("cmd-4")["state"]["active"], 2, "three tabs: ⌘4 does nothing");
-    assert_eq!(key("cmd-ctrl-2")["state"]["active"], 0, "the workspace's one tab");
-    assert_eq!(key("cmd-ctrl-4")["state"]["active"], 2, "task 1's space, on the tab it showed last");
+    assert_eq!(key("cmd-ctrl-1")["state"]["active"], 0, "the workspace's one tab");
+    assert_eq!(key("cmd-ctrl-3")["state"]["active"], 2, "task 1's space, on the tab it showed last");
     assert_eq!(key("cmd-3")["state"]["active"], 4);
     // A tab that is gone is refused; one named is ignored: only the user moves a tab to a task.
     assert_eq!(otto.raw(r#"{"cmd":"task_add","title":"x","tab":99}"#)["ok"], false);
@@ -8470,15 +8470,7 @@ fn plus_makes_a_new_empty_temporary_workspace_each_time_back_after_a_restart_whi
         // space (one order: the list's).
         let made = otto.user_click(plus);
         assert_eq!(names(&made), ["Workspace 2"]);
-        assert_eq!(
-            row(&made),
-            [
-                ("home".into(), false, json!([])),
-                ("workbook".into(), true, json!([0])),
-                ("task".into(), false, json!([1]))
-            ],
-            "{made}"
-        );
+        assert_eq!(row(&made), [("workbook".into(), true, json!([0])), ("task".into(), false, json!([1]))], "{made}");
         assert_eq!(
             (pane_ids(&made), &made["state"]["layout"], &made["workbook_offer"]),
             (vec![1], &Value::Null, &Value::Null)
@@ -8721,7 +8713,7 @@ fn workbook_files_named(home: &Path, names: &[&str]) {
     }
 }
 
-/// The top row's spaces shown, by kind and id: `workbook:2`, Home first.
+/// The top row's spaces shown, by kind and id: `workbook:2`.
 fn row_of(reply: &Value) -> Vec<String> {
     let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
     let shown = spaces.iter().filter(|space| space["hidden"] == false);
@@ -8750,11 +8742,11 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     }
     let before = otto.drawn();
     let row = row_of(&before);
-    assert_eq!(row.len(), 4, "Home and three: {row:?}");
+    assert_eq!(row.len(), 3, "three: {row:?}");
     let space = |reply: &Value, place: usize| rect(&reply["space_rects"][place]);
 
     // A client's drag moves nothing: the order is the user's.
-    let (first, third) = (space(&before, 1), space(&before, 3));
+    let (first, third) = (space(&before, 0), space(&before, 2));
     let (from, to) = (at(first, 0.5, 0.5), [third[0] + third[2] - 4.0, first[1] + first[3] / 2.0]);
     let refused = otto.drag(from, to);
     assert_eq!((row_of(&refused), &refused["state"]["reorder"]), (row.clone(), &Value::Null));
@@ -8766,9 +8758,9 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     mouse("down", from);
     mouse("move", [from[0] + 20.0, from[1]]);
     let carried = mouse("move", to);
-    assert_eq!(carried["state"]["reorder"]["to"], 3, "{}", carried["state"]["reorder"]);
+    assert_eq!(carried["state"]["reorder"]["to"], 2, "{}", carried["state"]["reorder"]);
     assert_eq!(carried["space_rects"][0], Value::Null, "the carried tab is drawn");
-    let (bar, last) = (rect(&carried["reorder_bar"]), space(&carried, 3));
+    let (bar, last) = (rect(&carried["reorder_bar"]), space(&carried, 2));
     assert!((bar[0] + bar[2] - last[0] - last[2]).abs() < 1.0, "bar {bar:?}, last tab {last:?}");
     let escaped = otto.user_key("escape");
     assert_eq!((&escaped["state"]["reorder"], &escaped["reorder_bar"]), (&Value::Null, &Value::Null));
@@ -8777,7 +8769,7 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
 
     // The user's: two places right, the window where it was.
     let dropped = otto.user_drag(from, to);
-    let moved = vec![row[0].clone(), row[2].clone(), row[3].clone(), row[1].clone()];
+    let moved = vec![row[1].clone(), row[2].clone(), row[0].clone()];
     assert_eq!((row_of(&dropped), &dropped["state"]["reorder"]), (moved.clone(), &Value::Null));
     assert_eq!(otto.drawn()["window"], before["window"]);
 
@@ -8785,9 +8777,9 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     let plus = otto.control("top:new_workspace");
     let empty = [plus[0] + plus[2] + 30.0, plus[1] + plus[3] / 2.0];
     mouse("down", empty);
-    let over = mouse("move", at(space(&before, 1), 0.5, 0.5));
+    let over = mouse("move", at(space(&before, 0), 0.5, 0.5));
     assert_eq!(over["state"]["reorder"], Value::Null);
-    let up = mouse("up", at(space(&before, 1), 0.5, 0.5));
+    let up = mouse("up", at(space(&before, 0), 0.5, 0.5));
     assert_eq!(row_of(&up), moved);
 
     // A task's tab, of no workspace, dragged between two workspaces' lands there; the list stays.
@@ -8796,8 +8788,8 @@ fn a_space_dragged_along_the_top_row_lands_there_and_the_window_stays() {
     assert_eq!(row_of(&opened).last().map(String::as_str), Some("task:1"), "{:?}", row_of(&opened));
     let shown = otto.drawn();
     let names = workspace_names(&shown);
-    let dropped = otto.user_drag(at(space(&shown, 4), 0.5, 0.5), at(space(&shown, 2), 0.1, 0.5));
-    let between = vec![moved[0].clone(), moved[1].clone(), "task:1".into(), moved[2].clone(), moved[3].clone()];
+    let dropped = otto.user_drag(at(space(&shown, 3), 0.5, 0.5), at(space(&shown, 1), 0.1, 0.5));
+    let between = vec![moved[0].clone(), "task:1".into(), moved[1].clone(), moved[2].clone()];
     assert_eq!((row_of(&dropped), workspace_names(&dropped)), (between, names));
     assert_eq!(otto.drawn()["window"], before["window"]);
     drop(otto);
@@ -9008,10 +9000,10 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
     let otto = Otto::launch_with("binds-2", &env);
     let again = otto.call(json!({"cmd": "state"}));
     let its = json!({"kind": "task", "id": task});
-    assert_eq!((&again["workbooks"][0]["task"], &row(&again)[1].0, row(&again)[1].1.len()), (&json!(task), &its, 2));
+    assert_eq!((&again["workbooks"][0]["task"], &row(&again)[0].0, row(&again)[0].1.len()), (&json!(task), &its, 2));
     let panes = pane_ids(&again).len();
     let freed = otto.call(json!({"cmd": "task_dismiss", "id": task}));
-    assert_eq!((&freed["workbooks"][0]["task"], &row(&freed)[1].0, row(&freed)[1].1.len()), (&Value::Null, &book, 2));
+    assert_eq!((&freed["workbooks"][0]["task"], &row(&freed)[0].0, row(&freed)[0].1.len()), (&Value::Null, &book, 2));
     assert_eq!((pane_ids(&freed).len(), row(&freed).len()), (panes, row(&again).len()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
@@ -9894,22 +9886,22 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     let home = user_folder("pinned", &settings.to_string());
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("pinned", &env);
-    // Two workspaces with a terminal each: A (index 1) and B (index 2), B on show.
+    // Two workspaces with a terminal each: A (index 0) and B (index 1), B on show.
     for _ in 0..2 {
         otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
         otto.user_key("cmd-d");
     }
     let of = |reply: &Value, index: usize| reply["spaces"][index]["of"].clone();
     let shown = otto.call(json!({"cmd": "select_space", "index": 0}));
-    let (a, b) = (of(&shown, 1), of(&shown, 2));
+    let (a, b) = (of(&shown, 0), of(&shown, 1));
     otto.user_key("cmd-n");
     let typed = otto.user_key("o n e");
     assert_eq!((&typed["compose_target"]["space"], &typed["compose_target"]["elsewhere"]), (&a, &json!(false)));
     // A client's switch waits behind the box; the user's click on B keeps it, still A's, and it says so.
     otto.call(json!({"cmd": "select_space", "index": 1}));
     assert_eq!(otto.drawn()["compose_target"]["elsewhere"], false, "a client's switch waits");
-    // By ⌘⌃3. Follow-up: a click on B is outside the box over the panes, and folds it.
-    let theirs = otto.user_key("cmd-ctrl-3");
+    // By ⌘⌃2. Follow-up: a click on B is outside the box over the panes, and folds it.
+    let theirs = otto.user_key("cmd-ctrl-2");
     let target = &theirs["compose_target"];
     assert_eq!((&target["space"], &target["elsewhere"], &theirs["compose_host"]), (&a, &json!(true), &json!("drawer")));
     assert_eq!(theirs["state"]["compose"], "one", "the line kept");
@@ -9918,13 +9910,13 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     // ↵: the task is in A, and A is on show.
     let started = otto.user_key("enter");
     let task = started["state"]["talk"]["task"].as_u64().expect("the task");
-    assert_eq!(of(&started, 1), json!({"kind": "task", "id": task}), "{}", started["spaces"]);
-    assert_eq!((of(&started, 2), &started["compose_target"]), (b.clone(), &Value::Null));
+    assert_eq!(of(&started, 0), json!({"kind": "task", "id": task}), "{}", started["spaces"]);
+    assert_eq!((of(&started, 1), &started["compose_target"]), (b.clone(), &Value::Null));
     assert!(name.starts_with("Workspace"), "{name}");
     // Again, the user goes to B; their Switch brings the box there: ↵ starts it in B.
     otto.user_key("cmd-n");
     otto.user_key("t w o");
-    let pinned = otto.user_key("cmd-ctrl-3");
+    let pinned = otto.user_key("cmd-ctrl-2");
     let switch = at(rect(&pinned["compose_target"]["switch"]), 0.5, 0.5);
     let refused = otto.click(switch, 1);
     assert_eq!(
@@ -9936,7 +9928,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     assert_eq!((&switched["compose_target"]["space"], &switched["compose_target"]["elsewhere"]), (&b, &json!(false)));
     assert!(switched["compose_target"]["switch"].is_null(), "no line");
     let second = otto.user_key("enter")["state"]["talk"]["task"].as_u64().expect("the second task");
-    assert_eq!(of(&otto.drawn(), 2), json!({"kind": "task", "id": second}));
+    assert_eq!(of(&otto.drawn(), 1), json!({"kind": "task", "id": second}));
     // Opened from B's conversation, the user goes to A, then Esc: A's conversation has the keys,
     // and what they type reaches its agent.
     let talk = otto.drawn()["state"]["talk"].clone();
@@ -9945,7 +9937,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     }
     otto.user_key("cmd-n");
     otto.user_key("x");
-    otto.user_key("cmd-ctrl-2");
+    otto.user_key("cmd-ctrl-1");
     let back = otto.user_key("escape");
     let talk = &back["state"]["talk"];
     assert_eq!((&back["state"]["compose"], &talk["task"], &talk["keys"]), (&Value::Null, &json!(task), &json!(true)));
@@ -10457,7 +10449,9 @@ fn a_new_workspace_keeps_what_is_open_in_it_when_closed_and_after_a_restart() {
     let workbooks = |otto: &Otto| drop(otto.call(json!({"cmd": "section", "section": "workbook", "as": "user"})));
     let selected = |reply: &Value| -> Value {
         let spaces = reply["spaces"].as_array().cloned().unwrap_or_default();
-        spaces.iter().find(|s| s["selected"] == true).map(|s| s["of"]["kind"].clone()).unwrap_or_default()
+        let on = spaces.iter().find(|s| s["selected"] == true).map(|s| s["of"]["kind"].clone());
+        // Home is off the row: none selected there.
+        on.unwrap_or_else(|| if reply["home"].is_object() { json!("home") } else { Value::Null })
     };
     let body = |otto: &Otto| {
         let drawn = otto.drawn();
@@ -10975,12 +10969,12 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     assert_eq!((&open["state"]["talk"]["open"], &open["agent_chip"]), (&json!(true), &Value::Null), "open: no chip");
 
     // Closed by the user: the chip, with what the agent does. One tab, so no second row: it
-    // is on the top row, right of the spaces (Home, the workspace, the task's). Whole, also in
+    // is on the top row, right of the spaces (the workspace, the task's). Whole, also in
     // CI's 1024-wide window: the spaces' share leaves it room (`chip_reserve`).
     let closed = otto.user_key("cmd-shift-r");
     let chip = closed["agent_chip"].clone();
     let said = json!([chip["task"], chip["space"], chip["state"], chip["line"], chip["short"]]);
-    assert_eq!(said, json!([1, 2, "running", "Working", false]), "{chip}");
+    assert_eq!(said, json!([1, 1, "running", "Working", false]), "{chip}");
     let (drawn, space) = (rect(&chip["rect"]), rect(&closed["space_rects"][1]));
     assert!(drawn[1] >= space[1] && drawn[1] + drawn[3] <= space[1] + space[3], "{drawn:?} on the top row {space:?}");
     assert!(drawn[0] >= space[0] + space[2], "{drawn:?} right of the spaces {space:?}");
@@ -11110,13 +11104,13 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     otto.user_key("cmd-l");
 
     // One selection: the drawer is on the selected space's agent, none on a workspace's.
-    let shown = otto.user_key("cmd-ctrl-2");
+    let shown = otto.user_key("cmd-ctrl-1");
     assert_eq!((&shown["state"]["active"], &shown["state"]["talk"]), (&json!(0), &Value::Null));
-    let shown = otto.user_key("cmd-ctrl-4");
+    let shown = otto.user_key("cmd-ctrl-3");
     assert_eq!((&shown["state"]["talk"]["task"], &shown["state"]["talk"]["open"]), (&json!(1), &json!(true)));
     // Closed, it stays closed.
     otto.user_key("cmd-shift-r");
-    let closed = otto.user_key("cmd-ctrl-5");
+    let closed = otto.user_key("cmd-ctrl-4");
     assert_eq!((&closed["state"]["talk"]["open"], &closed["state"]["talk"]["task"]), (&json!(false), &json!(2)));
     // A click on a task's row: its space, and the drawer on it.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -11125,16 +11119,16 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
 
     // The user's drag of a second-row tab onto a task on the top row moves it there.
     otto.user_key("cmd-shift-r");
-    otto.user_key("cmd-ctrl-3");
+    otto.user_key("cmd-ctrl-2");
     otto.user_key("cmd-t");
     let from = rect(&otto.drawn()["tabs"][1]);
     let dragged = otto.user_drag(at(from, 0.5, 0.5), at(otto.control("space:3"), 0.5, 0.5));
     let moved = dragged["state"]["tabs"].as_array().unwrap().iter().find(|t| t["id"] == mine.0["id"]).cloned();
     assert_eq!(moved.map(|t| t["space"].clone()), Some(task(2)), "{}", dragged["spaces"]);
     let counts = |at: usize| dragged["spaces"][at]["tabs"].as_array().map(Vec::len);
-    assert_eq!((counts(2), counts(4)), (Some(1), Some(2)), "{}", dragged["spaces"]);
+    assert_eq!((counts(1), counts(3)), (Some(1), Some(2)), "{}", dragged["spaces"]);
     // Hidden, a space leaves the row and its agent goes on; its row in Tasks brings it back.
-    let hidden = otto.call(json!({"cmd": "hide_space", "index": 3}));
+    let hidden = otto.call(json!({"cmd": "hide_space", "index": 2}));
     assert_eq!((&hidden["spaces"][2]["hidden"], &hidden["state"]["agents"]), (&json!(true), &json!([1, 2])));
     // The row chosen before closed Tasks: the user opens it again.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -11939,14 +11933,14 @@ fn move_tab_to_task_in_the_palette_lists_the_tasks_and_moves_the_tab() {
     otto.user_key("d o c");
     let reply = otto.user_key("enter");
     assert_eq!((tab_titles(&reply), &reply["mode"]), (vec![("Tab 1".to_string(), json!(2))], &json!("normal")));
-    assert_eq!((reply["spaces"].as_array().map(Vec::len), &reply["workbook_offer"]), (Some(2), &json!("closed")));
+    assert_eq!((reply["spaces"].as_array().map(Vec::len), &reply["workbook_offer"]), (Some(1), &json!("closed")));
     // And on to the other task: the first one's space, with no tab left, goes.
     otto.user_key("cmd-shift-p m o v e space t a b space t o enter");
     assert_eq!(names(&otto.wait_for("the tasks listed", listed)), all[..2]);
     let reply = otto.user_key("f i x enter");
     assert_eq!(tab_titles(&reply), [("Tab 1".to_string(), json!(1))]);
     let kinds: Vec<Value> = reply["spaces"].as_array().unwrap().iter().map(|s| s["of"]["kind"].clone()).collect();
-    assert_eq!(kinds, [json!("home"), json!("task")]);
+    assert_eq!(kinds, [json!("task")]);
 }
 
 #[test]
@@ -16883,7 +16877,7 @@ fn a_click_on_a_tab_switches_with_the_drawer_open() {
         "{}",
         state["state"]
     );
-    // The Tasks section closed: the top row shows Home and both spaces whole, the second row the
+    // The Tasks section closed: the top row shows both spaces whole, the second row the
     // workspace's two tabs. Each is clicked near its left edge, where its title is.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let near = |r: [f64; 4]| [r[0], r[1], r[2] * 0.4, r[3]];
@@ -16892,18 +16886,18 @@ fn a_click_on_a_tab_switches_with_the_drawer_open() {
     let active = |reply: &Value| reply["state"]["active"].clone();
 
     // The task's chat open: the task, then the workspace, and back.
-    let clicked = otto.user_click(at(space(2), 0.5, 0.5));
+    let clicked = otto.user_click(at(space(1), 0.5, 0.5));
     assert_eq!((active(&clicked), &clicked["state"]["talk"]["open"]), (json!(2), &json!(true)));
-    assert_eq!(active(&otto.user_click(at(space(1), 0.5, 0.5))), 1);
+    assert_eq!(active(&otto.user_click(at(space(0), 0.5, 0.5))), 1);
     assert_eq!(active(&otto.user_click(at(tab(0), 0.5, 0.5))), 0);
-    assert_eq!(active(&otto.user_click(at(space(2), 0.5, 0.5))), 2);
+    assert_eq!(active(&otto.user_click(at(space(1), 0.5, 0.5))), 2);
 
     // The new-task box open over the panes, half written: a click on a space goes there and the
     // box folds into the drawer's rail, kept; ⌘⇧R brings it back, for the space now shown.
     otto.user_key("cmd-n");
     otto.user_key("h a l f");
     assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_string());
-    let clicked = otto.user_click(at(space(1), 0.5, 0.5));
+    let clicked = otto.user_click(at(space(0), 0.5, 0.5));
     assert_eq!(active(&clicked), json!(0), "{}", clicked["state"]);
     let back = otto.user_key("cmd-shift-r");
     assert_eq!(back["state"]["compose"], "half", "{}", back["state"]);
@@ -17148,7 +17142,7 @@ fn a_tasks_x_hides_it_and_its_row_brings_it_back() {
         spaces.iter().map(|s| (s["hidden"].clone(), s["selected"].clone())).collect()
     };
     let (off, on, hid) = ((json!(false), json!(false)), (json!(false), json!(true)), (json!(true), json!(false)));
-    assert_eq!(row(&hidden), [off.clone(), off.clone(), hid.clone(), on.clone()]);
+    assert_eq!(row(&hidden), [off.clone(), hid.clone(), on.clone()]);
     assert_eq!(
         (&hidden["state"]["panes"], &hidden["state"]["tabs"]),
         (&before["state"]["panes"], &before["state"]["tabs"])
@@ -17156,12 +17150,12 @@ fn a_tasks_x_hides_it_and_its_row_brings_it_back() {
     // Its row brings it back where it was, selected, its terminal there.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let back = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
-    assert_eq!(row(&back), [off.clone(), off.clone(), on.clone(), off.clone()]);
+    assert_eq!(row(&back), [off.clone(), on.clone(), off.clone()]);
     assert_eq!(back["state"]["layout"], json!({"leaf": 2}));
     // ⌘⌃W hides the one on show: its right neighbour is selected.
     otto.user_key("cmd-l");
     let keyed = otto.user_key("cmd-ctrl-w");
-    assert_eq!(row(&keyed), [off.clone(), off, hid, on]);
+    assert_eq!(row(&keyed), [off, hid, on]);
 }
 
 #[test]
@@ -17615,7 +17609,7 @@ fn a_clients_split_on_home_goes_to_the_workspace_selected_last_or_makes_one() {
         (workspace_names(&first), kinds(&first), pane_ids(&first)),
         (vec!["Workspace 2".to_string()], vec![book.clone()], vec![1])
     );
-    assert_eq!(top_row(&first).iter().map(|space| space.1).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(top_row(&first).iter().map(|space| space.1).collect::<Vec<_>>(), [true]);
     // From Home again: a tab of that workspace, and no second workspace.
     assert!(otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}))["home"].is_object());
     let again = otto.call(json!({"cmd": "split"}));
@@ -17661,11 +17655,7 @@ fn an_older_layouts_first_workspace_becomes_a_kept_workspace_and_an_empty_one_ju
     };
     let upgraded = |reply: &Value| {
         let row = top_row(reply);
-        assert_eq!(
-            row,
-            [("home".to_string(), false, json!([])), ("workbook".to_string(), true, json!([0, 1]))],
-            "{reply}"
-        );
+        assert_eq!(row, [("workbook".to_string(), true, json!([0, 1]))], "{reply}");
         assert_eq!(
             (workspace_names(reply), titles(reply)),
             (vec!["Workspace".to_string()], vec![json!("notes"), json!("Tab 2")])
@@ -17699,7 +17689,7 @@ fn an_older_layouts_first_workspace_becomes_a_kept_workspace_and_an_empty_one_ju
     std::fs::write(home.join("layout.json"), empty).unwrap();
     let otto = Otto::launch_with("before-home-3", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let alone = otto.call(json!({"cmd": "state"}));
-    assert_eq!((top_row(&alone), &alone["state"]["tabs"]), (vec![("home".to_string(), true, json!([]))], &json!([])));
+    assert_eq!((top_row(&alone), &alone["state"]["tabs"]), (vec![], &json!([])));
     assert!(alone["home"].is_object() && workbook_files(&home).is_empty(), "{alone}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
@@ -17727,14 +17717,10 @@ fn a_task_started_on_home_gets_its_own_workspace() {
     assert!(!binds(&typed) && typed["compose_status"].is_string(), "it joins no workspace: {typed}");
     let started = otto.user_key("enter");
     let task = started["state"]["talk"]["task"].as_u64().expect("the drawer is on the new task");
-    // Its own space at the row's end, selected, with one empty tab; the workspace keeps its tab
-    // and Home holds none.
+    // Its own space at the row's end, selected, with one empty tab; the workspace keeps its tab.
     let row = top_row(&started);
     let kinds: Vec<&str> = row.iter().map(|space| space.0.as_str()).collect();
-    assert_eq!(
-        (kinds, row[2].1, &row[2].2, &row[0].2),
-        (vec!["home", "workbook", "task"], true, &json!([1]), &json!([]))
-    );
+    assert_eq!((kinds, row[1].1, &row[1].2, &row[0].2), (vec!["workbook", "task"], true, &json!([1]), &json!([0])));
     assert_eq!(
         (&started["spaces"][1]["of"]["id"], pane_ids(&started), &started["home"]),
         (&json!(task), vec![1], &Value::Null)

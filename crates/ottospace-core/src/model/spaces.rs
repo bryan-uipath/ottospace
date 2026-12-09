@@ -547,7 +547,8 @@ impl Model {
             Action::SpaceSelect { index } | Action::SpaceClick { index } => {
                 other(shown.get(*index).map(|space| &space.of))
             }
-            Action::SpaceCycle { .. } => shown.len() > 1,
+            // From Home, even one space on the row is another.
+            Action::SpaceCycle { .. } => shown.iter().any(|space| space.of != *self.shown_space()),
             Action::SpaceHide { index } => index.or(selected) == selected && *self.shown_space() != Owner::Home,
             Action::SpaceOpen { space: of } => other(Some(of)),
             Action::TaskGo { id } => id.is_none_or(|id| other(Some(&self.task_space(id)))),
