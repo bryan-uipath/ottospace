@@ -2239,8 +2239,8 @@ pub enum Action {
     },
     /// The composer takes the user's words for a Deny of the shown card. Only the user's.
     TalkDenyNote,
-    /// Esc in a native conversation: ends a Deny's message; while a turn runs, the first says
-    /// a second stops it; else the keyboard leaves to the workspace. Only the user's.
+    /// Esc in a native conversation: ends a Deny's message; while a turn runs, stops it; else the
+    /// keyboard leaves to the workspace. Only the user's.
     TalkEscape,
     /// Stop the shown conversation's turn; the session goes on. Only the user's.
     TalkInterrupt,

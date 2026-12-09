@@ -842,6 +842,10 @@ impl Workspace {
         if event.is_held && key == "enter" && chat.form().is_some() {
             return cx.stop_propagation();
         }
+        // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
+        if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);

@@ -99,7 +99,7 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 
 1. **Slice 1 (this):** the transcript (everything above the composer) is the page: replies as
    markdown, the user's messages, tool groups as cards with the braille meter and a row per call
-   with its icon, the working line (spinner, shimmer, time, `↓ 2.1k tokens`, esc esc to stop; the
+   with its icon, the working line (spinner, shimmer, time, `↓ 2.1k tokens`, esc to stop; the
    latest thought when the model has it). Clicks act as the native drawer's. Composer native.
 2. **Slice 2:** the composer, queue, brief and suggested reply in the page; edit diffs and local image thumbnails in the transcript. The composer keeps the
    mockup's glowing block caret (a caret element of its own, not the system's) and its cyan glow
@@ -281,7 +281,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | ⇥ | take the suggestion | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
 | ⌥1–3 | take a choice | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
 | ↑ (empty draft) | edit the last queued | 2, core `queue_key` | `the_page_composer_types_queues_and_sends_now`; `up_on_an_empty_composer_edits_the_last_queued` |
-| esc, esc esc | leave; stop the turn | 2 | e2e |
+| esc | leave, or stop the turn while one runs | 2 | e2e |
 | ⌃G | draft in the editor (`EditorOpen`) | 2 | e2e |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
