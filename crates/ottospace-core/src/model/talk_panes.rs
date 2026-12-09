@@ -35,18 +35,22 @@ impl Model {
 
     /// The kept conversations in Terminal view (`talks_kept`), each read from its session's file to
     /// show read-only (`kept_transcript`): its runner, session id and folder, for the shell's readers.
-    /// Not one drawn natively (`live`) or watched: its own transcript is its page's.
+    /// Not one drawn natively (`live`) or watched with no agent here: its own transcript is its page's.
+    /// None without `web_conversation`: no page to draw it.
     pub fn talks_kept_read(&self) -> Vec<(Subject, RunnerId, String, String)> {
+        if !self.features.on(Feature::WebConversation) {
+            return Vec::new();
+        }
         let read = |subject: Subject| {
-            let chat = self.chat(&subject);
-            if self.talk_view(&subject) != View::Terminal
-                || chat.is_some_and(|chat| chat.transcript.live || chat.transcript.watched)
-            {
+            let own = |chat: &super::chat::Chat| {
+                chat.transcript.live || (chat.transcript.watched && !self.agent_runs(&subject))
+            };
+            if self.talk_view(&subject) != View::Terminal || self.chat(&subject).is_some_and(own) {
                 return None;
             }
             let runner = self.runner_of(&subject).filter(|runner| runner.spec().attach.watch == Support::Yes)?;
             let (name, id) = self.session_of(&subject)?;
-            // Where it started, as read; else where its terminal starts it (`agent_start`).
+            // Where it started, as read; else the task's worktree or folder.
             let cwd = match self.facts(&name, &id).flatten() {
                 Some(found) => found.cwd.clone(),
                 None => {

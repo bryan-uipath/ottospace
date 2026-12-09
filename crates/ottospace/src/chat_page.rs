@@ -486,7 +486,9 @@ impl Workspace {
         let held = self.chat_page_held();
         let read: Vec<Subject> = self.model.talks_kept_read().into_iter().map(|(subject, ..)| subject).collect();
         let kept = self.model.talks_kept().into_iter();
-        let drawn = |subject: &Subject| self.is_native(subject) || read.contains(subject);
+        // Read only while sessions are (`session_dirs`): else a page that never fills.
+        let reads = crate::config::session_dirs().is_some();
+        let drawn = |subject: &Subject| self.is_native(subject) || (reads && read.contains(subject));
         kept.filter(|(_, subject)| Some(subject) != held.as_ref() && drawn(subject)).collect()
     }
 
@@ -690,7 +692,8 @@ impl Workspace {
             tip,
             place: self.head_place(subject),
             controls,
-            view: self.model.drawable(subject).then(|| self.model.talk_switchable()),
+            // None on a page read from its file: it says Chat, the view it is not in.
+            view: (self.model.drawable(subject) && chat.is_some()).then(|| self.model.talk_switchable()),
             drawer: self.model.talk_pane(subject).is_none(),
             pulled: self.model.talk_pulled(),
             strip: chat.is_some_and(|chat| chat.added.is_some()),
@@ -884,7 +887,7 @@ impl Workspace {
         if reset || sent.rows_signature != rows_signature {
             let mut links = HashMap::new();
             for row in &view.rows {
-                let value = self.row_json(subject, row, &mut links, &mut sent.pictures);
+                let value = self.row_json(subject, row, chat.is_some(), &mut links, &mut sent.pictures);
                 let text = value.to_string();
                 if sent.rows.get(&row_id(row)) != Some(&text) {
                     changed.insert(row_id(row).to_string(), value);
@@ -976,13 +979,15 @@ impl Workspace {
         &self,
         subject: &Subject,
         row: &Row,
+        own: bool,
         links: &mut HashMap<u64, Vec<Target>>,
         pictures: &mut HashMap<String, Option<Value>>,
     ) -> Value {
         let mut value = serde_json::to_value(row).unwrap_or(Value::Null);
         match row {
             Row::Say { id, text, .. } => {
-                let parsed = self.drawer.looks.get(subject).and_then(|look| look.blocks(*id));
+                // The native parse is the chat's rows' (`own`): a file's rows have other ids.
+                let parsed = self.drawer.looks.get(subject).filter(|_| own).and_then(|look| look.blocks(*id));
                 let blocks = parsed.unwrap_or_else(|| std::rc::Rc::new(markdown::parse(text, None)));
                 let mut targets = Vec::new();
                 // Each read picture encoded once (`pictures`): not again for every push.

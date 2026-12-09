@@ -2054,7 +2054,7 @@ pub enum Action {
         events: Vec<crate::transcript::Event>,
         at: u64,
     },
-    /// What a session followed for a code city said (`city_follows`), read from its file at
+    /// What a session followed by its file said (`session_follows`: a code city's, a kept pane's), read from its file at
     /// `at` (ms since 1970). Only the shell's reader sends it (`Origin::System`).
     SessionEvents {
         runner: String,
@@ -5241,8 +5241,8 @@ pub struct Model {
     /// Of the sessions last read (Tasks or Repos open), those at work: for the checkouts' dots.
     #[serde(skip)]
     at_work: Vec<Found>,
-    /// The sessions a code city on show follows (`city_follows`), each its file's transcript,
-    /// by runner and id: what they do, as a chat's, for the city.
+    /// The sessions followed by their files (`session_follows`), each its file's transcript,
+    /// by runner and id: what they do, as a chat's, for the city and kept Terminal-view panes.
     #[serde(skip)]
     follows: std::collections::BTreeMap<(String, String), crate::transcript::Transcript>,
     /// The agent CLIs our terminal panes run, as last read (`PaneAgents`).
@@ -20890,6 +20890,11 @@ mod tests {
         assert_eq!(m.talk_view(&idle), View::Terminal);
         assert_eq!(m.talks_kept(), [(b, astray.clone())]);
         assert_eq!(m.talks_kept_read().into_iter().map(|(s, ..)| s).collect::<Vec<_>>(), [astray]);
+        // No page to draw it without `web_conversation`: nothing read.
+        let off = Features::all().with(Feature::PlaceBox, false).with(Feature::WebConversation, false);
+        m.update(Action::SetFeatures { features: off });
+        assert_eq!(m.talks_kept_read(), []);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         // Native: its own transcript, none read from its file.
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
         assert_eq!(m.talks_kept_read(), []);

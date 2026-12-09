@@ -15413,7 +15413,7 @@ fn web_conversation_kept_in_terminal_view_draws_a_page_and_shows_its_terminal_wh
     assert_eq!(state["state"]["talk"]["task"].to_string().contains(ids[0]), true, "{}", state["state"]["talk"]);
     assert_eq!(state["drawer"]["agents"][&key]["ended"], false, "its terminal runs on: {}", state["drawer"]["agents"]);
     // Still its TUI: no native process started for it.
-    assert_ne!(state["drawer"]["native"][&key]["native"], true, "{}", state["drawer"]["native"]);
+    assert_ne!(state["drawer"]["native"]["chats"][&key]["native"], true, "{}", state["drawer"]["native"]);
     let said = state["drawer"].to_string();
     assert!(!said.contains("made-up"), "no word in the state: {said}");
     drop(otto);

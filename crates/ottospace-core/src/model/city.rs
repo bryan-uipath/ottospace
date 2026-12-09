@@ -647,7 +647,7 @@ impl Model {
     }
 
     /// Each followed session's turn runs while it is at work (`Found::works`), as last read; one
-    /// no city follows now is forgotten (its city closed, or it stopped).
+    /// followed no more is forgotten (its city closed, its pane shown, or it stopped).
     pub(crate) fn follows_working(&mut self) {
         let wanted = self.follows_wanted();
         self.follows.retain(|key, _| wanted.contains(key));
