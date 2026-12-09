@@ -575,12 +575,8 @@ impl Workspace {
             return self.model.chat(subject).is_some();
         }
         let chat = self.model.chat(subject);
-        // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
-        let own = chat.is_some_and(|chat| {
-            chat.drilled().is_none()
-                && !(chat.transcript.watched && !chat.transcript.live)
-                && chat.transcript.faces(None).is_empty()
-        });
+        let own =
+            chat.is_some_and(|chat| chat.drilled().is_none() && !(chat.transcript.watched && !chat.transcript.live));
         own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
     }
 
@@ -616,8 +612,10 @@ impl Workspace {
             return None;
         }
         let sent = self.sent_at(host)?;
-        // The matrix's hover floats over the strip: the native dot would cover it.
-        if sent.rect("talk:spent").is_some() {
+        // The matrix's hover and the faces' list float over the strip: the native dot would cover them.
+        let head = sent.view.as_ref().and_then(|view| view.head.as_ref());
+        let list = head.and_then(|head| head.faces.as_ref()).is_some_and(|faces| faces.list.is_some());
+        if sent.rect("talk:spent").is_some() || list {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;
@@ -672,9 +670,11 @@ impl Workspace {
         if let (Some(id), true) = (subject.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }
+        // To the second: its times and shares move once a second, so the head does too.
+        let now = crate::now_ms() / 1000 * 1000;
+        let collapsed = self.model.dial_collapsed(subject);
         Some(chat_page::Head {
-            // To the second: its times and shares move once a second, so the head does too.
-            readout: chat_page::readout(&chat.transcript, crate::now_ms() / 1000 * 1000),
+            readout: chat_page::readout(&chat.transcript, now),
             badge,
             title,
             tip,
@@ -684,7 +684,8 @@ impl Workspace {
             drawer: self.model.talk_pane(subject).is_none(),
             pulled: self.model.talk_pulled(),
             strip: chat.added.is_some(),
-            collapsed: self.model.dial_collapsed(subject),
+            collapsed,
+            faces: chat_page::faces(&chat.transcript, chat.switcher, collapsed, now),
         })
     }
 
@@ -1487,7 +1488,13 @@ impl Workspace {
                         self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
                     }
                 }
-                name => drop(self.activate_drawer("talk", name, window, cx)),
+                name => {
+                    // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
+                    if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {
+                        self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                    }
+                    drop(self.activate_drawer("talk", name, window, cx))
+                }
             },
         }
     }
@@ -1551,6 +1558,10 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "context": head.readout.context.as_ref().map(|c| c.used),
             "controls": head.controls.iter().map(|c| c.id).collect::<Vec<_>>(),
             "drawer": head.drawer,
+            // The faces drawn, how many more, the list open; never their words.
+            "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
+            "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
+            "switcher": head.faces.as_ref().is_some_and(|f| f.list.is_some()),
             "rects": rects,
         })
     });

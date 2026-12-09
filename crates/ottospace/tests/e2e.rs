@@ -15234,6 +15234,81 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The page's header while sub-agents run (`web_conversation`): three faces and "+2", as the native
+/// row, in the page's header (no native one over it). A client's click opens nothing; the user's
+/// shows that sub-agent's own calls, Esc goes back; "+2" opens the list, and a row drills in too.
+/// The state has no word of them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let line = |parent: Option<&str>, call: Value| {
+        let parent = parent.map_or("null".to_string(), |p| format!("{p:?}"));
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":{parent},"message":{{"content":[{call}]}}}}"#)
+    };
+    let agent = |id: &str| {
+        let input = json!({"subagent_type": "Explore", "description": "made-up search", "prompt": "look"});
+        line(None, json!({"type": "tool_use", "id": id, "name": "Agent", "input": input}))
+    };
+    let own = |id: &str| {
+        let input = json!({"command": "ls made-up"});
+        line(Some(id), json!({"type": "tool_use", "id": format!("{id}-ls"), "name": "Bash", "input": input}))
+    };
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let ids = ["a1", "a2", "a3", "a4", "a5"];
+    let mut lines = vec![init];
+    lines.extend(ids.map(agent));
+    lines.extend(ids.map(own));
+    lines.push(r#"{"_sleep":60}"#.into());
+    let (root, _record, env) = native_setup(
+        "page-faces",
+        &[("turn1.jsonl", lines.join("\n"))],
+        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "web_conversation"), ("OTTOSPACE_SHELL", "/bin/sh")],
+    );
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "page-faces", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "survey the parser >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let dial = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["dial"].clone();
+    let faces = |o: &Otto| {
+        let head = page_head(o);
+        (head["faces"] == 3 && head["faces_more"] == 2 && o.control_opt("talk:face:0").is_some()).then_some(head)
+    };
+    let head = otto.wait_for("three faces and +2 in the page's header", faces);
+    // The faces are the page's: inside its header.
+    let (box_, face) = (rect(&head["rects"]["head"]), otto.control("talk:face:0"));
+    assert!(face[1] >= box_[1] && face[1] + face[3] <= box_[1] + box_[3] + 1., "{face:?} in {box_:?}");
+    // A client's click opens nothing; the user's shows that sub-agent's own calls, the native header back.
+    otto.click(at(face, 0.5, 0.5), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(dial(&otto)["drilled"], 0);
+    otto.user_click(at(face, 0.5, 0.5));
+    otto.wait_for("its own calls", |o| (dial(o)["drilled"] == 1 && page_head(o).is_null()).then_some(()));
+    otto.control("talk:talk-back");
+    otto.user_key("escape");
+    otto.wait_for("back", |o| (dial(o)["drilled"] == 0).then_some(()));
+    // "+2": the list of all five; its last row drills in as a face does.
+    let more = otto.wait_for("the faces again", |o| faces(o).and_then(|_| o.control_opt("talk:faces-more")));
+    otto.user_click(at(more, 0.5, 0.5));
+    let row = otto.wait_for("the list open", |o| {
+        (page_head(o)["switcher"] == true).then(|| o.control_opt("talk:switch:4")).flatten()
+    });
+    assert_eq!(dial(&otto)["switcher"], true);
+    otto.user_click(at(row, 0.5, 0.5));
+    otto.wait_for("drilled from the list", |o| {
+        let d = dial(o);
+        (d["drilled"] == 1 && d["switcher"] == false).then_some(())
+    });
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!said.contains("made-up search"), "no description in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Two conversation panes on show (`pane_tabs`): the one not shown is drawn by a page of its own,
 /// its transcript and header, not "Not shown". The user's click on it makes it the shown one: the
 /// pages trade places, each staying with its conversation, and the other is kept now.

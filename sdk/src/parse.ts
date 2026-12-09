@@ -1821,6 +1821,9 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
     context: orNull(num)(o.context, `${at}.context`),
     controls: list(str)(o.controls, `${at}.controls`),
     drawer: bool(o.drawer, `${at}.drawer`),
+    faces: num(o.faces, `${at}.faces`),
+    faces_more: num(o.faces_more, `${at}.faces_more`),
+    switcher: bool(o.switcher, `${at}.switcher`),
     rects: orNull(rects)(o.rects, `${at}.rects`),
   };
 }
