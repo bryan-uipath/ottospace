@@ -308,11 +308,16 @@ impl Model {
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
 
-    /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's and a viewer's as set,
-    /// every other 1 (an app pane is another app's window: nothing of ours is under it).
+    /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's, a viewer's and a
+    /// conversation's as set, every other 1 (an app pane is another app's window: nothing of ours is under it).
     fn see_through(&self, id: PaneId) -> f32 {
         match self.pane(id).map(|pane| &pane.kind) {
-            Some(crate::Kind::Terminal | crate::Kind::Explorer { .. } | crate::Kind::File { .. }) => self.opacity,
+            Some(
+                crate::Kind::Terminal
+                | crate::Kind::Explorer { .. }
+                | crate::Kind::File { .. }
+                | crate::Kind::Conversation { .. },
+            ) => self.opacity,
             _ => 1.,
         }
     }
@@ -1937,6 +1942,25 @@ src/main.rs:9:loop
         settings(&mut m, r#"{"opacity": 0.2}"#);
         assert_eq!(opacities(&m), [0.6, 0.6, 0.6, 1.]);
         assert!(m.city_behind().is_some());
+    }
+
+    /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
+    /// opacity set, and alone it is enough for a city behind.
+    #[test]
+    fn a_conversation_pane_lets_its_tabs_city_show() {
+        let mut m = task_in_app();
+        // Tabs in panes: the open conversation fills its tab.
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
+        let talk = talk.expect("the task's conversation in a pane");
+        let settings = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
+        };
+        assert_eq!(m.pane_opacity(talk), 1.);
+        settings(&mut m, r#"{"opacity": 0.7}"#);
+        assert!(m.city_behind().is_some());
+        assert_eq!(m.pane_opacity(talk), 0.7);
+        assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
     }
 
     /// A spin is a full turn, in motion all the way (half-size pictures, as a drag), and leaves

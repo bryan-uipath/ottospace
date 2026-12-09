@@ -107,7 +107,7 @@ pub struct Look {
     /// Text selected in it (`chat_select`).
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
-    context: bool,
+    pub(crate) context: bool,
     /// The rows drawn last, to measure from (`Rows`).
     rows: std::cell::RefCell<Rows>,
 }
@@ -1361,8 +1361,9 @@ impl Workspace {
             &format!("chat:{key}"),
             Axis::Down,
             &scroll,
-            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then.
-            Fade { within: LATEST, ..Fade::to(theme::BACKGROUND) },
+            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then. In a
+            // see-through pane, as see-through (`city_behind`).
+            Fade { within: LATEST, through: self.talk_through(subject), ..Fade::to(theme::BACKGROUND) },
             !away,
             moved,
         );
