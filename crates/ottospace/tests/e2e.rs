@@ -15053,7 +15053,7 @@ fn slow_page(bin: &Path, name: &str) -> Option<Value> {
 /// A long transcript in the page (the 400 entries kept of 600 replies, each a paragraph and code) scrolls smoothly: the
 /// page's own frame times while the user's wheel scrolls (`drawer.page.frames`): the median at 60 Hz, and
 /// the 95th percentile no worse than one missed refresh (a loaded machine misses some). On a runner
-/// that cannot draw the page at 60 Hz (`slow_page`), at most twice a short transcript.s median and
+/// that cannot draw the page at 60 Hz (`slow_page`), at most twice a short transcript's median and
 /// 95th percentile (CI: 1.4-1.7x; locally 1.1-1.4x): a long page that costs much more still fails.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
