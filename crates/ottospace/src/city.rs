@@ -927,6 +927,8 @@ pub struct Drawn {
     /// Why a picture could not be made (no GPU, a failed render): not asked for again until a
     /// failed GPU may open again (`Backoff`). Its places draw the lattice.
     failed: HashMap<Key, String>,
+    /// The GPU's opens seen (`Painter::retry`).
+    opens_seen: u64,
     places: HashMap<Floor, Place>,
     renders: usize,
     paints: usize,
@@ -1030,6 +1032,8 @@ pub(crate) struct Backoff {
     next: Option<Instant>,
     /// The displays' last change.
     displays: Option<Instant>,
+    /// Opens that opened: a failure cached before one is stale.
+    opens: u64,
 }
 
 impl Backoff {
@@ -1038,15 +1042,17 @@ impl Backoff {
         self.tries > 0 && self.next.is_none_or(|at| now >= at)
     }
 
-    /// An open failed at `now`: the tries so far.
-    fn failed(&mut self, now: Instant) -> u32 {
+    /// An open, started when the displays had last changed at `since`, failed at `now`: the tries
+    /// so far. A display change while it ran keeps the next at once.
+    fn failed(&mut self, now: Instant, since: Option<Instant>) -> u32 {
         let wait = RETRY_FIRST.saturating_mul(1 << self.doubled.min(16)).min(RETRY_MOST);
-        (self.tries, self.doubled, self.next) = (self.tries + 1, self.doubled + 1, Some(now + wait));
+        let next = (self.displays == since).then_some(now + wait);
+        (self.tries, self.doubled, self.next) = (self.tries + 1, self.doubled + 1, next);
         self.tries
     }
 
     fn opened(&mut self) {
-        (self.tries, self.doubled, self.next) = (0, 0, None);
+        (self.tries, self.doubled, self.next, self.opens) = (0, 0, None, self.opens + 1);
     }
 
     /// The displays changed at `now`: a failed GPU opens at the next picture, its wait from 5 s again.
@@ -1083,6 +1089,7 @@ fn refused() -> bool {
 /// The GPU, opened and warmed (`Gpu::new`, `Gpu::warm`); or why not, logged (`city_gpu_failed`)
 /// at a streak's 1st, 2nd, 4th.. failure. A panic opening it is a failure, never a poisoned lock.
 fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>) -> Result<Gpu, String> {
+    let since = lock(backoff).displays;
     let opened = if refused() {
         Err(crate::city_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
     } else {
@@ -1110,10 +1117,12 @@ fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>
         }
         Err(no) => no,
     };
-    let tries = backoff.failed(now);
+    let tries = backoff.failed(now, since);
+    let display_ms = backoff.displays.map(|at| now.duration_since(at).as_millis() as u64);
+    // The log's write waits for its file: not while the main thread may wait for this lock.
+    drop(backoff);
     if tries.is_power_of_two() {
         let info = no.adapter.as_ref();
-        let display_ms = backoff.displays.map(|at| now.duration_since(at).as_millis() as u64);
         crate::event_log::event(
             "city_gpu_failed",
             serde_json::json!({
@@ -1251,9 +1260,12 @@ impl Painter {
         lock(&self.backoff).displays_changed(now);
     }
 
-    /// Whether a GPU that failed may open again: its places ask for their pictures again.
-    fn retry_due(&self, now: Instant) -> bool {
-        lock(&self.backoff).due(now)
+    /// Whether pictures that failed are asked for again: a failed GPU may open again, the device
+    /// was lost, or a GPU opened since `seen` opens (a failure that came before it is stale).
+    fn retry(&self, now: Instant, seen: &mut u64) -> bool {
+        let backoff = lock(&self.backoff);
+        let opened = std::mem::replace(seen, backoff.opens) != backoff.opens;
+        backoff.due(now) || opened || self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -1786,8 +1798,9 @@ impl Workspace {
             }
         }
         drawn.failed.retain(|key, _| used.iter().any(|used| used.standing() == *key));
-        // A GPU that failed to open is tried again once its wait is over: its places ask again.
-        if !drawn.failed.is_empty() && self.city_painter.retry_due(Instant::now()) {
+        // A GPU that failed to open is tried again once its wait is over, a lost one at once: its
+        // places ask again.
+        if self.city_painter.retry(Instant::now(), &mut drawn.opens_seen) && !drawn.failed.is_empty() {
             drawn.failed.clear();
             redraw = true;
         }
@@ -3966,23 +3979,29 @@ mod tests {
         let (mut b, t) = (Backoff::default(), Instant::now());
         let s = Duration::from_secs;
         assert!(!b.due(t), "none failed");
-        assert_eq!(b.failed(t), 1);
+        assert_eq!(b.failed(t, b.displays), 1);
         assert!(!b.due(t + s(4)) && b.due(t + s(5)));
-        assert_eq!(b.failed(t + s(5)), 2);
+        assert_eq!(b.failed(t + s(5), b.displays), 2);
         assert!(!b.due(t + s(14)) && b.due(t + s(15)));
         let mut at = t + s(15);
         for _ in 0..10 {
-            b.failed(at);
+            b.failed(at, b.displays);
             at += s(301);
         }
         assert_eq!(b.next, Some(at - s(301) + RETRY_MOST), "capped");
         b.displays_changed(at);
         assert!(b.due(at), "at once");
-        b.failed(at);
+        b.failed(at, b.displays);
         assert!(!b.due(at + s(4)) && b.due(at + s(5)), "from 5 s again");
         assert_eq!(b.tries, 13, "tries go on across a display change");
+        // The displays change while an open runs: its failure keeps the next at once.
+        let since = b.displays;
+        b.displays_changed(at + s(1));
+        b.failed(at + s(2), since);
+        assert!(b.due(at + s(2)), "a change during the open");
         b.opened();
         assert!(!b.due(at + s(600)));
+        assert_eq!(b.opens, 1, "a failure cached before is stale");
     }
 
     /// A checkout's folders left out (built in, and the setting's) are not in its plan, nor

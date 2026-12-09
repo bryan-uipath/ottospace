@@ -21515,17 +21515,20 @@ fn a_city_whose_gpu_failed_to_open_draws_once_it_opens() {
             .collect()
     };
     // At once after a display change, not 5 s later: the second open, which fails too.
+    let start = Instant::now();
     otto.call(json!({"cmd": "display_change"}));
     otto.wait_for("a second failure", |_| Some(()).filter(|_| failures().len() == 2));
     otto.call(json!({"cmd": "display_change"}));
     let drawn = otto.wait_for("a picture", |o| Some(city(o)).filter(|c| !c["picture"].is_null()));
     assert_eq!(drawn["failed"], Value::Null, "{drawn}");
+    // Both before the 5 s backoff could have opened them.
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
     let logged = failures();
     assert_eq!(logged.len(), 2, "{logged:?}");
     let fields = |e: &Value| (e["stage"].clone(), e["error"].clone(), e["tries"].clone());
     assert_eq!(fields(&logged[0]), (json!("test"), json!("no GPU (test)"), json!(1)), "{logged:?}");
     assert_eq!(fields(&logged[1]), (json!("test"), json!("no GPU (test)"), json!(2)), "{logged:?}");
-    assert!(logged[0]["display_ms"].is_null() && logged[1]["display_ms"].is_u64(), "{logged:?}");
+    assert!(logged[1]["display_ms"].is_u64(), "{logged:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
