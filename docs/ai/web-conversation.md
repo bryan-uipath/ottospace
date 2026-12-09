@@ -139,8 +139,8 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   icon, its text, time) and the context bar. Where the time went is `spent::Spent`, folded from the
   transcript's events with their record times: per station its calls, time in calls and top
   labels; the model's time between them; a prompt's wait (a permission, a question) is You's.
-  The hover's `%` is a share of time in calls; its total the time that passed (calls at once
-  counted once).
+  The hover's `%` is a share of time in calls; its total the time calls ran (calls at once
+  counted once), with no process running it counted to its newest event, never to now.
 - **The page draws** it by `textContent` alone; a change of line flips (520 ms, instant under
   Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
 - **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).

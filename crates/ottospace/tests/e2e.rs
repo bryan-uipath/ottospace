@@ -4322,9 +4322,13 @@ fn the_status_bar_counts_agents_at_work_in_a_terminal_and_goes_to_them() {
     let one = otto.wait_for("the session at work", |o| Some(agents(o)).filter(|a| a["in_terminal"] == 1));
     assert_eq!((&one["working"], &one["needs_you"]), (&json!(1), &json!(0)));
     assert!(one["text"] == "● 1 working in a terminal" || one["text"] == "● 1", "{one}");
-    // Its part, clicked: its card's row, unfolded and selected (its pane is not known).
-    let reply = otto.user_click(at(otto.control("status:terminal"), 0.5, 0.5));
-    assert!(reply["state"]["list"].is_u64(), "{reply}");
+    // Its part, clicked: its card's row, unfolded and selected (its pane is not known). On the
+    // press: it closes Tasks (outside it), and the next sessions read then empties the list (#128).
+    let p = at(otto.control("status:terminal"), 0.5, 0.5);
+    let press = |action: &str| json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"});
+    let down = otto.call(press("down"));
+    assert!(down["state"]["list"].is_u64(), "{down}");
+    assert_eq!(otto.call(press("up"))["state"]["list"], down["state"]["list"]);
     assert_eq!(otto.call(json!({"cmd": "state"}))["sessions_bar"]["collapsed"], false);
     // A task that runs besides: counted with it, the terminal's part named apart.
     otto.call(json!({"cmd": "task_new", "line": "made-up task"}));
@@ -20148,6 +20152,23 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     };
     assert_eq!(opened("cmd-b"), (true, false), "right");
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
+}
+
+/// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_a_conversation_typing_cmd_b_opens_a_web_page() {
+    let root = support::temp(&format!("ottospace-e2e-talk-web-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    let otto = Otto::launch_with("talk-web", &[("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-n f i x");
+    assert_eq!(otto.user_key("enter")["mode"], "talk");
+    let reply = otto.user_key("cmd-b");
+    let web = reply["state"]["focused"].as_u64().unwrap();
+    let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
+    assert_eq!((kind, &reply["field"]["of"]), (json!({"type": "web"}), &json!("address")), "{reply}");
 }
 
 /// The user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
