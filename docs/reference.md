@@ -2007,7 +2007,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   (in `layout.json`); a changed file list keeps it. Over the hints,
   the hints win. A moved camera cuts no building down for the lit ones (those stay raised and
   coloured).
-- No GPU, or a render that fails: the lattice.
+- No GPU, or a render that fails: the lattice. A GPU that failed to open opens again at the next
+  picture 5 s later, then 10, 20.. to 5 min, and at once after the displays change.
 
 - Agent mode (design: [agent-mode.md](ai/agent-mode.md)): an app pane's header has a robot with its level (`Off`, `See`, `Act`, a caret): the one you
   picked, else the `agent_mode` setting's; See in the app's blue, See and act in amber; the pane's
@@ -2128,6 +2129,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_failed` | A transcript's recogniser did not start: `why`, the step that failed (`no_language`, `not_installed`, `downloading`, `model_unsupported`, `no_format`, `bad_rate`, `unavailable`, `not_reserved`, `absent`) |
 | `page_stopped` | A page of ours stopped, its renderer ended: `page` (`report`, `conversation`), `stop` (`webrtc`: WebRTC's removal was not confirmed, so the helper quit, status 77, before any of its scripts; `crashed`: any other end) and `end` (`how`: `exited`, `killed`, `crashed`, `out_of_memory`, `not_launched`, `other`; `code`, its status or signal). Never its address or content |
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
+| `city_gpu_failed` | The code city's GPU did not open: `stage` (`adapter`, `device`, `panic`), wgpu's `error`, the adapter found (`adapter`, `backend`, `device_type`, `driver`), `tries` (failed opens in a row, written the 1st, 2nd, 4th..) and `display_ms` (since the displays last changed) |
+| `city_gpu_lost` | The code city's GPU device was lost: wgpu's `error`. The next picture opens a new one |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event
 keeps only the fields listed here.

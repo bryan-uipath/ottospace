@@ -316,7 +316,9 @@ Design note: `docs/ai/attention/plan.md`.
     city's camera is in flight); `counts.city_frames`: frames a camera's reset asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
     Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
-    `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays.
+    `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
+    number above 1 fails only the first that many opens (`=2`), each logged as `city_gpu_failed`;
+    a `display_change` opens it again at the next picture, not after its backoff.
   - State fields `keys_known` (the ids of the key bindings the user knows) and `key_reference`
     (while ⌘/ shows: its groups' row ids, the known ids, whether Known is open, its header's
     rect). Null outside a test run: what the user's keys are used for is never on the socket.
