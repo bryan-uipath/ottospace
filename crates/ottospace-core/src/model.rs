@@ -6838,11 +6838,13 @@ impl Model {
                 | Action::ToggleSection { .. }
                 | Action::FocusList
                 | Action::RepoAdd { .. }
-                | Action::CloneDone { .. }
                 | Action::SessionClick { .. }
                 | Action::TerminalAgentGo
                 | Action::CalendarDay { .. }
         );
+        // A clone selects its repository only while its dialog is open; a hidden one's new repository
+        // may move the Project view's rows, so the selection follows its row.
+        let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -18602,18 +18604,23 @@ mod tests {
     #[test]
     fn the_project_view_lists_projects_in_the_repos_order() {
         let mut m = Model::default();
-        // The Repos section lists web before api: not by name.
-        let dirs = [repos::RepoDir::new("~/code/web", "/code/web"), repos::RepoDir::new("~/code/api", "/code/api")];
-        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs { dirs: dirs.to_vec(), ..Default::default() } });
+        // The Repos section lists web, api, Éclair: not by name.
+        let dir = |name: &str| repos::RepoDir::new(&format!("~/code/{name}"), &format!("/code/{name}"));
+        let dirs = vec![dir("web"), dir("api"), dir("Éclair")];
+        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs { dirs, ..Default::default() } });
         let repo =
             |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: vec![repo("api"), repo("web")] });
+        m.update(Action::SetRepos { repos: vec![repo("api"), repo("Éclair"), repo("web")] });
         use State::*;
         filed(&mut m, &[("a", Some("api"), Running), ("b", Some("Beta"), Running), ("c", Some("Web"), Running)]);
-        filed(&mut m, &[("d", None, Running), ("e", Some("alpha"), Running)]);
+        filed(&mut m, &[("d", None, Running), ("e", Some("alpha"), Running), ("f", Some("éclair"), Running)]);
+        // Only done tasks: after every project with an open one, even a repository's.
+        filed(&mut m, &[("g", Some("zeta"), Done), ("h", Some("web"), Done), ("i", Some("api"), Done)]);
         let groups = m.project_groups(0);
         let names: Vec<Option<&str>> = groups.iter().map(|g| g.project.as_deref()).collect();
-        assert_eq!(names, [Some("Web"), Some("api"), Some("alpha"), Some("Beta"), None], "repos' order, then by name");
+        let open = [Some("Web"), Some("api"), Some("éclair"), Some("alpha"), Some("Beta")];
+        let idle = [Some("web"), Some("zeta"), None];
+        assert_eq!(names, [&open[..], &idle[..]].concat(), "open first; repos' order, then by name; none last");
         let (project, task) = (|p: &str| ListRow::Project(Some(p.into())), ListRow::Task);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::TasksView { view: TasksView::Project });
