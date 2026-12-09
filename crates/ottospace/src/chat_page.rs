@@ -517,7 +517,9 @@ impl Workspace {
         }
         let sent = self.sent_at(host)?;
         // The matrix's hover and the faces' list float over the strip: the native dot would cover them.
-        if sent.rect("talk:spent").is_some() || self.model.chat(subject).is_some_and(|chat| chat.switcher) {
+        let head = sent.view.as_ref().and_then(|view| view.head.as_ref());
+        let list = head.and_then(|head| head.faces.as_ref()).is_some_and(|faces| faces.list.is_some());
+        if sent.rect("talk:spent").is_some() || list {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;

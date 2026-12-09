@@ -621,7 +621,7 @@
   function drawFaces(box, f) {
     let row = box.querySelector(":scope > .faces");
     const shape = f && JSON.stringify([f.shown.map(x => [x.letter, x.running]), f.more, f.list && f.list.map(x => [x.letter, x.running, x.what])]);
-    if (!f) { if (row) { row.remove(); report(); } return; }
+    if (!f) { if (row) row.remove(); return; }
     const tip = x => x.what + " · " + x.when + " · click to open";
     if (row && row.dataset.shape === shape) {
       row.querySelectorAll(":scope > .fmark").forEach((m, i) => { m.title = tip(f.shown[i]); });
@@ -630,20 +630,24 @@
     }
     const fresh = el("div", "faces");
     fresh.dataset.shape = shape;
-    f.shown.forEach((x, i) => { headCtl(fresh.appendChild(faceMark(x)), "face:" + i).title = tip(x); });
+    const face = (e, x, id) => { headCtl(e, id).dataset.face = x.id; return e; };
+    f.shown.forEach((x, i) => { face(fresh.appendChild(faceMark(x)), x, "face:" + i).title = tip(x); });
     if (f.more) fresh.appendChild(headCtl(el("span", "more", "+" + f.more), "faces-more"));
     if (f.list) {
       const list = fresh.appendChild(el("div", "fswitch")), rows = list.appendChild(el("div", "rows"));
       f.list.forEach((x, i) => {
-        const r = rows.appendChild(headCtl(el("div", "frow"), "switch:" + i));
+        const r = rows.appendChild(face(el("div", "frow"), x, "switch:" + i));
         r.appendChild(faceMark(x));
         r.appendChild(el("span", "what", x.what));
         r.appendChild(el("span", "when", x.when));
       });
       list.appendChild(el("div", "hint", "esc closes"));
+      rows.addEventListener("scroll", report, { passive: true });
     }
     if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
-    report();
+    // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
+    const rows = fresh.querySelector(".fswitch .rows");
+    if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
   }
 
   // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
@@ -729,7 +733,7 @@
     pressed = null;
     // Released on the button pressed, in the conversation pressed in.
     if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
-    post({ t: "head", id: was.id });
+    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id });
   });
   headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
@@ -875,7 +879,8 @@
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const by = stream.contains(e) ? clip : view;
+        const list = e.closest(".fswitch .rows");
+        const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);

@@ -578,9 +578,11 @@ pub struct Faces {
     pub list: Option<Vec<FaceChip>>,
 }
 
-/// A face: its letter, dimmed once done; what it is and its state, its hover and list row.
+/// A face: its call's id (a click names it: one moved since is refused), its letter, dimmed once
+/// done; what it is and its state, its hover and list row.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FaceChip {
+    pub id: String,
     pub letter: String,
     pub running: bool,
     pub what: String,
@@ -589,13 +591,16 @@ pub struct FaceChip {
 
 /// The agent's own sub-agents' faces at `now`; none while none runs or the readout is collapsed.
 pub fn faces(t: &Transcript, switcher: bool, collapsed: bool, now: u64) -> Option<Faces> {
+    if collapsed {
+        return None;
+    }
     let all = t.faces(None);
-    if all.is_empty() || collapsed {
+    if all.is_empty() {
         return None;
     }
     let chip = |face: &transcript::Face| {
         let (what, when) = face.said(now);
-        FaceChip { letter: face.letter(), running: face.ended.is_none(), what, when }
+        FaceChip { id: face.id.clone(), letter: face.letter(), running: face.ended.is_none(), what, when }
     };
     Some(Faces {
         shown: all.iter().take(transcript::FACES).map(chip).collect(),
@@ -780,15 +785,20 @@ fn head_control(head: &Head, name: &str) -> bool {
         "talk-wide" | "talk-close" => head.drawer,
         "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
         "faces-more" => head.faces.as_ref().is_some_and(|faces| faces.more > 0),
-        _ if let Some(n) = name.strip_prefix("face:") => {
-            head.faces.as_ref().zip(n.parse::<usize>().ok()).is_some_and(|(faces, n)| n < faces.shown.len())
-        }
-        _ if let Some(n) = name.strip_prefix("switch:") => {
-            let list = head.faces.as_ref().and_then(|faces| faces.list.as_ref());
-            list.zip(n.parse::<usize>().ok()).is_some_and(|(list, n)| n < list.len())
-        }
+        _ if name.starts_with("face:") || name.starts_with("switch:") => head_face(head, name).is_some(),
         _ => head.controls.iter().any(|control| control.id == name),
     }
+}
+
+/// The face `face:N` or list row `switch:N` names, on show.
+fn head_face<'a>(head: &'a Head, name: &str) -> Option<&'a FaceChip> {
+    let faces = head.faces.as_ref()?;
+    let (of, n) = match name.split_once(':')? {
+        ("face", n) => (&faces.shown, n),
+        ("switch", n) => (faces.list.as_ref()?, n),
+        _ => return None,
+    };
+    of.get(n.parse::<usize>().ok()?)
 }
 
 /// The most bytes of one message from the page.
@@ -1088,7 +1098,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
                 && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
-            (pressable && head_control(head, name))
+            // A face or list row names its sub-agent too: one that moved since it was drawn is refused.
+            let face = head_face(head, name);
+            let moved = face.is_some_and(|face| value["face"].as_str() != Some(face.id.as_str()));
+            (pressable && !moved && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
                 .ok_or_else(|| "not a header control on show".into())
         }
@@ -1862,18 +1875,24 @@ mod tests {
             collapsed: false,
             faces: faces(&t, false, false, 9000),
         });
-        let asked = |view: &View, id: &str| ask(&json!({"t": "head", "key": "k", "id": id}).to_string(), view, "k");
-        for id in ["face:0", "face:2", "faces-more"] {
-            assert_eq!(asked(&view, id), Ok(Ask::Head(id.into())), "{id}");
-        }
+        let named = |view: &View, id: &str, face: &str| {
+            ask(&json!({"t": "head", "key": "k", "id": id, "face": face}).to_string(), view, "k")
+        };
+        let asked = |view: &View, id: &str| named(view, id, "e");
+        assert_eq!(asked(&view, "face:0"), Ok(Ask::Head("face:0".into())));
+        assert_eq!(named(&view, "face:2", "c"), Ok(Ask::Head("face:2".into())));
+        assert_eq!(asked(&view, "faces-more"), Ok(Ask::Head("faces-more".into())));
+        // Drawn at 0, moved since (another ended, `d` before it): refused, never another sub-agent.
+        assert!(named(&view, "face:0", "d").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "face:0"}).to_string(), &view, "k").is_err());
         for id in ["face:3", "face:x", "switch:0"] {
             assert!(asked(&view, id).is_err(), "{id}");
         }
         if let Some(head) = view.head.as_mut() {
             head.faces = faces(&t, true, false, 9000);
         }
-        assert_eq!(asked(&view, "switch:4"), Ok(Ask::Head("switch:4".into())));
-        assert!(asked(&view, "switch:5").is_err());
+        assert_eq!(named(&view, "switch:4", "a"), Ok(Ask::Head("switch:4".into())));
+        assert!(named(&view, "switch:5", "a").is_err());
         let rects =
             json!({"t": "controls", "key": "k", "rects": [["talk:face:0", 0, 0, 9, 9], ["talk:switch:4", 0, 0, 9, 9]]});
         assert!(matches!(ask(&rects.to_string(), &view, "k"), Ok(Ask::Controls(r)) if r.len() == 2));
