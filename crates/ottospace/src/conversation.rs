@@ -1276,8 +1276,9 @@ impl Workspace {
             &format!("chat:{key}"),
             Axis::Down,
             &scroll,
-            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then.
-            Fade { within: LATEST, ..Fade::to(theme::BACKGROUND) },
+            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then. In a
+            // see-through pane, as see-through (`city_behind`).
+            Fade { within: LATEST, through: self.talk_through(subject), ..Fade::to(theme::BACKGROUND) },
             !away,
             moved,
         );

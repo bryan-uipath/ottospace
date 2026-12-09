@@ -1171,7 +1171,12 @@ impl Workspace {
 
     /// `subject`'s conversation pane lets the city behind its tab show (`city_behind`).
     pub(crate) fn talk_clear(&self, subject: &Subject) -> bool {
-        self.model.talk_pane(subject).is_some_and(|pane| self.model.pane_opacity(pane) < 1.)
+        self.talk_through(subject) > 0.
+    }
+
+    /// How much of the city behind shows through `subject`'s conversation pane: 0 opaque, or not in a pane.
+    pub(crate) fn talk_through(&self, subject: &Subject) -> f32 {
+        self.model.talk_pane(subject).map_or(0., |pane| 1. - self.model.pane_opacity(pane))
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the

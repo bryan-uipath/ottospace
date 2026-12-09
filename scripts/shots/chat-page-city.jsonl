@@ -2,7 +2,7 @@
 # the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a running made-up
 # turn, its header's glows and cards over the city at `opacity` 0.85 and 0.6 (the floor), then
 # opaque (1.0) as before. The stand-in `claude` replays chat-page-city/fixtures.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"tree":"repos/app","files":1500}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
