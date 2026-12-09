@@ -157,6 +157,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
         "quit" => &["hosted"],
+        // An app's accessibility mode written on: its main window's nodes before and at the watch's end.
+        "ax_mode_fill" => &["filled", "before", "after", "ms"],
+        // Comment mode's read of the window under the pointer: how many nodes, how long.
+        "comment_read" => &["ok", "nodes", "ms", "truncated"],
         "overlay_opened" => &["side", "by"],
         // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
         "key" => &["keys", "mode", "focus", "by", "taken"],
@@ -165,6 +169,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         "host_failed" | "give_back_failed" => &["window"],
+        // A steering race of #525 (`conversation::race_fields`): its number, whose.
+        "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
         // The calendar's fetch: never its link, a title or curl's words.
@@ -457,6 +463,8 @@ mod tests {
                     "wait_max": 20.4, "boxes": 10392, "shown_p50": 9.1, "shown_p95": 15.0, "shown_p99": 18.0, "render_p50": 3.1, "render_p95": 4.2,
                     "live": false, "made": 240, "paints": 240, "new": 236 }),
             ),
+            ("ax_mode_fill", json!({ "filled": true, "before": 13, "after": 960, "ms": 2250 })),
+            ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (
                 "typing_time",
@@ -488,7 +496,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 29, "{text}");
+        assert_eq!(text.lines().count(), 31, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

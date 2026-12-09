@@ -1,5 +1,5 @@
 # ✓ Done on the one task of the workspace made for it (a new worktree, no pane): the workspace
-# leaves the top row and Workspaces with the task.
+# leaves the top row with the task.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"commit":"repos/canvas"}
 {"cmd":"section","section":"repos"}
@@ -15,6 +15,3 @@
 {"cmd":"key","keys":"cmd-enter","as":"user"}
 {"settle":1500}
 {"shot":"after"}
-{"cmd":"section","section":"workbook"}
-{"settle":800}
-{"shot":"workspaces"}

@@ -1,0 +1,1727 @@
+//! The conversation drawer's transcript as a web page (`web_conversation` flag): what the page
+//! shows, worked out from the transcript (`view`), and what the page may ask back (`ask`), a closed
+//! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
+//! Design: `docs/ai/web-conversation.md`.
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::activity::Station;
+use crate::gist::{self, Gist, Kind};
+use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
+
+/// What the page shows of one conversation, top to bottom.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct View {
+    /// The transcript's revision it was made at (`Transcript::revision`): the page's messages
+    /// carry it back, and a click on a row changed since is refused (`ask`).
+    pub revision: u64,
+    /// Entries dropped from memory: the session's file has them.
+    pub dropped: usize,
+    pub rows: Vec<Row>,
+    /// The thinking line at the stream's end, while a turn runs.
+    pub working: Option<Working>,
+    /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
+    pub still: bool,
+    /// The composer and what docks on it; `None`: drawn natively (a card waits, btw is open).
+    pub foot: Option<Foot>,
+    /// The task header (mockup §7); `None`: drawn natively (a sub-agent's, the editor's, a watched one's).
+    pub head: Option<Head>,
+}
+
+/// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
+/// row the user may click, the revision its entry was added at (`Item::born`): a click on a
+/// replaced one is refused.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Row {
+    /// The user's message.
+    You {
+        id: u64,
+        text: String,
+    },
+    /// The agent's prose, markdown: the shell parses it as the native drawer does.
+    Say {
+        id: u64,
+        born: u64,
+        text: String,
+        streaming: bool,
+    },
+    /// A run of calls (`transcript::groups`): its title (none: its count says it), its calls'
+    /// states as the meter counts them, its rows (closed ones while it is closed: the page opens it
+    /// at the user's click, before the shell's push agrees).
+    Group {
+        id: u64,
+        born: u64,
+        title: Option<String>,
+        count: usize,
+        done: usize,
+        failed: usize,
+        running: bool,
+        open: bool,
+        /// How long it took (`Group::took`, `48s`); none while a call runs and the glyphs are still.
+        time: Option<String>,
+        calls: Vec<CallRow>,
+    },
+    Call(CallRow),
+    /// A muted line of the CLI's: fixed words, then its own.
+    Note {
+        id: u64,
+        lead: String,
+        text: String,
+    },
+    /// Words of ottospace's own; the shell says them (`notice_text`).
+    Notice {
+        id: u64,
+        notice: Notice,
+    },
+    /// A call denied without asking.
+    Denied {
+        id: u64,
+        line: String,
+    },
+}
+
+/// The icon a call's row shows, by what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    Shell,
+    Read,
+    Edit,
+    Search,
+    Web,
+    Agent,
+    Skill,
+    Tool,
+}
+
+/// A call's row. `words`: what it did (a command's description, else its gist's line); `code`:
+/// the command under them; `mono`: `words` is a command itself. Open: what it was given (`input`)
+/// and printed (`output`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CallRow {
+    pub id: u64,
+    pub born: u64,
+    pub state: Call,
+    pub icon: Icon,
+    /// Its tool's name, for its tooltip.
+    pub tool: String,
+    pub words: String,
+    pub code: Option<String>,
+    pub mono: bool,
+    /// A background shell: one row that changes in place.
+    pub background: bool,
+    /// A sub-agent's call, under the one that started it.
+    pub sub: bool,
+    pub added: usize,
+    pub removed: usize,
+    pub open: bool,
+    /// How long it took, or running its clock (`transcript::call_time`); none while it runs and the
+    /// glyphs are still: a frozen clock would lie.
+    pub time: Option<String>,
+    pub input: Option<String>,
+    pub output: Option<String>,
+    /// Open, an edit's change: each file's lines, as the native drawer's card.
+    pub diff: Option<DiffCard>,
+}
+
+/// An edit's change, as drawn: its files (past `diff::MAX_FILES`: counted).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DiffCard {
+    pub files: Vec<DiffFile>,
+    pub more_files: usize,
+}
+
+/// One file of it: its path from the repository, a click reveals it (`linked`), its lines.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DiffFile {
+    pub path: String,
+    pub linked: bool,
+    pub to: Option<String>,
+    /// "new file", "deleted", "written whole", "every occurrence", or none.
+    pub what: Option<&'static str>,
+    pub added: usize,
+    pub removed: usize,
+    /// Each line: its sign (`+`, `−`, ` `, `@`) and words.
+    pub lines: Vec<(char, String)>,
+    pub more: usize,
+}
+
+fn diff_card(diff: &crate::diff::Diff, repo: Option<&str>) -> DiffCard {
+    use crate::diff::{Change, Sign};
+    let files = diff.files.iter().map(|file| DiffFile {
+        path: file.shown(repo),
+        linked: file.target(repo).is_some(),
+        to: file.to.as_ref().map(|to| crate::diff::shown_path(to.text(), repo)),
+        what: match file.change {
+            Change::Add => Some("new file"),
+            Change::Delete => Some("deleted"),
+            Change::Write => Some("written whole"),
+            Change::Edit => file.all.then_some("every occurrence"),
+        },
+        added: file.added,
+        removed: file.removed,
+        lines: file
+            .lines
+            .iter()
+            .map(|line| {
+                let sign = match line.sign {
+                    Sign::Added => '+',
+                    Sign::Removed => '−',
+                    Sign::Context => ' ',
+                    Sign::Hunk => '@',
+                };
+                (sign, line.text.text().to_string())
+            })
+            .collect(),
+        more: file.more,
+    });
+    DiffCard { files: files.collect(), more_files: diff.more_files }
+}
+
+/// The thinking line: what it says (`working::line`), how long the turn has run (the page counts
+/// on from there) and its output tokens once counted (`↓ 2.1k tokens`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Working {
+    pub label: String,
+    pub elapsed_ms: u64,
+    pub tokens: Option<String>,
+}
+
+/// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
+/// the sub-agent drilled into, the task's repository, the time and whether glyphs stay still.
+pub struct Look<'a> {
+    pub group_open: &'a dyn Fn(u64) -> bool,
+    pub row_open: &'a dyn Fn(u64) -> bool,
+    pub drilled: Option<&'a str>,
+    pub repo: Option<&'a str>,
+    pub now: u64,
+    pub calm: bool,
+    pub still: bool,
+}
+
+/// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
+/// a run of calls is one group, open only by the user's hand).
+pub fn view(t: &Transcript, look: &Look) -> View {
+    let mine = |item: &&Item| match (look.drilled, &item.entry) {
+        (None, _) => true,
+        (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
+        _ => false,
+    };
+    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let groups = transcript::groups(&all, look.group_open);
+    let mut rows = Vec::new();
+    let mut n = 0;
+    while n < all.len() {
+        if let Some(group) = groups.iter().find(|group| group.items.start == n) {
+            let count = |state| group.calls.iter().filter(|call| **call == state).count();
+            // As the native head: no time while a call runs and the glyphs are still.
+            let ticks = count(Call::Running) == 0 || !look.still;
+            let time = group.took(&all, look.now).filter(|_| ticks).map(transcript::lasted);
+            // Closed, its rows closed too: a head and its rows, never their input and output.
+            let shut = Look { row_open: &|_| false, ..*look };
+            let rows_look = if group.open { look } else { &shut };
+            let calls = all[group.items.clone()].iter().filter_map(|item| call_row(item, rows_look)).collect();
+            rows.push(Row::Group {
+                id: all[n].id,
+                born: all[n].born,
+                title: group.title.clone(),
+                count: group.calls.len(),
+                done: count(Call::Done),
+                failed: count(Call::Failed),
+                running: count(Call::Running) > 0,
+                open: group.open,
+                time,
+                calls,
+            });
+            n = group.items.end;
+            continue;
+        }
+        rows.extend(row(all[n], look));
+        n += 1;
+    }
+    let working = t.turn.as_ref().map(|turn| Working {
+        label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
+        elapsed_ms: look.now.saturating_sub(turn.since),
+        tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
+    });
+    View { revision: t.revision(), dropped: t.dropped, rows, working, still: look.still, foot: None, head: None }
+}
+
+fn row(item: &Item, look: &Look) -> Option<Row> {
+    let id = item.id;
+    Some(match &item.entry {
+        Entry::User { text } => Row::You { id, text: clean(text.text()) },
+        Entry::Assistant { text, streaming } => {
+            Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
+        }
+        Entry::Tool { .. } => Row::Call(call_row(item, look)?),
+        Entry::Note { note, text } => {
+            let text = note_words(text.text());
+            Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
+        }
+        Entry::AutoDenied { tool, label, reason, .. } => {
+            Row::Denied { id, line: clean(&denied_line(reason, tool, label)) }
+        }
+        Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
+    })
+}
+
+/// A note's own words: untrusted, cleaned, on one line, after its fixed ones (`note_lead`).
+pub fn note_words(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A call's line with no gist to say it: `Bash · ls`.
+pub fn tool_line(tool: &str, label: &str) -> String {
+    format!("{tool} · {label}")
+}
+
+/// A call denied without asking: `Denied without asking (rule): Bash · rm`.
+pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
+    format!("Denied without asking ({reason}): {}", tool_line(tool, label))
+}
+
+/// The fixed words before a note's own, e.g. "Subtask done:".
+pub fn note_lead(note: NoteKind, empty: bool) -> String {
+    match note {
+        NoteKind::Subtask => "Started a subtask:".into(),
+        NoteKind::Ended { status: Status::Completed } => "Subtask done:".into(),
+        NoteKind::Ended { status: Status::Failed } => "Subtask failed:".into(),
+        NoteKind::Ended { status: Status::Stopped } => "Subtask stopped:".into(),
+        NoteKind::Ended { status: Status::Other } => "Subtask ended:".into(),
+        NoteKind::Notification => "Claude Code:".into(),
+        NoteKind::Answered { answered, of } if empty => format!("You answered {answered} of {of}."),
+        NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
+    }
+}
+
+/// A call's icon: by its gist's kind, a skill's by its tool (as `gist::claude` reads tools by name).
+fn icon(tool: &str, gist: Option<&Gist>, edits: bool) -> Icon {
+    if tool == "Skill" {
+        return Icon::Skill;
+    }
+    match gist.map(|gist| gist.kind) {
+        Some(Kind::Command) => Icon::Shell,
+        Some(Kind::Path) if edits => Icon::Edit,
+        Some(Kind::Path) => Icon::Read,
+        Some(Kind::Pattern) => Icon::Search,
+        Some(Kind::Host | Kind::Query) => Icon::Web,
+        Some(Kind::Subtask) => Icon::Agent,
+        Some(Kind::Argument) | None => Icon::Tool,
+    }
+}
+
+fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
+    let Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } = &item.entry else {
+        return None;
+    };
+    let open = (look.row_open)(item.id);
+    let shape = diff.as_ref().map(|diff| diff.shape());
+    let (words, code, mono) = match gist {
+        Some(gist) => {
+            let line = gist.line(look.repo);
+            match (gist.kind, gist.note()) {
+                (Kind::Command, Some(note)) => (note, Some(line), false),
+                (Kind::Command, None) => (line, None, true),
+                _ => (line, None, false),
+            }
+        }
+        None => (clean(&tool_line(tool, label)), None, false),
+    };
+    // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
+    let command = gist.as_ref().and_then(Gist::command);
+    let input = open.then(|| command.clone().unwrap_or_else(|| clean(detail.text())));
+    let output = output.as_ref().filter(|_| open && command.is_some()).map(|output| {
+        let printed = transcript::details(output.text());
+        transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
+    });
+    Some(CallRow {
+        id: item.id,
+        born: item.born,
+        state: state.with(*task),
+        icon: icon(tool, gist.as_ref(), diff.is_some()),
+        tool: clean(tool),
+        words,
+        code,
+        mono,
+        background: task.is_some() && gist.as_ref().is_some_and(|gist| gist.kind == Kind::Command),
+        sub: parent.is_some(),
+        added: shape.as_ref().map_or(0, |shape| shape.added),
+        removed: shape.as_ref().map_or(0, |shape| shape.removed),
+        open,
+        time: item.entry.took(look.now).filter(|(_, running)| !running || !look.still).map(transcript::call_time),
+        input,
+        output,
+        diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
+    })
+}
+
+/// The composer and what docks on it, as the page draws them (mockup §3 to §5). The shell fills
+/// what it decides (the draft's look, the words for its state); the core's parts are `queue`
+/// and `brief`. Model text (a suggestion, a brief, a queued message) goes to the page alone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Foot {
+    /// The message being written; `None`: no field (the agent ended, the editor has it).
+    pub draft: Option<Draft>,
+    pub placeholder: String,
+    /// The placeholder is the suggested reply: ⇥ takes it.
+    pub ghost: bool,
+    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc esc stops".
+    pub hint: String,
+    /// The user's editor has the draft: what the composer says instead.
+    pub editing: Option<String>,
+    /// The suggestion's choices, the recommended one lit: ⌥1–3.
+    pub chips: Vec<Chip>,
+    pub queue: Option<Queue>,
+    pub brief: Option<Brief>,
+    /// The pasted images' ids, each a chip with ×.
+    pub images: Vec<String>,
+    /// The model's chip; `switch`: a click opens its picker (`talk_models`).
+    pub model: Option<String>,
+    pub switch: bool,
+    /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
+    pub mode: Option<String>,
+    pub bypass: bool,
+    /// The mic: `Some(true)` while dictating into the composer.
+    pub mic: Option<bool>,
+    pub btw: bool,
+    /// Resume or Start, once the agent ended.
+    pub start: Option<String>,
+    /// Under the last reply: "Got what you needed?" and its buttons, or a usage limit's way on.
+    pub offer: Option<Offer>,
+    /// Lines from the agent no rule reads: how many, and their kinds for the hover.
+    pub unread: Option<(usize, String)>,
+    /// Their kinds shown under it: the user's click opened them.
+    pub unread_open: bool,
+}
+
+/// The offer line (`done_offer_line`): which of its links show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    pub restart: bool,
+    pub done: bool,
+    pub snooze: bool,
+}
+
+/// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
+/// method's marked text, in UTF-16 (the page's string indexes). `keys`: the field has the keyboard.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Draft {
+    pub text: String,
+    pub sel: [usize; 2],
+    pub caret: usize,
+    pub marked: Option<[usize; 2]>,
+    pub keys: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Chip {
+    pub text: String,
+    pub lit: bool,
+}
+
+/// The queue docked in the composer: "Send now" (`now`, its tooltip) only while it sends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Queue {
+    pub when: Option<&'static str>,
+    pub now: Option<&'static str>,
+    pub rows: Vec<Queued>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Queued {
+    pub id: u64,
+    /// Its first line.
+    pub text: String,
+}
+
+/// The brief's readout: its LED by `state` (`needs`: amber), its words, opened its fields and links.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Brief {
+    pub state: BriefState,
+    pub needs: bool,
+    pub status: String,
+    pub next: String,
+    pub needs_you: Option<String>,
+    /// A stale brief's age: "2h".
+    pub age: Option<String>,
+    pub open: bool,
+    pub links: Vec<BriefLink>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BriefState {
+    Ready,
+    Pending,
+    /// The reply before's, while this one's is on its way.
+    Stale,
+    Failed,
+}
+
+/// An artifact's chip: its kind's icon; `linked`: checked, opens (else dashed text).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefLink {
+    pub label: String,
+    pub kind: crate::summary::Kind,
+    pub linked: bool,
+}
+
+/// When the queue goes, said only when not simply once the agent is done.
+pub fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
+    match () {
+        _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
+        _ if !chat.transcript.live => Some("once the agent runs again"),
+        _ => None,
+    }
+}
+
+/// What the queue's Send now does: stop the turn first (`stops`), or go into it.
+pub fn send_now_tip(stops: bool) -> &'static str {
+    match stops {
+        true => "Stop this turn, then send them as one message (⌘↵)",
+        false => "Send them into the turn now, as one message (⌘↵)",
+    }
+}
+
+/// `subject`'s queue as the composer docks it; `None` while empty.
+pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option<Queue> {
+    let queue = m.queue_of(&chat.subject);
+    if queue.is_empty() {
+        return None;
+    }
+    let now = send_now_tip(m.send_now_stops(&chat.subject));
+    let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
+    Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
+}
+
+/// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
+pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief> {
+    use crate::summary::Row as Said;
+    let links = |brief: &crate::summary::Summary, checked: Vec<Option<&str>>| {
+        let linked = checked.into_iter().map(|link| link.is_some()).chain(std::iter::repeat(false));
+        let links = brief.artifacts.iter().zip(linked);
+        links.map(|(a, linked)| BriefLink { label: a.label.clone(), kind: a.kind, linked }).collect()
+    };
+    let of = |state, brief: &crate::summary::Summary, age: Option<String>, checked| Brief {
+        state,
+        needs: state == BriefState::Ready && brief.needs_you.is_some(),
+        status: brief.status.clone(),
+        next: brief.next.clone(),
+        needs_you: brief.needs_you.clone(),
+        age,
+        open: matches!(state, BriefState::Ready | BriefState::Stale) && m.brief_open(id),
+        links: links(brief, checked),
+    };
+    let blank = |state| Brief {
+        state,
+        needs: false,
+        status: String::new(),
+        next: String::new(),
+        needs_you: None,
+        age: None,
+        open: false,
+        links: Vec::new(),
+    };
+    Some(match m.brief_row(id)? {
+        Said::Ready(brief) => of(BriefState::Ready, brief, None, m.brief_links(id)),
+        Said::Pending => match m.brief_stale(id) {
+            Some((brief, age)) => of(BriefState::Stale, brief, Some(crate::tasks::age(0, age)), Vec::new()),
+            None => blank(BriefState::Pending),
+        },
+        Said::Failed => blank(BriefState::Failed),
+    })
+}
+
+/// The task header as the page draws it (mockup §7): the core's readout, and what the shell
+/// decides as the native header does (the title, the place, the buttons).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Head {
+    #[serde(flatten)]
+    pub readout: Readout,
+    /// The task's letters (`Model::badges`), else the runner's.
+    pub badge: String,
+    pub title: String,
+    /// The title's hover: the title whole, then the agent's facts.
+    pub tip: String,
+    pub place: Option<Place>,
+    /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
+    pub controls: Vec<Control>,
+    /// Chat | Terminal: `Some(able)`, greyed while it cannot switch (a turn runs, a card waits).
+    pub view: Option<bool>,
+    /// In the side drawer: ⇤ (pull out over the panes) and ⇥ (collapse into the rail); none in a pane.
+    pub drawer: bool,
+    /// Pulled out: ⇤ says it goes back.
+    pub pulled: bool,
+    /// Room under it for the native strip drawn over the page (the context dot).
+    pub strip: bool,
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    pub collapsed: bool,
+}
+
+/// Where its agent works: the repository's name, the path inside it, the checkout's pull request
+/// (`#712`), its worktree (`fix/task-fill`); `full` the folder whole, on hover.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Place {
+    pub repo: Option<String>,
+    pub path: Option<String>,
+    pub pr: Option<String>,
+    pub branch: Option<String>,
+    pub full: String,
+}
+
+/// A button of the header, by its native id (`talk-done`): its words, key hint and hover.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Control {
+    pub id: &'static str,
+    pub label: String,
+    pub kbd: Option<&'static str>,
+    pub tip: String,
+    pub look: ControlLook,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlLook {
+    Plain,
+    Stop,
+    Done,
+}
+
+/// The header's readout: the state its badge's ring and LED say, the nine stations as a 3×3
+/// matrix, the status line, where the time went (the matrix's hover), the context's edge bar.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Readout {
+    pub state: HeadState,
+    pub dots: Vec<Dot>,
+    pub status: StatusLine,
+    pub spent: Option<crate::spent::Where>,
+    pub context: Option<ContextBar>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadState {
+    Run,
+    Need,
+    Done,
+    Idle,
+    Fail,
+}
+
+/// A dot of the matrix: its station, lit (`on`: a call runs there; `wait`: it waits on the user;
+/// `used`: used before), its hover (`Shell · 9 calls`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Dot {
+    pub station: Station,
+    pub lit: DotLit,
+    pub tip: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DotLit {
+    None,
+    Used,
+    On,
+    Wait,
+}
+
+/// The status line: the running station's icon (`tone`: cyan running, amber waiting, dim
+/// otherwise), what it says and its time. `key` changes only with the state or the station: the
+/// page turns the line over then, and updates it in place on a tick of the clock or a count.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StatusLine {
+    pub icon: Station,
+    pub tone: Tone,
+    pub text: String,
+    pub time: Option<String>,
+    pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Run,
+    Wait,
+    Idle,
+}
+
+/// The context's edge bar: the share used (0 to 1), its level's colour, its hover.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ContextBar {
+    pub used: f32,
+    pub level: crate::activity::Level,
+    pub tip: String,
+}
+
+/// The matrix, read in rows: you · model · memory / files · shell · network / MCP · agents · skills.
+pub const MATRIX: [Station; 9] = [
+    Station::You,
+    Station::Model,
+    Station::Memory,
+    Station::Files,
+    Station::Shell,
+    Station::Network,
+    Station::Mcp,
+    Station::Agents,
+    Station::Skills,
+];
+
+/// The dot a station lights: the three off the matrix fold into the nearest (other tools into
+/// MCP's, an app pane into the agents', a hook into the skills').
+pub fn cell(station: Station) -> Station {
+    match station {
+        Station::Other => Station::Mcp,
+        Station::Apps => Station::Agents,
+        Station::Hooks => Station::Skills,
+        station => station,
+    }
+}
+
+/// `t`'s readout at `now`, from its dial (`Transcript::dial`) and the time it spent (`spent`).
+pub fn readout(t: &Transcript, now: u64) -> Readout {
+    use crate::activity::Pulse;
+    let dial = t.dial(now);
+    let state = match dial.pulse {
+        Pulse::Running => HeadState::Run,
+        Pulse::NeedsYou => HeadState::Need,
+        Pulse::Ended => HeadState::Done,
+        Pulse::Error => HeadState::Fail,
+        Pulse::Idle => HeadState::Idle,
+    };
+    let dots = MATRIX.map(|of| {
+        let spots: Vec<_> = dial.stations.iter().filter(|spot| cell(spot.station) == of).collect();
+        let lit = match () {
+            _ if spots.iter().any(|spot| spot.lit) && of == Station::You => DotLit::Wait,
+            _ if spots.iter().any(|spot| spot.lit) => DotLit::On,
+            _ if spots.iter().any(|spot| spot.calls > 0) => DotLit::Used,
+            _ => DotLit::None,
+        };
+        let tips: Vec<String> = spots.iter().filter(|spot| spot.calls > 0).map(|spot| spot.tip()).collect();
+        let tip = if tips.is_empty() { of.name().to_string() } else { tips.join("\n") };
+        Dot { station: of, lit, tip }
+    });
+    let calling = t.calling_station();
+    let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
+    let calls = spent.as_ref().map_or(0, |w| w.calls);
+    let now_line = dial.lines.now.clone();
+    let last = t.last_station().map_or(Station::Model, cell);
+    let (icon, tone, text, time) = match state {
+        HeadState::Need => (Station::You, Tone::Wait, now_line.unwrap_or_default(), None),
+        // The newest running call's station, else the model's turn.
+        HeadState::Run => {
+            (calling.map_or(Station::Model, cell), Tone::Run, now_line.unwrap_or_default(), dial.lines.timer.clone())
+        }
+        HeadState::Done => {
+            let text = format!("Done · {calls} {}", if calls == 1 { "call" } else { "calls" });
+            (last, Tone::Idle, text, spent.as_ref().and_then(|w| w.total.clone()))
+        }
+        HeadState::Fail | HeadState::Idle => (last, Tone::Idle, now_line.unwrap_or_else(|| "Idle".into()), None),
+    };
+    let key = format!("{}:{}", serde_json::json!(state).as_str().unwrap_or_default(), icon.id());
+    let context = dial.context.zip(dial.ring.clone()).map(|(used, tip)| ContextBar { used, level: dial.level, tip });
+    Readout { state, dots: dots.to_vec(), status: StatusLine { icon, tone, text, time, key }, spent, context }
+}
+
+/// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
+/// pull request; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
+fn head_control(head: &Head, name: &str) -> bool {
+    match name {
+        "head" | "matrix" | "dial" => true,
+        "spent" => head.readout.spent.is_some(),
+        "strip" => head.strip,
+        "view-chat" | "view-terminal" => head.view.is_some(),
+        "talk-wide" | "talk-close" => head.drawer,
+        "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
+        _ => head.controls.iter().any(|control| control.id == name),
+    }
+}
+
+/// The most bytes of one message from the page.
+pub const MAX_ASK: usize = 256 << 10;
+/// The most parts one copy comes in (`Ask::Copied`): 512 of 32,768 UTF-16 units, 16M.
+pub const MAX_COPY_PARTS: usize = 512;
+/// The most control rects one message reports.
+pub const MAX_RECTS: usize = 2000;
+
+/// What the page may ask, a closed set. Each comes from the user's hand on the page (only the
+/// user's pointer reaches it), so the shell carries it out as the user's.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// The page loaded: it wants the whole view.
+    Ready,
+    /// The rest carry the revision the page drew (`View::revision`) and are refused when what they
+    /// name is another entry since (a replaced file's rows).
+    /// Open or close the group whose first row is `id`, as its head's click.
+    Group(u64),
+    /// Open or close call row `id`, as its click.
+    Row(u64),
+    /// Link `n` of reply `id` as drawn at revision `rev`, in the order its markdown listed them
+    /// then (`⌘`: as the native ⌘-click). A reply that grows keeps its links: the shell reads
+    /// them from that revision's push.
+    Link {
+        id: u64,
+        n: usize,
+        rev: u64,
+        cmd: bool,
+    },
+    /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
+    /// clicks find them. Each id is one the native drawer gives the same control.
+    Controls(Vec<(String, [f32; 4])>),
+    /// A press in the draft at UTF-16 `at` (`count` 2: a word, 3: all; `shift` extends).
+    Press {
+        at: usize,
+        count: usize,
+        shift: bool,
+    },
+    /// The pressed pointer moved to UTF-16 `to` in the draft.
+    Drag(usize),
+    /// Where the page drew the caret, from its top-left, for the draft it last drew; and the
+    /// UTF-16 place on the row drawn above and below it (none on the first or last): ↑ and ↓.
+    Caret {
+        rect: [f32; 4],
+        up: Option<usize>,
+        down: Option<usize>,
+    },
+    /// A queued message back in the composer (`edit`), or removed.
+    Queue {
+        id: u64,
+        edit: bool,
+    },
+    /// The queue's Send now.
+    QueueNow,
+    /// The brief's readout, a link chip, Copy, ↻; or a suggestion taken (`Act::Take`).
+    Brief(crate::summary::Act),
+    /// The mic, as its press: dictation starts, or keeps the words.
+    Mic,
+    /// The model's chip: its picker.
+    Model,
+    Btw,
+    Start,
+    /// The offer line's links: `offer-done`, `offer-snooze`, `offer-restart`.
+    Offer(&'static str),
+    /// A press in the composer: the keyboard to it.
+    Keys,
+    /// A pasted image's ×.
+    ImageRemove(String),
+    /// Picture `n` of reply `id`, as its click: Quick Look (`⌘`: beside the conversation).
+    Picture {
+        id: u64,
+        n: usize,
+        cmd: bool,
+    },
+    /// The unread count's click: its kinds shown or hidden.
+    Unread,
+    /// A header button's click, by its native id (`talk-done`, `view-terminal`, `talk-pr`).
+    Head(String),
+    /// File `file`'s path in call `id`'s diff: revealed, as its click.
+    DiffPath {
+        id: u64,
+        file: usize,
+        cmd: bool,
+    },
+    /// The transcript has a selection (⌘C copies it), or none.
+    Selection(bool),
+    /// What the user selected, asked for by ⌘C (`serial`: the shell's ask): part `part` of `of`,
+    /// each under `MAX_ASK` (a selection of any size copies whole). `of` 0: more than `MAX_COPY_PARTS`.
+    Copied {
+        serial: u64,
+        part: usize,
+        of: usize,
+        text: String,
+    },
+    /// The draft drawn: its echo (`serial`: the push that carried it).
+    Drew(u64),
+    /// Something on the page moves (a spinner, the shimmer, the caret's blink, a transition), or
+    /// nothing does any more: the shell begins its frames at the display's rate meanwhile.
+    Moving(bool),
+    /// The page changed by itself (its clock ticked): a frame to show it.
+    Frame,
+    /// The frame times of the last scroll, in ms: how many, p50, p95, the longest.
+    Frames {
+        n: usize,
+        p50: f32,
+        p95: f32,
+        max: f32,
+    },
+}
+
+/// What an ask may do, and so which page is heard for it: every page tells its own reports; a
+/// page not the shown conversation's (a kept pane's) also changes how it reads; only the shown
+/// one's acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The page's own report (loaded, where it drew, its paints, a selection, a copy's part).
+    Told,
+    /// Changes only how the conversation reads (a group opened, a link or picture followed).
+    Read,
+    /// The user's act on the conversation (the composer, the queue, the header's buttons).
+    Act,
+}
+
+impl Ask {
+    /// Its reach (`Reach`). Every ask is named: a new one is placed here.
+    pub fn reach(&self) -> Reach {
+        match self {
+            Ask::Ready
+            | Ask::Controls(_)
+            | Ask::Caret { .. }
+            | Ask::Selection(_)
+            | Ask::Copied { .. }
+            | Ask::Drew(_)
+            | Ask::Moving(_)
+            | Ask::Frame
+            | Ask::Frames { .. } => Reach::Told,
+            Ask::Group(_) | Ask::Row(_) | Ask::Link { .. } | Ask::Picture { .. } | Ask::DiffPath { .. } => Reach::Read,
+            Ask::Press { .. }
+            | Ask::Drag(_)
+            | Ask::Queue { .. }
+            | Ask::QueueNow
+            | Ask::Brief(_)
+            | Ask::Mic
+            | Ask::Model
+            | Ask::Btw
+            | Ask::Start
+            | Ask::Offer(_)
+            | Ask::Keys
+            | Ask::ImageRemove(_)
+            | Ask::Unread
+            | Ask::Head(_) => Reach::Act,
+        }
+    }
+}
+
+/// `message` from the page, read against what it shows (`view`) and its conversation's key
+/// (`talk::key`). Refused: anything but the closed set, or about a row not on show.
+pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
+    if message.len() > MAX_ASK {
+        return Err("too long".into());
+    }
+    let value: Value = serde_json::from_str(message).map_err(|_| "not JSON".to_string())?;
+    // A click on another conversation's page, heard after the switch: its ids are not this one's.
+    if value["t"] != "ready" && value["key"].as_str() != Some(key) {
+        return Err("another conversation's".into());
+    }
+    let id = || value["id"].as_u64().ok_or_else(|| "no id".to_string());
+    // Each clickable row by id, with its revision.
+    let groups = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Group { id, born, .. } => Some((*id, *born)),
+            _ => None,
+        })
+    };
+    // A closed group's rows are in the view, not on show.
+    let calls = || {
+        view.rows.iter().flat_map(|row| match row {
+            Row::Call(call) => vec![(call.id, call.born)],
+            Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
+            _ => Vec::new(),
+        })
+    };
+    let says = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Say { id, born, .. } => Some((*id, *born)),
+            _ => None,
+        })
+    };
+    // The row `id` among `rows` (each with when it was added), the entry the page drew: not one
+    // added since under its id (a watched file read anew). One that only changed is the same.
+    let drawn = |rows: Vec<(u64, u64)>, id: u64| -> Result<(), String> {
+        let seen = value["rev"].as_u64().ok_or("no revision")?;
+        let (_, rev) = rows.into_iter().find(|(of, _)| *of == id).ok_or("not on show")?;
+        if rev > seen { Err("another entry since it was drawn".into()) } else { Ok(()) }
+    };
+    match value["t"].as_str() {
+        Some("ready") => Ok(Ask::Ready),
+        Some("group") => {
+            let id = id()?;
+            drawn(groups().collect(), id).map(|()| Ask::Group(id))
+        }
+        Some("row") => {
+            let id = id()?;
+            drawn(calls().collect(), id).map(|()| Ask::Row(id))
+        }
+        Some("link") => {
+            let id = id()?;
+            let n = value["n"].as_u64().ok_or("no link")? as usize;
+            let rev = value["rev"].as_u64().unwrap_or_default();
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd: value["cmd"] == true })
+        }
+        Some("press" | "drag") => {
+            let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
+            let len = draft.text.encode_utf16().count();
+            let at = value["at"].as_u64().filter(|at| *at as usize <= len).ok_or("not in the draft")? as usize;
+            Ok(match value["t"].as_str() {
+                Some("press") => {
+                    let count = value["count"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
+                    Ask::Press { at, count, shift: value["shift"] == true }
+                }
+                _ => Ask::Drag(at),
+            })
+        }
+        Some("caret") => {
+            let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
+            let len = draft.text.encode_utf16().count() as u64;
+            let rect = rect_of(&value["rect"])?;
+            let place = |key: &str| value[key].as_u64().filter(|at| *at <= len).map(|at| at as usize);
+            Ok(Ask::Caret { rect, up: place("up"), down: place("down") })
+        }
+        Some("queue") => {
+            let id = id()?;
+            let queue = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).ok_or("no queue")?;
+            let on = queue.rows.iter().any(|row| row.id == id);
+            on.then_some(Ask::Queue { id, edit: value["edit"] == true }).ok_or_else(|| "no such queued".into())
+        }
+        Some("queue_now") => {
+            let sends = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).is_some_and(|q| q.now.is_some());
+            sends.then_some(Ask::QueueNow).ok_or_else(|| "no Send now".into())
+        }
+        Some("brief") => {
+            use crate::summary::Act;
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let brief = foot.brief.as_ref();
+            let state = brief.map(|brief| brief.state);
+            let n = value["n"].as_u64().map(|n| n as usize);
+            let act = match value["do"].as_str() {
+                Some("toggle") if matches!(state, Some(BriefState::Ready | BriefState::Stale)) => Act::Toggle,
+                Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
+                Some("copy") if brief.is_some_and(|brief| brief.open && brief.state == BriefState::Ready) => Act::Copy,
+                Some("open")
+                    if brief.is_some_and(|b| b.open && n.is_some_and(|n| b.links.get(n).is_some_and(|l| l.linked))) =>
+                {
+                    Act::Open(n.unwrap_or_default())
+                }
+                Some("take") if n.is_none() && foot.ghost => Act::Take(None),
+                Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
+                _ => return Err("not the brief's".into()),
+            };
+            Ok(Ask::Brief(act))
+        }
+        Some("offer") => {
+            let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
+            match value["do"].as_str() {
+                Some("done") if offer.done => Ok(Ask::Offer("offer-done")),
+                Some("snooze") if offer.snooze => Ok(Ask::Offer("offer-snooze")),
+                Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
+                _ => Err("not the offer's".into()),
+            }
+        }
+        Some(kind @ ("mic" | "model" | "btw" | "start" | "unread" | "keys")) => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let shown = match kind {
+                "mic" => foot.mic.is_some(),
+                "model" => foot.switch,
+                "btw" => foot.btw,
+                "start" => foot.start.is_some(),
+                "unread" => foot.unread.is_some(),
+                _ => foot.draft.is_some(),
+            };
+            if !shown {
+                return Err(format!("no {kind} on show"));
+            }
+            Ok(match kind {
+                "mic" => Ask::Mic,
+                "model" => Ask::Model,
+                "btw" => Ask::Btw,
+                "start" => Ask::Start,
+                "unread" => Ask::Unread,
+                _ => Ask::Keys,
+            })
+        }
+        Some("head") => {
+            let name = value["id"].as_str().ok_or("no control")?;
+            let head = view.head.as_ref().ok_or("no header")?;
+            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
+                && (!head.collapsed || name == "dial")
+                && !(name == "view-terminal" && head.view == Some(false));
+            (pressable && head_control(head, name))
+                .then(|| Ask::Head(name.to_string()))
+                .ok_or_else(|| "not a header control on show".into())
+        }
+        Some("image_remove") => {
+            let name = value["image"].as_str().ok_or("no image")?;
+            let on = view.foot.as_ref().is_some_and(|foot| foot.images.iter().any(|image| image == name));
+            on.then(|| Ask::ImageRemove(name.to_string())).ok_or_else(|| "no such image".into())
+        }
+        Some("picture") => {
+            let id = id()?;
+            let n = value["n"].as_u64().ok_or("no picture")? as usize;
+            drawn(says().collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+        }
+        Some("diff_path") => {
+            let id = id()?;
+            let file = value["file"].as_u64().ok_or("no file")? as usize;
+            let rows = view.rows.iter().flat_map(|row| match row {
+                Row::Call(call) => vec![call],
+                Row::Group { calls, open: true, .. } => calls.iter().collect(),
+                _ => Vec::new(),
+            });
+            drawn(calls().collect(), id)?;
+            let mut calls = rows.filter(|call| call.id == id);
+            let linked =
+                calls.any(|call| call.diff.as_ref().is_some_and(|d| d.files.get(file).is_some_and(|f| f.linked)));
+            linked.then_some(Ask::DiffPath { id, file, cmd: value["cmd"] == true }).ok_or_else(|| "no such path".into())
+        }
+        Some("selection") => Ok(Ask::Selection(value["has"] == true)),
+        Some("copied") => {
+            let serial = value["serial"].as_u64().ok_or("no serial")?;
+            let text = value["text"].as_str().ok_or("no text")?;
+            let part = value["part"].as_u64().ok_or("no part")? as usize;
+            let of = value["of"].as_u64().ok_or("no part count")? as usize;
+            if of > MAX_COPY_PARTS || (of > 0 && part >= of) {
+                return Err("no such part".into());
+            }
+            Ok(Ask::Copied { serial, part, of, text: text.to_string() })
+        }
+        Some("drew") => Ok(Ask::Drew(value["serial"].as_u64().ok_or("no serial")?)),
+        Some("moving") => Ok(Ask::Moving(value["on"] == true)),
+        Some("frame") => Ok(Ask::Frame),
+        Some("frames") => {
+            let f = |key: &str| value[key].as_f64().filter(|v| v.is_finite() && *v >= 0.).map(|v| v as f32);
+            let n = value["n"].as_u64().ok_or("no count")? as usize;
+            match (f("p50"), f("p95"), f("max")) {
+                (Some(p50), Some(p95), Some(max)) => Ok(Ask::Frames { n, p50, p95, max }),
+                _ => Err("not frame times".into()),
+            }
+        }
+        Some("controls") => {
+            let rects = value["rects"].as_array().ok_or("no rects")?;
+            if rects.len() > MAX_RECTS {
+                return Err("too many rects".into());
+            }
+            let foot = view.foot.as_ref();
+            let head = view.head.as_ref();
+            let known = |name: &str| {
+                if let Some(talk) = name.strip_prefix("talk:") {
+                    let footed = foot.is_some_and(|foot| foot_control(foot, talk));
+                    let headed = head.is_some_and(|head| head_control(head, talk));
+                    return (footed || headed).then_some(());
+                }
+                if name == "dictate-mic" {
+                    return foot.and_then(|foot| foot.mic).map(|_| ());
+                }
+                // An image chip's ×, by its place, as the native one's (`image_chips`).
+                if let Some(n) = name.strip_prefix("talk-image:") {
+                    let n: usize = n.parse().ok()?;
+                    return foot.filter(|foot| n < foot.images.len()).map(|_| ());
+                }
+                let (kind, rest) = name.split_once(':')?;
+                let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
+                match kind {
+                    "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
+                    "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    _ => None,
+                }
+            };
+            let mut out = Vec::new();
+            for rect in rects {
+                let name = rect[0].as_str().ok_or("no control id")?;
+                let at: Vec<Value> = (1..5).map(|i| rect[i].clone()).collect();
+                let at = rect_of(&Value::Array(at))?;
+                known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
+                out.push((name.to_string(), at));
+            }
+            Ok(Ask::Controls(out))
+        }
+        _ => Err("not a message the page may send".into()),
+    }
+}
+
+/// `[x, y, w, h]`, finite, never negative in size.
+fn rect_of(value: &Value) -> Result<[f32; 4], String> {
+    let at: Vec<f32> = (0..4).filter_map(|i| value[i].as_f64()).map(|v| v as f32).collect();
+    if at.len() != 4 || at.iter().any(|v| !v.is_finite()) || at[2] < 0. || at[3] < 0. {
+        return Err("not a rect".into());
+    }
+    Ok([at[0], at[1], at[2], at[3]])
+}
+
+/// A `talk:` control the page's composer draws now, by the native id after `talk:`.
+fn foot_control(foot: &Foot, name: &str) -> bool {
+    let n = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok());
+    let queue = foot.queue.as_ref();
+    let brief = foot.brief.as_ref();
+    match name {
+        "field" | "composer" | "caret" | "dock" => true,
+        "offer-done" => foot.offer.is_some_and(|o| o.done),
+        "offer-snooze" => foot.offer.is_some_and(|o| o.snooze),
+        "offer-restart" => foot.offer.is_some_and(|o| o.restart),
+        "chat-unread" => foot.unread.is_some(),
+        "queue-now" => queue.is_some_and(|q| q.now.is_some()),
+        "brief" => brief.is_some(),
+        "brief-toggle" => brief.is_some_and(|b| matches!(b.state, BriefState::Ready | BriefState::Stale)),
+        "brief-refresh" => {
+            brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
+        }
+        "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
+        "talk-model" => foot.switch,
+        "chat-btw" => foot.btw,
+        "talk-start" => foot.start.is_some(),
+        "suggestion" => foot.ghost,
+        _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
+            queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
+        }
+        _ if let Some(i) = n("brief-link:") => {
+            brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
+        }
+        _ if let Some(i) = n("suggest:") => (i as usize) < foot.chips.len(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::{Event, Text, Turn};
+    use serde_json::json;
+
+    fn start(id: &str, tool: &str, input: Value, parent: Option<&str>) -> Event {
+        Event::ToolStart {
+            id: id.into(),
+            parent: parent.map(str::to_string),
+            tool: tool.into(),
+            station: crate::activity::Station::Shell,
+            label: tool.into(),
+            detail: Text::new(&input.to_string()),
+            diff: crate::diff::claude(tool, &input),
+            gist: gist::claude(tool, &input),
+        }
+    }
+
+    fn end(id: &str, failed: bool) -> Event {
+        Event::ToolEnd { id: id.into(), failed, output: Some(Text::new("printed")) }
+    }
+
+    #[test]
+    fn a_kept_page_reads_and_reports_but_only_the_shown_one_acts() {
+        let reach = |ask: Ask| ask.reach();
+        for told in [Ask::Ready, Ask::Selection(true), Ask::Drew(3), Ask::Frame, Ask::Controls(vec![])] {
+            assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
+        }
+        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false };
+        for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
+            assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
+        }
+        let press = Ask::Press { at: 0, count: 1, shift: false };
+        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-done")] {
+            assert_eq!(reach(act.clone()), Reach::Act, "{act:?}");
+        }
+    }
+
+    /// Prose, two calls (a run: one group), prose, one call alone.
+    fn transcript() -> Transcript {
+        let mut t = Transcript::default();
+        let events = [
+            Event::Text { text: Text::new("Looking.") },
+            start("a", "Bash", json!({"command": "ls", "description": "List it"}), None),
+            end("a", false),
+            start("b", "Edit", json!({"file_path": "/r/src/a.rs", "old_string": "x", "new_string": "y\nz"}), None),
+            end("b", true),
+            Event::Text { text: Text::new("Done.") },
+            start("c", "Grep", json!({"pattern": "fn", "path": "/r/src"}), None),
+        ];
+        for event in events {
+            t.fold(event, 1);
+        }
+        t
+    }
+
+    fn look<'a>(group: &'a dyn Fn(u64) -> bool, row: &'a dyn Fn(u64) -> bool) -> Look<'a> {
+        Look {
+            group_open: group,
+            row_open: row,
+            drilled: None,
+            repo: Some("/r"),
+            now: 61_000,
+            calm: false,
+            still: false,
+        }
+    }
+
+    fn kinds(view: &View) -> Vec<&'static str> {
+        view.rows
+            .iter()
+            .map(|row| match row {
+                Row::You { .. } => "you",
+                Row::Say { .. } => "say",
+                Row::Group { .. } => "group",
+                Row::Call(_) => "call",
+                Row::Note { .. } => "note",
+                Row::Notice { .. } => "notice",
+                Row::Denied { .. } => "denied",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_run_of_calls_is_one_closed_group_and_a_lone_call_a_row() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call"]);
+        let Row::Group { title, count, done, failed, running, open, calls, .. } = &view.rows[1] else { panic!() };
+        assert_eq!(
+            (title.as_deref(), *count, *done, *failed, *running, *open),
+            (Some("Looking"), 2, 1, 1, false, false)
+        );
+        // Its rows ride along, closed, for the page to open at the click; a click on one is refused.
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
+        let Row::Call(lone) = &view.rows[3] else { panic!() };
+        assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn calls_and_groups_say_how_long_they_took_and_a_still_clock_says_nothing() {
+        let mut t = Transcript::default();
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 1_000);
+        t.fold(end("a", false), 3_000);
+        t.fold(start("b", "Bash", json!({"command": "pwd"}), None), 4_000);
+        let first = t.items().next().map(|item| item.id).unwrap();
+        let opened = |id| id == first;
+        let times = |t: &Transcript, still| {
+            let look = Look { still, ..look(&opened, &|_| false) };
+            let Row::Group { time, calls, .. } = &view(t, &look).rows[0] else { panic!() };
+            (time.clone(), calls.iter().map(|call| call.time.clone()).collect::<Vec<_>>())
+        };
+        // Running: its clock, the group's time to now (61s).
+        assert_eq!(times(&t, false), (Some("1m 00s".into()), vec![Some("2s".into()), Some("0:57".into())]));
+        // Still: the ended call keeps its time, the running one and the group show none.
+        assert_eq!(times(&t, true), (None, vec![Some("2s".into()), None]));
+        t.fold(end("b", false), 9_000);
+        assert_eq!(times(&t, true), (Some("8s".into()), vec![Some("2s".into()), Some("5s".into())]));
+    }
+
+    #[test]
+    fn an_opened_group_has_its_rows_each_with_its_icon_words_and_counts() {
+        let t = transcript();
+        let first = t.items().nth(1).map(|item| item.id).unwrap();
+        let view = view(&t, &look(&|id| id == first, &|_| false));
+        let Row::Group { open: true, calls, .. } = &view.rows[1] else { panic!("{:?}", view.rows[1]) };
+        let shell = &calls[0];
+        assert_eq!((shell.icon, shell.words.as_str(), shell.code.as_deref()), (Icon::Shell, "List it", Some("ls")));
+        let edit = &calls[1];
+        assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
+        assert_eq!(edit.words, "src/a.rs");
+        assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
+    }
+
+    #[test]
+    fn an_opened_command_row_carries_the_command_and_what_it_printed() {
+        let t = transcript();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (first, shell) = (ids[1], ids[1]);
+        let view = view(&t, &look(&|id| id == first, &|id| id == shell));
+        let Row::Group { calls, .. } = &view.rows[1] else { panic!() };
+        assert_eq!((calls[0].input.as_deref(), calls[0].output.as_deref()), (Some("ls"), Some("printed")));
+    }
+
+    #[test]
+    fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
+        let mut t = transcript();
+        t.turn = Some(Turn { since: 1_000, tool: None, tokens: None });
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let working = view.working.expect("a turn runs");
+        assert_eq!((working.elapsed_ms, working.tokens), (60_000, None));
+        assert!(crate::working::VERBS.contains(&working.label.as_str()));
+        t.turn = Some(Turn { since: 1_000, tool: Some("cargo test".into()), tokens: Some(2_150) });
+        let view = super::view(&t, &look(&|_| false, &|_| false));
+        let working = view.working.map(|w| (w.label, w.tokens));
+        assert_eq!(working, Some(("Working · cargo test".into(), Some("↓ 2.1k tokens".into()))));
+    }
+
+    #[test]
+    fn a_sub_agents_view_is_its_own_calls_alone() {
+        let mut t = Transcript::default();
+        t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
+        t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        let mut l = look(&|_| false, &|_| false);
+        l.drilled = Some("a");
+        let view = view(&t, &l);
+        let Row::Call(call) = &view.rows[0] else { panic!() };
+        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+    }
+
+    #[test]
+    fn the_page_asks_only_the_closed_set_about_rows_on_show() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (say, group, lone) = (ids[0], ids[1], ids[4]);
+        let asked = |mut m: Value| {
+            m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(view.revision))]));
+            ask(&m.to_string(), &view, "1")
+        };
+        assert_eq!(asked(json!({"t": "ready"})), Ok(Ask::Ready));
+        assert_eq!(asked(json!({"t": "moving", "on": true})), Ok(Ask::Moving(true)));
+        assert_eq!(asked(json!({"t": "moving"})), Ok(Ask::Moving(false)));
+        assert_eq!(asked(json!({"t": "frame"})), Ok(Ask::Frame));
+        assert_eq!(asked(json!({"t": "group", "id": group})), Ok(Ask::Group(group)));
+        assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
+        assert_eq!(
+            asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
+            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
+        );
+        // A row inside a closed group is in the view, not on show; a group's id is not a row's; a
+        // call has no links.
+        assert!(asked(json!({"t": "row", "id": ids[2]})).is_err());
+        assert!(asked(json!({"t": "diff_path", "id": ids[2], "file": 0})).is_err());
+        assert!(asked(json!({"t": "group", "id": lone})).is_err());
+        assert!(asked(json!({"t": "link", "id": lone, "n": 0})).is_err());
+        // Another conversation's click, or one that names none, is not this one's.
+        for stale in [json!({"t": "group", "id": group, "key": "2"}), json!({"t": "group", "id": group})] {
+            assert!(ask(&stale.to_string(), &view, "1").is_err(), "{stale}");
+        }
+        // Nothing outside the set: no action by name, no URL, no key.
+        for refused in [
+            json!({"t": "action", "action": "Quit"}),
+            json!({"t": "open", "url": "https://example.com"}),
+            json!({"t": "group"}),
+            json!({"id": group}),
+            json!("ready"),
+        ] {
+            assert!(asked(refused.clone()).is_err(), "{refused}");
+        }
+        assert!(ask("{", &view, "1").is_err());
+        assert!(ask(&" ".repeat(MAX_ASK + 1), &view, "1").is_err());
+    }
+
+    fn with_foot(mut view: View) -> View {
+        view.foot = Some(Foot {
+            draft: Some(Draft { text: "héllo 👋".into(), ..Default::default() }),
+            ghost: true,
+            chips: vec![Chip { text: "Yes".into(), lit: true }],
+            queue: Some(Queue { when: None, now: Some("tip"), rows: vec![Queued { id: 7, text: "q".into() }] }),
+            brief: Some(Brief {
+                state: BriefState::Ready,
+                needs: false,
+                status: "s".into(),
+                next: "n".into(),
+                needs_you: None,
+                age: None,
+                open: true,
+                links: vec![
+                    BriefLink { label: "#1".into(), kind: crate::summary::Kind::Pr, linked: true },
+                    BriefLink { label: "doc".into(), kind: crate::summary::Kind::Url, linked: false },
+                ],
+            }),
+            mic: Some(false),
+            ..Default::default()
+        });
+        view
+    }
+
+    /// The composer's asks: each about what it shows, the draft's places inside its text (UTF-16).
+    #[test]
+    fn the_composers_asks_are_about_what_it_shows() {
+        use crate::summary::Act;
+        let t = transcript();
+        let bare = view(&t, &look(&|_| false, &|_| false));
+        let view = with_foot(bare.clone());
+        let asked = |m: Value| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.insert("key".into(), json!("1")));
+            ask(&m.to_string(), &view, "1")
+        };
+        // "héllo 👋": 8 UTF-16 units.
+        assert_eq!(asked(json!({"t": "press", "at": 8, "count": 2})), Ok(Ask::Press { at: 8, count: 2, shift: false }));
+        assert!(asked(json!({"t": "press", "at": 9})).is_err());
+        assert_eq!(asked(json!({"t": "drag", "at": 0})), Ok(Ask::Drag(0)));
+        let caret = asked(json!({"t": "caret", "rect": [1, 2, 7, 16], "up": null, "down": 3}));
+        assert_eq!(caret, Ok(Ask::Caret { rect: [1., 2., 7., 16.], up: None, down: Some(3) }));
+        assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
+        assert!(asked(json!({"t": "queue", "id": 8})).is_err());
+        assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
+        assert_eq!(asked(json!({"t": "brief", "do": "open", "n": 0})), Ok(Ask::Brief(Act::Open(0))));
+        assert!(asked(json!({"t": "brief", "do": "open", "n": 1})).is_err(), "an unchecked link opens nothing");
+        assert_eq!(asked(json!({"t": "brief", "do": "take"})), Ok(Ask::Brief(Act::Take(None))));
+        assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
+        assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
+        assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
+        assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
+        assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
+        // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
+        let copied =
+            |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));
+        assert_eq!(copied(1, 2), Ok(Ask::Copied { serial: 3, part: 1, of: 2, text: "b".into() }));
+        assert!(copied(2, 2).is_err() && copied(0, MAX_COPY_PARTS as u64 + 1).is_err());
+        assert!(asked(json!({"t": "copied", "serial": 3, "part": 0, "text": "b"})).is_err(), "no count");
+        assert_eq!(copied(0, 0), Ok(Ask::Copied { serial: 3, part: 0, of: 0, text: "b".into() }));
+        // Nothing of the composer while it is native.
+        let native = |m: Value| ask(&m.to_string(), &bare, "1");
+        for m in [
+            json!({"t": "press", "at": 0, "key": "1"}),
+            json!({"t": "queue_now", "key": "1"}),
+            json!({"t": "mic", "key": "1"}),
+        ] {
+            assert!(native(m.clone()).is_err(), "{m}");
+        }
+        let rect = |name: &str| json!([name, 1.0, 2.0, 30.0, 4.0]);
+        let controls = |names: &[&str]| json!({"t": "controls", "key": "1", "rects": names.iter().map(|n| rect(n)).collect::<Vec<_>>()});
+        let ok =
+            ["talk:field", "talk:queue-now", "talk:queue-edit:7", "talk:brief-link:0", "talk:suggest:0", "dictate-mic"];
+        assert!(matches!(ask(&controls(&ok).to_string(), &view, "1"), Ok(Ask::Controls(r)) if r.len() == ok.len()));
+        for wrong in ["talk:queue-edit:8", "talk:brief-link:1", "talk:talk-model", "talk:anything"] {
+            assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
+        }
+        assert!(ask(&controls(&["talk:field"]).to_string(), &bare, "1").is_err());
+    }
+
+    #[test]
+    fn an_opened_edit_carries_its_diff() {
+        let t = transcript();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (first, edit) = (ids[1], ids[2]);
+        let view = view(&t, &look(&|id| id == first, &|id| id == edit));
+        let Row::Group { calls, .. } = &view.rows[1] else { panic!() };
+        let diff = calls[1].diff.as_ref().expect("its diff");
+        let file = &diff.files[0];
+        assert_eq!((file.path.as_str(), file.added, file.removed), ("src/a.rs", 2, 1));
+        assert!(file.lines.iter().any(|(sign, text)| *sign == '+' && text == "z"), "{:?}", file.lines);
+        assert!(calls[0].diff.is_none(), "a command has none");
+    }
+
+    #[test]
+    fn a_change_to_an_entry_bumps_its_revision_and_a_new_read_keeps_counting() {
+        let mut t = Transcript::default();
+        t.fold(Event::TextDelta { text: Text::new("Hel") }, 1);
+        let rev = |t: &Transcript| t.items().last().map(|item| item.rev);
+        let first = rev(&t);
+        t.fold(Event::TextDelta { text: Text::new("lo") }, 1);
+        assert!(rev(&t) > first, "a reply that grows is changed");
+        // Full (`MAX_TEXT`): a delta keeps nothing and changes nothing.
+        t.fold(Event::TextDelta { text: Text::new(&"x".repeat(transcript::MAX_TEXT)) }, 1);
+        let full = (rev(&t), t.revision());
+        t.fold(Event::TextDelta { text: Text::new("more") }, 1);
+        assert_eq!((rev(&t), t.revision()), full);
+        let (grown, total) = (rev(&t), t.revision());
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 1);
+        assert_eq!(t.items().next().map(|item| item.rev), Some(grown.unwrap_or(0) + 1), "settled: changed");
+        assert!(t.revision() > total);
+        // A watched file read anew: its ids start again, its revisions do not.
+        let before = t.revision();
+        t.fold(Event::WatchFromStart, 1);
+        t.fold(Event::Text { text: Text::new("other") }, 1);
+        assert!(t.items().next().is_some_and(|item| item.id == 0 && item.rev > before));
+    }
+
+    #[test]
+    fn a_click_on_an_entry_replaced_since_the_page_drew_it_is_refused() {
+        let mut t = transcript();
+        let drawn = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (say, group, lone) = (ids[0], ids[1], ids[4]);
+        let click = |m: Value, at: u64, view: &View| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(at))]));
+            ask(&m.to_string(), view, "1")
+        };
+        // The lone call ends after the page drew it: the same entry, its click still its own.
+        t.fold(end("c", false), 2);
+        let now = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(click(json!({"t": "row", "id": lone}), drawn.revision, &now), Ok(Ask::Row(lone)));
+        assert_eq!(click(json!({"t": "group", "id": group}), drawn.revision, &now), Ok(Ask::Group(group)));
+        // No revision: none.
+        assert!(ask(&json!({"t": "group", "id": group, "key": "1"}).to_string(), &now, "1").is_err());
+        // A watched file read anew: its ids start again, each another entry than the one drawn.
+        t.fold(Event::WatchFromStart, 3);
+        t.fold(Event::Text { text: Text::new("Looking.") }, 3);
+        t.fold(start("a", "Bash", json!({"command": "ls"}), None), 3);
+        t.fold(start("b", "Bash", json!({"command": "pwd"}), None), 3);
+        let replaced = view(&t, &look(&|_| false, &|_| false));
+        assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
+        assert!(click(json!({"t": "group", "id": group}), drawn.revision, &replaced).is_err());
+        let link = click(json!({"t": "link", "id": say, "n": 0}), replaced.revision, &replaced);
+        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false }));
+    }
+
+    #[test]
+    fn the_pages_controls_are_the_native_ids_of_rows_on_show() {
+        let t = transcript();
+        let view = view(&t, &look(&|_| false, &|_| false));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
+        let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
+        let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
+        assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
+        for wrong in [
+            json!({"t": "controls", "key": "1", "rects": [rect("talk:talk-start".into())]}),
+            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
+            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
+            json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
+            json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
+        ] {
+            assert!(ask(&wrong.to_string(), &view, "1").is_err(), "{wrong}");
+        }
+        let many =
+            json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
+        assert!(ask(&many.to_string(), &view, "1").is_err());
+    }
+
+    fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {
+        let event = Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: tool.into(),
+            station,
+            label: label.into(),
+            detail: Text::new("{}"),
+            diff: None,
+            gist: None,
+        };
+        t.fold(event, at);
+    }
+
+    fn lit(r: &Readout) -> Vec<(&'static str, DotLit)> {
+        r.dots.iter().filter(|dot| dot.lit != DotLit::None).map(|dot| (dot.station.id(), dot.lit)).collect()
+    }
+
+    /// Running: the station a call runs on glows in the matrix, its icon and words lead the line
+    /// with its clock; the stations used before are lit dim. The line's key is the state and station.
+    #[test]
+    fn the_header_lights_the_running_station_and_says_it_with_its_clock() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        call_at(&mut t, "a", "Read", Station::Files, "src/a.rs", 1_000);
+        t.fold(end("a", false), 2_000);
+        call_at(&mut t, "b", "Bash", Station::Shell, "cargo", 3_000);
+        let r = readout(&t, 11_000);
+        assert_eq!(r.state, HeadState::Run);
+        assert_eq!(lit(&r), [("model", DotLit::Used), ("files", DotLit::Used), ("shell", DotLit::On)]);
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
+            (Station::Shell, Tone::Run, "Shell · cargo", Some("0:08"))
+        );
+        assert_eq!(s.key, "run:shell");
+        assert_eq!(r.dots[4].tip, "Shell · 1 call");
+        // Its next tick says another time under the same key: no turn of the line.
+        assert_eq!(readout(&t, 12_000).status.key, "run:shell");
+        // Where the time went: the read's second, the shell's eight so far, the model's two between.
+        let spent = r.spent.unwrap();
+        let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
+        assert_eq!(rows, [("Shell", Some(89), true), ("Files", Some(11), false)]);
+        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("9s"), 2, Some(18)));
+    }
+
+    /// A question waits: the badge amber, You's dot amber, its icon and why on the line.
+    #[test]
+    fn a_waiting_question_turns_the_header_amber() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        let card = Event::Permission {
+            ticket: 1,
+            tool: "AskUserQuestion".into(),
+            label: "a question".into(),
+            detail: Text::new("{}"),
+            len: 2,
+            cut: false,
+            claim: Text::new(""),
+            questions: Vec::new(),
+        };
+        t.fold(card, 1_000);
+        let r = readout(&t, 2_000);
+        assert_eq!(r.state, HeadState::Need);
+        assert_eq!(r.dots[0].lit, DotLit::Wait);
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.key.as_str()),
+            (Station::You, Tone::Wait, "Needs you · a question", "need:you")
+        );
+    }
+
+    /// Its agent ended: done, the last station dim, the calls counted and the time they took; a
+    /// tool off the matrix lights the nearest dot (another tool, MCP's).
+    #[test]
+    fn an_ended_agent_says_done_with_its_calls_and_folds_other_tools_into_mcp() {
+        use crate::activity::Station;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        call_at(&mut t, "a", "Frobnicate", Station::Other, "Frobnicate", 1_000);
+        t.fold(end("a", false), 4_000);
+        t.fold(
+            Event::Usage { context: Some(84_000), window: Some(200_000), cost_micro_usd: None, output: None },
+            4_000,
+        );
+        t.fold(Event::Exited { code: Some(0), signal: None, details: false }, 5_000);
+        let r = readout(&t, 60_000);
+        assert_eq!(r.state, HeadState::Done);
+        assert_eq!(lit(&r), [("model", DotLit::Used), ("mcp", DotLit::Used)]);
+        assert_eq!(r.dots[6].tip, "Tools · 1 call");
+        let s = &r.status;
+        assert_eq!(
+            (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
+            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("3s"))
+        );
+        let context = r.context.unwrap();
+        assert_eq!(
+            (context.used, context.level, context.tip.as_str()),
+            (0.42, crate::activity::Level::Calm, "42% of context used\n84k of 200k tokens")
+        );
+    }
+
+    /// A header's click names a control on show; one not shown (the drawer's arrows in a pane, a
+    /// part never pressed) is refused. Its rects are known, the parts' too.
+    #[test]
+    fn a_header_click_names_a_control_on_show() {
+        let t = transcript();
+        let mut view = view(&t, &look(&|_| false, &|_| false));
+        let readout = readout(&t, 0);
+        let done =
+            Control {
+                id: "talk-done", label: "✓ Done".into(), kbd: None, tip: String::new(), look: ControlLook::Done
+            };
+        view.head = Some(Head {
+            readout,
+            badge: "FL".into(),
+            title: "fix login".into(),
+            tip: String::new(),
+            place: None,
+            controls: vec![done],
+            view: Some(true),
+            drawer: false,
+            pulled: false,
+            strip: false,
+            collapsed: false,
+        });
+        let asked = |m: Value| ask(&m.to_string(), &view, "k");
+        assert_eq!(asked(json!({"t": "head", "key": "k", "id": "talk-done"})), Ok(Ask::Head("talk-done".into())));
+        assert_eq!(
+            asked(json!({"t": "head", "key": "k", "id": "view-terminal"})),
+            Ok(Ask::Head("view-terminal".into()))
+        );
+        for id in ["talk-wide", "talk-close", "talk-pr", "talk-stop", "matrix", "head"] {
+            assert!(asked(json!({"t": "head", "key": "k", "id": id})).is_err(), "{id}");
+        }
+        let rects = json!({"t": "controls", "key": "k", "rects": [["talk:talk-done", 0, 0, 9, 9], ["talk:matrix", 0, 0, 9, 9]]});
+        assert!(matches!(asked(rects), Ok(Ask::Controls(r)) if r.len() == 2));
+        let strip = json!({"t": "controls", "key": "k", "rects": [["talk:strip", 0, 0, 9, 9]]});
+        assert!(asked(strip).is_err(), "no strip asked for");
+        // Greyed Terminal, and a collapsed header's hidden buttons: a click queued before is refused.
+        if let Some(head) = view.head.as_mut() {
+            head.view = Some(false);
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-terminal"}).to_string(), &view, "k").is_err());
+        if let Some(head) = view.head.as_mut() {
+            head.collapsed = true;
+        }
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
+            Ok(Ask::Head("dial".into()))
+        );
+        view.head = None;
+        let refused = ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k");
+        assert!(refused.is_err(), "no header on show");
+    }
+}

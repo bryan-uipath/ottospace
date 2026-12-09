@@ -1,6 +1,5 @@
 # The week's focus proposed by an agent (`focus_set`): Decisions shows one card with the areas as
 # they would be set, what changes and where it was read. It sets nothing until the user's ↵.
-{"env":{"OTTOSPACE_FEATURES":"projects,decisions,decision_sources"}}
 {"cmd":"split","kind":"empty"}
 {"until":"week_focus.week"}
 {"cmd":"focus_set","areas":[{"name":"Login rewrite","projects":["atlas"]},{"name":"Beacon launch","projects":["beacon"]},{"name":"Hiring"}],"provenance":{"path":"~/notes/weekly/made-up.md","lines":[5,9],"quote":"- Login rewrite\n- Beacon launch\n- Hiring"}}

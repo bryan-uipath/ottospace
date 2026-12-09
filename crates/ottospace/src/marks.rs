@@ -211,16 +211,11 @@ impl Workspace {
     /// The name of the mark the Marks section offers to put back, while it offers.
     pub(crate) fn mark_offered(&self) -> Option<&str> {
         let offered = self.model.undo_offer.is_some_and(|offer| offer.moved == Moved::MarkRemoved);
-        let offered = offered && self.on(ottospace_core::features::Feature::Marks);
         self.model.marks.removed().filter(|_| offered).map(|mark| mark.name.as_str())
     }
 
     /// The marks as the state lists them: each row, and where it and its buttons were drawn.
     pub(crate) fn marks_json(&self) -> Vec<serde_json::Value> {
-        // With marks off the state lists none: they are kept, not shown.
-        if !self.on(ottospace_core::features::Feature::Marks) {
-            return Vec::new();
-        }
         let drawn = |id: String| self.controls.bounds(&id).map(rect);
         let row = |row: MarkRow| {
             let id = row.id;
@@ -236,7 +231,7 @@ impl Workspace {
         self.model.mark_rows().into_iter().map(row).collect()
     }
 
-    /// Mark Pane (the menu, the palette) and ⌘⇧B: marks the focused pane or the tab on show, or takes its mark off.
+    /// Mark Pane and Mark Tab (the menu, the palette): marks the focused pane or the tab on show, or takes its mark off.
     pub(crate) fn toggle_mark(&mut self, of: MarkOf, window: &Window, cx: &mut Context<Self>) {
         self.error = self.model.mark_refusal(of).filter(|_| self.model.mark_of(of).is_none());
         self.sync_titles();
@@ -470,7 +465,7 @@ impl Workspace {
         let input = self.model.mark_input.as_ref();
         let rows = self.model.mark_rows();
         let empty = rows.is_empty().then(|| {
-            let hint = "No marks. Mark Pane (Pane menu) marks the focused pane, ⌘⇧B the tab on show.";
+            let hint = "No marks. Mark Pane (Pane menu) marks the focused pane, Mark Tab (View menu) the tab on show.";
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let hint = (!rows.is_empty()).then(|| {

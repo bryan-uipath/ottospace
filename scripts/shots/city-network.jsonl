@@ -1,6 +1,6 @@
-# A network call at the agent's icon (`code_city`): a made-up fetch runs and its antenna rises
+# A network call at the agent's icon: a made-up fetch runs and its antenna rises
 # over the icon (`antenna`), in the Network station's colour; the base draws none.
-{"env": {"OTTOSPACE_FEATURES": "code_city", "OTTOSPACE_REDUCE_MOTION": "1"}}
+{"env": {"OTTOSPACE_REDUCE_MOTION": "1"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

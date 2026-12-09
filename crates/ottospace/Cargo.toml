@@ -25,7 +25,7 @@ serde_json = "1"
 # Exactly 0.2.2: the workspace's [patch.crates-io] (its fork, alpha blends over) applies to it alone.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 # macos_14_0: live stream reconfiguration (resize to pane).
-screencapturekit = { version = "11", features = ["macos_14_0"] }
+screencapturekit = { version = "12", features = ["macos_14_0"] }
 # Same versions gpui uses, so our pixel buffers are its `SurfaceSource` type.
 core-video = "0.4"
 core-foundation = "0.10"
@@ -54,13 +54,13 @@ tree-sitter-go = "=0.25.0"
 tree-sitter-c = "=0.24.2"
 tree-sitter-cpp = "=0.23.4"
 tree-sitter-java = "=0.23.5"
-tree-sitter-c-sharp = "=0.23.5"
+tree-sitter-c-sharp = "=0.24.0"
 tree-sitter-ruby = "=0.23.1"
 tree-sitter-html = "=0.23.2"
 tree-sitter-css = "=0.25.0"
 tree-sitter-yaml = "=0.7.2"
 tree-sitter-sequel = "=0.3.13"
-tree-sitter-php = "=0.25.1"
+tree-sitter-php = "=0.25.2"
 tree-sitter-lua = "=0.5.0"
 tree-sitter-make = "=1.1.1"
 tree-sitter-xml = "=0.7.0"
@@ -77,12 +77,17 @@ pollster = "1.0"
 rustybuzz = "=0.20.1"
 # Chromium (CEF) for web panes (`web.rs`), with `--features web` alone: CMake and Ninja build its
 # C++ wrapper, `CEF_PATH` names its binaries, and it runs from the bundle `scripts/web-bundle`
-# makes. MIT OR Apache-2.0. 156.7: the newest outside the 7-day cooldown.
-cef = { version = "=156.7.0", default-features = false, optional = true }
+# makes. MIT OR Apache-2.0. 158.0: the newest outside the 7-day cooldown.
+cef = { version = "=158.0.0", default-features = false, optional = true }
+# A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`), with `--features web` alone.
+# MIT OR Apache-2.0.
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
 base64 = "0.22"
+# A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
+url = "2"
 
 [features]
-web = ["dep:cef"]
+web = ["dep:cef", "dep:tungstenite"]
 
 # Chromium's child processes (renderer, GPU, utility): each helper app in the web bundle runs it.
 [[bin]]

@@ -266,12 +266,20 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     let plain = |rel: &&str| rel.split('/').all(ottospace_core::explorer::listable);
     // A rename across both its paths, as a rename (`-M`); its old path plain too.
     let from = base.from.as_deref().filter(plain);
-    match rel.filter(plain).filter(|_| review::ref_name(&base.base)) {
-        Some(rel) => {
+    // A conflict's from `HEAD`: from the index it is a combined diff (`@@@`), no rows.
+    let revs: Option<&[&str]> = match base.base.as_str() {
+        review::STAGED => Some(&["-M", "--cached", "HEAD"]),
+        review::UNSTAGED => Some(&["-M"]),
+        review::CONFLICTED => Some(&["-M", "HEAD"]),
+        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
+        _ => None,
+    };
+    match (rel.filter(plain), revs) {
+        (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            git_diff(&top, &["-M", "--merge-base", &base.base, "HEAD"], &rels, path)
+            git_diff(&top, revs, &rels, path)
         }
-        None => (Read::Unreadable, None),
+        _ => (Read::Unreadable, None),
     }
 }
 
@@ -329,9 +337,13 @@ fn line_count(text: &str) -> u32 {
 /// A diff view's stamp: its file's, and its checkout's `HEAD` log (`repos::head_log`), so a
 /// commit with the file untouched reads its diff again.
 fn diff_stamp(path: &str) -> Stamp {
-    let head =
-        Path::new(path).parent().and_then(crate::repos::checkout_of).and_then(|(top, _)| crate::repos::head_log(&top));
-    stamp(path).map(|(at, len, ino)| (at, len ^ head.unwrap_or(0).rotate_left(32), ino))
+    let top = Path::new(path).parent().and_then(crate::repos::checkout_of).map(|(top, _)| top);
+    let head = top.as_deref().and_then(crate::repos::head_log).unwrap_or(0);
+    // The index too: `git add` changes a staged or unstaged diff, never the file.
+    let index = top.as_deref().and_then(crate::repos::index_stamp).unwrap_or(0);
+    let mix = head.rotate_left(32) ^ index;
+    // A removed file's diff changes with them too.
+    Some(stamp(path).map_or((std::time::UNIX_EPOCH, mix, 0), |(at, len, ino)| (at, len ^ mix, ino)))
 }
 
 fn stamp(path: &str) -> Stamp {
@@ -371,7 +383,7 @@ pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     }
     match key.key_char.as_deref() {
         Some(typed) if typed.chars().count() == 1 && !typed.chars().any(char::is_control) => Some(typed.to_string()),
-        _ if key.key == "g" && m.shift => Some("G".into()),
+        _ if matches!(key.key.as_str(), "g" | "v") && m.shift => Some(key.key.to_uppercase()),
         _ => Some(key.key.clone()),
     }
 }
@@ -666,7 +678,15 @@ impl Workspace {
                 ));
             }
             Read::Broken => return said("This picture could not be read".into()),
-            Read::NoChange => return said("No line changed since the last commit".into()),
+            Read::NoChange => {
+                let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
+                let text = match base {
+                    Some(review::STAGED) => "No line staged",
+                    Some(review::UNSTAGED) => "No line changed since it was staged",
+                    _ => "No line changed since the last commit",
+                };
+                return said(text.into());
+            }
             Read::Shown { .. } | Read::Diff { .. } => view.map(|view| &view.body),
             Read::Picture { .. } => match view {
                 Some(view) => return self.picture_body(id, view, cx),
@@ -707,13 +727,15 @@ impl Workspace {
                 if let Some(noted) = &noted {
                     noted.borrow_mut().remove(&crate::Mark::ViewerMarked(id));
                 }
+                let notes = self.row_notes(id);
+                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
-                    lines.len(),
+                    lines.len() + spare,
                     move |range, _, _| {
                         range
                             .map(|at| {
-                                let line = &lines[at];
+                                let Some(line) = lines.get(at) else { return div().h(px(LINE)) };
                                 let line: String = line.chars().take(MAX_DRAWN).collect();
                                 // Runs past what is drawn of a long line are cut with it.
                                 let runs = match &colours {
@@ -744,6 +766,7 @@ impl Workspace {
                                         noted.as_ref().filter(|_| marked.as_ref().is_some_and(|m| m.start == at)),
                                         |row, noted| row.child(crate::shown_mark(noted, crate::Mark::ViewerMarked(id))),
                                     )
+                                    .map(|row| notes.on(row, at))
                                     .flex()
                                     .gap_3()
                                     .whitespace_nowrap()
@@ -768,7 +791,8 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let list = diff_rows(id, patch.clone(), marks.clone())
+                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let list = diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id), spare)
                     .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                     .size_full()
                     .px_2()
@@ -784,7 +808,88 @@ impl Workspace {
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
-        pane.child(body).into_any_element()
+        pane.child(body).children(self.comment_foot(id, cx)).into_any_element()
+    }
+
+    /// Viewer `id`'s selection and commented rows, as its rows draw them.
+    fn row_notes(&self, id: PaneId) -> RowNotes {
+        let picked = self.model.viewer(id).and_then(|view| view.selected());
+        RowNotes { picked, noted: Rc::new(self.model.viewer_comments(id).iter().map(|c| c.rows).collect()) }
+    }
+
+    /// The comment foot shows: a comment typed, or a selection or a comment where its keys work
+    /// (not rendered markdown).
+    fn comment_foot_shows(&self, id: PaneId) -> bool {
+        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        let view = self.model.viewer(id).filter(|view| view.selectable());
+        typing || view.is_some_and(|view| view.select.is_some() || !self.model.viewer_comments(id).is_empty())
+    }
+
+    /// Over the viewer's foot: the comment being typed, else the one the selection is on, else
+    /// how many the file has. Over its last rows, never moving them.
+    fn comment_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        if !self.comment_foot_shows(id) {
+            return None;
+        }
+        let comments = self.model.viewer_comments(id);
+        let picked = self.model.viewer(id).and_then(|view| view.selected());
+        let on = self.model.selected_comment(id);
+        let said: gpui::AnyElement = if typing {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(theme::TEXT))
+                .child(self.render_field("comment", cx))
+                .into_any_element()
+        } else if let Some(c) = on {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(theme::TEXT))
+                .child(crate::cut_text(c.text.clone()))
+                .into_any_element()
+        } else if picked.is_some() {
+            div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
+        } else if !comments.is_empty() {
+            let n = comments.len();
+            let said = format!("{n} comment{} · ]n next · V selects", if n == 1 { "" } else { "s" });
+            div().text_color(rgb(theme::MUTED)).child(said).into_any_element()
+        } else {
+            return None;
+        };
+        // Lines, not rows: a diff's by its rows' numbers (the new side's, else the old's).
+        let line = |row: u32| match self.viewers.get(&id).map(|view| &view.body) {
+            Some(Body::Diff(patch, _)) => match patch.rows.get(row as usize) {
+                Some(review::Row::Line { old, new, .. }) => new.or(*old),
+                _ => None,
+            },
+            _ => Some(row + 1),
+        };
+        let rows = picked.and_then(|[first, last]| {
+            let (first, last) = ((first..=last).find_map(line)?, (first..=last).rev().find_map(line)?);
+            Some(if first == last { format!("{first}") } else { format!("{first}–{last}") })
+        });
+        Some(
+            div()
+                .absolute()
+                .left_2()
+                .right_2()
+                .bottom_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(theme::RAISED))
+                .border_1()
+                .border_color(rgb(if typing { theme::PRIMARY } else { theme::BORDER }))
+                .text_xs()
+                .child(div().flex_none().text_color(rgb(theme::PRIMARY)).child("✎"))
+                .child(said)
+                .children(rows.map(|rows| div().flex_none().text_color(rgb(theme::MUTED)).child(rows))),
+        )
     }
 
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
@@ -833,7 +938,37 @@ impl Workspace {
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines folded before it; a line
 /// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
-fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>) -> gpui::UniformList {
+/// Blank rows after a viewer's last, while the comment foot is over them: it covers no line.
+const FOOT_ROWS: usize = 3;
+
+/// A viewer's rows' comment marks: the selection, tinted; commented rows, a bar at their left.
+#[derive(Clone)]
+struct RowNotes {
+    picked: Option<[u32; 2]>,
+    noted: Rc<Vec<[u32; 2]>>,
+}
+
+impl RowNotes {
+    fn on(&self, row: gpui::Div, at: usize) -> gpui::Div {
+        let at = at as u32;
+        let within = |[first, last]: [u32; 2]| first <= at && at <= last;
+        let picked = self.picked.is_some_and(within);
+        let noted = self.noted.iter().copied().any(within);
+        row.relative()
+            .when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6)))
+            .when(noted, |row| {
+                row.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(rgb(theme::PRIMARY)))
+            })
+    }
+}
+
+fn diff_rows(
+    id: PaneId,
+    patch: Rc<review::Patch>,
+    marks: Rc<Vec<Vec<Mark>>>,
+    notes: RowNotes,
+    spare: usize,
+) -> gpui::UniformList {
     let most = (patch.rows.iter())
         .filter_map(|row| match row {
             review::Row::Line { old, new, .. } => (*old).max(*new),
@@ -843,76 +978,85 @@ fn diff_rows(id: PaneId, patch: Rc<review::Patch>, marks: Rc<Vec<Vec<Mark>>>) ->
         .unwrap_or(1);
     let width = px(most.to_string().len() as f32 * 7. + 8.);
     // A cut patch ends with a row that says so.
-    let count = patch.rows.len() + usize::from(patch.cut);
+    let count = patch.rows.len() + usize::from(patch.cut) + spare;
     uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
         range
-            .map(|at| match patch.rows.get(at) {
-                None => div()
-                    .h(px(LINE))
-                    .px_2()
-                    .text_color(rgb(theme::MUTED))
-                    .child(format!("Cut at {} rows: open the file in a terminal for the rest", review::MAX_ROWS)),
-                Some(row) => match row {
-                    review::Row::Hunk { skipped, old, new } => {
-                        let said = match skipped {
-                            0 => format!("@@ -{old} +{new}"),
-                            1 => format!("⋯ 1 unchanged line · @@ -{old} +{new}"),
-                            n => format!("⋯ {n} unchanged lines · @@ -{old} +{new}"),
-                        };
-                        div()
-                            .h(px(LINE))
-                            .min_w(gpui::relative(1.))
-                            .flex()
-                            .items_center()
-                            .px_2()
-                            .bg(rgb(theme::RAISED))
-                            .text_color(rgb(theme::MUTED))
-                            .whitespace_nowrap()
-                            .child(SharedString::from(said))
-                    }
-                    review::Row::Line { sign, old, new, text } => {
-                        let line: String = text.chars().take(MAX_DRAWN).collect();
-                        let runs = marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line));
-                        let styles: Vec<_> = runs
-                            .into_iter()
-                            .map(|(range, token)| {
-                                let colour = rgb(highlight::colour(token)).into();
-                                (range, HighlightStyle { color: Some(colour), ..Default::default() })
-                            })
-                            .collect();
-                        // The drawer's diff cards' marks and colours.
-                        let (mark, tint) = match sign {
-                            Sign::Added => ("+", Some(theme::PICK)),
-                            Sign::Removed => ("−", Some(theme::ERROR)),
-                            _ => (" ", None),
-                        };
-                        let number = |n: &Option<u32>| {
-                            div()
-                                .flex_none()
-                                .w(width)
-                                .text_right()
-                                .text_color(rgb(theme::MUTED))
-                                .child(SharedString::from(n.map(|n| n.to_string()).unwrap_or_default()))
-                        };
-                        div()
-                            .h(px(LINE))
-                            .min_w(gpui::relative(1.))
-                            .flex()
-                            .gap_2()
-                            .whitespace_nowrap()
-                            .when_some(tint, |row, tint| row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12)))
-                            .child(number(old))
-                            .child(number(new))
-                            .child(
-                                div().flex_none().w(px(8.)).text_color(rgb(tint.unwrap_or(theme::MUTED))).child(mark),
-                            )
-                            .child(
+            .map(|at| {
+                notes.on(
+                    match patch.rows.get(at) {
+                        None if at > patch.rows.len() || !patch.cut => div().h(px(LINE)),
+                        None => div().h(px(LINE)).px_2().text_color(rgb(theme::MUTED)).child(format!(
+                            "Cut at {} rows: open the file in a terminal for the rest",
+                            review::MAX_ROWS
+                        )),
+                        Some(row) => match row {
+                            review::Row::Hunk { skipped, old, new } => {
+                                let said = match skipped {
+                                    0 => format!("@@ -{old} +{new}"),
+                                    1 => format!("⋯ 1 unchanged line · @@ -{old} +{new}"),
+                                    n => format!("⋯ {n} unchanged lines · @@ -{old} +{new}"),
+                                };
                                 div()
-                                    .text_color(rgb(theme::TEXT))
-                                    .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
-                            )
-                    }
-                },
+                                    .h(px(LINE))
+                                    .min_w(gpui::relative(1.))
+                                    .flex()
+                                    .items_center()
+                                    .px_2()
+                                    .bg(rgb(theme::RAISED))
+                                    .text_color(rgb(theme::MUTED))
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(said))
+                            }
+                            review::Row::Line { sign, old, new, text } => {
+                                let line: String = text.chars().take(MAX_DRAWN).collect();
+                                let runs = marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line));
+                                let styles: Vec<_> = runs
+                                    .into_iter()
+                                    .map(|(range, token)| {
+                                        let colour = rgb(highlight::colour(token)).into();
+                                        (range, HighlightStyle { color: Some(colour), ..Default::default() })
+                                    })
+                                    .collect();
+                                // The drawer's diff cards' marks and colours.
+                                let (mark, tint) = match sign {
+                                    Sign::Added => ("+", Some(theme::PICK)),
+                                    Sign::Removed => ("−", Some(theme::ERROR)),
+                                    _ => (" ", None),
+                                };
+                                let number = |n: &Option<u32>| {
+                                    div()
+                                        .flex_none()
+                                        .w(width)
+                                        .text_right()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(SharedString::from(n.map(|n| n.to_string()).unwrap_or_default()))
+                                };
+                                div()
+                                    .h(px(LINE))
+                                    .min_w(gpui::relative(1.))
+                                    .flex()
+                                    .gap_2()
+                                    .whitespace_nowrap()
+                                    .when_some(tint, |row, tint| row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12)))
+                                    .child(number(old))
+                                    .child(number(new))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(8.))
+                                            .text_color(rgb(tint.unwrap_or(theme::MUTED)))
+                                            .child(mark),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(theme::TEXT))
+                                            .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
+                                    )
+                            }
+                        },
+                    },
+                    at,
+                )
             })
             .collect()
     })
@@ -1112,7 +1256,7 @@ impl Workspace {
 
     /// The viewer whose picture is under `at`, in the main window (the one pinches are read in).
     pub(crate) fn picture_at(&self, at: Point<Pixels>) -> Option<PaneId> {
-        let main = self.model.tree_at(self.model.main_at());
+        let main = self.model.layout.as_ref();
         let shown = main.map(|tree| tree.leaves()).unwrap_or_default();
         self.viewers.iter().find_map(|(id, view)| {
             let over = matches!(view.body, Body::Picture(_)) && view.area.get().contains(&at);
@@ -1182,6 +1326,42 @@ mod tests {
 
     /// A review's diff from its base: a renamed file read across both paths is a rename, its one
     /// edit only; a removed file's lines removed; a base that is also a folder's name still the base.
+    /// A conflict's unstaged diff is a combined one, no rows: from `HEAD` it shows the markers.
+    #[test]
+    fn a_conflict_reads_from_head() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("resolved");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .expect("git runs")
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(top.join("c.rs"), "made-up\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "other"]);
+        fs::write(top.join("c.rs"), "made-up other\n").expect("an edit");
+        git(&["commit", "-qam", "other"]);
+        git(&["checkout", "-q", "main"]);
+        fs::write(top.join("c.rs"), "made-up main\n").expect("an edit");
+        git(&["commit", "-qam", "main"]);
+        assert!(!git(&["merge", "-q", "other"]).status.success(), "a conflict");
+        let root = top.to_string_lossy().into_owned();
+        let roots = vec![root.clone()];
+        let base = |name: &str| review::Base { root: root.clone(), base: name.into(), from: None };
+        let path = format!("{root}/c.rs");
+        assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots).0, Read::NoChange, "combined: no rows");
+        let read = read_base_diff(&path, &base(review::CONFLICTED), &roots).0;
+        assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+    }
+
     #[test]
     fn a_base_diff_reads_a_rename_as_one_and_a_removed_file() {
         let dir = dir();
@@ -1224,5 +1404,28 @@ mod tests {
         let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
         assert_eq!(counts(gone), Some((0, 2)));
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
+        // Staged and unstaged apart: a file removed since, a rename staged as it was, a file staged
+        // and changed again.
+        fs::remove_file(top.join("new.rs")).expect("a removal");
+        git(&["mv", "main/x", "main/y"]);
+        let at = |name: &'static str| move |from: Option<&str>| review::Base { base: name.into(), ..base(from) };
+        let (staged, unstaged) = (at(review::STAGED), at(review::UNSTAGED));
+        let read = |path: &str, base: review::Base| read_base_diff(&format!("{root}/{path}"), &base, &roots).0;
+        assert_eq!(counts(read("new.rs", unstaged(None))), Some((0, 30)));
+        assert_eq!(read("new.rs", staged(None)), Read::NoChange, "nothing of it staged");
+        assert_eq!(read("main/y", staged(Some("main/x"))), Read::NoChange);
+        assert_eq!(counts(read("main/y", staged(None))), Some((1, 0)));
+        fs::write(top.join("c.rs"), "a\n").expect("a file");
+        git(&["add", "c.rs"]);
+        git(&["commit", "-q", "-m", "three", "c.rs"]);
+        fs::write(top.join("c.rs"), "a\nstaged\n").expect("an edit");
+        git(&["add", "c.rs"]);
+        fs::write(top.join("c.rs"), "b\nstaged\n").expect("an edit");
+        assert_eq!(counts(read("c.rs", staged(None))), Some((1, 0)), "the index's line alone");
+        assert_eq!(counts(read("c.rs", unstaged(None))), Some((1, 1)), "the working tree's alone");
+        // `git add` moves an open diff's stamp, the file unchanged: it is read again.
+        let before = diff_stamp(&format!("{root}/c.rs"));
+        git(&["add", "c.rs"]);
+        assert_ne!(diff_stamp(&format!("{root}/c.rs")), before);
     }
 }

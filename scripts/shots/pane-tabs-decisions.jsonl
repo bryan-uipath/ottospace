@@ -1,0 +1,21 @@
+# Decisions with tabs in panes (7d1): two made-up tasks whose agents each wait on a question.
+# ⌘J opens the card alone; ⌘L splits the card's conversation beside it, no drawer.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Pick the cache for search >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.transcript.cards","len":1}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"until":"state.decisions.at"}
+{"settle":300}
+{"shot":"card"}
+{"cmd":"key","keys":"cmd-l","as":"user"}
+{"settle":300}
+{"shot":"talk-over"}
