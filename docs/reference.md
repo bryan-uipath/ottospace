@@ -358,11 +358,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    workspace whose folder it was falls back to its repository, so the next task there starts in
    it (a new worktree offered as usual). The repository's own checkout and a worktree the task
    did not make are never touched. Done tasks are under Done today in Tasks, below the open
-   ones; a click there makes it a task again and goes on with its session. Under the last reply,
-   once the agent answered and idles, a quiet line offers the same: "Got what you needed?
-   Snooze · ✓ Done"; it goes once you type, or the agent starts again. A turn your account's
-   usage limit refused ("You've hit your 5-hour limit"), with an `account_switch` for its agent,
-   begins it "Hit a usage limit · Try another account": the same chat goes on in a new process,
+   ones; a click there makes it a task again and goes on with its session. Snooze and Done are
+   the header's alone: none under the reply. A turn your account's usage limit refused ("You've
+   hit your 5-hour limit"), with an `account_switch` for its agent, shows under the last reply
+   "Hit a usage limit · Try another account": the same chat goes on in a new process,
    and your switch (`ja`) runs again to pick an account with room. Only yours: a
    socket client's click, label or key on any of them is refused.
 6. **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
@@ -469,8 +468,12 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
    at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
-   says it takes none). Each is kept privately in `~/.ottospace/images` until it is sent (from the
-   new-task box: until its task is done), then removed. Stop sits in the header, in
+   says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
+   (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
+   message shows the images its file holds the same way (Claude Code's image blocks, Codex's
+   `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
+   `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
+   task is done), then removed; copies from session files go at the next start too. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
@@ -1291,7 +1294,12 @@ says so.
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
   it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
   and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
-  state has their rows, never their words.
+  viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
+  message to the workspace's task's agent, queued while it works; with no agent, into the new-task
+  box) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
+  again by its quoted lines, else marks it outdated (drawn on none, sent saying so). Unsent ones are
+  a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
+  box they are its draft, and in `compose` as any box text is.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
@@ -1675,12 +1683,12 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
 | `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
-| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A click on the row opens it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
+| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 | `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `web_conversation` | Experimental | off | Conversation in a web view: In the web build, a native conversation's transcript is drawn by a page of ottospace's own (bundled, no network): tool-call groups as cards, the thinking line at its end. The composer stays native; the lite build draws it natively |
 | `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
-| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; each kept in its workspace |
+| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and

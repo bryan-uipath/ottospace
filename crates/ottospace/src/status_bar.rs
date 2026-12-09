@@ -388,10 +388,15 @@ impl Workspace {
                         .relative()
                         .child(self.controls.mark("status:terminal"))
                         .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.click_status("terminal", window, cx)
-                        }))
+                        // On the press: its outside press closes Tasks, and the session's card is
+                        // gone at the next read, before a release would find it.
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.click_status("terminal", window, cx)
+                            }),
+                        )
                         .into_any_element()
                 }
                 _ => div.into_any_element(),

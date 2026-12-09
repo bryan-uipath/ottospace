@@ -146,6 +146,7 @@ import type {
   Mark,
   MarkInput,
   DiffComment,
+  CommentsDiscarded,
   MarkReply,
   MarksReply,
   SettingsReply,
@@ -633,7 +634,12 @@ function viewer(value: unknown, at: string): Viewer {
 
 function diffComment(value: unknown, at: string): DiffComment {
   const o = fields(value, at);
-  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`) };
+  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`), outdated: o.outdated === undefined ? false : bool(o.outdated, `${at}.outdated`) };
+}
+
+function commentsDiscarded(value: unknown, at: string): CommentsDiscarded {
+  const o = fields(value, at);
+  return { count: num(o.count, `${at}.count`), until: num(o.until, `${at}.until`) };
 }
 
 function explorerShape(value: unknown, at: string): ExplorerShape {
@@ -711,6 +717,12 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
     drawn.syntax = orNull(oneOf(langs, "a grammar"))(o.syntax, `${at}.syntax`);
   }
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
+  if (o.tray !== undefined) {
+    drawn.tray = orNull((value: unknown, where: string) => {
+      const t = fields(value, where);
+      return { send: orNull(rect)(t.send, `${where}.send`), discard: orNull(rect)(t.discard, `${where}.discard`), undo: orNull(rect)(t.undo, `${where}.undo`) };
+    })(o.tray, `${at}.tray`);
+  }
   return drawn;
 }
 
@@ -2287,7 +2299,7 @@ function discard(value: unknown, at: string): Discard {
 
 function unsent(value: unknown, at: string): Unsent {
   const o = fields(value, at);
-  const kinds = ["message", "answer", "btw", "new_task", "capture", "editor"] as const;
+  const kinds = ["message", "answer", "btw", "new_task", "capture", "editor", "comments"] as const;
   return { kind: oneOf(kinds, "a draft's kind")(o.kind, `${at}.kind`), place: str(o.place, `${at}.place`) };
 }
 
@@ -2310,14 +2322,11 @@ function finish(value: unknown, at: string): Finish {
   return {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
-    offered: bool(o.offered, `${at}.offered`),
     restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
-      offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
       offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
@@ -2517,6 +2526,7 @@ function model(value: unknown, at: string): Model {
     viewers: map(viewer)(o.viewers, `${at}.viewers`),
     // Absent from an older build's reply: none.
     diff_comments: o.diff_comments === undefined ? [] : list(diffComment)(o.diff_comments, `${at}.diff_comments`),
+    comments_discarded: o.comments_discarded === undefined ? [] : list(commentsDiscarded)(o.comments_discarded, `${at}.comments_discarded`),
     // Absent from an older build's reply: none open.
     decisions: o.decisions === undefined ? null : orNull(decisions)(o.decisions, `${at}.decisions`),
     // Absent from an older build's reply: not open.

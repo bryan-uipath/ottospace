@@ -1683,7 +1683,7 @@ mod tests {
         let found = serde_json::from_value::<crate::sessions::Found>(found).ok();
         let past = vec![
             Event::WatchFromStart,
-            Event::UserText { text: Text::new("fix the zoom") },
+            Event::UserText { text: Text::new("fix the zoom"), images: Vec::new() },
             Event::Text { text: Text::new("on it") },
             // A call cut at the quit: its file never ended it.
             Event::ToolStart {

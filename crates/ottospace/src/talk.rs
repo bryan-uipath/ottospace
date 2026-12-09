@@ -58,6 +58,8 @@ pub struct Drawer {
     pub native: HashMap<Subject, crate::conversation::Native>,
     pub looks: HashMap<Subject, crate::conversation::Look>,
     pub thumbs: HashMap<String, crate::conversation::Thumb>,
+    /// A message's images made small for the conversation page (`read_page_thumb`), by the same path.
+    pub page_thumbs: HashMap<String, crate::conversation::Thumb>,
     /// The kinds of link the user opened (`web`, `file`): a test run opens nothing and reads these.
     pub opened: Vec<&'static str>,
     /// Agents stopped for a switch of view, until their process is gone (`Stopping`).
@@ -567,11 +569,11 @@ impl Workspace {
                 }
                 return true;
             }
-            ("talk", "talk-done" | "offer-done", Some(id)) => {
+            ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-snooze" | "offer-snooze", Some(id)) => Action::TaskAwait { id },
+            ("talk", "talk-snooze", Some(id)) => Action::TaskAwait { id },
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
