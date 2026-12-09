@@ -1579,6 +1579,23 @@ mod tests {
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
+    /// Its worktree removed outside ottospace (git, another agent): a new task in its workspace
+    /// starts from the repository, not the folder that is gone (task 207: "Not running").
+    #[test]
+    fn a_worktree_removed_elsewhere_is_no_new_tasks_folder() {
+        let mut m = in_its_worktree();
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "write docs".into() });
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+        // ↵: a new worktree of the repository, as from its own folder.
+        let effects = m.update(Action::ComposeEnter);
+        let repo = effects.iter().find_map(|effect| match effect {
+            Effect::AddWorktree { repo, .. } => Some(repo.as_str()),
+            _ => None,
+        });
+        assert_eq!(repo, Some("/code/app"), "{effects:?}");
+    }
+
     /// A task read from the tasks folder (maybe a shared notes repository) whose record names a
     /// worktree elsewhere: `root` and all, it is not trusted.
     fn planted(state: &str, removed: bool, path: &str, root: &str) -> Model {
