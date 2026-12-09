@@ -149,9 +149,15 @@ impl Pages {
         None
     }
 
-    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<AnyElement> {
+    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<ottospace_core::model::web::PageStop> {
         None
     }
+
+    pub(crate) fn stopped(&self, _pane: PaneId) -> Option<ottospace_core::model::web::PageStop> {
+        None
+    }
+
+    pub(crate) fn reopen(&mut self, _pane: PaneId) {}
 
     pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
 
@@ -268,8 +274,21 @@ mod cef_pages {
         canvas, div, prelude::*, px, surface,
     };
     use ottospace_core::model::PaneId;
+    use ottospace_core::model::web::{PageStop, RendererEnd};
 
     use super::{ChatHost, Pointer, WebEdit, unavailable};
+
+    /// How Chromium says a renderer ended, as the core reads it (`PageStop`).
+    fn renderer_end(status: TerminationStatus, code: i32) -> RendererEnd {
+        match status {
+            TerminationStatus::ABNORMAL_TERMINATION => RendererEnd::exited(code),
+            TerminationStatus::PROCESS_WAS_KILLED => RendererEnd::Killed(code),
+            TerminationStatus::PROCESS_CRASHED => RendererEnd::Crashed(code),
+            TerminationStatus::PROCESS_OOM => RendererEnd::OutOfMemory,
+            TerminationStatus::LAUNCH_FAILED => RendererEnd::NotLaunched,
+            _ => RendererEnd::Other(code),
+        }
+    }
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
@@ -312,8 +331,8 @@ mod cef_pages {
         waiting: Option<u32>,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
-        /// A page of ours whose renderer quit (`Local`): shown no more.
-        failed: bool,
+        /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
+        stopped: Option<PageStop>,
     }
 
     struct Dragging {
@@ -1050,9 +1069,6 @@ mod cef_pages {
         }
     }
 
-    /// Why a page of ours whose renderer quit is not shown.
-    const STOPPED: &str = "This page stopped: its renderer quit, or WebRTC could not be taken out of it";
-
     /// What a report may load from the network: images, fonts, stylesheets and media.
     const REPORT_PARTS: [ResourceType; 4] =
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
@@ -1087,16 +1103,21 @@ mod cef_pages {
         struct Local { allowed: String, report: bool, painter: Painter }
 
         impl RequestHandler {
-            // Its renderer quit: also the helper's own exit when it could not confirm WebRTC gone
-            // (`bin/web_helper.rs`). The page says so from then on, never shown again.
+            // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
+            // (`bin/web_helper.rs`, `WEBRTC_EXIT`). The page says why from then on, never shown again.
             fn on_render_process_terminated(
                 &self,
                 _browser: Option<&mut Browser>,
-                _status: TerminationStatus,
-                _error_code: ::std::os::raw::c_int,
+                status: TerminationStatus,
+                error_code: ::std::os::raw::c_int,
                 _error_string: Option<&CefString>,
             ) {
-                self.painter.frame.borrow_mut().failed = true;
+                let stop = PageStop { end: renderer_end(status, error_code) };
+                self.painter.frame.borrow_mut().stopped = Some(stop);
+                // Names and numbers only: never the page's address or content.
+                let page = if self.report { "report" } else { "conversation" };
+                let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
+                crate::event_log::event("page_stopped", fields);
                 // No paint follows: the workspace draws the stop now.
                 super::PAINTED.ring();
             }
@@ -1475,14 +1496,30 @@ mod cef_pages {
         /// The conversation page at `host`, following its place's size; None while it is not open, or
         /// once its renderer quit (`chat_stopped`).
         pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| !page.frame.borrow().failed).map(draw))
+            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
         }
 
-        /// Why the conversation page at `host` is not shown: its renderer quit (`Local`). None: it
+        /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it
         /// did not.
-        pub(crate) fn chat_stopped(&self, host: ChatHost) -> Option<AnyElement> {
-            let failed = CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| page.frame.borrow().failed));
-            failed.then(|| unavailable(STOPPED, ""))
+        pub(crate) fn chat_stopped(&self, host: ChatHost) -> Option<PageStop> {
+            CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().stopped))
+        }
+
+        /// Why pane `pane`'s page of ours is not shown: its renderer ended (`Local`).
+        pub(crate) fn stopped(&self, pane: PaneId) -> Option<PageStop> {
+            let Pages::Running(pages) = self else { return None };
+            pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
+        }
+
+        /// Pane `pane`'s stopped page goes, so the next `sync` opens it again (a reload after a crash).
+        pub(crate) fn reopen(&mut self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            if !pages.get(&pane).is_some_and(|page| page.frame.borrow().stopped.is_some()) {
+                return;
+            }
+            if let Some(host) = pages.remove(&pane).and_then(|page| page.browser.host()) {
+                host.close_browser(1);
+            }
         }
 
         /// The pointer over the conversation page at `host`, at `at` in the window.
@@ -1512,7 +1549,7 @@ mod cef_pages {
 
         /// The conversation page at `host` is open (loading, or warm), its renderer not quit.
         pub(crate) fn chat_open(&self, host: ChatHost) -> bool {
-            CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| !page.frame.borrow().failed))
+            CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| page.frame.borrow().stopped.is_none()))
         }
 
         /// The newest paint of the conversation page at `host` is of its size: drawn, it is not stretched.
@@ -1627,7 +1664,7 @@ mod cef_pages {
         let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
-        if off || frame.failed || (frame.train == 0 && !waits && !frame.moving) {
+        if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
             return None;
         }
         let wait = hold(&frame, REFRESH);
@@ -1920,9 +1957,6 @@ mod cef_pages {
                 }
                 return unavailable("Chromium did not open the page", url);
             };
-            if page.frame.borrow().failed {
-                return unavailable(STOPPED, url);
-            }
             draw(page)
         }
     }
@@ -2312,7 +2346,7 @@ mod cef_pages {
             begun: None,
             waiting: None,
             laid: false,
-            failed: false,
+            stopped: None,
         }));
         // The conversation's page begins a frame when the app says (`pace`): at once after a change,
         // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.

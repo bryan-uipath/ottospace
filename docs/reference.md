@@ -1820,7 +1820,7 @@ as plain text. Only ottospace reads a verdict: a client's is refused. Once a run
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
 it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
-file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. Without Chromium, HTML opens in your browser.
+file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
@@ -2118,6 +2118,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_audio_filter` | The app's helpers changed while transcribing (looked at every 5 s): `bundle`, `pids` heard now |
 | `listen_counts` | Every 10 s while transcribing: `bundle`, `buffers` of sound the stream gave, `loud` (of those, with sound), `lines` the recogniser finished |
 | `listen_failed` | A transcript's recogniser did not start: `why`, the step that failed (`no_language`, `not_installed`, `downloading`, `model_unsupported`, `no_format`, `bad_rate`, `unavailable`, `not_reserved`, `absent`) |
+| `page_stopped` | A page of ours stopped, its renderer ended: `page` (`report`, `conversation`), `stop` (`webrtc`: WebRTC's removal was not confirmed, so the helper quit, status 77, before any of its scripts; `crashed`: any other end) and `end` (`how`: `exited`, `killed`, `crashed`, `out_of_memory`, `not_launched`, `other`; `code`, its status or signal). Never its address or content |
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event

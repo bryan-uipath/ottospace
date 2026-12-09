@@ -1011,6 +1011,18 @@ export interface MenuRow {
   matched: number[];
 }
 
+/** A page of ours (a report, the conversation) whose renderer ended (`state.page_stops`). */
+export interface PageStopped {
+  /** Its pane; null: the drawer's conversation. */
+  pane: number | null;
+  /** `webrtc`: WebRTC's removal was not confirmed, so it never ran; `crashed`: any other end. */
+  stop: "webrtc" | "crashed";
+  /** Reload is offered: after a crash, never the WebRTC stop. */
+  reload: boolean;
+  /** How the renderer ended (`exited`, `killed`, `crashed`, `out_of_memory`, `not_launched`, `other`), and its code. */
+  end: { how: string; code?: number };
+}
+
 /** The conversation's page (`drawer.page`): counts only. */
 export interface ChatPage {
   on: boolean;
@@ -2662,6 +2674,8 @@ export interface Snapshot {
   crop: Record<string, number>;
   /** By pane id. */
   terminals: Record<string, Terminal>;
+  /** Each page of ours whose renderer ended: never its address. */
+  page_stops: PageStopped[];
   /** Each file viewer as drawn, by pane id. */
   viewers: Record<string, ViewerDrawn>;
   /** Each explorer pane's shape, by pane id: never a name (a test run's adds `paths`). */

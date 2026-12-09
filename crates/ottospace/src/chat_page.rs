@@ -9,14 +9,15 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
-    AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ScrollWheelEvent, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
+use ottospace_core::model::web::PageStop;
 use ottospace_core::model::{PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
 use crate::markdown::{self, Block, Span};
+use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
@@ -287,6 +289,69 @@ fn spread(times: &[f32]) -> Value {
 }
 
 impl Workspace {
+    /// A page of ours that stopped, in its place (`pane`; None: the drawer's conversation): what
+    /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
+    pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
+        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
+        // The conversation itself goes on: the native view still shows it.
+        let hint = (stop.webrtc() && conversation)
+            .then_some("Turn off the web_conversation feature to read this conversation in the native view.");
+        let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+        let reload = stop.reloads().then(|| {
+            ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
+                .child(self.controls.mark(id))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::PageReload { pane, stop }, this.input, window, cx))
+                }))
+        });
+        div()
+            .id(("page-stop", pane.unwrap_or(0) as usize))
+            .size_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(rgb(theme::BACKGROUND))
+            .child(line(stop.title().into(), theme::TEXT).font_weight(FontWeight::SEMIBOLD))
+            .child(line(stop.summary().into(), theme::MUTED))
+            .children(hint.map(|hint| line(hint.into(), theme::MUTED)))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(crate::terminal::font_family())
+                    .text_color(rgb(theme::MUTED))
+                    .child(stop.detail()),
+            )
+            .children(reload.map(|reload| div().pt_1().flex().child(reload)))
+            .into_any_element()
+    }
+
+    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation),
+    /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
+    pub(crate) fn page_stops(&self) -> Value {
+        let talk = self.web.chat_stopped(ChatHost::Talk).map(|stop| (None, stop));
+        let kept = self.drawer.kept.borrow().keys().copied().collect::<Vec<_>>();
+        let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.web.chat_stopped(ChatHost::Pane(pane))?)));
+        let pages = self.model.panes.iter().filter_map(|p| Some((Some(p.id), self.web.stopped(p.id)?)));
+        let stop = |(pane, stop): (Option<PaneId>, PageStop)| json!({ "pane": pane, "stop": stop.kind(), "reload": stop.reloads(), "end": stop.end });
+        Value::Array(talk.into_iter().chain(kept).chain(pages).map(stop).collect())
+    }
+
+    /// The user's Reload (`Effect::PageReload`): the stopped page closes, and opens again at the
+    /// next sync. A conversation's is told it all again.
+    pub(crate) fn page_reload(&mut self, pane: Option<PaneId>) {
+        let host = match pane {
+            None => ChatHost::Talk,
+            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => ChatHost::Pane(pane),
+            Some(pane) => return self.web.reopen(pane),
+        };
+        if let Some(mut sent) = self.sent_at(host) {
+            *sent = Sent::default();
+        }
+        self.web.chat_close(host);
+    }
+
     /// The kept conversation panes' pages for the socket (`snapshot`), each with its pane.
     pub(crate) fn chat_kept_snapshot(&self) -> Value {
         let kept = self.drawer.kept.borrow();
@@ -1008,9 +1073,9 @@ impl Workspace {
         let host = ChatHost::Pane(pane);
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
-        // Its renderer quit: says so, never a blank pane.
-        if let Some(stopped) = self.web.chat_stopped(host) {
-            return Some(stopped);
+        // Its renderer ended: says why, never a blank pane.
+        if let Some(stop) = self.web.chat_stopped(host) {
+            return Some(self.page_stop_body(Some(pane), stop, cx));
         }
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
             return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());

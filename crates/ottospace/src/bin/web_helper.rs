@@ -71,11 +71,11 @@ wrap_render_process_handler! {
                     context.eval(Some(&NO_WEBRTC.into()), None, 0, Some(&mut value), Some(&mut thrown));
                 }
                 let said = value.filter(|value| value.is_bool() == 1).map(|value| value.bool_value() == 1);
-                // Fails closed: unconfirmed, the renderer quits before the frame's first script; its
-                // pages then say they stopped (`web::cef_pages::Local`).
+                // Fails closed: unconfirmed, the renderer quits before the frame's first script, with
+                // a status of its own; its pages then say they stopped for safety (`web::cef_pages::Local`).
                 if !confirmed(said, thrown.is_some()) {
                     // SAFETY: `_exit` ends the process at once, running nothing more of it.
-                    unsafe { libc::_exit(1) };
+                    unsafe { libc::_exit(ottospace_core::model::web::WEBRTC_EXIT) };
                 }
             }
         }
