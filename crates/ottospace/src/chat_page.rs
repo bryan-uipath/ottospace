@@ -250,9 +250,31 @@ fn row_id(row: &Row) -> u64 {
     }
 }
 
+impl Workspace {
+    /// The images of `subject`'s message `id`, if it is the user's and carried some.
+    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
+        let item = self.model.chat(subject)?.transcript.items().find(|item| item.id == id)?;
+        match &item.entry {
+            ottospace_core::transcript::Entry::User { images, .. } if !images.is_empty() => Some(images.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// A read picture as the page draws it: a `data:` URL, and its size as the native drawer's.
 fn picture_json(image: &gpui::Image) -> Option<Value> {
-    if image.bytes.len() > MAX_PICTURE {
+    sized_json(image, MAX_PICTURE, crate::picture::MAX, crate::picture::shown)
+}
+
+/// A message's image as the page draws it under its words, made small (`read_page_thumb`), at the
+/// native thumbnail's size.
+fn thumb_json(image: &gpui::Image) -> Option<Value> {
+    sized_json(image, usize::MAX, crate::picture::THUMB, crate::picture::thumb)
+}
+
+/// `image` as a `data:` URL of at most `most` bytes, drawn at `size` of its own (`or`: unread).
+fn sized_json(image: &gpui::Image, most: usize, or: (f32, f32), size: fn(u32, u32) -> (f32, f32)) -> Option<Value> {
+    if image.bytes.len() > most {
         return None;
     }
     let mime = match image.format {
@@ -262,7 +284,7 @@ fn picture_json(image: &gpui::Image) -> Option<Value> {
         gpui::ImageFormat::Webp => "image/webp",
         _ => return None,
     };
-    let (w, h) = crate::picture::size(&image.bytes).map_or(crate::picture::MAX, |(w, h)| crate::picture::shown(w, h));
+    let (w, h) = crate::picture::size(&image.bytes).map_or(or, |(w, h)| size(w, h));
     Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h }))
 }
 
@@ -710,15 +732,7 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = {
-            let restart = self.model.restart_offered(subject);
-            let done = task.filter(|_| self.model.done_offered(subject)).and_then(|_| self.model.finish(subject));
-            (restart || done.is_some()).then(|| chat_page::Offer {
-                restart,
-                done: done.is_some(),
-                snooze: done.is_some_and(|buttons| buttons.snooze),
-            })
-        };
+        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -777,7 +791,8 @@ impl Workspace {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
         ticking.then_some(now / 1000).hash(&mut hasher);
-        let read = self.drawer.thumbs.values().filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
+        let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
+        let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
         (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone()), read.count(), foot)
             .hash(&mut hasher);
         Some(hasher.finish())
@@ -950,6 +965,21 @@ impl Workspace {
                 links.insert(*id, targets);
                 // The words are in the blocks.
                 value.as_object_mut().map(|row| row.remove("text"));
+            }
+            // Each image under its words, by its place: null until it is read (the page draws its number).
+            Row::You { images, .. } if !images.is_empty() => {
+                let Some(dir) = crate::config::images_dir() else { return value };
+                let pics: Vec<Value> = images
+                    .iter()
+                    .map(|image| {
+                        let path = crate::conversation::message_image(&dir, image);
+                        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
+                            return Value::Null;
+                        };
+                        pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
+                    })
+                    .collect();
+                value["pics"] = json!(pics);
             }
             // A divider says one word on a rule; another notice, its sentence.
             Row::Notice { notice, .. } => {
@@ -1336,12 +1366,8 @@ impl Workspace {
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Btw => drop(self.dispatch(Action::BtwOpen, Origin::User, window, cx)),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
-            Ask::Offer(name) => match (name, task) {
-                ("offer-done", Some(id)) => self.done(id, window, cx),
-                ("offer-snooze", Some(id)) => self.snooze(id, window, cx),
-                ("offer-restart", _) => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
-                _ => {}
-            },
+            Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+            Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
             Ask::Unread => {
@@ -1349,6 +1375,10 @@ impl Workspace {
                 look.unread = !look.unread;
             }
             Ask::Picture { id, n, cmd } => {
+                // A message's image, as a native click on it.
+                if let Some(images) = self.message_images_of(subject, id) {
+                    return self.open_message_image(&images, n, window, cx);
+                }
                 let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
                 let mut all = Vec::new();
                 crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));

@@ -892,6 +892,8 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
+    /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
+    CommentTray(u8),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
     /// test run's `offer_rects`.
     OfferWords(PaneId),
@@ -2886,6 +2888,8 @@ impl Workspace {
                 Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
+                Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
@@ -10758,6 +10762,8 @@ impl Workspace {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
+                } else if this.model.comments_send_takes() {
+                    this.dispatch(Action::DiffCommentsSend, this.input, window, cx);
                 } else if let Some(Action::TaskDone { id }) = this.model.done_key() {
                     this.done(id, window, cx);
                 }
@@ -11080,6 +11086,7 @@ impl Render for Workspace {
                     | Mark::DictateStrip
                     | Mark::StatusDictation
                     | Mark::DictateCard
+                    | Mark::CommentTray(_)
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

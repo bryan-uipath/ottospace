@@ -123,7 +123,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Action, Effect, Model, Origin, Repo, Section};
+    use super::super::{Action, Effect, ListRow, Model, Origin, Repo, Section};
     use crate::clone::{self, Failure, Provider, Remote};
     use crate::edit::Edit;
     use crate::repos::RepoDirs;
@@ -287,6 +287,23 @@ mod tests {
         // The dialog opened again says it in full.
         m.update(Action::CloneOpen);
         assert_eq!(said(&m), Some("Not found on GitHub, or not yours to read: octo/hello"));
+    }
+
+    #[test]
+    fn a_hidden_clone_that_moves_the_project_view_keeps_the_selected_task() {
+        let mut m = dialog("octo/hello");
+        m.update(Action::CloneChoose { index: None });
+        m.update(Action::CloneClose { cancel: false });
+        let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Default::default(), open: false };
+        m.update(line("a #alpha"));
+        m.update(line("h #hello"));
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::TasksView { view: crate::model::TasksView::Project });
+        // By name: alpha's task is row 1. Listed, hello goes first, and the selection follows alpha's task.
+        m.list = m.list_rows().iter().position(|row| *row == ListRow::Task(1));
+        m.update(Action::CloneDone { id: 1, result: Ok(made()) }.sent_by(Origin::System));
+        assert_eq!(m.list_rows()[0], ListRow::Project(Some("hello".into())));
+        assert_eq!(m.list.map(|at| m.list_rows()[at].clone()), Some(ListRow::Task(1)));
     }
 
     #[test]

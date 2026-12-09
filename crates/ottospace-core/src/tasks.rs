@@ -213,12 +213,14 @@ pub struct TaskSection {
 }
 
 /// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
-/// else its repository's name; whatever the case of the letters), by name, then the tasks of
-/// none. In each: needs you, running, later, done; within those, most urgent first, then oldest
-/// first. Every task of `inbox` once.
+/// else its repository's name; whatever the case of the letters). Projects with an open task, then
+/// those with only done ones; in each, projects named as a repository in the Repos section's order
+/// (`repos`), the others by name. The tasks of none last. In each: needs you, running, later, done;
+/// within those, most urgent first, then oldest first. Every task of `inbox` once.
 pub fn by_project<'a>(
     inbox: Vec<(Group, &'a Task)>,
     project_of: impl Fn(&Task) -> Option<String>,
+    repos: &[&str],
 ) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
@@ -237,8 +239,15 @@ pub fn by_project<'a>(
     for (_, tasks) in &mut groups {
         tasks.sort_by_key(|(group, task)| (state(*group), task.priority, task.id));
     }
-    let key = |project: &Option<String>| (project.is_none(), project.as_deref().map(str::to_lowercase));
-    groups.sort_by(|a, b| key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.cmp(&b.0)));
+    // Lowercased once: `Web` takes the place of a repository `web`.
+    let repos: Vec<String> = repos.iter().map(|r| r.to_lowercase()).collect();
+    let key = |(project, tasks): &(Option<String>, Vec<(Group, &Task)>)| {
+        let name = project.as_deref().map(str::to_lowercase);
+        let place = name.as_ref().map(|n| repos.iter().position(|r| r == n).unwrap_or(usize::MAX));
+        let idle = tasks.iter().all(|(group, _)| *group == Group::Done);
+        (project.is_none(), idle, place, name, project.clone())
+    };
+    groups.sort_by_cached_key(key);
     groups
 }
 

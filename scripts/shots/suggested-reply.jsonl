@@ -13,7 +13,6 @@
 {"sleep_ms":300}
 {"shot":"taken"}
 {"cmd":"key","keys":"cmd-a backspace","as":"user"}
-{"click":"talk:brief-toggle"}
 {"click":"talk:brief-refresh"}
 {"sleep_ms":1500}
 {"shot":"choices"}

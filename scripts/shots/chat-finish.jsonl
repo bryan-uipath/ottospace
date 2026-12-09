@@ -1,4 +1,4 @@
-# Native chat's header: idle (Snooze, ✓ Done, the offer under the reply), mid-turn (Snooze, the
+# Native chat's header: idle (Snooze, ✓ Done), mid-turn (Snooze, the
 # turn's Stop, ✓ Done), then Done: the drawer folded, "Done · <task>".
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}

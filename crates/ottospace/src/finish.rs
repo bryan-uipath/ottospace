@@ -1,4 +1,4 @@
-//! Snooze and ✓ Done in the shell: the header's buttons and the quiet offer under the last reply.
+//! Snooze and ✓ Done in the shell: the header's buttons; under the last reply, a usage limit's way on.
 //! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
 //! dispatched as whoever made it.
 
@@ -33,53 +33,29 @@ impl Workspace {
         out
     }
 
-    /// "Got what you needed? Snooze · ✓ Done" under the last reply, while the core offers it: the
-    /// header's buttons, in its order. After a turn the account's limit refused, "Hit a usage
-    /// limit · Try another account" first: the session in a new process (`TalkRestart`).
-    pub(crate) fn done_offer_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        let restart = self.model.restart_offered(subject);
-        let id = subject.task().filter(|_| self.model.done_offered(subject));
-        if id.is_none() && !restart {
+    /// "Hit a usage limit · Try another account" under the last reply, after a turn the account's
+    /// limit refused: the session in a new process (`TalkRestart`). Snooze and Done are the header's.
+    pub(crate) fn restart_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.model.restart_offered(subject) {
             return None;
         }
-        let link = |name: &'static str, text: &'static str, color: u32| {
-            div()
-                .id(name)
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(color))
-                .hover(|s| s.underline())
-                .child(text)
-                .child(self.controls.mark(format!("talk:{name}")))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
+        let tip = |_: &mut Window, cx: &mut gpui::App| AnyView::from(cx.new(|_| Tooltip(RESTART_TIP.into())));
+        let again = div()
+            .id("offer-restart")
+            .relative()
+            .cursor_pointer()
+            .text_color(rgb(theme::PRIMARY))
+            .hover(|s| s.underline())
+            .child("Try another account")
+            .child(self.controls.mark("talk:offer-restart".to_string()))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(tip)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.dispatch(Action::TalkRestart, this.input, window, cx);
+                cx.notify();
+            }));
         let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-        let line = match restart {
-            true => {
-                let tip = |_: &mut Window, cx: &mut gpui::App| AnyView::from(cx.new(|_| Tooltip(RESTART_TIP.into())));
-                let again = link("offer-restart", "Try another account", theme::PRIMARY).tooltip(tip).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::TalkRestart, this.input, window, cx);
-                        cx.notify();
-                    }),
-                );
-                line.child("Hit a usage limit").child("·").child(again)
-            }
-            false => line.child("Got what you needed?"),
-        };
-        let (Some(id), Some(buttons)) = (id, self.model.finish(subject)) else { return Some(line) };
-        let line = if restart { line.child("·") } else { line };
-        let done = link("offer-done", "✓ Done", DONE)
-            .tooltip(Self::done_tip(id, cx))
-            .on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)));
-        Some(match buttons.snooze {
-            true => {
-                let snooze = link("offer-snooze", "Snooze", theme::MUTED)
-                    .on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx)));
-                line.child(snooze).child("·").child(done)
-            }
-            false => line.child(done),
-        })
+        Some(line.child("Hit a usage limit").child("·").child(again))
     }
 
     /// Done's tip, made as it shows: where each terminal is now first, so it never says a
@@ -125,22 +101,19 @@ impl Workspace {
         }
     }
 
-    /// The header's buttons and the offer, for the state: what shows and where (null: not drawn).
+    /// The header's buttons and the restart line, for the state: what shows and where (null: not drawn).
     pub(crate) fn finish_snapshot(&self, subject: &Subject) -> serde_json::Value {
         let rect = |name: &str| self.controls.bounds(&format!("talk:{name}")).map(crate::rect);
         let buttons = self.model.finish(subject);
         serde_json::json!({
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
-            "offered": self.model.done_offered(subject),
             "restart": self.model.restart_offered(subject),
             // Done's tip: what Done does with the task's worktree.
             "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {
                 "done": rect("talk-done"),
                 "snooze": rect("talk-snooze"),
-                "offer_done": rect("offer-done"),
-                "offer_snooze": rect("offer-snooze"),
                 "offer_restart": rect("offer-restart"),
             },
         })

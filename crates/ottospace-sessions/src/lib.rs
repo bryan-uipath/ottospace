@@ -113,6 +113,8 @@ pub struct Cursor {
     cwd: Option<PathBuf>,
     /// The user's messages and the model's replies come as their words (`What::Words`).
     words: bool,
+    /// Codex: the images of the user's last message item, for the user event after it.
+    pictures: Vec<Image>,
 }
 
 impl Cursor {
@@ -136,8 +138,21 @@ impl Cursor {
     /// What `text` gives this cursor: its words if it asks for them and there are some, else
     /// `None` (a user's message is then the marker). The one gate for `What::Words`.
     fn said(&self, user: bool, text: impl FnOnce() -> String) -> Option<What> {
-        let text = self.words.then(text).filter(|text| !text.trim().is_empty())?;
-        Some(What::Words { user, text: ottospace_core::transcript::Text::new(&text) })
+        self.said_with(user, text, Vec::new)
+    }
+
+    /// The same, with the images the message carried: words or images make it one.
+    fn said_with(
+        &self,
+        user: bool,
+        text: impl FnOnce() -> String,
+        images: impl FnOnce() -> Vec<Image>,
+    ) -> Option<What> {
+        let (text, images) = self.words.then(|| (text(), images()))?;
+        if text.trim().is_empty() && images.is_empty() {
+            return None;
+        }
+        Some(What::Words { user, text: ottospace_core::transcript::Text::new(&text), images })
     }
 }
 
@@ -154,6 +169,34 @@ pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+}
+
+/// An image a user's message carried, as its record has it: its type (`image/png`) and its bytes
+/// in base64, unchecked: the reader decodes and checks it. Untrusted, as `What::Words`; `Debug`
+/// prints its size only. e.g. Claude Code's `{"type":"image","source":{"type":"base64",...}}`.
+#[derive(Clone, PartialEq)]
+pub struct Image {
+    pub media: String,
+    pub base64: String,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Image({}, {} bytes)", self.media, self.base64.len())
+    }
+}
+
+/// The most images taken from one message, and the most base64 of one (about 12 MB of picture):
+/// a larger one is left out.
+pub(crate) const MAX_IMAGES: usize = 8;
+pub(crate) const MAX_BASE64: usize = 16 << 20;
+
+impl Image {
+    /// One of `media` with `base64`, if it is an image type and not too large.
+    fn of(media: &str, base64: &str) -> Option<Self> {
+        (media.starts_with("image/") && media.len() <= 32 && base64.len() <= MAX_BASE64)
+            .then(|| Self { media: media.into(), base64: base64.into() })
+    }
 }
 
 /// Something that happened in a session, at `at` (Unix milliseconds, 0 if the record had no time).
@@ -180,6 +223,8 @@ pub enum What {
     Words {
         user: bool,
         text: ottospace_core::transcript::Text,
+        /// The images a user's message carried, as its record has them.
+        images: Vec<Image>,
     },
     /// `diff`: an edit's change, and `gist`: what its row shows, only for a cursor `with_edits`.
     ToolStart {
@@ -213,6 +258,13 @@ pub enum What {
     },
     SubAgentEnd {
         id: String,
+    },
+    /// A background agent or task's notice, as Claude Code tells its model (`<task-notification>`):
+    /// with a `status`, its end; with none, progress or a resume. `summary`: what it said of it,
+    /// only for a cursor `with_words`.
+    TaskNotice {
+        status: Option<ottospace_core::transcript::Status>,
+        summary: Option<ottospace_core::transcript::Text>,
     },
     Compaction {
         tokens_after: Option<u64>,

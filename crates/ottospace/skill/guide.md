@@ -450,8 +450,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   and the drawer, and its tabs go to the workspace selected last (one is made if there is none; a
 tab that holds nothing is closed); `task_undo` brings them back to its space.
 - Snooze and Done are the user's alone, in the drawer's header (`drawer.finish`: `snooze` (while
-  its agent runs), `done`, `offered` and their `rects`), the quiet "Got what you needed? Snooze ·
-  ✓ Done" under the last reply, and ⌘↵ in the drawer: a click, label or key of yours on them is
+  its agent runs), `done` and their `rects`), and ⌘↵ in the drawer: a click, label or key of yours on them is
   refused ("only the user marks a task done or puts it away"). Done makes the task `done` and
   stops its agent, mid-turn too; Snooze leaves its agent running and brings the task back at the
   next thing that needs the user (its turn's end, a question, its exit). Either takes it off the

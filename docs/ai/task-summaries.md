@@ -14,9 +14,10 @@ that context would be worth sharing."
 
 - **Human attention.** A summary is a digest, never an interruption: it never joins needs-you,
   never badges, never pings. It is there when the person opens the task.
-- **Out of the way.** One row of fixed height, held from the turn's end; expanding floats over
-  the transcript; nothing moves, nothing takes focus. Pending is a static `…`, no animation.
-- **Joy follows the user.** It marks an outcome (a turn ended), and the person opens it.
+- **Out of the way.** One row of fixed height, held from the turn's end; expanded, it takes its
+  own room under the transcript, which ends above it: it covers nothing, nothing takes focus. Pending is a static `…`, no animation.
+- **Joy follows the user.** It marks an outcome (a turn ended). A new brief comes open: it is
+  what the person comes back to (task 203). A fold holds until the next brief is read.
 
 ## 1. When it runs
 
@@ -105,10 +106,10 @@ One line of JSON, parsed by `summary::Summary::parse`:
   held from the moment the turn ends: `chat_working` gives its height up when the turn ends, so
   the row takes it at once, with `…`, then the summary, so nothing moves when it lands. It shows
   `—` when none will come (flag off, budget spent, failed), never a `…` that waits forever.
-- **Collapsed** (default): `status · next`.
-- **Expanded** (the user's click or key only): floats up over the transcript, as dictation's
-  strip does. Next step, what it needs from you, artifact chips, Copy, ↻. Scroll, focus and the
-  composer stay put; a waiting card is never covered.
+- **Collapsed** (the user's click or key; until the next brief is read): `status · next`.
+- **Expanded** (default: a new brief comes open): under the transcript, which ends above it and
+  keeps its latest in view (task 203: never over the chat). Next step, what it needs from you,
+  artifact chips, Copy, ↻. Focus and the composer stay put; a waiting card is never covered.
 - **Stale**: `previous turn · 2h`, muted; the old text stays until replaced.
 
 ## 6. Sharing
