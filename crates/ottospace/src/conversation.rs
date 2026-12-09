@@ -107,7 +107,7 @@ pub struct Look {
     /// Text selected in it (`chat_select`).
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
-    context: bool,
+    pub(crate) context: bool,
     /// The rows drawn last, to measure from (`Rows`).
     rows: std::cell::RefCell<Rows>,
 }

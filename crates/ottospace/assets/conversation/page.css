@@ -48,6 +48,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say a:hover { text-decoration: underline; }
 .say .streaming { color: var(--muted); }
 .say .cut { font: 11px var(--mono); color: var(--subtle); }
+/* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. Cards stay raised. */
+body.clear, body.clear .drawer, body.clear .hdr { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */

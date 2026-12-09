@@ -754,6 +754,7 @@
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
+    document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
     for (const [id, r] of Object.entries(patch.rows)) {

@@ -487,6 +487,14 @@ impl Workspace {
             && (self.chat_page_placed(subject) || self.chat_page_shown())
     }
 
+    /// The page at `host` lets the city behind its tab show (`city_behind`): its pane is see-through.
+    fn chat_clear(&self, host: ChatHost, subject: &Subject) -> bool {
+        match host {
+            ChatHost::Talk => self.talk_clear(subject),
+            ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
+        }
+    }
+
     /// The context dot over the room the page's header left under it (`talk:strip`), once the page
     /// showed it: the native strip, not above the page.
     fn head_strip(&self, host: ChatHost, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -506,9 +514,12 @@ impl Workspace {
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
-        // Opened, its list drops over the transcript on the drawer's ground, as a menu does.
+        // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
+        // over a city behind (`city_behind`), the header's own see-through ground.
+        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
-        Some(strip.bg(rgb(theme::BACKGROUND)).occlude().child(dot))
+        let strip = strip.when(open || !self.chat_clear(host, subject), |d| d.bg(rgb(theme::BACKGROUND)));
+        Some(strip.occlude().child(dot))
     }
 
     /// The header as the page draws it (`chat_page::Head`): the core's readout; the title, place
@@ -708,7 +719,8 @@ impl Workspace {
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}"));
+        let clear = self.chat_clear(host, subject);
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{clear}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -783,6 +795,7 @@ impl Workspace {
             "rows": changed,
             "working": view.working,
             "still": view.still,
+            "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
@@ -1006,15 +1019,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let host = ChatHost::Pane(pane);
+        // Its ground: under 1, the city behind its tab shows through (`city_behind`).
+        let ground = div().size_full().when(self.model.pane_opacity(pane) == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
-            return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());
+            return Some(ground.into_any_element());
         };
         let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
-        Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(body).into_any_element())
+        Some(ground.flex().flex_col().child(body).into_any_element())
     }
 
     /// A key's echo, the page's: drawn once the page drew the push that carried it and Chromium

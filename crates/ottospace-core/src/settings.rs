@@ -226,7 +226,7 @@ pub struct Settings {
     /// `{"~/notes": {"archives": "small"}}` (`city_filter::small`).
     #[serde(default)]
     pub city_draw: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, CityDraw>>>,
-    /// How opaque terminals' and explorers' backgrounds are over their tab's city
+    /// How opaque terminals', explorers', viewers' and conversations' backgrounds are over their tab's city
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
     pub opacity: Option<f32>,
