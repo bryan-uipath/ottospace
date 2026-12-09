@@ -103,6 +103,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?scrollbar(\.rs|/)                                                 scrollbar|scrolls|fades|long_list|wheel
 /src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
+^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
 /src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
 /src/(.*/)?(names|task_names|summarize)\.rs                                     task_title_is_named|needs_you_says_what|needs_you_is_briefed
 /src/(.*/)?dial(\.rs|/)                                                      dial

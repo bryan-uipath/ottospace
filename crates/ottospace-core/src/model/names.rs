@@ -168,7 +168,7 @@ impl Model {
         let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
         for item in items.into_iter().flatten() {
             let (tag, text) = match &item.entry {
-                Entry::User { text } => ("user", text.text()),
+                Entry::User { text, .. } => ("user", text.text()),
                 Entry::Assistant { text, streaming: false } => ("agent", text.text()),
                 _ => continue,
             };
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(m.needs_line(id), None);
         m.restore_views(vec![(id, View::Native)]);
         // Answered in a terminal of the user's own: the reply needs nothing more.
-        let events = vec![Event::UserText { text: Text::new("yes") }];
+        let events = vec![Event::UserText { text: Text::new("yes"), images: Vec::new() }];
         m.update(Action::AgentEvents { task: crate::talk::Subject::Task(id), events, at: 6 }.sent_by(Origin::System));
         assert_eq!(m.needs_line(id), None);
     }

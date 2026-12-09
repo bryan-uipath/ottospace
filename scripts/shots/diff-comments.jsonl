@@ -1,5 +1,5 @@
 # Diff comments (`diff_comments` flag): a file's diff from Changes; V, 16j, o and 13j select take's four lines, c
-# writes a comment on them; kept, a bar marks them and the foot says it.
+# writes a comment on them; kept, a bar marks them and the foot says it; the tray, then ⌘↵ with no agent: the new-task box.
 {"env": {"OTTOSPACE_FEATURES": "changes,diff_comments"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
@@ -24,3 +24,9 @@
 {"cmd": "key", "keys": "] n", "as": "user"}
 {"settle": 400}
 {"shot": "kept"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 400}
+{"shot": "tray"}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
+{"settle": 800}
+{"shot": "sent"}
