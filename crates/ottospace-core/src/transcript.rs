@@ -570,10 +570,9 @@ impl Group {
     /// Its first own call's start to its last one's end, or `now` while one runs, ms (`items` as
     /// given to `groups`): the calls its `calls` counts. `None`: a call's time unknown.
     pub fn took(&self, items: &[&Item], now: u64) -> Option<u64> {
-        let calls =
-            items[self.items.clone()].iter().filter(|item| matches!(item.entry, Entry::Tool { parent: None, .. }));
+        let run = &items[self.items.clone()];
         let (mut first, mut last) = (u64::MAX, 0);
-        for item in calls {
+        for (item, _) in run.iter().zip(own(run)).filter(|(_, own)| *own) {
             let Entry::Tool { since: Some(since), .. } = item.entry else { return None };
             let (ms, _) = item.entry.took(now)?;
             (first, last) = (first.min(since), last.max(since + ms));
@@ -582,11 +581,30 @@ impl Group {
     }
 }
 
-/// Each run of two or more calls of the agent's own, with only calls between: one group. A
-/// sub-agent's calls in a run go with it; before its first call they are rows of their own. Open
+/// Which of `items` are calls a group counts (`own`): the agent's, and a sub-agent's whose call is
+/// not earlier in its run (resumed by SendMessage, that call hours back). A sub-agent's under a
+/// call of the run, or a watched file's (its parent unknown, `""`), goes with the run.
+fn own(items: &[&Item]) -> Vec<bool> {
+    let mut run: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Entry::Tool { id, parent, .. } = &item.entry else {
+            run.clear();
+            out.push(false);
+            continue;
+        };
+        out.push(parent.as_deref().is_none_or(|of| !of.is_empty() && !run.contains(of)));
+        run.insert(id);
+    }
+    out
+}
+
+/// Each run of two or more calls it counts (`own`), with only calls between: one group. Other
+/// calls in a run go with it; before its first counted call they are rows of their own. Open
 /// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
 /// never by itself. Its title: the first sentence of the agent's prose just before it (`lead`),
-/// else its first call's description; none, its count says it.
+/// else its first call's description (a resumed sub-agent's: its own, found earlier); none, its
+/// count says it.
 pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut out = Vec::new();
     let mut close = |run: Option<Group>, end: usize| {
@@ -601,16 +619,29 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
             out.push(Group { items: group.items.start..end, open, title, ..group });
         }
     };
+    // A call's description; a resumed sub-agent's call: its sub-agent's, if its call is here.
+    let description = |parent: Option<&str>, gist: &Option<Gist>| {
+        let call = |item: &&&Item| matches!(&item.entry, Entry::Tool { id, .. } if Some(id.as_str()) == parent);
+        let agent = match parent.and_then(|_| items.iter().find(call)).map(|item| &item.entry) {
+            Some(Entry::Tool { gist, .. }) => gist.as_ref().and_then(Gist::description),
+            _ => None,
+        };
+        agent.or_else(|| gist.as_ref().and_then(Gist::description))
+    };
     let mut run: Option<Group> = None;
-    for (n, item) in items.iter().enumerate() {
+    for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
-            Entry::Tool { parent: None, state, task, gist, .. } => {
+            Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,
                     calls: Vec::new(),
-                    title: gist.as_ref().and_then(Gist::description),
+                    title: description(parent.as_deref(), gist),
                     open: false,
                 });
+                // Led by a call with none (SendMessage): its first resumed sub-agent's.
+                if group.title.is_none() && parent.is_some() {
+                    group.title = description(parent.as_deref(), gist);
+                }
                 group.calls.push(state.with(*task));
             }
             Entry::Tool { .. } => {}
@@ -1112,7 +1143,8 @@ impl Transcript {
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
-        self.spent.settle(None);
+        // Their time is kept to the newest event, as the hover counted it.
+        self.spent.settle(self.spent.last());
         if !resumed {
             return;
         }
@@ -1458,7 +1490,11 @@ impl Transcript {
                 self.activity.clear_holds();
             }
             Event::Hook => self.activity.hook(at),
-            Event::Recorded { at } => self.recorded = Some(at),
+            Event::Recorded { at } => {
+                self.recorded = Some(at);
+                // Any record with a time, a reply's too, is as far as a file's open calls count.
+                self.spent.seen(self.time(at));
+            }
             Event::MessageElsewhere => {
                 self.message_there(at);
                 self.push(Entry::Notice(if self.past { Notice::MessageBefore } else { Notice::MessageElsewhere }));
@@ -1704,7 +1740,8 @@ mod tests {
         assert_eq!(reply("ab", false).look(), reply("ab", false).look());
     }
 
-    /// `c` a call, `s` a sub-agent's call, `x` a failed call, `r` a running one, `t` text.
+    /// `c` a call, `s` a sub-agent's call (its `Agent` call the last `c`), `o` a resumed sub-agent's
+    /// (its `Agent` call far back), `x` a failed call, `r` a running one, `t` text.
     fn run(of: &str) -> Vec<Item> {
         let call = |n: usize, parent: Option<&str>, state| Entry::Tool {
             id: format!("t{n}"),
@@ -1724,7 +1761,11 @@ mod tests {
             'c' => call(n, None, Call::Done),
             'x' => call(n, None, Call::Failed),
             'r' => call(n, None, Call::Running),
-            's' => call(n, Some("t0"), Call::Done),
+            's' => {
+                let last = of[..n].rfind('c').map(|at| format!("t{at}"));
+                call(n, Some(last.as_deref().unwrap_or("gone")), Call::Done)
+            }
+            'o' => call(n, Some("gone"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
         of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
@@ -1746,11 +1787,49 @@ mod tests {
 
     #[test]
     fn a_sub_agents_calls_go_with_their_run_and_start_none() {
-        // Inside a run, and at its end: its members. Before any call of the agent's: rows.
+        // Inside a run, and at its end: its members.
         assert_eq!(grouped("tcsscst"), [(1..6, 2)]);
-        assert_eq!(grouped("tssct"), []);
-        assert_eq!(grouped("tsscc"), [(3..5, 2)]);
         assert_eq!(grouped("tcss"), []);
+    }
+
+    #[test]
+    fn a_resumed_sub_agents_calls_group_as_the_agents_own() {
+        // Its `Agent` call far back (resumed by SendMessage): its calls count, alone or after one.
+        assert_eq!(grouped("toooot"), [(1..5, 4)]);
+        assert_eq!(grouped("tcooo"), [(1..5, 4)]);
+        assert_eq!(grouped("tocsc"), [(1..5, 3)]);
+        assert!(grouped("tot").is_empty());
+        // Titled by the sub-agent's description, its call found earlier; else the first call's.
+        let mut items = run("ctoo");
+        items[1].entry = Entry::User { text: Text::new("go on") };
+        let agent = Entry::Tool {
+            id: "gone".into(),
+            parent: None,
+            tool: "Agent".into(),
+            label: "Agent".into(),
+            detail: Text::default(),
+            state: Call::Done,
+            task: None,
+            diff: None,
+            gist: gist::claude("Agent", &serde_json::json!({"description": "Map the city", "prompt": "p"})),
+            output: None,
+            since: None,
+            ended: None,
+        };
+        items[0].entry = agent.clone();
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Map the city"));
+        let refs: Vec<&Item> = items[2..].iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Look 2"));
+        // Led by a call with no description (SendMessage): the sub-agent's still.
+        let mut items = run("ctcoo");
+        items[0].entry = agent.clone();
+        items[1].entry = Entry::User { text: Text::new("go on") };
+        if let Entry::Tool { gist, .. } = &mut items[2].entry {
+            *gist = None;
+        }
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Map the city"));
     }
 
     #[test]
@@ -1910,6 +1989,27 @@ mod tests {
         t.fold(call_end("b"), 10_000);
         t.fold(Event::Exited { code: Some(0), signal: None, details: false }, 12_000);
         assert_eq!(took(&t, 20_000)[1], Some((2_000, false)));
+    }
+
+    #[test]
+    fn a_files_open_calls_count_to_its_newest_record_and_keep_that_time_on_a_resume() {
+        let mut t = Transcript::default();
+        let total = |t: &Transcript| t.spent.view(9_000_000, None, false, t.live).and_then(|w| w.total);
+        // Read at 9_000_000: a call 1–3 s, two left open from 5 s and 8 s, a reply recorded at 12 s.
+        for (at, event) in [(1_000, call_start("a")), (3_000, call_end("a")), (5_000, call_start("b"))] {
+            t.fold(Event::Recorded { at }, 9_000_000);
+            t.fold(event, 9_000_000);
+        }
+        t.fold(Event::Recorded { at: 8_000 }, 9_000_000);
+        t.fold(call_start("c"), 9_000_000);
+        t.fold(Event::Recorded { at: 12_000 }, 9_000_000);
+        t.fold(Event::Text { text: Text::new("made-up reply") }, 9_000_000);
+        // 2 s, then 5–12 s: the reply's record bounds them, not the read.
+        assert_eq!(total(&t).as_deref(), Some("9s"));
+        // Resumed: the open calls end at that record, their time kept.
+        t.past = true;
+        t.started(true);
+        assert_eq!(total(&t).as_deref(), Some("9s"));
     }
 
     #[test]
@@ -2267,11 +2367,11 @@ mod tests {
         // The first answered at 30 s: the second still waits; the last at 41 s.
         assert_eq!(t.answer(true, 30_000), Some(8));
         assert_eq!(t.answer(true, 41_000), Some(9));
-        let w = t.spent.view(50_000, None, false).unwrap_or_else(|| panic!("a wait"));
+        let w = t.spent.view(50_000, None, false, true).unwrap_or_else(|| panic!("a wait"));
         let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
         assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
-        // The model 0–1 s and 41–50 s, of 50 s.
-        assert_eq!((w.total.as_deref(), w.model), (Some("50s"), Some(20)));
+        // No call ran: no total, and no model share beside it.
+        assert_eq!((w.total.as_deref(), w.model), (None, None));
     }
 
     #[test]
