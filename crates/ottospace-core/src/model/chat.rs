@@ -44,8 +44,6 @@ pub struct Chat {
     pub draft: Field,
     /// The composer holds the user's words for a Deny: ↵ denies the card with them.
     pub deny: bool,
-    /// Esc was pressed once while a turn ran: a second stops the turn.
-    pub armed: bool,
     /// A message ↵ sent while its agent was not running: sent once the agent it started has.
     pub queued: Option<String>,
     /// Its btw column, while open (`btw`): side questions to its running agent.
@@ -135,7 +133,6 @@ impl Chat {
             transcript,
             draft,
             deny: false,
-            armed: false,
             queued,
             btw,
             untrusted: false,
@@ -187,7 +184,7 @@ pub enum Key {
 /// written) or not.
 /// On a card ↵ does nothing, so an Allow is never a reflex: `a` allows, `d` denies, `s` shows
 /// all, `m` writes a message for the Deny. In the composer ↵ sends (or denies with the message),
-/// ⇧↵ or ⌥↵ starts a new line, Esc leaves, or stops a turn when pressed twice. ⌃G, card or not: the
+/// ⇧↵ or ⌥↵ starts a new line, Esc leaves, or stops a running turn. ⌃G, card or not: the
 /// draft in the user's editor, or back to the editor that has it.
 pub fn key(key: &str, mods: crate::keys::Mods, card: Option<u64>) -> Key {
     if mods.cmd {
@@ -470,20 +467,23 @@ impl Model {
         // guidance) is behind the context dot, as the start recorded it (`Model::adding`).
         let task = subject.task().and_then(|id| self.tasks.get(id));
         let line = task.map(|task| task.line.clone().unwrap_or_else(|| task.title.clone()));
+        // The task's images go with its first message (`Launch::images`): drawn under it.
+        let pictures = task.map(|task| task.images.clone()).unwrap_or_default();
         let parts = task.zip(line.as_deref()).map(|(task, line)| crate::compose::parts(line, task));
         let added = self.adding.iter().position(|(of, _)| of == subject).map(|at| self.adding.remove(at).1);
         let now = self.now;
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.started(resumed);
-            (chat.deny, chat.armed, chat.btw) = (false, false, None);
+            (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
-                chat.transcript.send(&line, now);
+                chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
                 chat.added = added;
             }
             if let Some(text) = chat.queued.take() {
-                chat.transcript.send(&text, now);
-                effects.push(sent(subject, text, std::mem::take(&mut chat.images)));
+                let images = std::mem::take(&mut chat.images);
+                chat.transcript.send_with(&text, images.clone(), now);
+                effects.push(sent(subject, text, images));
             }
         }
         self.send_queued(subject, effects);
@@ -499,7 +499,7 @@ impl Model {
         }
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
         if let Some(chat) = self.chat_mut(subject) {
-            chat.transcript.send(&next.text, now);
+            chat.transcript.send_with(&next.text, next.images.clone(), now);
         }
         effects.push(sent(subject, next.text, next.images));
         self.chat_state(subject);
@@ -579,6 +579,23 @@ impl Model {
         self.chat(subject).map(|chat| chat.images.clone()).unwrap_or_default()
     }
 
+    /// `text` to `subject`'s agent as the user's message, as ↵ in its composer sends it: now if it
+    /// is idle, else queued. False: not sent (the queue is full).
+    pub(super) fn send_message(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) -> bool {
+        let now = self.now;
+        let waits = !self.queue_of(subject).is_empty();
+        let Some(chat) = self.chat_mut(subject) else { return false };
+        if chat.transcript.busy() || waits {
+            let queued = self.enqueue(subject, text, Vec::new(), effects);
+            self.send_queued(subject, effects);
+            return queued;
+        }
+        chat.transcript.send(&text, now);
+        effects.push(sent(subject, text, Vec::new()));
+        self.chat_state(subject);
+        true
+    }
+
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
     /// (the box says so); the words stay where they are.
     fn enqueue(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
@@ -652,7 +669,7 @@ impl Model {
         let carded = !chat.transcript.cards.is_empty();
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
-            chat.transcript.send(&text, now);
+            chat.transcript.send_with(&text, images.clone(), now);
             effects.push(sent(&subject, text, images));
         } else if !owned {
             // No task to queue it: back in the composer, never lost.
@@ -664,9 +681,6 @@ impl Model {
                 queue.insert(0, queued);
             }
             if running && !carded && !ending {
-                if let Some(chat) = self.chat_mut(&subject) {
-                    chat.armed = false;
-                }
                 effects.push(Effect::AgentInterrupt { task: subject.clone() });
             }
         }
@@ -686,7 +700,7 @@ impl Model {
         }
         // A btw is of its process: it ends with it; so does a sub-agent's view, and the list.
         if let Some(chat) = self.chat_mut(subject) {
-            (chat.deny, chat.armed, chat.btw, chat.drilled, chat.switcher) = (false, false, None, None, false);
+            (chat.deny, chat.btw, chat.drilled, chat.switcher) = (false, None, None, false);
         }
         let switching = self.switching.contains(subject);
         self.switching.retain(|of| of != subject);
@@ -994,15 +1008,12 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
-                let finished = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
                         chat.transcript.fold(event, at);
                     }
                 }
-                // A turn that ended in this batch takes its Esc with it, also when the next starts.
-                chat.armed &= chat.transcript.turn.is_some() && !finished;
                 // Its agent gone: the agent's view again. The list closes once none of it runs.
                 if !chat.transcript.live {
                     (chat.drilled, chat.switcher) = (None, false);
@@ -1090,10 +1101,11 @@ impl Model {
                     return self.send_queued(&subject, effects);
                 }
                 let Some(chat) = self.chat_mut(&subject) else { return };
-                chat.transcript.send(&text, now);
+                let images = std::mem::take(&mut chat.images);
+                chat.transcript.send_with(&text, images.clone(), now);
                 chat.draft = Field::lines(MAX_DRAFT);
                 let subject = chat.subject.clone();
-                effects.push(sent(&subject, text, std::mem::take(&mut chat.images)));
+                effects.push(sent(&subject, text, images));
                 self.chat_state(&subject);
             }
             Action::TalkSendNow if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
@@ -1226,12 +1238,9 @@ impl Model {
                 if chat.transcript.turn.is_none() {
                     return self.talk_keys(false, effects);
                 }
-                // Esc, Esc: the turn stops, and what is queued waits for the user. One Esc only says so.
-                chat.armed = !chat.armed;
-                if !chat.armed {
-                    chat.held = true;
-                    effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
-                }
+                // Esc stops the turn, as in the agent's own CLI; what is queued waits for the user.
+                chat.held = true;
+                effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
             }
             Action::TalkDrill { id } => {
                 let Some(chat) = self.shown_chat_mut() else { return };
@@ -1252,7 +1261,7 @@ impl Model {
             }
             Action::TalkInterrupt => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
-                    (chat.armed, chat.held) = (false, true);
+                    chat.held = true;
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
             }
@@ -1414,7 +1423,8 @@ impl Model {
     }
 
     /// Every pasted image something still holds: the box's, a composer's, a queued message's, a
-    /// task's not done. One nothing holds any more is dropped (its file removed), once.
+    /// task's not done, a message's a transcript shows. One nothing holds any more is dropped (its
+    /// file removed), once.
     pub(super) fn settle_images(&mut self, effects: &mut Vec<Effect>) {
         if self.compose.is_none() {
             self.compose_images.clear();
@@ -1426,7 +1436,7 @@ impl Model {
             .compose_images
             .iter()
             .chain(self.compose_kept.iter().flat_map(|kept| kept.images.iter()))
-            .chain(self.chats.iter().flat_map(|chat| chat.images.iter()))
+            .chain(self.chats.iter().flat_map(|chat| chat.images.iter().chain(chat.transcript.images())))
             .chain(tasks.flat_map(|task| task.images.iter()))
             .chain(queued)
             .cloned()
@@ -1456,7 +1466,7 @@ pub(in crate::model) mod tests {
         use crate::transcript::{Event, Text};
         let mut m = Model::default();
         let session = crate::talk::Subject::Session { runner: "claude".into(), id: "s".into() };
-        let past = [Event::WatchFromStart, Event::UserText { text: Text::new("made-up") }];
+        let past = [Event::WatchFromStart, Event::UserText { text: Text::new("made-up"), images: Vec::new() }];
         assert!(!m.past_wanted(&session));
         m.chat_past(&session, &past);
         assert!(m.chat(&session).is_none());
@@ -1475,7 +1485,7 @@ pub(in crate::model) mod tests {
     use crate::model::{Action, Effect, Model, Origin};
     use crate::talk::Subject;
     use crate::tasks::State;
-    use crate::transcript::{Event, Outcome, Status, Text, View};
+    use crate::transcript::{Entry, Event, Outcome, Status, Text, View};
 
     /// A model with two tasks whose Claude agents run natively, the first shown.
     fn add(m: &mut Model, title: &str) {
@@ -1573,9 +1583,8 @@ pub(in crate::model) mod tests {
         assert_eq!(depth(&m), Some(1), "Esc closes the list first");
         m.update(Action::TalkBack);
         assert_eq!(depth(&m), Some(0));
-        // At the agent's level Esc is the turn's again: one Esc arms.
-        m.update(Action::TalkEscape);
-        assert!(m.chat(&one).is_some_and(|chat| chat.armed));
+        // At the agent's level Esc is the turn's again: one Esc stops it.
+        assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
     }
 
     /// Found in review: Esc leaves a sub-agent's view before it declines a question; a call its
@@ -2164,11 +2173,11 @@ pub(in crate::model) mod tests {
         assert!(!drawn.contains(&ids[0]), "a new id: an old row's click is not this message's");
     }
 
-    /// A pasted image joins the message being written: the composer's goes with its message; a
-    /// client pastes nothing; one nothing holds any more has its file dropped, once; the state
-    /// counts a task's, never names them.
+    /// A pasted image joins the message being written: the composer's goes with its message and
+    /// shows under it; a client pastes nothing; one nothing holds any more has its file dropped,
+    /// once; the state counts a task's, never names them.
     #[test]
-    fn a_pasted_image_goes_with_its_message_and_its_file_goes_after() {
+    fn a_pasted_image_goes_with_its_message_and_shows_under_it() {
         use crate::tasks::Pasted;
         let mut m = two_live();
         let one = first(&m);
@@ -2181,8 +2190,11 @@ pub(in crate::model) mod tests {
         typed(&mut m, "look");
         let sent = m.update(Action::TalkSend);
         let with = Effect::AgentSendWith { task: one.clone(), text: "look".into(), images: vec![image(1)] };
-        // A task's conversation keeps nothing once sent: its file goes after the send reads it.
-        assert_eq!(sent, [with, Effect::ImagesDrop { images: vec![image(1)] }]);
+        // Sent, the message shows it under its words: its file stays while the transcript does.
+        assert_eq!(sent, [with]);
+        let shown = m.chat(&one).and_then(|chat| chat.transcript.items().last().map(|item| item.entry.clone()));
+        assert!(matches!(&shown, Some(Entry::User { images, .. }) if *images == [image(1)]), "{shown:?}");
+        assert!(m.holds_image(&image(1)));
         // Too many: the sixth is refused, said, its file dropped.
         for n in 2..7 {
             m.update(paste(n));
@@ -2197,6 +2209,55 @@ pub(in crate::model) mod tests {
             m.update(Action::ImageRemove { id: image(2).id().into() }),
             [Effect::ImagesDrop { images: vec![image(2)] }]
         );
+    }
+
+    /// A message's images stay while its transcript shows them: a queued one's go with it, and
+    /// its task gone, they are dropped, once.
+    #[test]
+    fn a_messages_images_are_kept_while_its_transcript_shows_them() {
+        use crate::tasks::{Pasted, Queued};
+        let mut m = two_live();
+        let one = first(&m);
+        let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
+        if let Some(queue) = m.queue_mut(&one) {
+            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)] }];
+        }
+        m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
+        assert!(m.holds_image(&image(1)));
+        let sent = m.update(Action::QueueSendAll);
+        assert!(!sent.iter().any(|effect| matches!(effect, Effect::ImagesDrop { .. })), "{sent:?}");
+        let user = |m: &Model| {
+            let chat = m.chat(&first(m))?;
+            chat.transcript.items().rev().find_map(|item| match &item.entry {
+                Entry::User { images, .. } => Some(images.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(user(&m), Some(vec![image(1), image(2)]));
+        let id = one.task().unwrap_or_default();
+        m.tasks.list.retain(|task| task.id != id);
+        let gone = m.update(Action::Tick { now: 20 }.sent_by(Origin::System));
+        let dropped: Vec<&Effect> = gone.iter().filter(|e| matches!(e, Effect::ImagesDrop { .. })).collect();
+        assert_eq!(dropped, [&Effect::ImagesDrop { images: vec![image(1), image(2)] }]);
+        assert!(!m.holds_image(&image(1)));
+    }
+
+    /// A watched file's message with images shows them, and holds their files.
+    #[test]
+    fn a_watched_message_shows_its_images() {
+        use crate::tasks::Pasted;
+        let mut m = Model::default();
+        let task = crate::talk::Subject::Task(1);
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "made-up".into(), priority: 2, state, tab: None, assign });
+        let image = Pasted::new("00000000000000ab", "jpeg").unwrap_or_else(|| panic!("a name"));
+        let said = Event::UserText { text: Text::new("this one"), images: vec![image.clone()] };
+        m.chat_past(&task, &[Event::WatchFromStart, said, Event::CaughtUp]);
+        m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
+        let chat = m.chat(&task).unwrap_or_else(|| panic!("its chat"));
+        assert_eq!(chat.transcript.images().collect::<Vec<_>>(), [&image]);
+        assert!(m.holds_image(&image));
     }
 
     /// Send now takes queued messages from the front while their images fit one message: the
@@ -2339,9 +2400,8 @@ pub(in crate::model) mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Still at work: the header's Done stops it, the offer under the reply waits.
+        // Still at work: the header's Done stops it.
         assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
-        assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);
@@ -2617,12 +2677,11 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn esc_esc_interrupts_a_turn_and_esc_leaves_an_idle_one() {
+    fn esc_interrupts_a_turn_and_leaves_an_idle_one() {
         let mut m = two_live();
         let one = first(&m);
         typed(&mut m, "go");
         m.update(Action::TalkSend);
-        assert_eq!(m.update(Action::TalkEscape), []);
         assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
         assert_eq!(m.update(Action::TalkInterrupt.sent_by(Origin::Socket)), []);
         assert_eq!(m.update(Action::TalkInterrupt), [Effect::AgentInterrupt { task: one.clone() }]);
@@ -2708,7 +2767,7 @@ pub(in crate::model) mod tests {
         m.update(Action::AgentStarted { task: Subject::Task(task), session: None, at: 1 }.sent_by(Origin::System));
         let shown = m.chat(&Subject::Task(task)).and_then(|chat| chat.transcript.items().next().cloned());
         let asked = shown.and_then(|item| match item.entry {
-            crate::transcript::Entry::User { text } => Some(text.text().to_string()),
+            crate::transcript::Entry::User { text, .. } => Some(text.text().to_string()),
             _ => None,
         });
         assert_eq!(asked.as_deref(), Some("plan my week ~/notes folder"), "the user's own words");

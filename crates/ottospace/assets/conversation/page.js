@@ -198,9 +198,22 @@
     return d;
   }
 
+  // A message's images under its words, by place: a thumbnail once read, else its number.
+  function shots(r) {
+    const s = el("div", "shots"); s.dataset.you = r.id;
+    r.pics.forEach((p, n) => {
+      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
+      const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
+      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.title = "Show it big";
+      s.appendChild(img);
+    });
+    return s;
+  }
+
   function row(r) {
     switch (r.kind) {
-      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); return d; }
+      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0 }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
       case "group": return group(r);
       case "call": return call(r);
@@ -223,7 +236,7 @@
     meta.appendChild(time);
     if (w.tokens) meta.appendChild(el("span", null, w.tokens));
     const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" ")); stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
     meta.appendChild(stop);
     d.appendChild(meta);
     return d;
@@ -242,7 +255,7 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
     const box = el("div", "brief" + (b.open ? " open" : ""));
@@ -259,7 +272,7 @@
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "stale") {
-      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
+      // The previous reply's brief, dim: open unless the user folded it, while the next is on its way.
       txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
@@ -407,12 +420,6 @@
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
-    else if (o) d.appendChild(document.createTextNode("Got what you needed?"));
-    if (o && o.done) {
-      if (o.restart) d.appendChild(document.createTextNode("·"));
-      if (o.snooze) { d.appendChild(link(null, "Snooze", "offer-snooze", "snooze")); d.appendChild(document.createTextNode("·")); }
-      d.appendChild(link("done", "✓ Done", "offer-done", "done"));
-    }
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
@@ -548,7 +555,16 @@
     return bar;
   }
 
-  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, ⌄ opens it.
+  // A header button, by its native id: its words, key hint and hover.
+  function act(c) {
+    const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
+    a.title = c.tip;
+    if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
+    return a;
+  }
+
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
+  // (the header is their only place), ⌄ opens it.
   function compact(h) {
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
@@ -556,6 +572,7 @@
     const s = h.status;
     row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
+    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
     row.appendChild(open);
     const bar = ctxBar(h);
@@ -592,12 +609,7 @@
       term.title = "Show this conversation natively, or in the CLI's own terminal";
     }
     const acts = r3.appendChild(el("span", "acts"));
-    for (const c of h.controls) {
-      const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
-      a.title = c.tip;
-      if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
-      acts.appendChild(a);
-    }
+    for (const c of h.controls) acts.appendChild(act(c));
     return box;
   }
 
@@ -855,7 +867,12 @@
       return;
     }
     const pic = e.target.closest("img[data-pic]");
-    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic, cmd: e.metaKey }); return; }
+    if (pic) {
+      const say = pic.closest("[data-say]"), you = pic.closest("[data-you]");
+      const id = say ? +say.dataset.say : you ? +you.dataset.you : null;
+      if (id !== null) post({ t: "picture", id, n: +pic.dataset.pic, cmd: e.metaKey });
+      return;
+    }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
     const head = e.target.closest("summary");

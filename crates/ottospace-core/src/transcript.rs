@@ -13,6 +13,7 @@ use crate::ask::{Chosen, Form, FormShape, Question};
 use crate::diff::{Diff, DiffShape};
 use crate::gist::{self, Gist};
 use crate::glance::Glances;
+use crate::tasks::Pasted;
 
 /// Text a model, a tool or the CLI wrote. Never `Serialize`; `Debug` prints its length only.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -229,9 +230,11 @@ pub enum Event {
     Hook,
     /// A watched session's file says a message was sent there: its words stay in the file.
     MessageElsewhere,
-    /// A watched session's file says what the user wrote there: shown as a message of theirs.
+    /// A watched session's file says what the user wrote there: shown as a message of theirs,
+    /// with the images it carried (the shell's copies in its images folder, `tasks::Pasted`).
     UserText {
         text: Text,
+        images: Vec<Pasted>,
     },
     /// A watched session's file is read again from its start: what was built from it goes.
     WatchFromStart,
@@ -260,6 +263,8 @@ impl Event {
                 | Event::MessageElsewhere
                 | Event::UserText { .. }
                 | Event::Text { .. }
+                | Event::SubtaskEnded { .. }
+                | Event::Note { .. }
                 | Event::WatchFromStart
                 | Event::CaughtUp
                 | Event::Recorded { .. }
@@ -450,8 +455,10 @@ pub struct End {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
+    /// `images`: the pictures it carried, files in ottospace's images folder, drawn under it.
     User {
         text: Text,
+        images: Vec<Pasted>,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -493,7 +500,7 @@ pub enum Entry {
 impl Entry {
     fn bytes(&self) -> usize {
         match self {
-            Entry::User { text } | Entry::Assistant { text, .. } => text.len(),
+            Entry::User { text, .. } | Entry::Assistant { text, .. } => text.len(),
             Entry::Tool { detail, diff, gist, output, .. } => {
                 let more = gist.as_ref().map_or(0, Gist::bytes) + output.as_ref().map_or(0, Text::len);
                 detail.len() + 64 + diff.as_ref().map_or(0, Diff::bytes) + more
@@ -851,6 +858,14 @@ impl Transcript {
         self.items.iter()
     }
 
+    /// The images its messages show: their files are kept while it holds them.
+    pub fn images(&self) -> impl Iterator<Item = &Pasted> {
+        self.items.iter().flat_map(|item| match &item.entry {
+            Entry::User { images, .. } => images.as_slice(),
+            _ => &[],
+        })
+    }
+
     /// The newest of its entries' revisions (`Item::rev`).
     pub fn revision(&self) -> u64 {
         self.revision
@@ -912,12 +927,18 @@ impl Transcript {
 
     /// The user's message, sent at `at`: a turn runs from now.
     pub fn send(&mut self, text: &str, at: u64) {
+        self.send_with(text, Vec::new(), at);
+    }
+
+    /// The same, with the images pasted for it: drawn under its words.
+    pub fn send_with(&mut self, text: &str, images: Vec<Pasted>, at: u64) {
+        let entry = Entry::User { text: Text::new(text), images };
         if self.turn.is_some() {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
-            self.aside(Entry::User { text: Text::new(text) });
+            self.aside(entry);
         } else {
             self.settle();
-            self.push(Entry::User { text: Text::new(text) });
+            self.push(entry);
             self.turn = Some(Turn { since: at, tool: None, tokens: None });
         }
         self.spent.turn(Some(at));
@@ -1499,9 +1520,9 @@ impl Transcript {
                 self.message_there(at);
                 self.push(Entry::Notice(if self.past { Notice::MessageBefore } else { Notice::MessageElsewhere }));
             }
-            Event::UserText { text } => {
+            Event::UserText { text, images } => {
                 self.message_there(at);
-                self.push(Entry::User { text });
+                self.push(Entry::User { text, images });
             }
         }
     }
@@ -1662,7 +1683,7 @@ pub enum Shape {
 impl Shape {
     fn of(entry: &Entry) -> Self {
         match entry {
-            Entry::User { text } => Shape::User { bytes: text.len() },
+            Entry::User { text, .. } => Shape::User { bytes: text.len() },
             Entry::Assistant { text, streaming } => Shape::Assistant { bytes: text.len(), streaming: *streaming },
             Entry::Tool { tool, label, state, task, parent, diff, gist, .. } => Shape::Tool {
                 tool: tool.clone(),
@@ -1801,7 +1822,7 @@ mod tests {
         assert!(grouped("tot").is_empty());
         // Titled by the sub-agent's description, its call found earlier; else the first call's.
         let mut items = run("ctoo");
-        items[1].entry = Entry::User { text: Text::new("go on") };
+        items[1].entry = Entry::User { text: Text::new("go on"), images: Vec::new() };
         let agent = Entry::Tool {
             id: "gone".into(),
             parent: None,
@@ -1824,7 +1845,7 @@ mod tests {
         // Led by a call with no description (SendMessage): the sub-agent's still.
         let mut items = run("ctcoo");
         items[0].entry = agent.clone();
-        items[1].entry = Entry::User { text: Text::new("go on") };
+        items[1].entry = Entry::User { text: Text::new("go on"), images: Vec::new() };
         if let Entry::Tool { gist, .. } = &mut items[2].entry {
             *gist = None;
         }
@@ -2117,7 +2138,7 @@ mod tests {
     fn texts(t: &Transcript) -> Vec<String> {
         t.items()
             .map(|item| match &item.entry {
-                Entry::User { text } => format!("user:{}", text.text()),
+                Entry::User { text, .. } => format!("user:{}", text.text()),
                 Entry::Assistant { text, streaming } => {
                     format!("{}:{}", if *streaming { "live" } else { "done" }, text.text())
                 }
@@ -2314,9 +2335,9 @@ mod tests {
         w.fold(Event::MessageElsewhere, 3);
         assert!(!lit(&w), "a new message there");
         w.fold(call("d"), 4);
-        w.fold(Event::UserText { text: Text::new("made-up words") }, 5);
+        w.fold(Event::UserText { text: Text::new("made-up words"), images: Vec::new() }, 5);
         assert!(!lit(&w), "its words too");
-        assert!(matches!(&w.items.back().unwrap().entry, Entry::User { text } if text.text() == "made-up words"));
+        assert!(matches!(&w.items.back().unwrap().entry, Entry::User { text, .. } if text.text() == "made-up words"));
         w.fold(call("c"), 4);
         w.started(true);
         assert!(!lit(&w), "taken over here");
@@ -2445,6 +2466,10 @@ mod tests {
             gist: None,
         };
         assert!(start(diff.clone()).shows_when_watched());
+        // A background agent's end (a session file's `<task-notification>`): its note shows.
+        let ended = Event::SubtaskEnded { id: None, status: Status::Completed, summary: Text::default() };
+        assert!(ended.shows_when_watched());
+        assert!(Event::Note { text: Text::default() }.shows_when_watched());
         t.fold(start(diff.clone()), 1);
         t.fold(start(None), 2);
         let kept: Vec<Option<&Diff>> = t

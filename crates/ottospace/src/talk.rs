@@ -58,6 +58,8 @@ pub struct Drawer {
     pub native: HashMap<Subject, crate::conversation::Native>,
     pub looks: HashMap<Subject, crate::conversation::Look>,
     pub thumbs: HashMap<String, crate::conversation::Thumb>,
+    /// A message's images made small for the conversation page (`read_page_thumb`), by the same path.
+    pub page_thumbs: HashMap<String, crate::conversation::Thumb>,
     /// The kinds of link the user opened (`web`, `file`): a test run opens nothing and reads these.
     pub opened: Vec<&'static str>,
     /// Agents stopped for a switch of view, until their process is gone (`Stopping`).
@@ -567,11 +569,11 @@ impl Workspace {
                 }
                 return true;
             }
-            ("talk", "talk-done" | "offer-done", Some(id)) => {
+            ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-snooze" | "offer-snooze", Some(id)) => Action::TaskAwait { id },
+            ("talk", "talk-snooze", Some(id)) => Action::TaskAwait { id },
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
@@ -954,13 +956,13 @@ impl Workspace {
             }
             _ => None,
         };
-        // Stop beside Done while a native turn runs: the turn alone (esc esc).
+        // Stop beside Done while a native turn runs: the turn alone (esc).
         // The open conversation's turn: not another's under a fading seal (`render_seal`).
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
         let turn = open && self.model.composer_button() == Some(ottospace_core::model::chat::Primary::Stop);
         let stop = match () {
             _ if turn => {
-                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on (esc esc)").on_click(
+                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on (esc)").on_click(
                     cx.listener(|this, _, window, cx| {
                         drop(this.dispatch(Action::TalkInterrupt, this.input, window, cx))
                     }),
