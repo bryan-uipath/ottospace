@@ -565,6 +565,43 @@ pub struct Head {
     pub strip: bool,
     /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station, time, Snooze and Done.
     pub collapsed: bool,
+    /// The sub-agents' faces under the readout (`faces`).
+    pub faces: Option<Faces>,
+}
+
+/// The faces row, as the native one (`talk:face:N`): the first `FACES` of `Transcript::faces`,
+/// how many more (`+n`), and all of them while its list is open (`Chat::switcher`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Faces {
+    pub shown: Vec<FaceChip>,
+    pub more: usize,
+    pub list: Option<Vec<FaceChip>>,
+}
+
+/// A face: its letter, dimmed once done; what it is and its state, its hover and list row.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FaceChip {
+    pub letter: String,
+    pub running: bool,
+    pub what: String,
+    pub when: String,
+}
+
+/// The agent's own sub-agents' faces at `now`; none while none runs or the readout is collapsed.
+pub fn faces(t: &Transcript, switcher: bool, collapsed: bool, now: u64) -> Option<Faces> {
+    let all = t.faces(None);
+    if all.is_empty() || collapsed {
+        return None;
+    }
+    let chip = |face: &transcript::Face| {
+        let (what, when) = face.said(now);
+        FaceChip { letter: face.letter(), running: face.ended.is_none(), what, when }
+    };
+    Some(Faces {
+        shown: all.iter().take(transcript::FACES).map(chip).collect(),
+        more: all.len().saturating_sub(transcript::FACES),
+        list: switcher.then(|| all.iter().map(chip).collect()),
+    })
 }
 
 /// Where its agent works: the repository's name, the path inside it, the checkout's pull request
@@ -733,7 +770,7 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
 }
 
 /// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
-/// pull request; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
+/// pull request, a face, `+n` and its list's rows; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
 fn head_control(head: &Head, name: &str) -> bool {
     match name {
         "head" | "matrix" | "dial" => true,
@@ -742,6 +779,14 @@ fn head_control(head: &Head, name: &str) -> bool {
         "view-chat" | "view-terminal" => head.view.is_some(),
         "talk-wide" | "talk-close" => head.drawer,
         "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
+        "faces-more" => head.faces.as_ref().is_some_and(|faces| faces.more > 0),
+        _ if let Some(n) = name.strip_prefix("face:") => {
+            head.faces.as_ref().zip(n.parse::<usize>().ok()).is_some_and(|(faces, n)| n < faces.shown.len())
+        }
+        _ if let Some(n) = name.strip_prefix("switch:") => {
+            let list = head.faces.as_ref().and_then(|faces| faces.list.as_ref());
+            list.zip(n.parse::<usize>().ok()).is_some_and(|(list, n)| n < list.len())
+        }
         _ => head.controls.iter().any(|control| control.id == name),
     }
 }
@@ -1733,6 +1778,7 @@ mod tests {
             pulled: false,
             strip: false,
             collapsed: false,
+            faces: None,
         });
         let asked = |m: Value| ask(&m.to_string(), &view, "k");
         assert_eq!(asked(json!({"t": "head", "key": "k", "id": "talk-done"})), Ok(Ask::Head("talk-done".into())));
@@ -1768,5 +1814,76 @@ mod tests {
         view.head = None;
         let refused = ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k");
         assert!(refused.is_err(), "no header on show");
+    }
+
+    /// The faces row, as the native one: none while no sub-agent runs or collapsed; running first,
+    /// at most `FACES`, then `+n`; the list of all while open. A click names a face on show only.
+    #[test]
+    fn the_header_shows_running_sub_agents_as_faces_then_plus_n() {
+        let mut t = Transcript::default();
+        let agent = |id: &str| {
+            let input = json!({"subagent_type": "Explore", "description": format!("search {id}")});
+            let mut event = start(id, "Agent", input.clone(), None);
+            if let Event::ToolStart { station, gist: g, label, .. } = &mut event {
+                (*station, *g, *label) = (Station::Agents, gist::claude("Agent", &input), "Explore".into());
+            }
+            event
+        };
+        assert_eq!(faces(&t, false, false, 0), None, "none started");
+        for (at, id) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
+            t.fold(agent(id), at as u64 * 1000);
+        }
+        t.fold(end("a", false), 6000);
+        let row = faces(&t, false, false, 9000).expect("faces");
+        let letters: Vec<_> = row.shown.iter().map(|face| (face.letter.as_str(), face.running)).collect();
+        assert_eq!(letters, [("E", true), ("E", true), ("E", true)]);
+        assert_eq!((row.shown[0].what.as_str(), row.shown[0].when.as_str()), ("Explore · search e", "running · 5s"));
+        assert_eq!((row.more, row.list.is_none()), (2, true));
+        let open = faces(&t, true, false, 9000).and_then(|row| row.list).expect("its list");
+        assert_eq!(open.len(), 5);
+        assert_eq!(
+            (open[4].what.as_str(), open[4].when.as_str(), open[4].running),
+            ("Explore · search a", "done · 3s", false)
+        );
+        assert_eq!(faces(&t, false, true, 9000), None, "collapsed: none");
+
+        let mut view = view(&t, &look(&|_| false, &|_| false));
+        view.head = Some(Head {
+            readout: readout(&t, 0),
+            badge: "FL".into(),
+            title: "fix login".into(),
+            tip: String::new(),
+            place: None,
+            controls: Vec::new(),
+            view: None,
+            drawer: false,
+            pulled: false,
+            strip: false,
+            collapsed: false,
+            faces: faces(&t, false, false, 9000),
+        });
+        let asked = |view: &View, id: &str| ask(&json!({"t": "head", "key": "k", "id": id}).to_string(), view, "k");
+        for id in ["face:0", "face:2", "faces-more"] {
+            assert_eq!(asked(&view, id), Ok(Ask::Head(id.into())), "{id}");
+        }
+        for id in ["face:3", "face:x", "switch:0"] {
+            assert!(asked(&view, id).is_err(), "{id}");
+        }
+        if let Some(head) = view.head.as_mut() {
+            head.faces = faces(&t, true, false, 9000);
+        }
+        assert_eq!(asked(&view, "switch:4"), Ok(Ask::Head("switch:4".into())));
+        assert!(asked(&view, "switch:5").is_err());
+        let rects =
+            json!({"t": "controls", "key": "k", "rects": [["talk:face:0", 0, 0, 9, 9], ["talk:switch:4", 0, 0, 9, 9]]});
+        assert!(matches!(ask(&rects.to_string(), &view, "k"), Ok(Ask::Controls(r)) if r.len() == 2));
+        // None runs: no faces, and a click queued on one is refused.
+        for id in ["b", "c", "d", "e"] {
+            t.fold(end(id, false), 10_000);
+        }
+        if let Some(head) = view.head.as_mut() {
+            head.faces = faces(&t, true, false, 11_000);
+        }
+        assert!(asked(&view, "face:0").is_err());
     }
 }

@@ -271,7 +271,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face); back stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`; `chat_page` unit tests |
+| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|

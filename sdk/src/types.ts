@@ -1055,6 +1055,10 @@ export interface ChatPageHead {
   controls: string[];
   /** In the side drawer: ⇤ and ⇥ show. */
   drawer: boolean;
+  /** Sub-agent faces drawn (at most 3, only while one runs), how many more, their list open. */
+  faces: number;
+  faces_more: number;
+  switcher: boolean;
   /** Test runs only: where its parts were drawn, in the window's points. */
   rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
 }

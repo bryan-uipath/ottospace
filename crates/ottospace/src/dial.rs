@@ -12,7 +12,7 @@ use gpui::{
 };
 use ottospace_core::activity::{Dial, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
-use ottospace_core::transcript::Face;
+use ottospace_core::transcript::{FACES, Face};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace};
@@ -31,8 +31,7 @@ const LIGHT: f32 = 20.;
 const BAR: f32 = 2.;
 /// The widest the lights spread: nine lights, 10 pt apart.
 const SPREAD: f32 = 9. * LIGHT + 8. * 10.;
-/// The faces under the picture: how many, and a face's side; the list of them all, its width.
-const FACES: usize = 3;
+/// A face's side under the picture (how many: `FACES`); the list of them all, its width.
 const FACE: f32 = 16.;
 const SWITCHER: f32 = 300.;
 const SWITCHER_TALL: f32 = 260.;
@@ -98,7 +97,7 @@ pub(crate) fn calm() -> bool {
 pub(crate) fn face_mark(face: &Face, side: f32) -> Div {
     let hue = colour(theme::station(Station::Agents));
     let running = face.ended.is_none();
-    let letter = face.kind.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let letter = face.letter();
     div()
         .relative()
         .flex_none()
@@ -391,14 +390,7 @@ impl Workspace {
             return None;
         }
         let now = crate::now_ms();
-        let say = move |face: &Face| {
-            let (state, from) = match face.ended {
-                None => ("running", face.since),
-                Some(at) => ("done", at),
-            };
-            let time = ottospace_core::progress::duration(now.saturating_sub(from));
-            (format!("{} · {}", face.kind, face.about), format!("{state} · {time}"))
-        };
+        let say = move |face: &Face| face.said(now);
         let shown = faces.iter().take(FACES).enumerate().map(|(at, face)| {
             let (what, when) = say(face);
             let tip: gpui::SharedString = format!("{what} · {when} · click to open").into();

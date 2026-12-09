@@ -613,6 +613,39 @@
     return box;
   }
 
+  // A sub-agent's face: its type's letter in a ring, dimmer once done.
+  const faceMark = f => el("span", "fmark" + (f.running ? "" : " done"), f.letter);
+
+  // The sub-agents' faces, as the native row: at most three, then `+n`; its list floats under it
+  // while open. Built anew when they change; a tick changes only their times, in place (hovers stay).
+  function drawFaces(box, f) {
+    let row = box.querySelector(":scope > .faces");
+    const shape = f && JSON.stringify([f.shown.map(x => [x.letter, x.running]), f.more, f.list && f.list.map(x => [x.letter, x.running, x.what])]);
+    if (!f) { if (row) { row.remove(); report(); } return; }
+    const tip = x => x.what + " · " + x.when + " · click to open";
+    if (row && row.dataset.shape === shape) {
+      row.querySelectorAll(":scope > .fmark").forEach((m, i) => { m.title = tip(f.shown[i]); });
+      row.querySelectorAll(".frow .when").forEach((w, i) => { w.textContent = f.list[i].when; });
+      return;
+    }
+    const fresh = el("div", "faces");
+    fresh.dataset.shape = shape;
+    f.shown.forEach((x, i) => { headCtl(fresh.appendChild(faceMark(x)), "face:" + i).title = tip(x); });
+    if (f.more) fresh.appendChild(headCtl(el("span", "more", "+" + f.more), "faces-more"));
+    if (f.list) {
+      const list = fresh.appendChild(el("div", "fswitch")), rows = list.appendChild(el("div", "rows"));
+      f.list.forEach((x, i) => {
+        const r = rows.appendChild(headCtl(el("div", "frow"), "switch:" + i));
+        r.appendChild(faceMark(x));
+        r.appendChild(el("span", "what", x.what));
+        r.appendChild(el("span", "when", x.when));
+      });
+      list.appendChild(el("div", "hint", "esc closes"));
+    }
+    if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
+    report();
+  }
+
   // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
@@ -636,6 +669,7 @@
       av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
       drawDots(box.querySelector(".mx"), h.dots, first);
       drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
+      drawFaces(box, h.faces);
       const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
       if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
       else if (was) was.remove();
