@@ -38,7 +38,7 @@
   // Spinners' shared frame (10 fps, the interval's). A spinner made by a push starts on it, not on
   // frame 0: pushes many a second (streaming) would otherwise flick it back and spin it fast.
   let frame = 0;
-  const spun = kind => reduced() ? (kind === "think" ? "●" : "⠿") : SPIN[frame % SPIN.length];
+  const spun = (kind, calm = reduced()) => calm ? (kind === "think" ? "●" : "⠿") : SPIN[frame % SPIN.length];
   // The header's motion: Reduce Motion alone (`still` also stills a working line while a card waits).
   let calm = false;
   const headStill = () => calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -998,7 +998,8 @@
     tick();
     if (frame % 10 === 0) motion();
     frame++;
-    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin);
+    const calm = reduced();
+    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin, calm);
     if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
   }, 100);
 
