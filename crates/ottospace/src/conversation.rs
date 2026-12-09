@@ -1190,7 +1190,7 @@ impl Workspace {
             // The page's header leaves the context dot's room under it (`head_strip`).
             let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
                 .map(|added| self.context_dot(subject, &key, added, cx));
-            let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
+            let offer = (!drilled).then(|| self.restart_line(subject, cx)).flatten();
             let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
             let foot = (offer.is_some() || unread.is_some())
                 .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
@@ -1326,7 +1326,7 @@ impl Workspace {
             .children(context.filter(|_| drilled.is_none()))
             .children(children)
             .child(self.drawer.texts.rows_end())
-            .children(drilled.is_none().then(|| self.done_offer_line(subject, cx)).flatten())
+            .children(drilled.is_none().then(|| self.restart_line(subject, cx)).flatten())
             .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
             .on_scroll_wheel(cx.listener({
                 let subject = subject.clone();

@@ -2413,9 +2413,8 @@ pub(in crate::model) mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Still at work: the header's Done stops it, the offer under the reply waits.
+        // Still at work: the header's Done stops it.
         assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
-        assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);

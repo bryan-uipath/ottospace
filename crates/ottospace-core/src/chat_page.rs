@@ -396,7 +396,7 @@ pub struct Foot {
     pub btw: bool,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
-    /// Under the last reply: "Got what you needed?" and its buttons, or a usage limit's way on.
+    /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
     /// Lines from the agent no rule reads: how many, and their kinds for the hover.
     pub unread: Option<(usize, String)>,
@@ -404,12 +404,10 @@ pub struct Foot {
     pub unread_open: bool,
 }
 
-/// The offer line (`done_offer_line`): which of its links show.
+/// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
-    pub done: bool,
-    pub snooze: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -565,7 +563,7 @@ pub struct Head {
     pub pulled: bool,
     /// Room under it for the native strip drawn over the page (the context dot).
     pub strip: bool,
-    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station, time, Snooze and Done.
     pub collapsed: bool,
 }
 
@@ -809,7 +807,7 @@ pub enum Ask {
     Model,
     Btw,
     Start,
-    /// The offer line's links: `offer-done`, `offer-snooze`, `offer-restart`.
+    /// The offer line's link: `offer-restart`.
     Offer(&'static str),
     /// A press in the composer: the keyboard to it.
     Keys,
@@ -1012,8 +1010,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("offer") => {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
-                Some("done") if offer.done => Ok(Ask::Offer("offer-done")),
-                Some("snooze") if offer.snooze => Ok(Ask::Offer("offer-snooze")),
                 Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
                 _ => Err("not the offer's".into()),
             }
@@ -1043,9 +1039,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || name == "dial")
+                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
             (pressable && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
@@ -1171,8 +1167,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let brief = foot.brief.as_ref();
     match name {
         "field" | "composer" | "caret" | "dock" => true,
-        "offer-done" => foot.offer.is_some_and(|o| o.done),
-        "offer-snooze" => foot.offer.is_some_and(|o| o.snooze),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
@@ -1231,7 +1225,7 @@ mod tests {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
         let press = Ask::Press { at: 0, count: 1, shift: false };
-        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-done")] {
+        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-restart")] {
             assert_eq!(reach(act.clone()), Reach::Act, "{act:?}");
         }
     }
@@ -1761,7 +1755,12 @@ mod tests {
         if let Some(head) = view.head.as_mut() {
             head.collapsed = true;
         }
-        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-chat"}).to_string(), &view, "k").is_err());
+        // Done stays: the header is its only place.
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k"),
+            Ok(Ask::Head("talk-done".into()))
+        );
         assert_eq!(
             ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
             Ok(Ask::Head("dial".into()))

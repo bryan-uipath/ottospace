@@ -1670,14 +1670,12 @@ export interface Unsent {
 }
 
 /**
- * The open conversation's Snooze (while its agent runs) and ✓ Done, and whether the quiet "Got what you
- * needed? Snooze · ✓ Done" shows under its last reply (`offered`), with where each was drawn.
+ * The open conversation's Snooze (while its agent runs) and ✓ Done in its header, with where each was drawn.
  * Only the user's click or key acts on them.
  */
 export interface Finish {
   done: boolean;
   snooze: boolean;
-  offered: boolean;
   /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
   restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
@@ -1685,8 +1683,6 @@ export interface Finish {
   rects: {
     done: Rect | null;
     snooze: Rect | null;
-    offer_done: Rect | null;
-    offer_snooze: Rect | null;
     offer_restart: Rect | null;
   };
 }

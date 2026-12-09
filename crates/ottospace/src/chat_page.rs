@@ -644,15 +644,7 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = {
-            let restart = self.model.restart_offered(subject);
-            let done = task.filter(|_| self.model.done_offered(subject)).and_then(|_| self.model.finish(subject));
-            (restart || done.is_some()).then(|| chat_page::Offer {
-                restart,
-                done: done.is_some(),
-                snooze: done.is_some_and(|buttons| buttons.snooze),
-            })
-        };
+        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -1279,12 +1271,8 @@ impl Workspace {
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Btw => drop(self.dispatch(Action::BtwOpen, Origin::User, window, cx)),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
-            Ask::Offer(name) => match (name, task) {
-                ("offer-done", Some(id)) => self.done(id, window, cx),
-                ("offer-snooze", Some(id)) => self.snooze(id, window, cx),
-                ("offer-restart", _) => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
-                _ => {}
-            },
+            Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+            Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
             Ask::Unread => {

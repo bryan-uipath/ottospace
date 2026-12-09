@@ -60,7 +60,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .offerline { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; font: 12px var(--sans); color: var(--muted); }
 .offerline a { cursor: pointer; color: var(--muted); }
 .offerline a:hover { text-decoration: underline; }
-.offerline a.done { color: var(--ok); }
 .offerline a.again { color: var(--brand-hi); }
 .offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
