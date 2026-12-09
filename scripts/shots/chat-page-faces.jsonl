@@ -1,0 +1,17 @@
+# The task header while sub-agents run (`web_conversation`; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): three faces and "+2", then their list
+# open. The stand-in `claude` replays chat-page-faces/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"survey the header >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"until":"drawer.native.chats.1.dial.faces_more","is":2}
+{"sleep_ms":2500}
+{"shot":"faces"}
+{"click":"talk:faces-more"}
+{"until":"drawer.native.chats.1.dial.switcher","is":true}
+{"settle":1000}
+{"shot":"list"}
