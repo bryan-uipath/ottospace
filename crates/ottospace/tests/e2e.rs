@@ -8788,7 +8788,7 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
             (names(&second), &second["workbook_offer"]),
             (vec!["Workspace 2".to_string(), "Workspace 3".to_string()], &Value::Null)
         );
-        assert_eq!(row(&second).len(), 4, "{second}");
+        assert_eq!(row(&second).len(), 3, "{second}");
         // A third: nor does it save the tab on show. The row grew: + moved.
         let third = otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
         assert_eq!(
@@ -18570,9 +18570,9 @@ fn a_clients_split_on_home_goes_to_the_workspace_selected_last_or_makes_one() {
     assert_eq!(otto.raw(r#"{"cmd":"select_tab","index":3}"#)["ok"], false);
     assert_eq!(otto.raw(r#"{"cmd":"move_pane","pane":1,"tab":3}"#)["ok"], false);
     // The workspace hidden: it is still the one selected last, and comes back with the pane.
-    otto.call(json!({"cmd": "hide_space", "index": 1}));
+    otto.call(json!({"cmd": "hide_space", "index": 0}));
     let shown = otto.call(json!({"cmd": "split"}));
-    assert_eq!((workspace_names(&shown).len(), top_row(&shown).len(), pane_ids(&shown)), (1, 2, vec![1, 2, 3]));
+    assert_eq!((workspace_names(&shown).len(), top_row(&shown).len(), pane_ids(&shown)), (1, 1, vec![1, 2, 3]));
 }
 
 /// `layout.json` as the build before Home wrote it: the first space, "Workspace", held tabs.
