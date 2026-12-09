@@ -9554,6 +9554,15 @@ Open the conversation (⌘⇧R)"
                     this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
                 }))
         });
+        // As the header on Welcome nothing is drawn: the heard pane's dot stands alone.
+        let lone_dot = (header && dot_in_more && selected == Owner::Home).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .w(px(12.))
+                .h_full()
+                .child(self.off_show_dot("listen-dot:more".into(), cx).top(px(5.)).left(px(2.)))
+        });
         // With one tab there is no second row: the agent chip is here, in room kept for it (`chip_reserve`).
         let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
             div().relative().flex_1().min_w(px(reserve)).h_full().flex().child(badge).child(whole)
@@ -9637,6 +9646,7 @@ Open the conversation (⌘⇧R)"
             .children(pr.take())
             .children(tail.take())
             .children(more)
+            .children(lone_dot)
             // The header's own controls, then the row's: a rule between.
             .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
             .child(new_space)

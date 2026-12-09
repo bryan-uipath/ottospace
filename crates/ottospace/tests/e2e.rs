@@ -18957,7 +18957,7 @@ fn transcripts_are_silent_with_no_source() {
 }
 
 /// With tabs in panes the top row draws the selected workspace alone: the heard pane's space, not
-/// drawn, puts its dot on the header.
+/// drawn, puts its dot on the header; on Welcome, alone.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_the_header() {
@@ -18978,6 +18978,12 @@ fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_the_header() {
     let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
     let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();
     assert_eq!(dots, ["listen-dot:space:1"], "{}", drawn["listen_rects"]);
+    // On Welcome no header is drawn: the dot stands alone.
+    go_home(&otto);
+    let drawn = otto.drawn();
+    let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();
+    assert_eq!(dots, ["listen-dot:more"], "{}", drawn["listen_rects"]);
 }
 
 /// The owner: "The Zoom workspace tab doesn't show 'recording' when selected". The pane heard

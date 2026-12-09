@@ -119,6 +119,17 @@ mod tests {
         assert!(m.compose.is_some());
     }
 
+    /// The only space on the row: a cycle goes nowhere, and the box at the place's foot keeps its line.
+    #[test]
+    fn a_cycle_that_goes_nowhere_leaves_the_placed_box() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "half");
+        assert_eq!(m.shown_spaces().len(), 1);
+        m.update(Action::SpaceCycle { delta: 1 });
+        assert_eq!((m.compose_placed(), line(&m)), (true, Some("half".into())));
+    }
+
     /// The user's ⌘T arrives at an empty place: the box is open at its foot, typing.
     #[test]
     fn an_empty_tab_opens_the_box_at_its_foot() {

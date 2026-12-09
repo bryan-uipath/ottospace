@@ -500,7 +500,7 @@ impl Model {
     pub(crate) fn cycle_space(&mut self, delta: i32, effects: &mut Vec<Effect>) {
         let shown = self.shown_spaces();
         let len = shown.len() as i64;
-        if len == 0 {
+        if len == 0 || delta == 0 {
             return;
         }
         // From Home, as if just before the first (+1: the first) or after the last (-1: the last).
@@ -588,7 +588,7 @@ impl Model {
                 other(shown.get(*index).map(|space| &space.of))
             }
             // From Home, even one space on the row is another.
-            Action::SpaceCycle { .. } => shown.iter().any(|space| space.of != *self.space()),
+            Action::SpaceCycle { delta } => *delta != 0 && shown.iter().any(|space| space.of != *self.space()),
             Action::SpaceHide { index } => index.or(selected) == selected && *self.space() != Owner::Home,
             Action::SpaceOpen { space: of } => other(Some(of)),
             Action::TaskGo { id } => id.is_none_or(|id| other(Some(&self.task_space(id)))),

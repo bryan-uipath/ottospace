@@ -128,7 +128,7 @@ workspace.
 
 The owner, on the design canvas:
 
-- **Home's heading** is the house beside the word "Home"; no tagline.
+- **Home's heading** is the house beside the word "Welcome" (was "Home"); no tagline.
 - **An empty tab** (a workspace's, a task's, a session's) is the lattice and three key caps
   only: ⌘E Open an app, ⌘D Terminal, ⌘N New task. Home draws the same list (`fill_list`). A
   row's click does what its key does, as the user: in a workspace ⌘N's ↵ starts the task there.

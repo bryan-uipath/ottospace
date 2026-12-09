@@ -6736,6 +6736,10 @@ impl Model {
         if self.capture.is_some() {
             return matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar).then_some(false);
         }
+        // A cycle that goes nowhere (one space on the row) leaves the box as it is.
+        if matches!(action, Action::SpaceCycle { .. }) && !self.changes_space(action) {
+            return None;
+        }
         // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
         if self.compose_placed() && self.place_box_gives_way(action) {
             return Some(true);
@@ -6750,8 +6754,6 @@ impl Model {
             {
                 Some(false)
             }
-            // A cycle with one space on the row goes nowhere: it leaves the box as it is.
-            Action::SpaceCycle { .. } => None,
             Action::RepoClick { path, .. } if self.repo_space(path, true).is_some() => Some(false),
             // A mark that opens nothing takes no keyboard.
             Action::MarkGo { mark, .. } if !self.mark_goes(mark) => None,
@@ -18292,6 +18294,11 @@ mod tests {
             m.update(Action::SpaceCycle { delta });
             assert_eq!(m.space(), to, "{delta} from Home");
         }
+        // A cycle of 0 stays.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        assert!(!m.changes_space(&Action::SpaceCycle { delta: 0 }));
+        m.update(Action::SpaceCycle { delta: 0 });
+        assert_eq!(m.space(), &Owner::Home);
         // On Home, hiding hides nothing.
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceHide { index: None });

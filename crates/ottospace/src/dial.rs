@@ -239,8 +239,9 @@ impl Workspace {
     /// row): the badge and its widest state word (`Needs you`), the same for every label, so the
     /// spaces never move for a call (a longer label is cut to it, `agent_chip`).
     pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
-        // Tabs in panes: none; the header's badge is the chip (its click opens the conversation).
-        let header = self.on(ottospace_core::features::Feature::PaneTabs);
+        // Tabs in panes: none; the header's badge is the chip (its click opens the conversation). Welcome has no header.
+        let header = self.on(ottospace_core::features::Feature::PaneTabs)
+            && *self.model.space() != ottospace_core::model::spaces::Owner::Home;
         if header || self.model.space_tabs(self.model.space()).len() > 1 || self.model.agent_chip().is_none() {
             return 0.;
         }
