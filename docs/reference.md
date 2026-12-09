@@ -1295,7 +1295,8 @@ says so.
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
   box) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
   again by its quoted lines, else marks it outdated (drawn on none, sent saying so). Unsent ones are
-  a draft at quit. The state has their rows, never their words.
+  a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
+  box they are its draft, and in `compose` as any box text is.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
