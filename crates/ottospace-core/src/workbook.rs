@@ -841,9 +841,9 @@ mod tests {
         assert_eq!((space(&m), m.workbooks.offered()), ((Owner::Workbook { id: 3 }, true, 1), None));
         assert_eq!((names(&m), m.mark_input.is_none()), (vec!["Workspace 2", "Workspace 3", "Workspace 4"], true));
         let row: Vec<String> = m.spaces().iter().map(|space| m.space_title(&space.of)).collect();
-        assert_eq!(row, ["Home", "Workspace 2", "Workspace 3", "Workspace 4"]);
+        assert_eq!(row, ["Welcome", "Workspace 2", "Workspace 3", "Workspace 4"]);
         // No tab was taken: the first workspace's is as it was.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         assert_eq!((m.tabs[0].id, m.layout.clone(), m.panes.clone()), before);
         // A uid used again, or one that is no id: nothing.
         m.update(Action::WorkbookNew { uid: UID.into() });
@@ -913,7 +913,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         // A client's × hides it, and closes nothing: it stays listed.
         m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
-        assert_eq!((names(&m), m.workbooks.offered(), shown(&m)), (vec!["ops"], None, 1));
+        assert_eq!((names(&m), m.workbooks.offered(), shown(&m)), (vec!["ops"], None, 0));
         m.update(Action::SpaceOpen { space: Owner::Workbook { id: 1 } });
         // The user's: off the list, Undo offered; its terminal runs on meanwhile.
         let effects = m.update(Action::SpaceHide { index: None });
@@ -923,7 +923,7 @@ mod tests {
         assert!(m.workbook_rows().is_empty());
         // + takes the next free name.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(names(&m), ["Workspace 2"]);
         // A client's undo is refused; the user's brings it back, selected, its terminal there.
         m.update(Action::WorkbookUndo.sent_by(Origin::Socket));

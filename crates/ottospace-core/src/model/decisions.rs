@@ -1027,7 +1027,7 @@ mod tests {
         let (mut m, a, b) = two();
         m.update(Action::DecisionsOpen);
         // The person goes back to their workspace; the card on show is answered in its drawer.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         assert!(!on_show(&m));
         let before = m.tabs[m.active].id;
         events(&mut m, b, vec![Event::PermissionClosed { ticket: 1 }]);

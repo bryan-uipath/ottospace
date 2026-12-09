@@ -497,7 +497,7 @@ mod tests {
         m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
         system(&mut m, heard("later", ""));
         // Home on the top row: the conversation goes from view in that same step.
-        assert!(m.update(Action::SpaceSelect { index: 0 }).contains(&close()));
+        assert!(m.update(Action::SpaceOpen { space: crate::model::spaces::Owner::Home }).contains(&close()));
         assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
         system(&mut m, closed());
         assert_eq!(m.chat(&first).map(|chat| chat.draft.text()), Some(""));

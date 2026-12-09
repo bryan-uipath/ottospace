@@ -437,7 +437,7 @@ impl Workspace {
             }
             ("task" | "home-row" | "home-node", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
-            ("agent-chip", _) => self.model.agent_chip().map(|chip| Action::SpaceClick { index: chip.space }),
+            ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {
                 if let Ok(index) = name.parse() {
                     self.hide_space(Some(index), window, cx);

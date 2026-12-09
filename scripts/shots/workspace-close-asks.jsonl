@@ -3,5 +3,5 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","text":"sh -c 'echo go; exec sleep 60'\r"}
 {"cmd":"wait","pattern":"^go$","timeout_ms":30000}
-{"click":"space-hide:1"}
+{"click":"space-hide:0"}
 {"shot":"asks"}

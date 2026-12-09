@@ -50,7 +50,7 @@ ottospace            # opens on the Repos list
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the task on show) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks. With `pane_tabs` off, the top row: ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
-| Go to Home (the house, first on the top row) | Click it, or Go to Home in the palette; ⌘⌃1 with `pane_tabs` off |
+| Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
 | Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: its title, repository › worktree, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
 | New workspace | + on the top row |
@@ -111,8 +111,8 @@ A new window of a hosted app never splits a pane by itself: it floats over the a
 ## Workspaces
 
 A workspace is a named set of tabs, for a context. One open when you quit comes back with the
-layout; one you close is gone, Undo aside. The first item of the top row is
-Home, a house: it holds no pane. Each item after it says what goes on in it: a task's badge
+layout; one you close is gone, Undo aside. Home, the welcome screen, is not on
+the top row: it holds no pane. Each item on the row says what goes on in it: a task's badge
 breathes while its agent works and is amber while it needs you; a workspace shows its one app's
 icon, else a dot, lit while a session works in its worktree. What you open there (a pane, ⌘T, a Repos row) gets a new
 workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace selected last.
@@ -120,7 +120,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 | I want to | Do |
 |---|---|
 | Make a new, empty one | + on the top row: "Workspace 2", one empty tab, selected. It never takes the tab on show |
-| Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere after Home and keeps its place. Esc puts it back |
+| Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere and keeps its place. Esc puts it back |
 | Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
 | Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |
 | Rename it | Right click its item on the top row (or its …) ▸ Rename |
@@ -190,7 +190,7 @@ Key Counts forgets it.
 | Go through what waits on me | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task |
 | Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
 | Sort what agents filed | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
-| See what needs me at a glance | Home (⌘⌃1) is the home screen: under its house and name, a list of what goes there (Open an app ⌘E, Terminal ⌘D, New task ⌘N: click a row or press its key; every empty tab or pane shows the same list on the grid (File explorer ⌘⇧X too where it has a checkout), a pane only Open an app and File explorer, and a tab's New task starts there), up to three tasks under Needs you, and a node for each of the first 12 listed tasks. Left to right is the project; within a project the older task is farther; the colour is the state. No node sits under the text, so a small window shows fewer. Hover a node for its title; click a node or a row to open its conversation |
+| See what needs me at a glance | Home (Go to Welcome) is the home screen: under its house and the word Welcome, a list of what goes there (Open an app ⌘E, Terminal ⌘D, New task ⌘N: click a row or press its key; every empty tab or pane shows the same list on the grid (File explorer ⌘⇧X too where it has a checkout), a pane only Open an app and File explorer, and a tab's New task starts there), up to three tasks under Needs you, and a node for each of the first 12 listed tasks. Left to right is the project; within a project the older task is farther; the colour is the state. No node sits under the text, so a small window shows fewer. Hover a node for its title; click a node or a row to open its conversation |
 | See the inbox | Tasks on the rail (an amber dot on its icon while a task needs you): Needs you, Running, Later, Done today, Done (older, folded). Click a heading to fold it, or ⌘⌃E, move to it, ↵ or space. A task waiting on cards lists them under its row (`? question · 2 of 3`, `⚠ Wants to run: …`, `+N more`): click one to answer it in the drawer |
 | See tasks by project | Project in the Tasks header (State goes back): a group a `#project` with a bar of its states, then "no project". Today's work is under the list |
 | See a task's time and tokens | Hover its row: started, agent time, workspace, tokens by model |

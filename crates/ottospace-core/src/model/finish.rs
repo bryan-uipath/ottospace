@@ -1663,7 +1663,7 @@ mod tests {
         let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         assert!(m.done_here());
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.done_here());
     }
 
@@ -1682,7 +1682,7 @@ mod tests {
         assert!(m.compose.is_some(), "the user's opens the box");
         // Not offered (another workspace on show): nothing, the user's too.
         m.update(Action::CloseCompose);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::DoneNewTask);
         assert!(m.compose.is_none());
     }

@@ -283,7 +283,7 @@ impl Gen<'_> {
             0 => ReorderItem::Project { path: self.project_path() },
             _ => {
                 let shown: Vec<Owner> = self.m.shown_spaces().iter().map(|space| space.of.clone()).collect();
-                let of = if self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
+                let of = if shown.is_empty() || self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
                 ReorderItem::Space { of }
             }
         }
@@ -3381,7 +3381,7 @@ fn check_filed(m: &Model) -> Result<(), String> {
 
 /// The workbooks are by name, or each has its own place, in order: none lost or doubled by a drag;
 /// the top row in that order.
-/// A drag in flight carries a row listed or a space shown (not Home's), to a place among them.
+/// A drag in flight carries a row listed or a space shown, to a place among them.
 fn check_reorder(m: &Model) -> Result<(), String> {
     let orders: Vec<Option<u32>> = m.workbooks.list.iter().map(|book| book.order).collect();
     let by_name = orders.iter().all(Option::is_none);
@@ -3403,7 +3403,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     let len = match item {
         ReorderItem::Space { of } => {
             let shown = m.shown_spaces().iter().any(|space| space.of == *of);
-            ensure!(shown && *of != Owner::Home && *to >= 1, "a drag carries space {of:?} to {to}");
+            ensure!(shown, "a drag carries space {of:?} to {to}");
             m.shown_spaces().len()
         }
         ReorderItem::Repo { path } => {
@@ -3792,7 +3792,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.talk
     );
     if let Some(chip) = &chip {
-        let its = m.shown_spaces().get(chip.space).map(|space| &space.of);
+        let its = chip.space.map_or(Some(&Owner::Home), |at| m.shown_spaces().get(at).map(|space| &space.of));
         ensure!(
             Some(&chip.task) == m.space_subject(m.space()).as_ref(),
             "the agent chip is not the selected space's: {chip:?}"
@@ -10774,7 +10774,7 @@ fn seed_983_a_clients_hide_leaves_the_close_question_to_the_user() {
     let running = |pane| Running { pane, program: None, background: false };
     replay(&[
         by(Origin::User, Action::Open { kind: slack(3), axis: Axis::Right, beside: None }),
-        by(Origin::User, Action::SpaceHideAsked { index: Some(1), running: (1..5).map(running).collect() }),
+        by(Origin::User, Action::SpaceHideAsked { index: Some(0), running: (1..5).map(running).collect() }),
         by(Origin::Socket, Action::SpaceHide { index: None }),
     ])
     .unwrap();
@@ -10817,7 +10817,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
         Action::SelectTab { index: 1 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         restore_tasks("[]", 4294967295).sent_by(Origin::System),
-        Action::SpaceHideAsked { index: Some(1), running: vec![] }.into(),
+        Action::SpaceHideAsked { index: Some(0), running: vec![] }.into(),
         by(
             Origin::System,
             Action::OpenFile {
@@ -11027,7 +11027,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
         by(Origin::System, Action::ListenFixture),
         Action::ListenStart { source: crate::listen::Source::Pane(3), mic: false, id: "t2".into(), at: 0 }.into(),
         by(Origin::System, Action::ToggleKeys),
-        Action::SpaceHide { index: Some(1) }.into(),
+        Action::SpaceHide { index: Some(0) }.into(),
         by(Origin::Socket, Action::Tick { now: 60000 }),
     ])
     .unwrap();
@@ -11857,7 +11857,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         }
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
-        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(0), running: vec![] }.sent_by(Origin::User),
         set_features(&["ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
@@ -12419,7 +12419,7 @@ fn seed_43_a_rail_click_beside_a_captures_box_opens_the_section() {
             images: false,
         }
         .sent_by(Origin::User),
-        Action::SpaceSelect { index: 0 }.sent_by(Origin::System),
+        Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::System),
         Action::ToggleSection { section: Section::Marks }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -12530,7 +12530,7 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
-        Action::SpaceSelect { index: 0 }.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::User),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
         set_features(&["place_box", "ax_mode", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
         Action::Adopt { kind: Kind::File { path: "/w/app/README.md".into() }, beside: None, seen: None }.sent_by(Origin::User),
@@ -12577,4 +12577,32 @@ fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
     assert_eq!(kind(2), Some(Kind::Empty));
     let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: 2 }).map(|pane| pane.id);
     assert!(inspector.is_some_and(|id| id != 2), "no inspector of pane 2 beside it: {inspector:?}");
+}
+
+/// Seed 408: a session looked at over Home, Home off the row, had no agent chip: it named no place.
+#[test]
+fn seed_408_a_session_over_home_has_its_agent_chip() {
+    let found = |id: &str, last| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last),
+        len: None,
+        active: id == "s1",
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999000), found("s2", 5)], day: 0 }.sent_by(Origin::User),
+        Action::SessionOpen { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+        Action::SessionHide { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }

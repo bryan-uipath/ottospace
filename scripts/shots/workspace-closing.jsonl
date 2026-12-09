@@ -3,7 +3,7 @@
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}
-{"click":"space-hide:1"}
-{"click":"space-hide:1"}
+{"click":"space-hide:0"}
+{"click":"space-hide:0"}
 {"settle":300}
 {"shot":"two-closing"}

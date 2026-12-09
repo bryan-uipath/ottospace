@@ -864,7 +864,7 @@ impl Model {
         if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
             return None;
         }
-        let space = self.shown_spaces().iter().position(|space| space.of == *self.space())?;
+        let space = self.shown_spaces().iter().position(|space| space.of == *self.space());
         let chat = self.chat(subject);
         // Its transcript says it while it is fed: drawn natively, or watched.
         let fed = chat.filter(|chat| chat.transcript.live || chat.transcript.watched);
@@ -1714,7 +1714,7 @@ pub(in crate::model) mod tests {
         // Its process gone: ended. Workspace has no conversation: no chip.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!(chip(&m).map(|(_, line)| line), Some("Ended".to_string()));
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: crate::model::spaces::Owner::Home });
         assert_eq!((chip(&m), m.talk.as_ref()), (None, None));
     }
 
@@ -1792,7 +1792,7 @@ pub(in crate::model) mod tests {
     fn no_agent_chip_while_the_transcript_is_in_the_drawer() {
         let mut m = two_live();
         m.update(Action::TalkToggle);
-        let at = m.agent_chip().map(|chip| chip.space);
+        let at = m.agent_chip().and_then(|chip| chip.space);
         assert!(at.is_some());
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         m.update(Action::ListenFixture.sent_by(Origin::System));
@@ -1805,6 +1805,36 @@ pub(in crate::model) mod tests {
         assert!(m.listen.shown && m.talk.as_ref().is_some_and(|talk| !talk.open));
     }
 
+    /// A session looked at over Home: its chip names no place on the row (Home is off it), and
+    /// its click is the drawer's own key.
+    #[test]
+    fn a_session_over_home_has_a_chip_whose_click_opens_it() {
+        let mut m = Model::default();
+        let found = |id: &str| crate::sessions::Found {
+            runner: "claude".into(),
+            id: id.into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            last_activity: Some(5),
+            len: None,
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: vec![],
+        };
+        m.update(Action::SetSessions { found: vec![found("s1"), found("s2")], day: 0 });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "s2".into() });
+        m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() });
+        assert_eq!(m.space(), &crate::model::spaces::Owner::Home);
+        let chip = m.agent_chip().expect("a chip on Home");
+        assert_eq!((chip.space, chip.click()), (None, Action::TalkToggle));
+    }
+
     /// The user's click on the selected space (or the chip) opens its closed conversation, as
     /// ⌘⇧R does. A client's click only selects, and so does a click on another space.
     #[test]
@@ -1813,7 +1843,7 @@ pub(in crate::model) mod tests {
         let open = |m: &Model| m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open, talk.keys));
         let (one, two) = (first(&m), second(&m));
         m.update(Action::TalkToggle);
-        let at = m.agent_chip().map(|chip| chip.space).unwrap();
+        let at = m.agent_chip().and_then(|chip| chip.space).unwrap();
         assert_eq!(m.shown_spaces()[at].of, crate::model::spaces::Owner::of(&one));
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.update(Action::SpaceClick { index: at }.sent_by(origin)), []);
