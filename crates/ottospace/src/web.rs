@@ -407,6 +407,15 @@ mod cef_pages {
                     let value = if had.is_empty() { "MacAppCodeSignClone".to_string() } else { format!("{had},MacAppCodeSignClone") };
                     line.remove_switch(Some(&name));
                     line.append_switch_with_value(Some(&name), Some(&value.as_str().into()));
+                    // DIAG #869: extra switches, browser process only.
+                    if _process_type.is_none_or(|t| t.to_string().is_empty()) {
+                        for sw in std::env::var("OTTOSPACE_CEF_DIAG").unwrap_or_default().split_whitespace() {
+                            match sw.split_once('=') {
+                                Some((k, v)) => line.append_switch_with_value(Some(&k.into()), Some(&v.into())),
+                                None => line.append_switch(Some(&sw.into())),
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -666,7 +675,8 @@ mod cef_pages {
                 frame.seq += 1;
                 if frame.chat {
                     let seq = frame.seq;
-                    crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
+                    let (w, h) = frame.surface.as_ref().map_or((0, 0), |s| (s.get_width(), s.get_height()));
+                    crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq, "w": w, "h": h, "popup": popup }));
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
                     frame.waiting = None;
@@ -1665,6 +1675,9 @@ mod cef_pages {
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
         if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
+            if frame.waiting.is_some_and(|sent| sent >= WAIT) {
+                crate::chat_trace::mark("diag_gave_up", || serde_json::json!({"seq": frame.seq}));
+            }
             return None;
         }
         let wait = hold(&frame, REFRESH);
@@ -1995,6 +2008,7 @@ mod cef_pages {
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
                         if changed && let Some(host) = &host {
+                            crate::chat_trace::mark("diag_resize", || serde_json::json!({"w": size.0, "h": size.1, "scale": scale}));
                             host.notify_screen_info_changed();
                             host.was_resized();
                             // The conversation's page lays out again on a frame of the app's (`pace`).

@@ -56,6 +56,13 @@ jobs:
           tool: cargo-nextest@0.9.149
       - name: Web bundle
         run: scripts/web-bundle
+      - name: DIAG 869
+        run: .github/diag/run.sh "${{ runner.temp }}/diag"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diag-869
+          path: ${{ runner.temp }}/diag
       # The tests that read OTTOSPACE_E2E_WEB_BIN, at CI's window.
       - name: E2E (web)
         env:

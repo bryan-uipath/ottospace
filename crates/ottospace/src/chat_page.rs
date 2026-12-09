@@ -465,6 +465,12 @@ impl Workspace {
             sent.heard = None;
         }
         sent.fitted |= sent.shown() && self.web.chat_fits(host);
+        // DIAG #869
+        if !(sent.shown() && sent.fitted) {
+            let (ready, painted, began, fitted) = (sent.ready, sent.painted, sent.began, sent.fitted);
+            let fits = self.web.chat_fits(host);
+            crate::chat_trace::mark("diag_covered", || json!({"host": format!("{host:?}"), "ready": ready, "painted": painted, "began": began, "fitted": fitted, "fits": fits}));
+        }
         sent.shown() && sent.fitted
     }
 
@@ -1458,6 +1464,7 @@ impl Workspace {
                 }
             }
             Ask::Drew(serial) => {
+                crate::chat_trace::mark("diag_drew", || json!({"host": format!("{host:?}"), "serial": serial}));
                 let Some(mut sent) = self.sent_at(host) else { return };
                 sent.drawn = sent.drawn.max(serial);
                 let said = sent.said.unwrap_or_else(std::time::Instant::now);

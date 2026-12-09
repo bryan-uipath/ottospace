@@ -12,6 +12,8 @@ fn file() -> &'static Option<Mutex<std::fs::File>> {
     static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
     FILE.get_or_init(|| {
         let path = std::env::var_os("OTTOSPACE_CHAT_TRACE")?;
+        let mut path = std::path::PathBuf::from(path);
+        path.as_mut_os_string().push(format!(".{}", std::process::id()));
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
         Some(Mutex::new(file))
     })
