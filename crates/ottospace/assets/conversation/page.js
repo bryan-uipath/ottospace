@@ -255,7 +255,7 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
     const box = el("div", "brief" + (b.open ? " open" : ""));
@@ -272,7 +272,7 @@
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "stale") {
-      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
+      // The previous reply's brief, dim: open unless the user folded it, while the next is on its way.
       txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
