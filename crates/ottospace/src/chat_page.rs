@@ -21,6 +21,7 @@ use ottospace_core::model::web::PageStop;
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
+use ottospace_core::transcript::Transcript;
 use ottospace_core::{Action, Origin, theme};
 use serde_json::{Value, json};
 
@@ -253,7 +254,7 @@ fn row_id(row: &Row) -> u64 {
 impl Workspace {
     /// The images of `subject`'s message `id`, if it is the user's and carried some.
     fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
-        let item = self.model.chat(subject)?.transcript.items().find(|item| item.id == id)?;
+        let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
         match &item.entry {
             ottospace_core::transcript::Entry::User { images, .. } if !images.is_empty() => Some(images.clone()),
             _ => None,
@@ -483,8 +484,17 @@ impl Workspace {
             return Vec::new();
         }
         let held = self.chat_page_held();
+        let read: Vec<Subject> = self.model.talks_kept_read().into_iter().map(|(subject, ..)| subject).collect();
         let kept = self.model.talks_kept().into_iter();
-        kept.filter(|(_, subject)| Some(subject) != held.as_ref() && self.is_native(subject)).collect()
+        let drawn = |subject: &Subject| self.is_native(subject) || read.contains(subject);
+        kept.filter(|(_, subject)| Some(subject) != held.as_ref() && drawn(subject)).collect()
+    }
+
+    /// What the page draws of `subject`: its transcript (a kept Terminal-view one's read from its
+    /// file, `kept_transcript`), and its chat if that transcript is the chat's.
+    fn page_transcript(&self, subject: &Subject) -> Option<(&Transcript, Option<&chat::Chat>)> {
+        let t = self.model.kept_transcript(subject)?;
+        Some((t, self.model.chat(subject).filter(|chat| std::ptr::eq(&chat.transcript, t))))
     }
 
     /// The shown conversation was a kept pane's: that page is its now, the old one that pane's.
@@ -572,7 +582,7 @@ impl Workspace {
     /// own: no native header is drawn there.
     fn chat_page_heads_held(&self, host: ChatHost, subject: &Subject) -> bool {
         if host != ChatHost::Talk {
-            return self.model.chat(subject).is_some();
+            return self.page_transcript(subject).is_some();
         }
         let chat = self.model.chat(subject);
         // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
@@ -639,7 +649,7 @@ impl Workspace {
         if !self.chat_page_heads_held(host, subject) {
             return None;
         }
-        let chat = self.model.chat(subject)?;
+        let (t, chat) = self.page_transcript(subject)?;
         let title = match subject {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
             Subject::Session { runner, id } => self.model.session_title(runner, id),
@@ -674,7 +684,7 @@ impl Workspace {
         }
         Some(chat_page::Head {
             // To the second: its times and shares move once a second, so the head does too.
-            readout: chat_page::readout(&chat.transcript, crate::now_ms() / 1000 * 1000),
+            readout: chat_page::readout(t, crate::now_ms() / 1000 * 1000),
             badge,
             title,
             tip,
@@ -683,7 +693,7 @@ impl Workspace {
             view: self.model.drawable(subject).then(|| self.model.talk_switchable()),
             drawer: self.model.talk_pane(subject).is_none(),
             pulled: self.model.talk_pulled(),
-            strip: chat.added.is_some(),
+            strip: chat.is_some_and(|chat| chat.added.is_some()),
             collapsed: self.model.dial_collapsed(subject),
         })
     }
@@ -783,9 +793,8 @@ impl Workspace {
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,
     /// the pictures read, and the composer as the page would draw it.
     fn signature(&self, subject: &Subject, still: bool, foot: &str) -> Option<u64> {
-        let chat = self.model.chat(subject)?;
+        let (t, chat) = self.page_transcript(subject)?;
         let look = self.drawer.looks.get(subject);
-        let t = &chat.transcript;
         let now = crate::now_ms();
         let mut ticking = false;
         let mut hasher = std::hash::DefaultHasher::new();
@@ -804,7 +813,15 @@ impl Workspace {
         ticking.then_some(now / 1000).hash(&mut hasher);
         let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
-        (t.dropped, turn, verb, still, chat.drilled().map(|face| face.id.clone()), read.count(), foot)
+        (
+            t.dropped,
+            turn,
+            verb,
+            still,
+            chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone()),
+            read.count(),
+            foot,
+        )
             .hash(&mut hasher);
         Some(hasher.finish())
     }
@@ -830,14 +847,14 @@ impl Workspace {
             return;
         }
         crate::chat_trace::mark("push_begin", || json!({}));
-        let Some(chat) = self.model.chat(subject) else { return };
+        let Some((transcript, chat)) = self.page_transcript(subject) else { return };
         let look = self.drawer.looks.get(subject);
         let repo = self.repo_of(subject);
-        let drilled = chat.drilled().map(|face| face.id.clone());
+        let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
         let mut view = chat_page::view(
-            &chat.transcript,
+            transcript,
             &chat_page::Look {
                 group_open: &group_open,
                 row_open: &row_open,
@@ -906,7 +923,10 @@ impl Workspace {
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
         // No composer (a kept pane's page): the page forgets them all, so they are sent again with one.
-        let images = if foot_json.is_null() { &[][..] } else { &chat.images[..] };
+        let images = match chat {
+            Some(chat) if !foot_json.is_null() => &chat.images[..],
+            _ => &[][..],
+        };
         sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
         let mut thumbs = serde_json::Map::new();
         for image in images {
@@ -1404,14 +1424,13 @@ impl Workspace {
             }
             Ask::DiffPath { id, file, cmd } => {
                 let repo = self.repo_of(subject);
-                let chat = self.model.chat(subject);
-                let diff =
-                    chat.and_then(|chat| chat.transcript.items().find(|item| item.id == id)).and_then(
-                        |item| match &item.entry {
-                            ottospace_core::transcript::Entry::Tool { diff: Some(diff), .. } => Some(diff.clone()),
-                            _ => None,
-                        },
-                    );
+                let diff = self
+                    .page_transcript(subject)
+                    .and_then(|(t, _)| t.items().find(|item| item.id == id))
+                    .and_then(|item| match &item.entry {
+                        ottospace_core::transcript::Entry::Tool { diff: Some(diff), .. } => Some(diff.clone()),
+                        _ => None,
+                    });
                 let target = diff.and_then(|diff| diff.files.get(file)?.target(repo.as_deref()));
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);

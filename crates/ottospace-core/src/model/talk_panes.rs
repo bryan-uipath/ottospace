@@ -5,7 +5,9 @@
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::agents::Start;
 use crate::features::Feature;
+use crate::runner::{RunnerId, Support};
 use crate::talk::{Subject, Talk};
+use crate::transcript::{Transcript, View};
 
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
@@ -29,6 +31,42 @@ impl Model {
             _ => None,
         };
         self.shown_panes().into_iter().filter_map(kept).collect()
+    }
+
+    /// The kept conversations in Terminal view (`talks_kept`), each read from its session's file to
+    /// show read-only (`kept_transcript`): its runner, session id and folder, for the shell's readers.
+    /// Not one drawn natively (`live`) or watched: its own transcript is its page's.
+    pub fn talks_kept_read(&self) -> Vec<(Subject, RunnerId, String, String)> {
+        let read = |subject: Subject| {
+            let chat = self.chat(&subject);
+            if self.talk_view(&subject) != View::Terminal
+                || chat.is_some_and(|chat| chat.transcript.live || chat.transcript.watched)
+            {
+                return None;
+            }
+            let runner = self.runner_of(&subject).filter(|runner| runner.spec().attach.watch == Support::Yes)?;
+            let (name, id) = self.session_of(&subject)?;
+            // Where it started, as read; else where its terminal starts it (`agent_start`).
+            let cwd = match self.facts(&name, &id).flatten() {
+                Some(found) => found.cwd.clone(),
+                None => {
+                    let task = subject.task()?;
+                    self.task_moved(task).map(String::from).or_else(|| self.tasks.get(task)?.dir().cloned())?
+                }
+            };
+            Some((subject, runner, id, cwd))
+        };
+        self.talks_kept().into_iter().filter_map(|(_, subject)| read(subject)).collect()
+    }
+
+    /// A kept Terminal-view conversation's transcript, read from its session's file
+    /// (`talks_kept_read`); else its own. None until its file is read.
+    pub fn kept_transcript(&self, subject: &Subject) -> Option<&Transcript> {
+        if !self.talks_kept_read().iter().any(|(kept, ..)| kept == subject) {
+            return self.chat(subject).map(|chat| &chat.transcript);
+        }
+        let (runner, id) = self.session_of(subject)?;
+        self.follows.get(&(runner, id))
     }
 
     /// After every step: the shown conversation, open, has a pane in the tab on show; with one

@@ -20856,6 +20856,45 @@ mod tests {
         assert_eq!(m.talks_kept(), []);
     }
 
+    /// Tabs in panes: a kept conversation in Terminal view is read from its session's file, to show
+    /// read-only; its view and its agent are left as they are. Focused, it is its terminal again.
+    #[test]
+    fn with_tabs_in_panes_a_kept_terminal_conversation_is_read_from_its_file() {
+        use crate::transcript::{Event, Text};
+        let mut m = conversations();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        let a = m.talk_pane(&idle).unwrap_or_default();
+        assert_eq!(m.talks_kept_read(), [], "the one shown is its terminal");
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: ASTRAY.into() });
+        let b = m.talk_pane(&astray).unwrap_or_default();
+        let claude = RunnerId::named("claude").unwrap_or(RunnerId::Codex);
+        let kept = (idle.clone(), claude, IDLE.to_string(), "/code/app/crates/core".to_string());
+        assert_eq!(m.talks_kept_read(), [kept]);
+        assert!(m.session_follows().iter().any(|(_, id, _)| id == IDLE));
+        // Its file's words are its kept transcript; nothing reaches its agent.
+        assert!(m.kept_transcript(&idle).is_none(), "not read yet");
+        let said = Event::UserText { text: Text::new("made-up words"), images: Vec::new() };
+        let events = vec![Event::WatchFromStart, said, Event::CaughtUp];
+        let read = Action::SessionEvents { runner: "claude".into(), id: IDLE.into(), events, at: 9_000_000 };
+        assert_eq!(m.update(read.sent_by(Origin::System)), []);
+        assert_eq!(m.kept_transcript(&idle).map(|t| t.items().count()), Some(1));
+        assert_eq!(m.talk_view(&idle), View::Terminal, "its view stays");
+        // The user focuses it: shown, its terminal; the other kept, read.
+        m.update(Action::Focus { pane: a });
+        assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&idle));
+        assert_eq!(m.talk_view(&idle), View::Terminal);
+        assert_eq!(m.talks_kept(), [(b, astray.clone())]);
+        assert_eq!(m.talks_kept_read().into_iter().map(|(s, ..)| s).collect::<Vec<_>>(), [astray]);
+        // Native: its own transcript, none read from its file.
+        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
+        assert_eq!(m.talks_kept_read(), []);
+    }
+
     /// Tabs in panes: an open session's conversation pane is the task's once adopted, never left
     /// on a session no longer there.
     #[test]

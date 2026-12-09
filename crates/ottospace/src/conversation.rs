@@ -866,11 +866,12 @@ impl Workspace {
         true
     }
 
-    /// Follows, by their files, the sessions the code cities on show follow (`city_follows`):
+    /// Follows, by their files, the sessions the code cities on show and the kept Terminal-view
+    /// conversations follow (`session_follows`):
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let wanted = self.model.city_follows();
+        let wanted = self.model.session_follows();
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
         self.drawer.follows.retain(|k, _| keys.contains(k));
