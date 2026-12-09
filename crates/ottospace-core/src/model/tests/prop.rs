@@ -12489,3 +12489,25 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
     ])
     .unwrap();
 }
+
+/// Seed 1383: the inspector of a pane waiting to be filled, with tabs in panes, took that empty
+/// pane itself (`Inspector { of: 2 }` as pane 2), which still waited; it now opens beside it.
+#[test]
+fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
+    let mut run = Run::default();
+    for sent in [
+        Action::Open { kind: slack(7), axis: Axis::Right, beside: None }.into(),
+        mark(MarkOf::Tab(None), 'c', "u3").into(),
+        Action::CloseTab { index: Some(0) }.into(),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
+        set_features(&["pane_tabs"]).into(),
+        Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    // Pane 2 still empty, waiting for its mark; its inspector a pane of its own.
+    let kind = |id: u32| run.m.pane(id).map(|pane| pane.kind.clone());
+    assert_eq!(kind(2), Some(Kind::Empty));
+    let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: 2 }).map(|pane| pane.id);
+    assert!(inspector.is_some_and(|id| id != 2), "no inspector of pane 2 beside it: {inspector:?}");
+}

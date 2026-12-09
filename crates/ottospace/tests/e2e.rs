@@ -14534,6 +14534,70 @@ fn a_row_the_user_opened_keeps_its_group_open_when_the_next_call_comes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A turn that resumes a sub-agent (SendMessage), then its six calls, their `Agent` call from an
+/// earlier turn (`toolu_morning`, not here), then the agent's words.
+fn resumed_fixtures() -> Vec<(&'static str, String)> {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let call = |id: &str, input: Value, parent: &str| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "Bash", "input": input});
+        let result =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        [
+            format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":{parent},"message":{{"content":[{block}]}}}}"#),
+            format!(r#"{{"type":"user",{S},"parent_tool_use_id":{parent},"message":{{"content":[{result}]}}}}"#),
+        ]
+    };
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let mut turn = vec![init.to_string()];
+    turn.extend(call("m", json!({"command": "true", "description": "Resume the explorer"}), "null"));
+    for n in 0..6 {
+        turn.extend(call(&format!("s{n}"), json!({"command": format!("ls {n}")}), r#""toolu_morning""#));
+    }
+    turn.push(said("The made-up explorer is done."));
+    vec![("turn1.jsonl", turn.join("\n"))]
+}
+
+/// A resumed sub-agent's calls, their `Agent` call not in the run: one closed group with the call
+/// that resumed it, as the agent's own run is; no row of them drawn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_resumed_sub_agents_calls_are_one_closed_group() {
+    let (root, _record, env) = native_setup("resumed-group", &resumed_fixtures(), &[]);
+    let otto = launch_env("resumed-group", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "look around >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let group = otto.wait_for("the group", |o| {
+        let t = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+        (t["turn"].is_null() && t["entries"].as_array()?.len() > 7).then(|| t["groups"].clone())
+    });
+    assert_eq!(group.as_array().map(Vec::len), Some(1), "{group}");
+    assert_eq!((&group[0]["calls"], &group[0]["expanded"]), (&json!(7), &json!(false)), "{group}");
+    assert_eq!(drawn_by_id(&otto, "chat-group:1:").len(), 1);
+    assert!(drawn_by_id(&otto, "chat-row:1:").is_empty(), "no row of them drawn");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The page (`web_conversation`, `OTTOSPACE_E2E_WEB_BIN`) groups a resumed sub-agent's calls as
+/// the native drawer does: one closed group, no row of them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
+    let Some(bin) = web_bin() else { return };
+    let (otto, root, _) = web_chat("page-resumed", &bin, &resumed_fixtures(), "web_conversation", &[]);
+    let rows = otto.wait_for("the page's rows", |o| {
+        let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+        let heads = drawn_by_id(o, "chat-group:1:").len();
+        (page["ready"] == true && page["rows"]["groups"] == 1 && heads == 1).then(|| page["rows"].clone())
+    });
+    assert_eq!((&rows["calls"], &rows["open"]), (&json!(0), &json!(0)), "{rows}");
+    assert!(drawn_by_id(&otto, "chat-row:1:").is_empty(), "no row of them drawn");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);

@@ -210,7 +210,8 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         _ => false,
     };
     let all: Vec<&Item> = t.items().filter(mine).collect();
-    let groups = transcript::groups(&all, look.group_open);
+    // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
+    let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
@@ -706,7 +707,7 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
         Dot { station: of, lit, tip }
     });
     let calling = t.calling_station();
-    let spent = t.spent.view(now, calling, state == HeadState::Need);
+    let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
     let calls = spent.as_ref().map_or(0, |w| w.calls);
     let now_line = dial.lines.now.clone();
     let last = t.last_station().map_or(Station::Model, cell);
@@ -1339,11 +1340,13 @@ mod tests {
         let mut t = Transcript::default();
         t.fold(start("a", "Agent", json!({"description": "Find it", "prompt": "p"}), None), 1);
         t.fold(start("s", "Read", json!({"file_path": "/r/x"}), Some("a")), 1);
+        t.fold(start("u", "Read", json!({"file_path": "/r/y"}), Some("a")), 1);
         let mut l = look(&|_| false, &|_| false);
         l.drilled = Some("a");
         let view = view(&t, &l);
         let Row::Call(call) = &view.rows[0] else { panic!() };
-        assert_eq!((view.rows.len(), call.sub, call.icon), (1, true, Icon::Read));
+        assert_eq!((view.rows.len(), call.sub, call.icon), (2, true, Icon::Read));
+        assert!(matches!(view.rows[1], Row::Call(_)), "rows, no group");
     }
 
     #[test]
@@ -1608,7 +1611,7 @@ mod tests {
         let spent = r.spent.unwrap();
         let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
         assert_eq!(rows, [("Shell", Some(89), true), ("Files", Some(11), false)]);
-        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("11s"), 2, Some(18)));
+        assert_eq!((spent.total.as_deref(), spent.calls, spent.model), (Some("9s"), 2, Some(18)));
     }
 
     /// A question waits: the badge amber, You's dot amber, its icon and why on the line.
@@ -1661,7 +1664,7 @@ mod tests {
         let s = &r.status;
         assert_eq!(
             (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
-            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("5s"))
+            (Station::Mcp, Tone::Idle, "Done · 1 call", Some("3s"))
         );
         let context = r.context.unwrap();
         assert_eq!(

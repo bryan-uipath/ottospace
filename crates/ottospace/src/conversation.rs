@@ -412,9 +412,9 @@ fn watched(event: &ottospace_sessions::Event) -> Vec<Event> {
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
         What::Cwd { .. } => Vec::new(),
     };
-    // A call is timed by its record, not by when the file was read (0: the record has no time).
-    let call = said.iter().any(|said| matches!(said, Event::ToolStart { .. } | Event::ToolEnd { .. }));
-    let recorded = call.then_some(Event::Recorded { at: event.at });
+    // Each record is timed by its own time, not by when the file was read (0: it has no time): a
+    // prompt timed at the read made a month-old session's hover say 620h.
+    let recorded = (!said.is_empty()).then_some(Event::Recorded { at: event.at });
     recorded.into_iter().chain(said).collect()
 }
 
@@ -1147,7 +1147,11 @@ impl Workspace {
         };
         let all: Vec<&Item> = t.items().filter(mine).collect();
         // A closed group's rows are not drawn: its head stands for them.
-        let groups = ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id)));
+        // A sub-agent's view: its calls as rows (`chat_page::view` decides the same).
+        let groups = match &drilled {
+            Some(_) => Vec::new(),
+            None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
+        };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()
@@ -3875,6 +3879,40 @@ const TABLE_CHAR: f32 = 7.6;
 #[cfg(test)]
 mod tests {
 
+    /// A file read a month on: its prompt and calls take their records' times, so the hover says
+    /// the minute the session took, not the month since.
+    #[test]
+    fn a_files_prompt_is_timed_by_its_record_not_the_read() {
+        use super::*;
+        use ottospace_sessions::What;
+        let file = [
+            (1_000, What::Words { user: true, text: ottospace_core::transcript::Text::new("made-up prompt") }),
+            (
+                2_000,
+                What::ToolStart {
+                    id: "a".into(),
+                    tool: "Bash".into(),
+                    station: Station::Shell,
+                    summary: "cargo".into(),
+                    detail: None,
+                    diff: None,
+                    gist: None,
+                },
+            ),
+            (7_000, What::ToolEnd { id: "a".into(), failed: false, station: None, summary: None, output: None }),
+        ];
+        let month = 30 * 24 * 3_600_000;
+        let mut t = ottospace_core::transcript::Transcript::default();
+        for (at, what) in file {
+            for event in watched(&ottospace_sessions::Event { at, what }) {
+                t.fold(event, month);
+            }
+        }
+        let w = t.spent.view(month, None, false, false).unwrap_or_else(|| panic!("a call"));
+        // The model's 1 s before the call, its 5 s; never the month.
+        assert_eq!((w.total.as_deref(), w.model), (Some("5s"), Some(17)));
+    }
+
     /// Each race of #525 is logged by its name and number, with ids alone.
     #[test]
     fn a_steering_race_is_logged_by_name_and_id() {
@@ -3968,7 +4006,7 @@ mod tests {
         let (events, more) = follow.step(&reader).unwrap();
         let said = Event::UserText { text: Text::new("made-up prompt") };
         // Its end reached at once: caught up, once.
-        let first = matches!(&events[..], [Event::WatchFromStart, first, Event::CaughtUp] if *first == said);
+        let first = matches!(&events[..], [Event::WatchFromStart, Event::Recorded { .. }, first, Event::CaughtUp] if *first == said);
         assert!(first && !more, "{events:?}");
         // Half a record: nothing yet. Its end: the call.
         let line = call(1);
@@ -4010,7 +4048,13 @@ mod tests {
         follow.session = Some(ottospace_sessions::SessionRef { path: file.with_extension("gone"), ..found });
         assert!(follow.step(&reader).is_err());
         let (events, _) = follow.step(&reader).unwrap();
-        assert!(matches!(events[..], [Event::WatchFromStart, Event::UserText { .. }, Event::CaughtUp]), "{events:?}");
+        assert!(
+            matches!(
+                events[..],
+                [Event::WatchFromStart, Event::Recorded { .. }, Event::UserText { .. }, Event::CaughtUp]
+            ),
+            "{events:?}"
+        );
     }
 
     /// A large file (the owner's was 45 MB) is read whole in budget-sized looks, then followed.

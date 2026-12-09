@@ -12714,7 +12714,9 @@ impl Model {
         if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }
-        let empty = target.filter(|t| self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
+        // An empty pane takes the new one's kind, but never becomes its own inspector: that goes beside it.
+        let own = |t: &PaneId| matches!(kind, Kind::Inspector { of } if of == *t);
+        let empty = target.filter(|t| !own(t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
         let id = match empty.and_then(|t| self.panes.iter_mut().find(|p| p.id == t)) {
             Some(pane) => {
                 pane.kind = kind;
