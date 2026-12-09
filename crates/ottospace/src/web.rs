@@ -282,8 +282,8 @@ mod cef_pages {
     fn renderer_end(status: TerminationStatus, code: i32) -> RendererEnd {
         match status {
             TerminationStatus::ABNORMAL_TERMINATION => RendererEnd::exited(code),
-            TerminationStatus::PROCESS_WAS_KILLED => RendererEnd::Killed(code),
-            TerminationStatus::PROCESS_CRASHED => RendererEnd::Crashed(code),
+            TerminationStatus::PROCESS_WAS_KILLED => RendererEnd::Killed(RendererEnd::signal(code)),
+            TerminationStatus::PROCESS_CRASHED => RendererEnd::Crashed(RendererEnd::signal(code)),
             TerminationStatus::PROCESS_OOM => RendererEnd::OutOfMemory,
             TerminationStatus::LAUNCH_FAILED => RendererEnd::NotLaunched,
             _ => RendererEnd::Other(code),

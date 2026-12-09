@@ -14695,7 +14695,8 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["drawer"]["page"]["ready"], false, "it never ran");
     assert!(otto.control_opt("page-reload:talk").is_none(), "no Reload: it would stop again");
-    assert!(otto.control_opt("talk:field").is_none(), "the stop in place of the conversation");
+    // The stop in the transcript's place; the native composer stays, the user's to type in.
+    otto.wait_for("the native composer", |o| o.control_opt("talk:chat-btw"));
     let lines = stopped_lines(&root);
     assert!(!lines.is_empty(), "logged");
     for line in &lines {

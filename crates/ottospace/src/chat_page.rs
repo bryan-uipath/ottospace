@@ -18,7 +18,7 @@ use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
 use ottospace_core::model::web::PageStop;
-use ottospace_core::model::{PaneId, chat};
+use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, Origin, theme};
@@ -294,16 +294,16 @@ impl Workspace {
     pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
         let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
-        // The conversation itself goes on: the native view still shows it.
+        // The conversation itself goes on: its transcript is the page's alone.
         let hint = (stop.webrtc() && conversation)
-            .then_some("Turn off the web_conversation feature to read this conversation in the native view.");
+            .then_some("Turn off the web_conversation feature to read this transcript in the native view.");
         let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::PageReload { pane, stop }, this.input, window, cx))
-                }))
+                // Not the pane's press: focusing a kept pane would move its page before the click.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
         div()
             .id(("page-stop", pane.unwrap_or(0) as usize))
@@ -327,10 +327,33 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
+    fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
+        match pane {
+            None => self.web.chat_stopped(ChatHost::Talk),
+            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => self.web.chat_stopped(ChatHost::Pane(pane)),
+            Some(pane) => self.web.stopped(pane),
+        }
+    }
+
+    /// The user's Reload (its click, its sneak label `page-reload:<pane|talk>`): of the stop there now.
+    pub(crate) fn page_reload_press(&mut self, pane: Option<PaneId>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(stop) = self.page_stop_at(pane) {
+            drop(self.dispatch(Action::PageReload { pane, stop }, self.input, window, cx));
+        }
+    }
+
     /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation),
     /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
     pub(crate) fn page_stops(&self) -> Value {
-        let talk = self.web.chat_stopped(ChatHost::Talk).map(|stop| (None, stop));
+        // The drawer's conversation may be shown in its pane (`pane_tabs`): that pane's.
+        let talk = self.model.talk.as_ref().map(|talk| talk.task.clone());
+        let shown = self
+            .model
+            .panes
+            .iter()
+            .find(|p| matches!(&p.kind, Kind::Conversation { subject } if Some(subject) == talk.as_ref()));
+        let talk = self.web.chat_stopped(ChatHost::Talk).map(|stop| (shown.map(|p| p.id), stop));
         let kept = self.drawer.kept.borrow().keys().copied().collect::<Vec<_>>();
         let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.web.chat_stopped(ChatHost::Pane(pane))?)));
         let pages = self.model.panes.iter().filter_map(|p| Some((Some(p.id), self.web.stopped(p.id)?)));

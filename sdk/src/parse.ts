@@ -3230,7 +3230,8 @@ export function snapshot(value: unknown): Snapshot {
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),
     terminals: map(terminal)(o.terminals, "terminals"),
-    page_stops: list(pageStopped)(o.page_stops, "page_stops"),
+    // Absent from an older build: none.
+    page_stops: o.page_stops === undefined ? [] : list(pageStopped)(o.page_stops, "page_stops"),
     viewers: map(viewerDrawn)(o.viewers, "viewers"),
     explorers: map(explorerShape)(o.explorers, "explorers"),
     reviews: map(reviewShape)(o.reviews, "reviews"),

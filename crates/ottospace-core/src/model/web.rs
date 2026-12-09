@@ -61,6 +61,12 @@ impl RendererEnd {
         let raw = code > 0xff && code & 0x7f == 0;
         Self::Exited(if raw { (code >> 8) & 0xff } else { code })
     }
+
+    /// The signal that ended it, as Chromium gives it on macOS (the raw wait status): SIGSEGV
+    /// with its core dumped is 139, signal 11.
+    pub fn signal(code: i32) -> i32 {
+        code & 0x7f
+    }
 }
 
 /// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
@@ -621,6 +627,7 @@ mod tests {
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(1 << 8), RendererEnd::Exited(1));
+        assert_eq!((RendererEnd::signal(0x80 | 11), RendererEnd::signal(9)), (11, 9));
     }
 
     #[test]

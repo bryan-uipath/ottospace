@@ -1073,7 +1073,9 @@ impl Workspace {
         if self.chat_page_subject().as_ref() == Some(subject)
             && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
         {
-            return div().flex_1().min_h_0().child(self.page_stop_body(None, stop, cx)).into_any_element();
+            // The transcript's place only: its cards and composer stay native, the user's to answer.
+            let rows = self.page_stop_body(None, stop, cx);
+            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
         }
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
