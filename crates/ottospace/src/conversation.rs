@@ -4073,7 +4073,14 @@ mod tests {
         use super::*;
         use ottospace_sessions::What;
         let file = [
-            (1_000, What::Words { user: true, text: ottospace_core::transcript::Text::new("made-up prompt") }),
+            (
+                1_000,
+                What::Words {
+                    user: true,
+                    text: ottospace_core::transcript::Text::new("made-up prompt"),
+                    images: Vec::new(),
+                },
+            ),
             (
                 2_000,
                 What::ToolStart {
@@ -4091,7 +4098,7 @@ mod tests {
         let month = 30 * 24 * 3_600_000;
         let mut t = ottospace_core::transcript::Transcript::default();
         for (at, what) in file {
-            for event in watched(&ottospace_sessions::Event { at, what }) {
+            for event in watched(&ottospace_sessions::Event { at, what }, false) {
                 t.fold(event, month);
             }
         }
