@@ -216,6 +216,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
             "new",
             "boxes",
         ],
+        // The code city's GPU failed to open, or was lost: wgpu's words (backends, features,
+        // limits) and the adapter's hardware names, never a path.
+        "city_gpu_failed" => &["stage", "error", "adapter", "backend", "device_type", "driver", "tries", "display_ms"],
+        "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
         // The developer's timed typing: times by stage and counts only.

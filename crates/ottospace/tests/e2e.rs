@@ -21537,6 +21537,57 @@ fn the_users_pointer_moves_the_citys_camera() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A GPU that failed to open is not kept for the session (#855): each failure is logged
+/// (`city_gpu_failed`), a display change opens it again at the next picture, and the city draws.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_city_whose_gpu_failed_to_open_draws_once_it_opens() {
+    let root = support::temp(&format!("ottospace-e2e-city-gpu-retry-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("src/main.rs"), "x".repeat(900)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-gpu-retry", &json!({"repos": [app], "restore_layout": false}).to_string());
+    // The first two opens fail.
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_CITY_NO_GPU", "2"),
+    ];
+    let otto = Otto::launch_with("city-gpu-retry", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let failed = otto.wait_for("no picture", |o| Some(city(o)).filter(|c| !c["failed"].is_null()));
+    assert_eq!((&failed["failed"], &failed["picture"]), (&json!("no GPU (test)"), &Value::Null), "{failed}");
+    let failures = || -> Vec<Value> {
+        let log = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+        log.lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["ev"] == "city_gpu_failed")
+            .collect()
+    };
+    // At once after a display change, not 5 s later: the second open, which fails too.
+    let start = Instant::now();
+    otto.call(json!({"cmd": "display_change"}));
+    otto.wait_for("a second failure", |_| Some(()).filter(|_| failures().len() == 2));
+    otto.call(json!({"cmd": "display_change"}));
+    let drawn = otto.wait_for("a picture", |o| Some(city(o)).filter(|c| !c["picture"].is_null()));
+    assert_eq!(drawn["failed"], Value::Null, "{drawn}");
+    // Both before the 5 s backoff could have opened them.
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    let logged = failures();
+    assert_eq!(logged.len(), 2, "{logged:?}");
+    let fields = |e: &Value| (e["stage"].clone(), e["error"].clone(), e["tries"].clone());
+    assert_eq!(fields(&logged[0]), (json!("test"), json!("no GPU (test)"), json!(1)), "{logged:?}");
+    assert_eq!(fields(&logged[1]), (json!("test"), json!("no GPU (test)"), json!(2)), "{logged:?}");
+    assert!(logged[1]["display_ms"].is_u64(), "{logged:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The Developer command's spin turns the city once round, a step a frame, and puts its camera
 /// back: its numbers in `city.spin` (frames timed, none of them a name). Esc stops one.
 #[test]

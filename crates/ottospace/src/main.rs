@@ -3264,6 +3264,7 @@ impl Workspace {
         if display::take_change() {
             self.displays_changed = Some(now);
             self.stall.displays_changed(now);
+            self.city_painter.displays_changed(now);
             trace::record("displays", serde_json::json!({ "count": display::all().len() }));
             event_log::event("displays", displays());
         }
