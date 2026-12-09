@@ -567,11 +567,11 @@ impl Workspace {
                 }
                 return true;
             }
-            ("talk", "talk-done" | "offer-done", Some(id)) => {
+            ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-snooze" | "offer-snooze", Some(id)) => Action::TaskAwait { id },
+            ("talk", "talk-snooze", Some(id)) => Action::TaskAwait { id },
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,

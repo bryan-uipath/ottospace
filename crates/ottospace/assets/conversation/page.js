@@ -407,12 +407,6 @@
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
-    else if (o) d.appendChild(document.createTextNode("Got what you needed?"));
-    if (o && o.done) {
-      if (o.restart) d.appendChild(document.createTextNode("·"));
-      if (o.snooze) { d.appendChild(link(null, "Snooze", "offer-snooze", "snooze")); d.appendChild(document.createTextNode("·")); }
-      d.appendChild(link("done", "✓ Done", "offer-done", "done"));
-    }
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
