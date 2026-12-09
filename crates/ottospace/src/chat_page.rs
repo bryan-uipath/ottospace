@@ -285,7 +285,14 @@ fn sized_json(image: &gpui::Image, most: usize, or: (f32, f32), size: fn(u32, u3
         _ => return None,
     };
     let (w, h) = crate::picture::size(&image.bytes).map_or(or, |(w, h)| size(w, h));
-    Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h }))
+    Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h, "anim": animated(image) }))
+}
+
+/// A GIF of two frames or more (a graphic control block, `21 F9 04`, each): it plays, so the page
+/// keeps its frames coming while it shows. A still one, or another format, asks for none.
+fn animated(image: &gpui::Image) -> bool {
+    image.format == gpui::ImageFormat::Gif
+        && image.bytes.windows(3).filter(|w| *w == [0x21, 0xF9, 0x04]).take(2).count() == 2
 }
 
 /// How many rows a patch sends (`chat_trace`).
@@ -1582,6 +1589,16 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_gif_of_frames_plays() {
+        let gif = |bytes: &[u8]| gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes.to_vec());
+        assert!(animated(&gif(include_bytes!("../../../scripts/shots/chat-page-gif/repos/app/sweep.gif"))));
+        // A 1x1 GIF: one frame, its one control block.
+        let still = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+        assert!(!animated(&gif(still)));
+        assert!(!animated(&gpui::Image::from_bytes(gpui::ImageFormat::Png, b"\x21\xf9\x04\x21\xf9\x04".to_vec())));
+    }
 
     #[test]
     fn the_page_loads_nothing_and_runs_only_its_own_script() {
