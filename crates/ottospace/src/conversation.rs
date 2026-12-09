@@ -1150,6 +1150,14 @@ impl Workspace {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        // Its page stopped (`web::PageStop`): why, in place of the conversation.
+        if self.chat_page_subject().as_ref() == Some(subject)
+            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
+        {
+            // The transcript's place only: its cards and composer stay native, the user's to answer.
+            let rows = self.page_stop_body(None, stop, cx);
+            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
+        }
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);

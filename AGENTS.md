@@ -413,6 +413,12 @@ Design note: `docs/ai/attention/plan.md`.
   (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
+- `OTTOSPACE_E2E_WEBRTC_STAYS` (read only under `OTTOSPACE_E2E`, by the web helper): a page of ours'
+  renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
+  the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
+  (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
+  unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
+  (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page against the native drawer
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`

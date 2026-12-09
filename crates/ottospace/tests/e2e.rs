@@ -14662,6 +14662,88 @@ fn said(words: &str) -> String {
     )
 }
 
+/// The drawer's stopped page (`state.page_stops`, pane null), once there is one.
+fn talk_stop(o: &Otto) -> Option<Value> {
+    let stops = o.call(json!({"cmd": "state"}))["page_stops"].clone();
+    stops.as_array()?.iter().find(|stop| stop["pane"].is_null()).cloned()
+}
+
+/// The `page_stopped` lines of the event log in `root`'s home.
+fn stopped_lines(root: &Path) -> Vec<Value> {
+    let log = std::fs::read_to_string(root.join("home/log")).unwrap_or_default();
+    let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    lines.filter(|line| line["ev"] == "page_stopped").collect()
+}
+
+/// A page of ours whose renderer cannot confirm WebRTC gone (`OTTOSPACE_E2E_WEBRTC_STAYS`) never
+/// runs: the drawer says "Stopped for safety" in place of the conversation, offers no Reload, and
+/// the log says why. Also the test that the mark (`web_scheme::OURS`) reaches the renderer: an
+/// unmarked page skips the check and draws (a CEF bump that drops `extra_info` fails here).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
+    let Some(bin) = web_bin() else { return };
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
+    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation", &extra);
+    let stop = otto.wait_for("the drawer's page stopped", talk_stop);
+    assert_eq!(stop["stop"], "webrtc", "{stop}");
+    assert_eq!(stop["reload"], false, "{stop}");
+    assert_eq!(stop["end"], json!({"how": "exited", "code": 77}), "the helper's own status: {stop}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["drawer"]["page"]["ready"], false, "it never ran");
+    assert!(otto.control_opt("page-reload:talk").is_none(), "no Reload: it would stop again");
+    // The stop in the transcript's place; the native composer stays, the user's to type in.
+    otto.wait_for("the native composer", |o| o.control_opt("talk:chat-btw"));
+    let lines = stopped_lines(&root);
+    assert!(!lines.is_empty(), "logged");
+    for line in &lines {
+        assert_eq!((&line["page"], &line["stop"]), (&json!("conversation"), &json!("webrtc")), "{line}");
+        assert_eq!(line["end"]["code"], 77, "{line}");
+        assert!(!line.to_string().contains("data:"), "no address: {line}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A crash of the drawer's page (its renderer killed) says "This page crashed" with the error and
+/// Reload; the user's Reload opens it again, and the log says why. A client's click reloads nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
+    let Some(bin) = web_bin() else { return };
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let (otto, root, _) = web_chat("page-crash", &bin, &fixtures, "web_conversation", &[]);
+    let ready = |o: &Otto| (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"] == true).then_some(());
+    otto.wait_for("the page loaded", ready);
+    assert!(talk_stop(&otto).is_none());
+    // Its renderers, Chromium's children with `--type=renderer`: killed.
+    let ps = Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output().unwrap();
+    let app = otto.child.id().to_string();
+    let renderers: Vec<String> = String::from_utf8_lossy(&ps.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (pid, ppid) = (words.next()?, words.next()?);
+            (ppid == app && line.contains("--type=renderer")).then(|| pid.to_string())
+        })
+        .collect();
+    assert!(!renderers.is_empty(), "a renderer runs");
+    Command::new("kill").arg("-9").args(&renderers).status().unwrap();
+    let stop = otto.wait_for("the drawer's page crashed", talk_stop);
+    assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
+    let lines = stopped_lines(&root);
+    assert!(lines.iter().any(|line| line["stop"] == "crashed" && line["page"] == "conversation"), "{lines:?}");
+    let reload = otto.wait_for("Reload", |o| o.control_opt("page-reload:talk"));
+    otto.click(at(reload, 0.5, 0.5), 1);
+    assert!(talk_stop(&otto).is_some(), "a client's click reloads nothing");
+    otto.user_click(at(reload, 0.5, 0.5));
+    otto.wait_for("the page again", |o| talk_stop(o).is_none().then_some(()));
+    otto.wait_for("the page loaded again", ready);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page's composer (`web_conversation`, mockup §3): the user's keys type into it; mid-turn ↵
 /// queues, docked in it; ↑ on an empty composer edits the last queued, ✎ any, × removes one and
 /// Send now sends the rest into the turn. A client's click does none of it; the state counts, never words.

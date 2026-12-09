@@ -25,7 +25,7 @@ use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
-use crate::model::web::WebStep;
+use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -1433,6 +1433,16 @@ const MAKERS: &[Make] = &[
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
         Action::WebStep { pane: g.pane(), step }
+    },
+    |g| {
+        let ends = [
+            RendererEnd::Exited(WEBRTC_EXIT),
+            RendererEnd::Exited(1),
+            RendererEnd::Killed(9),
+            RendererEnd::Crashed(11),
+        ];
+        let pane = if g.rng.coin() { None } else { Some(g.pane()) };
+        Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
     },
     |g| {
         let urls = ["https://example.com/b", "about:blank", "javascript:x", "file:///etc/passwd"];
@@ -7422,6 +7432,15 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
+                Effect::PageReload { pane } => {
+                    let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
+                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    let ours = pane.is_none_or(|id| {
+                        matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
+                    });
+                    ensure!(ours, "pane {pane:?}, no page of ours, reloaded");
+                }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
@@ -8044,6 +8063,7 @@ fn code(sent: &Envelope) -> String {
         "Saved",
         "ScreenWindow",
         "Arm",
+        "PageStop",
         "Anchored",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
@@ -8097,6 +8117,7 @@ fn code(sent: &Envelope) -> String {
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -8737,6 +8758,39 @@ fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
         Action::ToggleVisual.into(),
         set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
             .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes, in Decisions: the user's drop of a task's conversation pane beside another closed
+/// it (Decisions shows one), after the step's check for emptied task spaces; its space stayed open
+/// and empty (seed 149).
+#[test]
+fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let ask = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        set_features(&["routines", "ax_mode", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::RowSnooze { id: 1, until: 0 }.into(),
+        Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
     ])
     .unwrap();
 }

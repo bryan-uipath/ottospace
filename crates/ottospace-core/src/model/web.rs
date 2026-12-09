@@ -33,6 +33,94 @@ pub enum WebStep {
     Reload,
 }
 
+/// The web helper's exit when it cannot confirm WebRTC taken out of a page of ours
+/// (`bin/web_helper.rs`): no Chromium result code (those end at 43, sandbox ones start at 7006).
+pub const WEBRTC_EXIT: i32 = 77;
+
+/// How a page's renderer ended, as Chromium says (`on_render_process_terminated`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", content = "code", rename_all = "snake_case")]
+pub enum RendererEnd {
+    /// Exited with this non-zero status.
+    Exited(i32),
+    /// Killed (SIGKILL, or by the system): Chromium's code.
+    Killed(i32),
+    /// Crashed: its signal.
+    Crashed(i32),
+    OutOfMemory,
+    /// Never started.
+    NotLaunched,
+    /// Any other end Chromium names: its code.
+    Other(i32),
+}
+
+impl RendererEnd {
+    /// A non-zero exit as Chromium gives it: on macOS the raw wait status (`_exit(77)`: 19712),
+    /// else the status itself. Either way the status (77).
+    pub fn exited(code: i32) -> Self {
+        let raw = code > 0xff && code & 0x7f == 0;
+        Self::Exited(if raw { (code >> 8) & 0xff } else { code })
+    }
+
+    /// The signal that ended it, as Chromium gives it on macOS (the raw wait status): SIGSEGV
+    /// with its core dumped is 139, signal 11.
+    pub fn signal(code: i32) -> i32 {
+        code & 0x7f
+    }
+}
+
+/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageStop {
+    pub end: RendererEnd,
+}
+
+impl PageStop {
+    /// The helper quit rather than run the page with WebRTC in it.
+    pub fn webrtc(self) -> bool {
+        self.end == RendererEnd::Exited(WEBRTC_EXIT)
+    }
+
+    /// `webrtc` or `crashed`: for the state and the event log.
+    pub fn kind(self) -> &'static str {
+        if self.webrtc() { "webrtc" } else { "crashed" }
+    }
+
+    /// Reload is offered after a crash, never after the WebRTC stop: it would stop again, every time.
+    pub fn reloads(self) -> bool {
+        !self.webrtc()
+    }
+
+    /// The page's headline.
+    pub fn title(self) -> &'static str {
+        if self.webrtc() { "Stopped for safety" } else { "This page crashed" }
+    }
+
+    /// What it means, in a sentence.
+    pub fn summary(self) -> &'static str {
+        if self.webrtc() {
+            "WebRTC couldn't be removed from this page, so it wasn't run."
+        } else {
+            "Its renderer ended while the page was open. Reload opens it again."
+        }
+    }
+
+    /// The error itself: what ended the renderer, and its status.
+    pub fn detail(self) -> String {
+        match self.end {
+            RendererEnd::Exited(WEBRTC_EXIT) => {
+                format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
+            }
+            RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
+            RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
+            RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
+            RendererEnd::NotLaunched => "Renderer never started".into(),
+            RendererEnd::Other(code) => format!("Renderer ended (code {code})"),
+        }
+    }
+}
+
 /// A web page's address as it is kept and shown: `http` or `https`, no space or control
 /// character, at most `MAX_ADDRESS` bytes; escapes (`%20`) kept as they are. Its host may be any:
 /// Chromium judges it.
@@ -244,6 +332,15 @@ impl Model {
         let run = self.tasks.get(*task);
         let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
         format!("report · {name}")
+    }
+
+    /// The user's Reload on a page of ours that `stop`ped, in pane `pane` (None: the drawer's
+    /// conversation): opened again, unless it was the WebRTC stop.
+    pub(crate) fn page_reload(&self, pane: Option<PaneId>, stop: PageStop, effects: &mut Vec<Effect>) {
+        let ours = |id| matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }));
+        if stop.reloads() && pane.is_none_or(ours) {
+            effects.push(Effect::PageReload { pane });
+        }
     }
 
     /// An address typed for a pane that closed meanwhile: the typing ends.
@@ -503,6 +600,52 @@ mod tests {
         // Never in the state.
         let state = serde_json::to_string(&m.panes).unwrap_or_default();
         assert!(!state.contains("work"), "{state}");
+    }
+
+    #[test]
+    fn the_webrtc_stop_and_a_crash_say_apart_what_stopped_the_page() {
+        let webrtc = PageStop { end: RendererEnd::Exited(WEBRTC_EXIT) };
+        assert!(webrtc.webrtc() && !webrtc.reloads());
+        assert_eq!((webrtc.kind(), webrtc.title()), ("webrtc", "Stopped for safety"));
+        assert!(webrtc.detail().contains("status 77"), "{}", webrtc.detail());
+        // Any other end is a crash, which may be reloaded: another exit status too.
+        for end in [
+            RendererEnd::Exited(1),
+            RendererEnd::Killed(9),
+            RendererEnd::Crashed(11),
+            RendererEnd::OutOfMemory,
+            RendererEnd::NotLaunched,
+            RendererEnd::Other(3),
+        ] {
+            let stop = PageStop { end };
+            assert!(!stop.webrtc() && stop.reloads(), "{end:?}");
+            assert_eq!((stop.kind(), stop.title()), ("crashed", "This page crashed"));
+        }
+        assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
+        assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
+        assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
+        assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
+        assert_eq!(RendererEnd::exited(1 << 8), RendererEnd::Exited(1));
+        assert_eq!((RendererEnd::signal(0x80 | 11), RendererEnd::signal(9)), (11, 9));
+    }
+
+    #[test]
+    fn only_the_users_reload_opens_a_crashed_page_again_never_the_webrtc_stop() {
+        let mut m = Model::default();
+        let web_pane = web(&mut m);
+        let report = m.open(Kind::Page { page: Page::Report { task: 1 } }, Axis::Right, None, &mut Vec::new());
+        let crashed = PageStop { end: RendererEnd::Crashed(11) };
+        let webrtc = PageStop { end: RendererEnd::Exited(WEBRTC_EXIT) };
+        for pane in [None, Some(report)] {
+            assert_eq!(m.update(Action::PageReload { pane, stop: crashed }), [Effect::PageReload { pane }]);
+            assert_eq!(m.update(Action::PageReload { pane, stop: webrtc }), [], "it would stop again");
+            for origin in [Origin::Socket, Origin::System] {
+                assert_eq!(m.refusal(&Action::PageReload { pane, stop: crashed }, origin), Some(USERS_ALONE));
+            }
+        }
+        // Not a page of ours: a web pane reloads by its ↻.
+        assert_eq!(m.update(Action::PageReload { pane: Some(web_pane), stop: crashed }), []);
     }
 
     #[test]
