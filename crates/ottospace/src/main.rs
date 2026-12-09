@@ -7236,7 +7236,7 @@ impl Workspace {
     /// A click on a pane body. An app pane goes live, then the click is replayed so it lands in
     /// the app (otherwise the first click is spent on the swap). Other panes just take focus.
     /// What a click on an app pane does is the core's `hosted::click` (`hosting` here).
-    fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated, a click on another pane is a capture of that one.
         if self.model.annotated().is_some_and(|material| material.pane != Some(id)) {
             self.error = self.capture_pane(Some(id), self.input, window, cx).err();

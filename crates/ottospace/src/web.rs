@@ -371,7 +371,8 @@ mod cef_pages {
         /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
         fn fits(&self) -> bool {
             let Some(surface) = self.surface.as_ref() else { return false };
-            let want = |points: i32| (points as f32 * self.scale).round() as i64;
+            // As `view_rect` gives it: one point at least.
+            let want = |points: i32| (points.max(1) as f32 * self.scale).round() as i64;
             let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
             near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
         }
@@ -683,13 +684,14 @@ mod cef_pages {
                 // Stale (a size or scale change Chromium dropped mid-frame, e.g. 2x to 1x): ask again,
                 // or nothing repaints it.
                 let stale = !popup && frame.laid && !frame.fits();
-                let host = browser.and_then(|browser| browser.host()).filter(|_| stale);
+                let host = browser.filter(|_| stale).and_then(|browser| browser.host());
                 if frame.chat {
                     let seq = frame.seq;
                     crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
-                    frame.waiting = None;
+                    // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
+                    frame.waiting = stale.then_some(0);
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(&frame, REFRESH);
@@ -697,7 +699,6 @@ mod cef_pages {
                     pace_at(wait);
                     if let Some(host) = &host {
                         resync(host);
-                        begin_on(&self.painter.frame, host);
                     }
                     return super::PAINTED.ring();
                 }
@@ -2023,8 +2024,7 @@ mod cef_pages {
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
                         if changed && let Some(host) = &host {
-                            host.notify_screen_info_changed();
-                            host.was_resized();
+                            resync(host);
                             // The conversation's page lays out again on a frame of the app's (`pace`).
                             if frame.borrow().chat {
                                 begin_on(&frame, host);
