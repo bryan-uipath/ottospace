@@ -20150,6 +20150,23 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
 }
 
+/// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_a_conversation_typing_cmd_b_opens_a_web_page() {
+    let root = support::temp(&format!("ottospace-e2e-talk-web-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    let otto = Otto::launch_with("talk-web", &[("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-n f i x");
+    assert_eq!(otto.user_key("enter")["mode"], "talk");
+    let reply = otto.user_key("cmd-b");
+    let web = reply["state"]["focused"].as_u64().unwrap();
+    let kind = reply["state"]["panes"].as_array().unwrap().iter().find(|p| p["id"] == web).unwrap()["kind"].clone();
+    assert_eq!((kind, &reply["field"]["of"]), (json!({"type": "web"}), &json!("address")), "{reply}");
+}
+
 /// The user's ⌥⌘⇧I on a page opens its DevTools below it; ⌥⌘I there goes back to
 /// the page, and on the page again to the DevTools open, no second. A client's key opens none.
 #[test]
