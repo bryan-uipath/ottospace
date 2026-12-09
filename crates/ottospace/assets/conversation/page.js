@@ -1018,8 +1018,13 @@
   // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
   // that changes; a change of its own otherwise (the clock) asks for one frame.
   let moving = false;
+  // A GIF in view plays only on frames: one there moves (else it steps only at a push, e.g. a key).
+  function gifInView() {
+    const view = scroll.getBoundingClientRect();
+    return [...document.querySelectorAll('img[src^="data:image/gif"]')].some(g => { const r = g.getBoundingClientRect(); return r.bottom > view.top && r.top < view.bottom; });
+  }
   function motion() {
-    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running");
+    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running") || gifInView();
     if (now !== moving) { moving = now; post({ t: "moving", on: now }); }
   }
   for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
