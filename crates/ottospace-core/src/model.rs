@@ -1178,6 +1178,12 @@ pub enum Action {
         pane: PaneId,
         step: web::WebStep,
     },
+    /// The user's Reload on a page of ours that stopped (`web::PageStop`), in pane `pane` (None: the
+    /// drawer's conversation); `stop` is how, as the shell read it (`Effect::PageReload`).
+    PageReload {
+        pane: Option<PaneId>,
+        stop: web::PageStop,
+    },
     /// The shell: web pane `pane`'s page went to `url` (a link, its history). Never in the state.
     WebAt {
         pane: PaneId,
@@ -3313,6 +3319,7 @@ impl Action {
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
+            | Action::PageReload { .. }
             | Action::WebAt { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
@@ -3844,6 +3851,7 @@ impl Action {
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
             | Action::WebStep { .. }
+            | Action::PageReload { .. }
             | Action::WebAt { .. }
             | Action::ZoomOut
             | Action::ZoomMove { .. }
@@ -4430,6 +4438,10 @@ pub enum Effect {
     WebLoad {
         pane: PaneId,
         url: String,
+    },
+    /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, after a crash.
+    PageReload {
+        pane: Option<PaneId>,
     },
     /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
     WebGo {
@@ -6277,7 +6289,8 @@ impl Model {
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebAddressEdit { .. }
-            | Action::WebStep { .. } => Some(web::USERS_ALONE),
+            | Action::WebStep { .. }
+            | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -6903,6 +6916,12 @@ impl Model {
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_talk_pane(&mut effects);
+        // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
+        let tabs = self.tabs.len();
+        self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        if self.tabs.len() != tabs {
+            self.settle_spaces(origin, &home);
+        }
         // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
         if self.layout.as_ref().map(Node::leaves) != shown {
             self.settle_slots(&mut effects);
@@ -7479,6 +7498,7 @@ impl Model {
                     effects.push(Effect::WebGo { pane, step });
                 }
             }
+            Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
@@ -11595,7 +11615,10 @@ impl Model {
     /// default worktree of the workspace it joins, else those of the task in front there.
     fn shared_place(&self) -> (Option<String>, Option<String>) {
         let joins = self.joins();
-        if let Some(default) = joins.as_ref().and_then(|of| self.space_worktree(of)) {
+        let default = joins.as_ref().and_then(|of| self.space_book(of)).and_then(|book| book.worktree.as_deref());
+        if let Some(default) =
+            default.map(|path| self.made_from(joins.as_ref(), path)).filter(|path| self.repo_listed(path))
+        {
             // One Done is removing: its repository, not a folder about to go.
             let gone = self.removing(default).map(|made| made.repo.clone());
             return (Some(gone.unwrap_or_else(|| default.to_string())), None);
@@ -11610,8 +11633,21 @@ impl Model {
             .and_then(|task| task.made.as_ref().filter(|made| made.removed && task.repo.as_ref() == Some(&made.path)))
         {
             Some(made) => (Some(made.repo.clone()), None),
-            None => front.map_or((None, None), |task| (task.repo.clone(), task.folder.clone())),
+            None => front.map_or((None, None), |task| {
+                (task.repo.as_deref().map(|repo| self.made_from(of, repo).to_string()), task.folder.clone())
+            }),
         }
+    }
+
+    /// `path`, else, unlisted (removed elsewhere), the listed repository the newest task of `of` made it of
+    /// (`~/code/app`). Only `of`'s own tasks: a shared tasks folder's records are not trusted.
+    fn made_from<'a>(&'a self, of: Option<&Owner>, path: &'a str) -> &'a str {
+        if self.repo_listed(path) {
+            return path;
+        }
+        let members = of.map(|of| self.members(of)).unwrap_or_default();
+        let mut made = members.into_iter().rev().filter_map(|id| self.tasks.get(id)?.made.as_ref());
+        made.find(|made| made.path == path && self.repo_listed(&made.repo)).map_or(path, |made| made.repo.as_str())
     }
 
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).
@@ -13960,6 +13996,7 @@ mod tests {
         Action::WebTools { .. },
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
+        Action::PageReload { .. },
         Action::WebAt { .. },
         Action::LinkOpen { .. },
         Action::RestoreTasks { .. },
@@ -14460,6 +14497,7 @@ mod tests {
             Action::WebTools { axis: Axis::Down },
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
+            Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
@@ -15541,7 +15579,8 @@ mod tests {
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
-                    | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    | Action::WebStep { .. }
+                    | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
@@ -24232,7 +24271,8 @@ mod tests {
                     | Action::WebProfile { .. }
                     | Action::WebPopOut { .. }
                     | Action::WebAddressEdit { .. }
-                    | Action::WebStep { .. } => Some(web::USERS_ALONE),
+                    | Action::WebStep { .. }
+                    | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),

@@ -112,6 +112,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     hosted: {},
     crop: {},
     terminals: {},
+    page_stops: [{ pane: null, stop: "webrtc", reload: false, end: { how: "exited", code: 77 } }],
     viewers: {},
     explorers: {},
     reviews: {},

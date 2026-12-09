@@ -9,7 +9,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 shot="$root/scripts/shot"
 image() { /usr/bin/osascript -l JavaScript "$root/scripts/shots/image.js" "$@"; }
 
-work="$(mktemp -d)"
+# Short: the instance's socket lives under it (macOS caps a socket path near 104 bytes).
+work="$(mktemp -d /tmp/ts.XXXX)"
 trap 'rm -rf "$work"' EXIT
 
 bin="${1:-}"
@@ -23,6 +24,9 @@ fi
 export HOME="$work/home"
 unset OTTOSPACE_HOME OTTOSPACE_FEATURES
 mkdir -p "$HOME"
+# Its own TMPDIR: other shot runs' folders in the shared one are not ours to count.
+export TMPDIR="$work/tmp"
+mkdir -p "$TMPDIR"
 
 passed=0
 failed=0
@@ -50,8 +54,7 @@ says() { printf '%s' "$out" | grep -qF -- "$1"; }
 # field <png> <key>: a number from image.js stats.
 field() { image stats "$1" | /usr/bin/python3 -c "import json,sys; print(json.load(sys.stdin)['$2'])"; }
 # The instances' own folders: none may be left.
-leftovers() { find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'ottospace-shot-*' -newer "$work/start" | wc -l | tr -d ' '; }
-touch "$work/start"
+leftovers() { find "$TMPDIR" -maxdepth 1 -name 'ottospace-shot-*' | wc -l | tr -d ' '; }
 
 echo "# one scenario"
 run "$shot" first-run --bin "$bin" --out "$work/out"

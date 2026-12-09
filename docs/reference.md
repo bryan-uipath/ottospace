@@ -1655,7 +1655,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `opacity` | How opaque terminals', file explorers' and file viewers' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; a toast asks to remove it | |
 
@@ -1828,7 +1828,7 @@ as plain text. Only ottospace reads a verdict: a client's is refused. Once a run
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
 it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
-file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. Without Chromium, HTML opens in your browser.
+file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
 higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
@@ -1986,7 +1986,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
 - It is drawn straight to a layer of its own under the window's content, a new picture each
   display refresh; an empty pane over its tab's city behind paints it as an image.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
-  explorers and file viewers.
+  explorers, file viewers and conversation panes (their cards stay raised).
 - While Go to lists a checkout's files, its city on show lights the best matches, the
   highlighted one brighter, and is not dimmed.
 - Pointing at a building shows a beam: a thin line straight up from its top to a dot, with the
@@ -2126,6 +2126,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_audio_filter` | The app's helpers changed while transcribing (looked at every 5 s): `bundle`, `pids` heard now |
 | `listen_counts` | Every 10 s while transcribing: `bundle`, `buffers` of sound the stream gave, `loud` (of those, with sound), `lines` the recogniser finished |
 | `listen_failed` | A transcript's recogniser did not start: `why`, the step that failed (`no_language`, `not_installed`, `downloading`, `model_unsupported`, `no_format`, `bad_rate`, `unavailable`, `not_reserved`, `absent`) |
+| `page_stopped` | A page of ours stopped, its renderer ended: `page` (`report`, `conversation`), `stop` (`webrtc`: WebRTC's removal was not confirmed, so the helper quit, status 77, before any of its scripts; `crashed`: any other end) and `end` (`how`: `exited`, `killed`, `crashed`, `out_of_memory`, `not_launched`, `other`; `code`, its status or signal). Never its address or content |
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event

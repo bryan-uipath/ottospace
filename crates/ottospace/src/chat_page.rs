@@ -9,15 +9,16 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
-    AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, ScrollWheelEvent, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
-use ottospace_core::model::{PaneId, chat};
+use ottospace_core::model::web::PageStop;
+use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, Origin, theme};
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
 use crate::markdown::{self, Block, Span};
+use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
@@ -309,6 +311,92 @@ fn spread(times: &[f32]) -> Value {
 }
 
 impl Workspace {
+    /// A page of ours that stopped, in its place (`pane`; None: the drawer's conversation): what
+    /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
+    pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
+        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
+        // The conversation itself goes on: its transcript is the page's alone.
+        let hint = (stop.webrtc() && conversation)
+            .then_some("Turn off the web_conversation feature to read this transcript in the native view.");
+        let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+        let reload = stop.reloads().then(|| {
+            ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
+                .child(self.controls.mark(id))
+                // Not the pane's press: focusing a kept pane would move its page before the click.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
+        });
+        div()
+            .id(("page-stop", pane.unwrap_or(0) as usize))
+            .size_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(rgb(theme::BACKGROUND))
+            .child(line(stop.title().into(), theme::TEXT).font_weight(FontWeight::SEMIBOLD))
+            .child(line(stop.summary().into(), theme::MUTED))
+            .children(hint.map(|hint| line(hint.into(), theme::MUTED)))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(crate::terminal::font_family())
+                    .text_color(rgb(theme::MUTED))
+                    .child(stop.detail()),
+            )
+            .children(reload.map(|reload| div().pt_1().flex().child(reload)))
+            .into_any_element()
+    }
+
+    /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
+    fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
+        match pane {
+            None => self.web.chat_stopped(ChatHost::Talk),
+            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => self.web.chat_stopped(ChatHost::Pane(pane)),
+            Some(pane) => self.web.stopped(pane),
+        }
+    }
+
+    /// The user's Reload (its click, its sneak label `page-reload:<pane|talk>`): of the stop there now.
+    pub(crate) fn page_reload_press(&mut self, pane: Option<PaneId>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(stop) = self.page_stop_at(pane) {
+            drop(self.dispatch(Action::PageReload { pane, stop }, self.input, window, cx));
+        }
+    }
+
+    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation),
+    /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
+    pub(crate) fn page_stops(&self) -> Value {
+        // The drawer's conversation may be shown in its pane (`pane_tabs`): that pane's.
+        let talk = self.model.talk.as_ref().map(|talk| talk.task.clone());
+        let shown = self
+            .model
+            .panes
+            .iter()
+            .find(|p| matches!(&p.kind, Kind::Conversation { subject } if Some(subject) == talk.as_ref()));
+        let talk = self.web.chat_stopped(ChatHost::Talk).map(|stop| (shown.map(|p| p.id), stop));
+        let kept = self.drawer.kept.borrow().keys().copied().collect::<Vec<_>>();
+        let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.web.chat_stopped(ChatHost::Pane(pane))?)));
+        let pages = self.model.panes.iter().filter_map(|p| Some((Some(p.id), self.web.stopped(p.id)?)));
+        let stop = |(pane, stop): (Option<PaneId>, PageStop)| json!({ "pane": pane, "stop": stop.kind(), "reload": stop.reloads(), "end": stop.end });
+        Value::Array(talk.into_iter().chain(kept).chain(pages).map(stop).collect())
+    }
+
+    /// The user's Reload (`Effect::PageReload`): the stopped page closes, and opens again at the
+    /// next sync. A conversation's is told it all again.
+    pub(crate) fn page_reload(&mut self, pane: Option<PaneId>) {
+        let host = match pane {
+            None => ChatHost::Talk,
+            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => ChatHost::Pane(pane),
+            Some(pane) => return self.web.reopen(pane),
+        };
+        if let Some(mut sent) = self.sent_at(host) {
+            *sent = Sent::default();
+        }
+        self.web.chat_close(host);
+    }
+
     /// The kept conversation panes' pages for the socket (`snapshot`), each with its pane.
     pub(crate) fn chat_kept_snapshot(&self) -> Value {
         let kept = self.drawer.kept.borrow();
@@ -509,6 +597,14 @@ impl Workspace {
             && (self.chat_page_placed(subject) || self.chat_page_shown())
     }
 
+    /// The page at `host` lets the city behind its tab show (`city_behind`): its pane is see-through.
+    fn chat_clear(&self, host: ChatHost, subject: &Subject) -> bool {
+        match host {
+            ChatHost::Talk => self.talk_clear(subject),
+            ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
+        }
+    }
+
     /// The context dot over the room the page's header left under it (`talk:strip`), once the page
     /// showed it: the native strip, not above the page.
     fn head_strip(&self, host: ChatHost, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -528,9 +624,12 @@ impl Workspace {
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
-        // Opened, its list drops over the transcript on the drawer's ground, as a menu does.
+        // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
+        // over a city behind (`city_behind`), the header's own see-through ground.
+        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
-        Some(strip.bg(rgb(theme::BACKGROUND)).occlude().child(dot))
+        let strip = strip.when(open || !self.chat_clear(host, subject), |d| d.bg(rgb(theme::BACKGROUND)));
+        Some(strip.occlude().child(dot))
     }
 
     /// The header as the page draws it (`chat_page::Head`): the core's readout; the title, place
@@ -723,7 +822,8 @@ impl Workspace {
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}"));
+        let clear = self.chat_clear(host, subject);
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{clear}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -798,6 +898,7 @@ impl Workspace {
             "rows": changed,
             "working": view.working,
             "still": view.still,
+            "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
@@ -1036,15 +1137,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let host = ChatHost::Pane(pane);
+        // Its ground: under 1, the city behind its tab shows through (`city_behind`).
+        let ground = div().size_full().when(self.model.pane_opacity(pane) == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
+        // Its renderer ended: says why, never a blank pane.
+        if let Some(stop) = self.web.chat_stopped(host) {
+            return Some(self.page_stop_body(Some(pane), stop, cx));
+        }
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
-            return Some(div().size_full().bg(rgb(theme::BACKGROUND)).into_any_element());
+            return Some(ground.into_any_element());
         };
         let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
-        Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(body).into_any_element())
+        Some(ground.flex().flex_col().child(body).into_any_element())
     }
 
     /// A key's echo, the page's: drawn once the page drew the push that carried it and Chromium
@@ -1062,7 +1169,10 @@ impl Workspace {
 
     /// The page's transcript has text selected: ⌘C has something to copy.
     pub(crate) fn chat_page_selected(&self) -> bool {
-        self.drawer.page.borrow().selection && self.chat_page_subject().is_some() && self.chat_page_keyed()
+        self.drawer.page.borrow().selection
+            && self.chat_page_subject().is_some()
+            && self.chat_page_keyed()
+            && self.web.chat_open(ChatHost::Talk)
     }
 
     /// The drawer has the keyboard (its field, or the drawer itself): ⌘C is its, not a terminal's

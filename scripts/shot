@@ -38,6 +38,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "branch":"feature": on a new branch from there (a change from its base)
                               "remote":"git@github.com:o/app.git": its `origin` (pull requests are read for it)
                               "stage":true: all of it staged, not committed (a staged change)
+  {"kill_renderers":true}     SIGKILL the app's Chromium renderers (the web bundle): its pages crash
   {"record":"start"}          with --record: what the recording covers (default: all of it)
   {"controls":true}           print the named controls on screen (for writing scenarios)
   {"print":"repos_bar"}       print a part of the state (for writing scenarios)
@@ -712,6 +713,15 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 made_up_tree(os.path.join(inst.root, step["tree"]), step["files"])
             elif "commit" in step:
                 commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"), step.get("stage", False))
+            elif "kill_renderers" in step:
+                # The instance's own children with `--type=renderer`: never another process.
+                ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+                pids = [int(w[0]) for w in (line.split() for line in ps.splitlines())
+                        if len(w) > 2 and int(w[1]) == inst.proc.pid and "--type=renderer" in " ".join(w[2:])]
+                if not pids:
+                    raise Failed(f"{scenario}: no renderer to kill")
+                for pid in pids:
+                    os.kill(pid, signal.SIGKILL)
             elif "record" in step:
                 if record and step["record"] == "start" and not recording:
                     recording = start_recording()
