@@ -381,6 +381,14 @@ export interface DiffComment {
   diff: boolean;
   /** Its first and last row, from 0. */
   rows: [number, number];
+  /** Its quoted rows are no longer in the file: drawn on none, sent marked outdated. */
+  outdated: boolean;
+}
+
+/** The tray's × a moment ago: Undo brings `count` comments back until `until` (ms). */
+export interface CommentsDiscarded {
+  count: number;
+  until: number;
 }
 
 /** An explorer pane's shape: its rows, the row selected, folders open and being read, rows git marks. */
@@ -459,6 +467,8 @@ export interface ViewerDrawn {
     | null;
   /** A test run's: where the first marked line is drawn, while it shows. */
   marked_rect?: Rect | null;
+  /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
+  tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */
   rows?: number;
   hunks?: number;
@@ -1655,7 +1665,7 @@ export interface Confirm {
 
 /** A draft quitting would lose. `place`: a conversation's name, a capture's app or pane; "" for the new-task box. */
 export interface Unsent {
-  kind: "message" | "answer" | "btw" | "new_task" | "capture" | "editor";
+  kind: "message" | "answer" | "btw" | "new_task" | "capture" | "editor" | "comments";
   place: string;
 }
 
@@ -1894,6 +1904,8 @@ export interface Model {
   viewers: Record<string, Viewer>;
   /** Comments on viewers' rows, every workspace's. */
   diff_comments: DiffComment[];
+  /** Each workspace's tray × a moment ago, while Undo can bring them back. */
+  comments_discarded: CommentsDiscarded[];
   /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */

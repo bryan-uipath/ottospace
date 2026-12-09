@@ -1295,7 +1295,12 @@ says so.
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
   it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
   and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
-  state has their rows, never their words.
+  viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
+  message to the workspace's task's agent, queued while it works; with no agent, into the new-task
+  box) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
+  again by its quoted lines, else marks it outdated (drawn on none, sent saying so). Unsent ones are
+  a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
+  box they are its draft, and in `compose` as any box text is.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
@@ -1684,7 +1689,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `web_conversation` | Experimental | off | Conversation in a web view: In the web build, a native conversation's transcript is drawn by a page of ottospace's own (bundled, no network): tool-call groups as cards, the thinking line at its end. The composer stays native; the lite build draws it natively |
 | `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
-| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; each kept in its workspace |
+| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
