@@ -101,6 +101,7 @@
           if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
           const img = el("img", "pic");
           img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
+          if (b.pic.anim) img.dataset.anim = "";
           img.title = "Show it big";
           parent.appendChild(img); break;
         }
@@ -205,6 +206,7 @@
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
       img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      if (p.anim) img.dataset.anim = "";
       img.title = "Show it big";
       s.appendChild(img);
     });
@@ -1018,10 +1020,10 @@
   // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
   // that changes; a change of its own otherwise (the clock) asks for one frame.
   let moving = false;
-  // A GIF in view plays only on frames: one there moves (else it steps only at a push, e.g. a key).
+  // A GIF that plays (`anim`, the app's) steps only on frames: one in view moves (else it steps only at a push, e.g. a key).
   function gifInView() {
-    const view = scroll.getBoundingClientRect();
-    return [...document.querySelectorAll('img[src^="data:image/gif"]')].some(g => { const r = g.getBoundingClientRect(); return r.bottom > view.top && r.top < view.bottom; });
+    const v = scroll.getBoundingClientRect();
+    return [...document.querySelectorAll("img[data-anim]")].some(g => { const r = g.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && r.right > v.left && r.left < v.right; });
   }
   function motion() {
     const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running") || gifInView();
@@ -1030,6 +1032,8 @@
   for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
     document.addEventListener(ev, () => setTimeout(motion, 0));
   }
+  // A GIF scrolled into view or out: at once, not at the next second's check.
+  scroll.addEventListener("scroll", motion, { passive: true });
 
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
   let frame = 0;

@@ -1,7 +1,7 @@
 # A finished turn whose reply shows an animated GIF, on the page (`web_conversation`, the web bundle:
 # `--bin target/web/ottospace.app/Contents/MacOS/ottospace`), nothing typed. Record it (`--record`):
 # the GIF plays on its own. The stand-in `claude` replays its fixtures.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"show the recording >app"}
 {"cmd":"section","section":"tasks"}
