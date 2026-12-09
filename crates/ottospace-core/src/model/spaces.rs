@@ -1,5 +1,5 @@
-//! The top row: Home, then each open task, session and workbook, as a space holding its own
-//! tabs. One space is selected: the tab on show is its, and the drawer is on its agent. A space
+//! The top row: each open task, session and workbook, as a space holding its own tabs. Home,
+//! the welcome screen, is a space off the row. One space is selected: the tab on show is its, and the drawer is on its agent. A space
 //! hidden leaves the row; nothing in it ends. Home holds no pane: what lands there goes to a
 //! workspace (`settle_home`). See `docs/ai/spaces.md`.
 
@@ -14,8 +14,8 @@ use crate::workbook::WorkbookId;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Owner {
-    /// Home: the first item of the top row, never hidden. It holds no pane, and one empty tab
-    /// of its own (`HOME_TAB`), its screen. `workspace` is what a build before Home called it.
+    /// Home, the welcome screen: off the top row (the palette's Go to Welcome opens it), never
+    /// hidden. It holds no pane, and one empty tab of its own (`HOME_TAB`), its screen. `workspace` is what a build before Home called it.
     #[serde(alias = "workspace")]
     Home,
     Task {
@@ -104,8 +104,6 @@ pub struct SpaceRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Glyph {
-    /// Home's house.
-    Home,
     /// Its tasks' badges.
     Tasks,
     /// A workspace of no task holding one app pane and nothing else: that app's icon, by name.
@@ -126,8 +124,8 @@ pub(crate) struct HomeStep {
     pub(crate) typing: bool,
 }
 
-/// The first item of the top row, and its screen.
-pub const HOME: &str = "Home";
+/// Home's name: the welcome screen, opened from the palette (Go to Welcome).
+pub const HOME: &str = "Welcome";
 /// A task's workspace bound to no workspace of the bar, once its tasks are done: its name.
 pub const NO_TASK: &str = "Workspace";
 /// Home's one tab, always empty: no other tab has this id.
@@ -152,9 +150,9 @@ impl Model {
         &self.spaces
     }
 
-    /// The spaces on the top row, in order.
+    /// The spaces on the top row, in order. Home is not on it: the palette's Go to Welcome opens it.
     pub fn shown_spaces(&self) -> Vec<&Space> {
-        self.spaces.iter().filter(|space| !space.hidden).collect()
+        self.spaces.iter().filter(|space| !space.hidden && space.of != Owner::Home).collect()
     }
 
     /// How many tabs the bars hold: all but Home's own, which is after them in `tabs`.
@@ -162,13 +160,13 @@ impl Model {
         self.tabs.iter().filter(|tab| tab.id != HOME_TAB).count()
     }
 
-    /// Every space, with its tabs, for the state: Home has none to list.
+    /// Every space of the top row, hidden ones too, with its tabs, for the state. Not Home: it is off the row.
     pub fn space_rows(&self) -> Vec<SpaceRow> {
         let row = |space: &Space| SpaceRow {
             of: space.of.clone(),
             hidden: space.hidden,
             selected: *self.shown_space() == space.of,
-            tabs: self.space_tabs(&space.of).into_iter().filter(|at| self.tabs[*at].id != HOME_TAB).collect(),
+            tabs: self.space_tabs(&space.of),
             tasks: self.space_tasks(&space.of),
             front: self.front(&space.of),
             worktree: self.space_worktree(&space.of).map(String::from),
@@ -176,7 +174,7 @@ impl Model {
             indicator: self.space_activity(&space.of),
             kept: self.space_kept(&space.of),
         };
-        self.spaces.iter().map(row).collect()
+        self.spaces.iter().filter(|space| space.of != Owner::Home).map(row).collect()
     }
 
     /// Whether a space is kept: all but a temporary workspace's and Decisions.
@@ -212,10 +210,9 @@ impl Model {
     /// app's, shows that app (Slack alone: Slack's icon); with tasks not done, their badges.
     pub fn glyph(&self, of: &Owner) -> Glyph {
         match of {
-            Owner::Home => Glyph::Home,
             // Decisions: its card's task's badge.
             Owner::Task { .. } | Owner::Decisions if !self.space_badges(of).is_empty() => Glyph::Tasks,
-            Owner::Task { .. } | Owner::Session { .. } | Owner::Decisions => Glyph::Name,
+            Owner::Home | Owner::Task { .. } | Owner::Session { .. } | Owner::Decisions => Glyph::Name,
             Owner::Workbook { .. } => {
                 let panes = self.tab_panes();
                 let leaves: Vec<_> = self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect();
@@ -456,11 +453,17 @@ impl Model {
         action.sent_by(sent.origin)
     }
 
-    /// The next (positive) or previous space on the row. It wraps.
+    /// The next (positive) or previous space on the row. It wraps; from Home, the first or the last.
     pub(crate) fn cycle_space(&mut self, delta: i32, effects: &mut Vec<Effect>) {
         let shown = self.shown_spaces();
-        let at = shown.iter().position(|space| space.of == *self.shown_space()).unwrap_or(0);
-        let to = (at as i64 + i64::from(delta)).rem_euclid(shown.len() as i64) as usize;
+        let len = shown.len() as i64;
+        if len == 0 {
+            return;
+        }
+        // From Home, as if just before the first (+1: the first) or after the last (-1: the last).
+        let at = shown.iter().position(|space| space.of == *self.shown_space());
+        let at = at.map_or(if delta > 0 { -1 } else { len }, |at| at as i64);
+        let to = (at + i64::from(delta)).rem_euclid(len) as usize;
         self.select_space(to, effects);
     }
 
@@ -481,8 +484,8 @@ impl Model {
     /// The space `hide_space` takes off the row: at `place`, else the selected one. Never Home.
     fn space_to_hide(&self, place: Option<usize>) -> Option<Owner> {
         let shown = self.shown_spaces();
-        let at = place.unwrap_or_else(|| shown.iter().position(|space| space.of == *self.shown_space()).unwrap_or(0));
-        shown.get(at).map(|space| space.of.clone()).filter(|of| *of != Owner::Home)
+        let at = place.or_else(|| shown.iter().position(|space| space.of == *self.shown_space()))?;
+        shown.get(at).map(|space| space.of.clone())
     }
 
     /// The user's × or ⌘⌃W. A temporary workspace whose terminals run something (`running`) is
@@ -519,14 +522,16 @@ impl Model {
     }
 
     /// The tab to show instead of space `of`, hidden or left with no tab: its right neighbour's
-    /// on the row, else its left one's. One that is out on another display: Home's.
+    /// on the row, else its left one's. None, or one out on another display: Home's.
     pub(crate) fn space_after(&self, of: &Owner) -> Option<usize> {
         let shown = self.shown_spaces();
         let at = shown.iter().position(|space| space.of == *of)?;
-        let next = shown.get(at + 1).or(shown.get(at.wrapping_sub(1)))?;
+        let home = || self.tabs.iter().position(|tab| tab.id == HOME_TAB);
+        // The last one on the row: Home.
+        let Some(next) = shown.get(at + 1).or(shown.get(at.wrapping_sub(1))) else { return home() };
         let tab = self.space_tab(&next.of)?;
         match self.is_out(self.tabs[tab].id) {
-            true => self.tabs.iter().position(|tab| tab.id == HOME_TAB),
+            true => home(),
             false => Some(tab),
         }
     }

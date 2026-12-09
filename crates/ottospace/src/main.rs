@@ -714,8 +714,6 @@ const BUG_ICON: &str = "icons/bug.svg";
 const BUG_KEY: &str = "cmd-ctrl-b";
 /// A space drawn as its badge alone: its icon.
 const BADGE_SPACE: f32 = 36.;
-/// Home's item: its 16-point house, 12 points either side, and its border.
-const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
@@ -9030,23 +9028,20 @@ impl Workspace {
     ) -> impl IntoElement {
         let selected = self.model.shown_space().clone();
         let shown = self.model.shown_spaces();
-        // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
-        // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
+        // As Chrome's tabs: they share the row evenly (`share`, up to `MAX_SPACE`), the selected at
+        // least `TITLED_SPACE` (none on Home, which is off the row). Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        let others = shown.iter().filter(|space| space.of != selected && space.of != Owner::Home).count();
+        let others = shown.iter().filter(|space| space.of != selected).count();
         let titled = usize::from(selected != Owner::Home);
-        let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
-        let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
-        let share = if titled == 0 || even >= selected_width {
-            even
-        } else {
-            (room - HOME_SPACE - selected_width) / others.max(1) as f32
-        };
+        let selected_width = if room < BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
+        let even = room / (others + titled).max(1) as f32;
+        let share =
+            if titled == 0 || even >= selected_width { even } else { (room - selected_width) / others.max(1) as f32 };
         let share = share.clamp(BADGE_SPACE, MAX_SPACE).floor();
         let selected_width = selected_width.max(share);
         let compact = share < MIN_SPACE;
-        let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
+        let fits = |n: usize| titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
         let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
         // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
         let titles: Vec<String> =
@@ -9057,8 +9052,8 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .filter(|(_, space)| {
-                let keep = space.of == selected || space.of == Owner::Home || room_for > 0;
-                if keep && space.of != selected && space.of != Owner::Home {
+                let keep = space.of == selected || room_for > 0;
+                if keep && space.of != selected {
                     room_for -= 1;
                 }
                 keep
@@ -9096,7 +9091,7 @@ impl Workspace {
                 .contains(&ottospace_core::listen::Dot::Space(of.clone()))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
-            let small = of == Owner::Home || (compact && !on);
+            let small = compact && !on;
             // A temporary workspace's name is muted and italic (selected or not); its tip says it closes without saving.
             let temporary = !self.model.space_kept(&of);
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
@@ -9169,14 +9164,9 @@ impl Workspace {
                     Some(lead.into_any_element())
                 }
                 (_, Owner::Session { .. }) if small => Some(div().child(letters[place].clone()).into_any_element()),
-                (Glyph::Home, _) => {
-                    let ink = if on { theme::TEXT } else { theme::MUTED };
-                    let house = svg().path(HOME_ICON).size(px(16.)).flex_none().text_color(rgb(ink));
-                    Some(house.into_any_element())
-                }
                 _ => None,
             };
-            let hide = (of != Owner::Home).then(|| {
+            let hide = Some(
                 div()
                     .id(("space-hide", place))
                     .flex_none()
@@ -9200,8 +9190,8 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.hide_space(Some(place), window, cx);
-                    }))
-            });
+                    })),
+            );
             // A temporary workspace's …: its menu, Keep (`MenuOf::Space`).
             let dots = match &of {
                 Owner::Workbook { id } if temporary && !small && (on || share >= NARROW_SPACE) => {
@@ -9243,8 +9233,8 @@ impl Workspace {
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed.
-                .when(of != Owner::Home && !renaming, |d| {
+                // Not carried while its name is typed.
+                .when(!renaming, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9254,7 +9244,7 @@ impl Workspace {
                 .h_full()
                 // Each its share of the row; the selected keeps its name (`selected_width`).
                 // Its name typed: room for it, as the selected's.
-                .when(of != Owner::Home, |d| d.w(px(if on || renaming { selected_width } else { share })))
+                .w(px(if on || renaming { selected_width } else { share }))
                 // Its title may be cut: whole on hover.
                 .tooltip({
                     let tip = tip.clone();
@@ -9262,13 +9252,12 @@ impl Workspace {
                 })
                 .flex_none()
                 // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
-                .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
+                .when(!on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
-                // An icon alone, in the middle; Home's house as much room right as left. After `pr_1`, which would win.
+                // An icon alone, in the middle. After `pr_1`, which would win.
                 .when(small, |d| d.px_0().justify_center())
-                .when(of == Owner::Home, |d| d.px_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -10630,7 +10619,7 @@ impl Workspace {
                 this.hide_space(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
-                this.dispatch(Action::SpaceSelect { index: 0 }, this.input, window, cx);
+                this.dispatch(Action::SpaceOpen { space: Owner::Home }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.dispatch(Action::CycleTab { delta: 1 }, this.input, window, cx);
@@ -10868,10 +10857,10 @@ impl Render for Workspace {
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
-        // The chip whole only while Home and the selected space keep their room; else its badge alone.
+        // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
         let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140.;
-        let reserve = if whole <= free - HOME_SPACE - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
+        let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
         // round them, so they show through; while opaque, as one fill.

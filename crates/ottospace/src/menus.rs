@@ -110,7 +110,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))
             .chain([
                 MenuItem::separator(),
-                item("Go to Home", GoHome),
+                item("Go to Welcome", GoHome),
                 item("Next Tab Group", NextSpace),
                 item("Previous Tab Group", PrevSpace),
                 item("Next in the Drawer's Rail", NextChat),

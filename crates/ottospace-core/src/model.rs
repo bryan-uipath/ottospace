@@ -14149,7 +14149,7 @@ mod tests {
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
         // No checkout on show (Home): the places at once.
         m.update(Action::ClosePalette);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(m.update(Action::PaletteGoTo).is_empty());
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
     }
@@ -14734,7 +14734,7 @@ mod tests {
         m.update(Action::NewTab);
         assert!(m.home(&[]).is_none() && m.layout.is_none());
         // Home is, with no pane ever.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(m.home(&[]).is_some() && m.tab_panes()[m.active].is_empty());
     }
 
@@ -15212,7 +15212,7 @@ mod tests {
         let slack = Glyph::App { name: "app".into() };
         // The user's app on Home: a workspace of it alone shows the app.
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        assert_eq!((m.space(), glyphs(&m)), (&WORKSPACE, vec![Glyph::Home, slack.clone()]));
+        assert_eq!((m.space(), glyphs(&m)), (&WORKSPACE, vec![slack.clone()]));
         // An empty tab beside it holds nothing: still the app.
         m.update(Action::NewTab);
         assert_eq!(m.glyph(&WORKSPACE), slack);
@@ -15437,28 +15437,27 @@ mod tests {
             m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: false });
         }
         let at_start = (m.space(), tab_titles(&m), row(&m));
-        let home = |tabs| (Owner::Home, false, tabs);
-        assert_eq!(at_start, (&WORKSPACE, vec!["Tab 1"], vec![home(vec![]), (WORKSPACE, false, vec![0])]));
+        assert_eq!(at_start, (&WORKSPACE, vec!["Tab 1"], vec![(WORKSPACE, false, vec![0])]));
         // Opened, a task's space is made at the row's end: one empty tab, named for its repository.
         assert_eq!(m.update(Action::SpaceOpen { space: task_space(1) }), []);
         assert_eq!((m.space(), tab_titles(&m), m.layout.is_none()), (&task_space(1), vec!["Tab 1", "app-2"], true));
         // The user's new tab joins the selected space, and so does a client's: Home takes none.
         m.update(Action::NewTab);
-        assert_eq!(row(&m), [home(vec![]), (WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2])]);
+        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2])]);
         m.update(Action::NewTab.sent_by(Origin::Socket));
         assert_eq!((m.active, m.space()), (3, &task_space(1)));
-        assert_eq!(row(&m), [home(vec![]), (WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2, 3])]);
+        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2, 3])]);
         // ⌘1… (and ⌘⇧⌥1…) count the selected space's tabs only.
         assert_eq!((m.visible_tab(1), m.visible_tab(3)), (Some(2), None));
         // Cycling stays in the space; a space shows the tab it showed last.
         m.update(Action::CycleTab { delta: 1 });
         m.update(Action::CycleTab { delta: 1 });
         assert_eq!(m.active, 2);
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::CycleTab { delta: -1 });
         assert_eq!(m.active, 0);
-        m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SpaceSelect { index: 1 });
         assert_eq!(m.active, 2);
         // Going to a task opens its space; a task there is not opens none.
         m.update(Action::TaskGo { id: Some(2) });
@@ -15500,7 +15499,7 @@ mod tests {
         let (a, b) = (add_task(&mut m, "a", State::Running), add_task(&mut m, "b", State::Running));
         m.update(Action::SpaceOpen { space: task_space(a) }); // tab 2
         m.update(Action::SpaceOpen { space: task_space(b) }); // tab 3
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::NewTab); // tab 4, the workspace's
         let ids = |m: &Model| m.tabs.iter().filter(|tab| tab.id != HOME_TAB).map(|tab| tab.id).collect::<Vec<_>>();
         assert_eq!(ids(&m), [1, 4, 2, 3]);
@@ -15516,8 +15515,7 @@ mod tests {
         assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &task_space(a)));
         m.update(Action::TabPlace { tab: Some(4), at: TabAt::End(WORKSPACE) });
         assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &WORKSPACE));
-        let home = (Owner::Home, false, vec![]);
-        assert_eq!(row(&m), [home, (WORKSPACE, false, vec![0, 1]), (task_space(b), false, vec![2, 3])]);
+        assert_eq!(row(&m), [(WORKSPACE, false, vec![0, 1]), (task_space(b), false, vec![2, 3])]);
         // A client moves nothing, and a dismissed task takes no tab.
         let theirs = Action::TabPlace { tab: Some(1), at: TabAt::End(task_space(a)) };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(TABS_USERS));
@@ -15590,7 +15588,7 @@ mod tests {
         m.update(Action::ClosePalette);
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         // The task's space, after the workspaces'.
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         m.update(Action::PaletteTasks);
         assert_eq!(titles(&m), ["docs", "Workspace 2"]);
         m.update(Action::PaletteChoose { index: Some(1) });
@@ -15609,7 +15607,7 @@ mod tests {
         assert_eq!((drawer(&m), m.tab_task(), m.tabs.len()), (Some(waits), Some(waits), 3));
         // A client's opens its space, the drawer as it was.
         m.update(Action::TalkToggle);
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::TaskGo { id: None }.sent_by(Origin::Socket));
         assert_eq!((drawer(&m), m.tab_task(), m.tabs.len()), (None, Some(waits), 3));
     }
@@ -15638,7 +15636,7 @@ mod tests {
         m.update(Action::SpaceOpen { space: task_space(a) });
         m.update(Action::NewTab);
         m.update(Action::SpaceOpen { space: task_space(b) });
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         // Within its space, its right neighbour takes its place, else the left one.
         m.update(Action::CloseTab { index: None });
         assert_eq!((m.tab_task(), tab_titles(&m)), (Some(a), vec!["Tab 1", "a", "b"]));
@@ -15669,23 +15667,23 @@ mod tests {
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
         term(&mut m);
         let before = (pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone());
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
         assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc")));
         let effects = m.update(Action::ComposeEnter);
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
-        let (home, app) = ((Owner::Home, false, vec![]), (WORKSPACE, false, vec![0]));
-        assert_eq!(row(&m), [home, app, (task_space(1), false, vec![1])]);
+        let app = (WORKSPACE, false, vec![0]);
+        assert_eq!(row(&m), [app, (task_space(1), false, vec![1])]);
         // The workspace's tab is as it was.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         assert_eq!((pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone()), before);
         // Filed for later: no space.
         m.update(Action::OpenCompose { text: "later".into() });
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!((m.tab_task(), m.spaces().len()), (None, 3));
         // Started from a task's space: in it, in front; no space is made.
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         m.update(Action::OpenCompose { text: "third".into() });
         assert!(m.compose_binds());
         m.update(Action::ComposeEnter);
@@ -15700,25 +15698,25 @@ mod tests {
         term(&mut m);
         m.update(Action::NewTab);
         term(&mut m);
-        let (book, home) = (Owner::Workbook { id: 1 }, (Owner::Home, false, vec![]));
+        let book = Owner::Workbook { id: 1 };
         let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
-        assert_eq!(row(&m), [home.clone(), (book.clone(), false, vec![0, 1])]);
+        assert_eq!(row(&m), [(book.clone(), false, vec![0, 1])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
         assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
         // The workspace is the task's space: where it was on the row, with all its tabs. It is
         // still listed, bound to the task, and its row opens the task's space.
-        assert_eq!(row(&m), [home, (task_space(1), false, vec![0, 1])]);
+        assert_eq!(row(&m), [(task_space(1), false, vec![0, 1])]);
         assert_eq!((pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone()), before);
         let listed =
             |m: &Model| m.workbook_rows().iter().map(|row| (row.name.clone(), row.task, row.open)).collect::<Vec<_>>();
         assert_eq!(listed(&m), [("Workspace 2".to_string(), Some(1), true)]);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
         assert_eq!((m.space(), m.spaces().len()), (&task_space(1), 2));
         // A tab of another workspace ("Workspace 3", made for a terminal on Home) moved to the
         // workspace goes to the task's space: it has no other.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         term(&mut m);
         // Kept: emptied by the move, a temporary one would close.
         m.update(Action::WorkbookKeep { workbook: 2 });
@@ -15886,7 +15884,7 @@ mod tests {
         join(&mut m, "third >app-2");
         m.update(Action::TalkFront { task: 1 });
         let of = m.task_space(2);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         let answer = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: "/code/app-2".into(),
@@ -15896,7 +15894,7 @@ mod tests {
         };
         m.update(answer.sent_by(Origin::System));
         assert_eq!((m.space(), m.front(&of)), (&of, Some(1)));
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         assert_eq!((m.space(), m.front(&of)), (&of, Some(2)));
     }
@@ -15916,7 +15914,7 @@ mod tests {
         m.update(Action::TalkCycle { delta: 1 });
         assert_eq!((m.front(&of), m.tab_task()), (Some(2), Some(2)));
         // A task's row, or "the next that needs you": its workspace, and it in front.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::TaskTalk { id: 3 });
         assert_eq!((m.space(), m.front(&of), m.spaces().len()), (&of, Some(3), 2));
         // A client changes none of it: its requests are refused, its `task_go` only selects.
@@ -15924,12 +15922,12 @@ mod tests {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(spaces::FRONT_USERS));
         }
         m.update(Action::TalkKeys { on: false });
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::TaskGo { id: Some(1) }.sent_by(Origin::Socket));
         assert_eq!((m.space(), m.front(&of)), (&of, Some(3)));
         // Review: a client's `open_space` of a task that is in the workspace made that task a
         // space of its own. It opens the workspace the task is in.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceOpen { space: task_space(3) }.sent_by(Origin::Socket));
         assert_eq!((m.space(), m.members(&of), m.front(&of), m.spaces().len()), (&of, vec![1, 2, 3], Some(3), 2));
         // A task of another space is not put in front here.
@@ -15976,7 +15974,7 @@ mod tests {
         exited(&mut m, 1);
         m.update(Action::RowDismiss { id: 1 });
         let heir = task_space(3);
-        assert_eq!(row(&m), [(Owner::Home, false, vec![]), (heir.clone(), false, vec![0, 1])]);
+        assert_eq!(row(&m), [(heir.clone(), false, vec![0, 1])]);
         assert_eq!((pane_tabs(&m), m.members(&heir), m.workbooks.bound_to(3)), (tabs.clone(), vec![3], Some(1)));
         // Taken back: in it again, as one of its tasks.
         m.update(Action::TaskUndo);
@@ -15986,7 +15984,7 @@ mod tests {
         m.update(Action::RowDismiss { id: 1 });
         m.update(Action::RowDismiss { id: 3 });
         let book = Owner::Workbook { id: 1 };
-        assert_eq!(row(&m), [(Owner::Home, false, vec![]), (book, false, vec![0, 1])]);
+        assert_eq!(row(&m), [(book, false, vec![0, 1])]);
         assert_eq!((pane_tabs(&m), m.workbooks.list[0].task), (tabs, None));
     }
 
@@ -16167,7 +16165,7 @@ mod tests {
         m.update(Action::CloseCompose);
         m.update(Action::SpaceOpen { space: task_space(a) });
         m.update(Action::OpenCompose { text: "more".into() });
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!((m.space(), m.compose_line().map(String::as_str)), (&Owner::Home, Some("more")));
         assert_eq!(m.compose_space(), Some(task_space(a)));
     }
@@ -16215,7 +16213,7 @@ mod tests {
         }
         // The user's own: the keys go where the user went.
         let mut m = typing();
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!((m.talk.is_none(), m.mode()), (true, Mode::Normal));
         // The new task being written: a client neither closes nor files it.
         let mut m = Model::default();
@@ -16403,7 +16401,7 @@ mod tests {
         assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
         assert_eq!(m.workbooks.list[0].worktree.as_deref(), Some("/code/app-2"), "kept in its file");
         // Again, from Home: the same one; nothing is made or opened.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(click("/code/app-2"));
         assert_eq!((m.space(), m.workbooks.list.len(), m.panes.len()), (&WORKSPACE, 1, 1));
         // From that workspace, a repository's own folder: a new one, named for the repository, in
@@ -16414,7 +16412,7 @@ mod tests {
             (m.space(), m.space_title(&second), m.space_worktree(&second)),
             (&second, "app".into(), Some("/code/app"))
         );
-        assert_eq!(m.shown_spaces().iter().map(|s| s.of.clone()).collect::<Vec<_>>(), [Owner::Home, second, WORKSPACE]);
+        assert_eq!(m.shown_spaces().iter().map(|s| s.of.clone()).collect::<Vec<_>>(), [second, WORKSPACE]);
         // Hidden: it comes back. Closed and kept: it opens again, its default kept.
         m.update(Action::SpaceHide { index: None });
         m.update(click("/code/app"));
@@ -16438,21 +16436,21 @@ mod tests {
         m.update(Action::ComposeEnter);
         assert_eq!(m.repo_space("/code/app-2", true), Some((task_space(1), Some(1))));
         // A workspace whose default it is wins over the task's space.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenRepo { path: "/code/app-2".into(), axis: Right });
         assert_eq!(m.space_worktree(m.space()), Some("/code/app-2"), "made from Home: the user's has the default");
         let mine = m.space().clone();
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(click("/code/app-2"));
         assert_eq!(m.space(), &mine);
         // Two tasks' spaces for the main checkout: the one selected last.
         for line in ["a >app", "b >app"] {
-            m.update(Action::SpaceSelect { index: 0 });
+            m.update(Action::SpaceOpen { space: Owner::Home });
             m.update(Action::OpenCompose { text: line.into() });
             m.update(Action::ComposeEnter);
         }
         m.update(Action::SpaceOpen { space: task_space(2) });
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(click("/code/app"));
         assert_eq!(m.space(), &task_space(2));
     }
@@ -16492,7 +16490,7 @@ mod tests {
         m.update(Action::Fill { pane: empty, kind: Kind::Terminal }.sent_by(Origin::System));
         assert_eq!(m.pane(empty).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
         // A client's terminal on Home goes to the workspace selected last: in its default.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal }.sent_by(Origin::Socket));
         assert_eq!((m.space(), cwd(&m).as_deref()), (&WORKSPACE, Some("/code/app-2")));
         // A workspace made with + has none.
@@ -16987,23 +16985,23 @@ mod tests {
         let shown = |m: &Model| m.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
         assert_eq!((shown(&m), m.tab_task()), (Some(a), Some(a)));
         // Another space, the drawer open: it shows that one's, starting nothing.
-        assert_eq!(m.update(Action::SpaceSelect { index: 2 }), []);
+        assert_eq!(m.update(Action::SpaceSelect { index: 1 }), []);
         assert_eq!((shown(&m), m.agent_runs(&Subject::Task(b))), (Some(b), false));
         // A workspace of no task, and Home: no chat. Back: the drawer opens as it was.
-        m.update(Action::SpaceSelect { index: 1 });
-        assert!(m.talk.is_none());
         m.update(Action::SpaceSelect { index: 0 });
         assert!(m.talk.is_none());
-        m.update(Action::SpaceSelect { index: 3 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        assert!(m.talk.is_none());
+        m.update(Action::SpaceSelect { index: 2 });
         assert_eq!(shown(&m), Some(a));
         // Closed: it stays closed.
         m.update(Action::TalkToggle);
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         assert_eq!((shown(&m), m.talk.as_ref().map(|t| t.task.clone())), (None, Some(Subject::Task(b))));
         // The keyboard in the drawer: a client's change of space waits; a tab change in the space does not.
         started(&mut m, Action::TaskTalk { id: a }); // starts it: the keyboard goes in
         assert_eq!(m.mode(), Mode::Talk);
-        let theirs = Action::SpaceSelect { index: 2 };
+        let theirs = Action::SpaceSelect { index: 1 };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(spaces::CHAT_TYPING));
         assert_eq!(m.refusal(&Action::SelectTab { index: 0 }, Origin::Socket), Some(spaces::CHAT_TYPING));
         assert_eq!(m.refusal(&Action::SelectTab { index: m.active }, Origin::Socket), None);
@@ -17012,6 +17010,37 @@ mod tests {
         // The user's: the keyboard goes where the user went.
         m.update(theirs);
         assert_eq!((shown(&m), m.mode()), (Some(b), Mode::Normal));
+    }
+
+    /// Home is off the top row: the palette opens it. Places start at the first workspace;
+    /// from Home, cycling goes to the first or the last; the last one hidden leaves Home.
+    #[test]
+    fn home_is_off_the_top_row() {
+        let mut m = Model::default();
+        assert!(m.shown_spaces().is_empty());
+        m.update(Action::SpaceCycle { delta: 1 });
+        assert_eq!(m.space(), &Owner::Home);
+        for uid in ["00000000000000e1", "00000000000000e2"] {
+            m.update(Action::WorkbookNew { uid: uid.into() });
+        }
+        let row: Vec<Owner> = m.shown_spaces().iter().map(|space| space.of.clone()).collect();
+        let [a, b] = <[Owner; 2]>::try_from(row).expect("two workspaces");
+        m.update(Action::SpaceSelect { index: 0 });
+        assert_eq!(m.space(), &a);
+        for (delta, to) in [(1, &a), (-1, &b)] {
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            m.update(Action::SpaceCycle { delta });
+            assert_eq!(m.space(), to, "{delta} from Home");
+        }
+        // On Home, hiding hides nothing.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SpaceHide { index: None });
+        assert_eq!(m.shown_spaces().len(), 2);
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceHide { index: None });
+        assert_eq!(m.space(), &b);
+        m.update(Action::SpaceHide { index: None });
+        assert_eq!((m.space(), m.shown_spaces().len()), (&Owner::Home, 0));
     }
 
     #[test]
@@ -17023,28 +17052,29 @@ mod tests {
         m.update(Action::NewTab);
         term(&mut m);
         m.update(Action::SpaceOpen { space: task_space(b) });
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         let panes = m.panes.clone();
         // Hidden: off the row, its right neighbour selected; its tabs, panes and agent stay.
         assert_eq!(m.update(Action::SpaceHide { index: None }), []);
-        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 3, 5));
+        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 2, 5));
         assert_eq!((m.panes.clone(), m.agent_runs(&Subject::Task(a))), (panes, true));
-        assert_eq!(row(&m)[2], (task_space(a), true, vec![1, 2]));
+        assert_eq!(row(&m)[1], (task_space(a), true, vec![1, 2]));
         // Selecting counts the row's spaces alone; cycling skips the hidden one.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::SpaceCycle { delta: 1 });
         assert_eq!(m.tab_task(), Some(b));
-        // Home stays.
-        m.update(Action::SpaceHide { index: Some(0) });
+        // Home stays: hiding from it hides nothing.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::SpaceHide { index: None });
         assert!(!m.spaces()[0].hidden);
         // Its row opens it again where it was, on the tab it showed last; its chat is there.
         m.update(Action::TaskTalk { id: a });
-        assert_eq!((m.space(), row(&m)[2].1, m.active, m.tabs.len()), (&task_space(a), false, 2, 5));
+        assert_eq!((m.space(), row(&m)[1].1, m.active, m.tabs.len()), (&task_space(a), false, 2, 5));
         assert_eq!(m.talk.as_ref().map(|t| (&t.task, t.open)), Some((&Subject::Task(a), true)));
         // A tab of a hidden space selected by its place shows it again too.
         m.update(Action::SpaceHide { index: None });
         m.update(Action::SelectTab { index: 1 });
-        assert_eq!((m.space(), row(&m)[2].1), (&task_space(a), false));
+        assert_eq!((m.space(), row(&m)[1].1), (&task_space(a), false));
     }
 
     #[test]
@@ -20470,7 +20500,7 @@ mod tests {
         // Its space is selected; the workspace's panes are on show again once it is.
         assert_eq!(m.space(), &Owner::Session { runner: "claude".into(), id: "there".into() });
         // The workspace's, before the session's; the move closed the sidebar: open it again.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::ToggleSection { section: Section::Tasks });
         // A click on one row, then on another: the selection is on the one clicked last.
         m.update(Action::SetSessions {
@@ -20504,7 +20534,7 @@ mod tests {
         m.update(Action::SessionHide { runner: "codex".into(), id: "hidden".into() });
         m.update(Action::SessionAdopt { runner: "codex".into(), id: "adopted".into() });
         // The workspace's: first after Home.
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         let panes = |m: &Model| m.sessions_bar().rows.iter().map(|row| (row.id.clone(), row.pane)).collect::<Vec<_>>();
         assert_eq!(panes(&m), [("here".to_string(), Some(2)), ("past".to_string(), None)], "an idle one is in no pane");
         // The picker, the new-task box, the key reference and visual mode keep the focus where it
@@ -21436,7 +21466,7 @@ mod tests {
         m.update(open("https://example.com/a"));
         m.update(Action::SpaceHide { index: None });
         assert!(m.workbooks.closing(1));
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(open("https://example.com/a"));
         let webs = m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert!(m.workbooks.closing(1));
@@ -21500,13 +21530,13 @@ mod tests {
         assert_eq!(m.tabs[0].title, "app-2");
         // Its workspace is named for it too.
         let spaces = |m: &Model| m.spaces().iter().map(|space| m.space_title(&space.of)).collect::<Vec<_>>();
-        assert_eq!(spaces(&m), ["Home", "app-2"]);
+        assert_eq!(spaces(&m), ["Welcome", "app-2"]);
         // A second repo: a workspace of its own, named for it.
         assert_eq!(m.update(Action::OpenRepo { path: "/code/app".into(), axis: Down }), [Effect::Opened(2)]);
         // The workspaces in their one order: by name.
         assert_eq!((m.pane(2).unwrap().cwd.as_deref(), tab_titles(&m)), (Some("/code/app"), vec!["app", "app-2"]));
         assert_eq!((m.active, m.tab_panes()), (0, vec![vec![2], vec![1], vec![]]));
-        assert_eq!(spaces(&m), ["Home", "app", "app-2"]);
+        assert_eq!(spaces(&m), ["Welcome", "app", "app-2"]);
         // From a task's space, its tab in use: a workspace too, selected; the name is numbered.
         let a = add_task(&mut m, "a", State::Captured);
         m.update(Action::SpaceOpen { space: task_space(a) });

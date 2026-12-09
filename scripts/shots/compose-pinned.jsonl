@@ -4,11 +4,11 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
-{"cmd":"select_space","index":1}
+{"cmd":"select_space","index":0}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
 {"settle":300}
 {"shot":"here"}
-{"click":{"rect":"space_rects.2"}}
+{"click":{"rect":"space_rects.1"}}
 {"settle":300}
 {"shot":"elsewhere"}

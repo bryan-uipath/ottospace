@@ -1606,7 +1606,7 @@ pub(in crate::model) mod tests {
         // Its process gone: ended. Workspace has no conversation: no chip.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!(chip(&m).map(|(_, line)| line), Some("Ended".to_string()));
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: crate::model::spaces::Owner::Home });
         assert_eq!((chip(&m), m.talk.as_ref()), (None, None));
     }
 

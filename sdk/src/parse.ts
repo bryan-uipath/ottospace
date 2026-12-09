@@ -1441,7 +1441,6 @@ function spaceRow(value: unknown, at: string): SpaceRow {
 function glyph(value: unknown, at: string): Glyph {
   const o = fields(value, at);
   switch (o.kind) {
-    case "home":
     case "tasks":
     case "name":
       return { kind: o.kind };

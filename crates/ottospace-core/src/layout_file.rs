@@ -1037,8 +1037,7 @@ mod tests {
         let file = parse(BEFORE_HOME).unwrap();
         let (r, effects) = restored(&m, file.clone(), &[], false);
         // Its tabs, the empty one too, are a workspace's, where the first space was; Home holds none.
-        let home = ("Home".to_string(), vec![]);
-        assert_eq!(row(&r), [home, ("Workspace".into(), vec![0, 1]), ("fix zoom".into(), vec![2])]);
+        assert_eq!(row(&r), [("Workspace".to_string(), vec![0, 1]), ("fix zoom".into(), vec![2])]);
         let book = &r.workbooks.list[0];
         assert_eq!((book.name.as_str(), book.tabs.len(), valid(&book.uid), book.kept), ("Workspace", 0, true, true));
         // Selected, as it was, with its tab, its split and its terminals.
@@ -1077,7 +1076,7 @@ mod tests {
         task(&mut m, "fix zoom");
         let (r, _) = restored(&m, file.clone(), &[], false);
         // The empty tab was on show: Home is. No workspace is made for nothing.
-        assert_eq!(row(&r), [("Home".to_string(), vec![]), ("fix zoom".into(), vec![0])]);
+        assert_eq!(row(&r), [("fix zoom".to_string(), vec![0])]);
         assert_eq!((r.space(), r.workbooks.list.len(), r.home(&[]).is_some()), (&Owner::Home, 0, true));
         // No tab at all: Home alone.
         let (r, _) = restored(&Model::default(), Layout { tabs: Vec::new(), spaces: Vec::new(), ..file }, &[], false);
@@ -1087,7 +1086,7 @@ mod tests {
     #[test]
     fn home_on_show_comes_back_and_a_tab_of_no_space_goes_to_the_workspace_selected_last() {
         let mut m = workspace();
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(m.space(), &Owner::Home);
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         assert_eq!((file.home, file.selected, file.tabs.len()), (true, None, 3));
@@ -1098,11 +1097,11 @@ mod tests {
         let mut gone = Model::default();
         gone.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         gone.update(restore(Layout { home: false, selected: Some(0), ..file.clone() }).sent_by(Origin::System));
-        assert_eq!(row(&gone), [("Home".to_string(), vec![]), ("Workspace 2".into(), vec![0, 1, 2])]);
+        assert_eq!(row(&gone), [("Workspace 2".to_string(), vec![0, 1, 2])]);
         // Home on show and no workspace left either: one is made, kept like any other.
         let mut none = Model::default();
         none.update(restore(file).sent_by(Origin::System));
-        assert_eq!(row(&none), [("Home".to_string(), vec![]), ("Workspace 2".into(), vec![0, 1, 2])]);
+        assert_eq!(row(&none), [("Workspace 2".to_string(), vec![0, 1, 2])]);
         assert_eq!((none.workbooks.list.len(), none.tab_panes()[3].len()), (1, 0));
     }
 
@@ -1141,8 +1140,8 @@ mod tests {
         (file.spaces, file.selected, file.home) = (Vec::new(), Some(2), false);
         let (r, _) = restored(&m, file, &[], false);
         let order: Vec<&str> = r.tabs.iter().map(|tab| tab.title.as_str()).collect();
-        assert_eq!((order, r.tabs[r.active].title.as_str()), (vec!["a", "e", "b", "d", "c", "Home"], "d"));
-        let spaces = [("Home", vec![]), ("Workspace", vec![0, 1]), ("two", vec![2, 3]), ("one", vec![4])];
+        assert_eq!((order, r.tabs[r.active].title.as_str()), (vec!["a", "e", "b", "d", "c", "Welcome"], "d"));
+        let spaces = [("Workspace", vec![0, 1]), ("two", vec![2, 3]), ("one", vec![4])];
         assert_eq!(row(&r), spaces.map(|(name, tabs)| (name.to_string(), tabs)));
     }
 
@@ -1177,8 +1176,8 @@ mod tests {
         let mut m = workspace();
         m.update(Action::NewTab); // the task's second tab
         m.update(Action::SelectTab { index: 2 });
-        m.update(Action::SpaceSelect { index: 1 });
-        m.update(Action::SpaceHide { index: Some(2) });
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceHide { index: Some(1) });
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
         let kinds: Vec<(&str, bool, Option<usize>)> =
             file.spaces.iter().map(|space| (space.kind.as_str(), space.hidden, space.tab)).collect();
@@ -1186,7 +1185,7 @@ mod tests {
         assert_eq!(kinds, [("workspace", false, None), ("workbook", false, Some(1)), ("task", true, Some(2))]);
         let (mut r, _) = restored(&m, file.clone(), &[], false);
         assert_eq!(write(&r.layout_file(&[], &[], 0)), write(&file));
-        assert_eq!((r.shown_spaces().len(), r.talk.is_none()), (2, true));
+        assert_eq!((r.shown_spaces().len(), r.talk.is_none()), (1, true));
         // Opened again, it shows the tab it showed last, its chat as the drawer was.
         r.update(Action::TaskTalk { id: 1 });
         assert_eq!((r.active, r.talk.as_ref().map(|talk| talk.open)), (2, Some(true)));
@@ -1209,7 +1208,7 @@ mod tests {
         // The workspace's tabs first, then the task's space; Home's own tab after all.
         let (tab, book) = (|title: &str, of| (title.to_string(), of), Owner::Workbook { id: 1 });
         let task = tab("fix zoom", Owner::Task { id: 1 });
-        assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Home", Owner::Home)]);
+        assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Welcome", Owner::Home)]);
         // The section stays shut: a restore (no user's act) opens no overlay.
         assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, None));
         // As written, but the section and the drawer, shut.
@@ -1640,7 +1639,7 @@ mod tests {
         let again = r.settings_pane.unwrap_or_default();
         assert!(effects.contains(&Effect::EditSettings { pane: again }) && effects.contains(&Effect::Opened(again)));
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::History { .. })), "{effects:?}");
-        assert_eq!(r.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(), ["Tab 1", "Settings", "Home"]);
+        assert_eq!(r.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(), ["Tab 1", "Settings", "Welcome"]);
         // ⌘, brings it forward: no second one.
         r.update(Action::SelectTab { index: 0 });
         assert_eq!((r.update(Action::EditSettings), r.tabs.len(), r.active), (vec![], 3, 1));

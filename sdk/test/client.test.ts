@@ -31,9 +31,8 @@ test("state: the typed snapshot is the whole reply", async () => {
     assert.deepEqual(start.state.panes, []);
     // Home alone: no tab, and none on show.
     assert.deepEqual([start.state.tabs, start.state.active], [[], null]);
-    assert.deepEqual(start.spaces, [
-      { of: { kind: "home" }, hidden: false, selected: true, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
-    ]);
+    // Home is off the top row: no space on it.
+    assert.deepEqual(start.spaces, []);
     assert.equal(start.notice, null);
     // No pane: the home screen, with nothing on it yet.
     assert.deepEqual(start.home?.nodes, []);
@@ -202,14 +201,14 @@ test("tasks: add, list, open", async () => {
     assert.deepEqual(inbox.map((row) => [row.id, row.group]), [[2, "needs_you"], [3, "captured"], [1, "captured"]]);
     assert.equal((await client.state()).needs_you, 1);
 
-    // Opening a task opens its space: one empty tab, after Home, selected.
+    // Opening a task opens its space: one empty tab, selected.
     const opened = await otto.tasks.open(urgent.id);
     const space = { kind: "task", id: urgent.id } as const;
     assert.deepEqual(opened.state.tabs, [{ id: 1, title: "Review the client", space }]);
-    assert.deepEqual(opened.spaces.map((row) => [row.of, row.selected]), [[{ kind: "home" }, false], [space, true]]);
+    assert.deepEqual(opened.spaces.map((row) => [row.of, row.selected]), [[space, true]]);
     // Hidden, it leaves the row and its tab stays.
     const hidden = await client.hideSpace();
-    assert.deepEqual(hidden.spaces.map((row) => [row.hidden, row.selected]), [[false, true], [true, false]]);
+    assert.deepEqual(hidden.spaces.map((row) => [row.hidden, row.selected]), [[true, false]]);
     assert.deepEqual([hidden.state.tabs.length, hidden.state.active], [1, null]);
     assert.equal(typeof opened.state.tasks.list[1]?.colour, "number");
     assert.equal(opened.badges[String(urgent.id)], "RT");

@@ -276,7 +276,7 @@ impl Gen<'_> {
             2 => ReorderItem::Project { path: self.project_path() },
             _ => {
                 let shown: Vec<Owner> = self.m.shown_spaces().iter().map(|space| space.of.clone()).collect();
-                let of = if self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
+                let of = if shown.is_empty() || self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
                 ReorderItem::Space { of }
             }
         }
@@ -3142,7 +3142,7 @@ fn check_filed(m: &Model) -> Result<(), String> {
 
 /// The workbooks are by name, or each has its own place, in order: none lost or doubled by a drag;
 /// the top row in that order.
-/// A drag in flight carries a row listed or a space shown (not Home's), to a place among them.
+/// A drag in flight carries a row listed or a space shown, to a place among them.
 fn check_reorder(m: &Model) -> Result<(), String> {
     let orders: Vec<Option<u32>> = m.workbooks.list.iter().map(|book| book.order).collect();
     let by_name = orders.iter().all(Option::is_none);
@@ -3168,7 +3168,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
         }
         ReorderItem::Space { of } => {
             let shown = m.shown_spaces().iter().any(|space| space.of == *of);
-            ensure!(shown && *of != Owner::Home && *to >= 1, "a drag carries space {of:?} to {to}");
+            ensure!(shown, "a drag carries space {of:?} to {to}");
             m.shown_spaces().len()
         }
         ReorderItem::Repo { path } => {
@@ -8856,7 +8856,7 @@ fn seed_43608_a_closing_workspace_gives_way_to_the_main_windows_tab() {
         Action::Open { kind: app(12), axis: Axis::Right, beside: None }.into(),
         Action::SetDisplays { displays: vec![d("d1", 0.), d("d2", 1728.)], main: Some("d1".into()) }
             .sent_by(Origin::System),
-        Action::SpaceHide { index: Some(1) }.into(),
+        Action::SpaceHide { index: Some(0) }.into(),
         Action::EditSettings.into(),
         Action::NewTab.into(),
         Action::TabOut { tab: None }.into(),
@@ -10257,7 +10257,7 @@ fn seed_983_a_clients_hide_leaves_the_close_question_to_the_user() {
     let running = |pane| Running { pane, program: None, background: false };
     replay(&[
         by(Origin::User, Action::Open { kind: slack(3), axis: Axis::Right, beside: None }),
-        by(Origin::User, Action::SpaceHideAsked { index: Some(1), running: (1..5).map(running).collect() }),
+        by(Origin::User, Action::SpaceHideAsked { index: Some(0), running: (1..5).map(running).collect() }),
         by(Origin::Socket, Action::SpaceHide { index: None }),
     ])
     .unwrap();
@@ -10300,7 +10300,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
         Action::SelectTab { index: 1 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         restore_tasks("[]", 4294967295).sent_by(Origin::System),
-        Action::SpaceHideAsked { index: Some(1), running: vec![] }.into(),
+        Action::SpaceHideAsked { index: Some(0), running: vec![] }.into(),
         by(
             Origin::System,
             Action::OpenFile {
@@ -10538,7 +10538,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
         by(Origin::System, Action::ListenFixture),
         Action::ListenStart { source: crate::listen::Source::Pane(3), mic: false, id: "t2".into(), at: 0 }.into(),
         by(Origin::System, Action::ToggleKeys),
-        Action::SpaceHide { index: Some(1) }.into(),
+        Action::SpaceHide { index: Some(0) }.into(),
         by(Origin::Socket, Action::Tick { now: 60000 }),
     ])
     .unwrap();
@@ -10643,7 +10643,7 @@ fn seed_28003_a_stray_tab_goes_to_a_bound_workspaces_task() {
         Action::WorkbookNew { uid: "00000000000000a2".into() }.into(),
         Action::WorkbookKeep { workbook: 2 }.into(),
         by(Origin::System, Action::SetRepos { repos: vec![repo] }),
-        Action::SpaceSelect { index: 1 }.into(),
+        Action::SpaceSelect { index: 0 }.into(),
         by(Origin::System, Action::SpaceHideAsked { index: None, running: vec![] }),
         Action::PaletteTasks.into(),
         Action::PaletteChoose { index: None }.into(),

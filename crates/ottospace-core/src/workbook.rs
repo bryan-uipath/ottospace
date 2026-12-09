@@ -1793,10 +1793,10 @@ mod tests {
         assert_eq!((space(&m), m.workbooks.offered()), ((Owner::Workbook { id: 3 }, true, 1), None));
         assert_eq!((names(&m), m.mark_input.is_none()), (vec!["Workspace 2", "Workspace 3", "Workspace 4"], true));
         let row: Vec<String> = m.spaces().iter().map(|space| m.space_title(&space.of)).collect();
-        assert_eq!(row, ["Home", "Workspace 2", "Workspace 3", "Workspace 4"]);
+        assert_eq!(row, ["Welcome", "Workspace 2", "Workspace 3", "Workspace 4"]);
         // No tab was taken or recorded: the first workspace's is as it was, and no file holds one.
         assert!(m.workbooks.list.iter().all(|book| book.tabs.is_empty() && book.live.is_empty()));
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         assert_eq!((m.tabs[0].id, m.layout.clone(), m.panes.clone()), before);
         // The lowest number free, once the delete can no longer be taken back; a file's name used
         // again, or one that is no file name: nothing.
@@ -1823,7 +1823,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         // × takes it off the row: its pane stays, and its row opens it as it was.
         m.update(Action::SpaceHide { index: None });
-        assert_eq!((m.space(), m.shown_spaces().len(), m.panes.len()), (&Owner::Home, 1, 1));
+        assert_eq!((m.space(), m.shown_spaces().len(), m.panes.len()), (&Owner::Home, 0, 1));
         assert_eq!(m.workbook_rows().iter().map(|row| row.summary.as_str()).collect::<Vec<_>>(), ["no saved tabs"]);
         m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
         assert_eq!((m.space(), m.focused, m.tabs.len()), (&Owner::Workbook { id: 1 }, Some(1), 2));
@@ -2205,7 +2205,7 @@ mod tests {
         let row = &m.workbook_rows()[0];
         assert_eq!((row.summary.as_str(), row.open, row.tab), ("2 tabs · 2 terminals · Slack", true, Some(1)));
         // A workbook of more than one tab names neither of its open tabs: those keep their titles.
-        assert_eq!(m.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(), ["Tab 1", "Tab 2", "Home"]);
+        assert_eq!(m.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(), ["Tab 1", "Tab 2", "Welcome"]);
         // Saving the second tab updates its own place, not the first.
         m.update(Action::SelectTab { index: 1 });
         m.update(Action::Split { axis: Down, kind: Kind::Terminal });
@@ -2232,7 +2232,7 @@ mod tests {
         let titles: Vec<&str> = m.tabs.iter().map(|tab| tab.title.as_str()).collect();
         // After the open one, in its space; Home's own tab after all. The first tab saved
         // into a workspace is kept under the workspace's name.
-        assert_eq!((titles, m.active, m.tabs.len()), (vec!["Tab 2", "DRI", "Home"], 1, 3));
+        assert_eq!((titles, m.active, m.tabs.len()), (vec!["Tab 2", "DRI", "Welcome"], 1, 3));
         assert_eq!(effects.len(), 2, "{effects:?}");
         assert!(
             matches!(&effects[1], Effect::HostWindow { into: Some(_), name, .. } if name == "Slack"),
@@ -2249,7 +2249,7 @@ mod tests {
         assert_eq!((m.space(), m.tabs.len()), (&Owner::Home, 1));
         m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
         let titles: Vec<&str> = m.tabs.iter().map(|tab| tab.title.as_str()).collect();
-        assert_eq!((titles, m.active), (vec!["DRI", "Tab 2", "Home"], 0));
+        assert_eq!((titles, m.active), (vec!["DRI", "Tab 2", "Welcome"], 0));
         let row = &m.workbook_rows()[0];
         assert_eq!((row.tabs[0].tab, row.tabs[1].tab), (Some(m.tabs[0].id), Some(m.tabs[1].id)));
         // One tab alone, by its place.
@@ -2388,7 +2388,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         // A client's × hides it, and closes nothing: it stays listed.
         m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
-        assert_eq!((names(&m), m.workbooks.offered(), shown(&m)), (vec!["Workspace 2"], None, 1));
+        assert_eq!((names(&m), m.workbooks.offered(), shown(&m)), (vec!["Workspace 2"], None, 0));
         m.update(Action::WorkbookOpen { workbook: 1, tab: None, home: None });
         // The user's: off the list, Undo offered; its terminal runs on meanwhile.
         let effects = m.update(Action::SpaceHide { index: None });
@@ -2398,7 +2398,7 @@ mod tests {
         assert!(m.workbook_rows().is_empty() && m.workbooks.stored().next().is_none());
         // Its name is the undo's while it is offered: + takes the next.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(names(&m), ["Workspace 3"]);
         // A client's undo is refused; the user's brings it back, selected, its terminal there.
         m.update(Action::WorkbookUndo.sent_by(Origin::Socket));

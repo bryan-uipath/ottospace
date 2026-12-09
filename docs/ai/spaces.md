@@ -97,11 +97,13 @@ need to persist by default. maybe we need a way to differentiate persisted vs no
 
 ## Home (built)
 
-The owner: Home is the first item of the top row, a house with no word and no ×. It never holds a
-pane: what you open there gets its own workspace.
+The owner: Home is the welcome screen, off the top row (it was its first item, a house, until the
+owner asked for it in the palette alone). It never holds a pane: what you open there gets its own
+workspace.
 
-- **Home** (`Owner::Home`) is always first and never hidden, in no file and not in the section.
-  ⌘⌃1, "Go to Home" in the palette and the View menu select it. It holds one fixed empty tab of
+- **Home** (`Owner::Home`) is first in `spaces` and never hidden, but not on the row
+  (`shown_spaces`, `space_rows`), in no file and not in the section. "Go to Welcome" in the
+  palette and the View menu shows it, as does closing the last space. It holds one fixed empty tab of
   its own (`HOME_TAB`), its screen: the home screen (tasks that need you, the nodes, the key
   caps). The state leaves that tab out of `tabs` and says `active: null` there.
 - **The user's act on Home makes a workspace.** A pane put there, ⌘T, a Repos click: a NEW

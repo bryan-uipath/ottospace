@@ -3,7 +3,7 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-shift-s","as":"user"}
 {"click":"top:new_workspace"}
-{"click":"space:0"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"shot":"at-rest"}
 {"hover":"workbook:1","at":[0.3,0.3]}
 {"shot":"hover"}

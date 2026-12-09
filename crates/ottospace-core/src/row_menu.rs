@@ -817,7 +817,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::WorkbookNew { uid: UID.into() });
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::ToggleVisual);
         // The sidebar open beside it, as before overlays (a toggle now closes it or takes no keys).
         m.sidebar = Some(Section::Workbook);

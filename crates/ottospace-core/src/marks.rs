@@ -1809,7 +1809,7 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         open(&mut m, Kind::Terminal);
         mark(&mut m, MarkOf::Tab(None), &[]);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(m.tab_task(), None);
         // Open in the background: going there shows its tab, the task's.
         go(&mut m, "fix zoom");

@@ -468,7 +468,7 @@ export interface Tab {
   space: Owner;
 }
 
-/** Whose a space of the top row is: Home (always first; it holds no tab and no pane), a task's, a session's that is no task's, a workspace of the user's (`workbook`: the name it had). */
+/** Whose a space is: Home (the welcome screen, off the top row; it holds no tab and no pane), a task's, a session's that is no task's, a workspace of the user's (`workbook`: the name it had). */
 export type Owner =
   | { kind: "home" }
   | { kind: "task"; id: TaskId }
@@ -503,8 +503,8 @@ export interface SpaceRow {
   kept: boolean;
 }
 
-/** A top-row item's glyph: Home's house, a task's badges, the icon of the one app pane a workspace of no task holds alone (by the app's name), or the name alone (a workspace's quiet dot). */
-export type Glyph = { kind: "home" } | { kind: "tasks" } | { kind: "app"; name: string } | { kind: "name" };
+/** A top-row item's glyph: a task's badges, the icon of the one app pane a workspace of no task holds alone (by the app's name), or the name alone (a workspace's quiet dot). */
+export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: "name" };
 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
@@ -1666,7 +1666,7 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
-  /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown (Home at 0). Only the user drags one. */
+  /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;
   /** "Copied 3 lines", while it shows. */
   clip: Clip | null;
@@ -2397,7 +2397,7 @@ export interface HomeDrawn {
   panel: Rect;
   /** Each node's click target, by task id. */
   nodes: Record<string, Rect>;
-  /** The heading over the key caps: "Home" on Home, null in a workspace's empty tab. */
+  /** The heading over the key caps: "Welcome" on Home, null in a workspace's empty tab. */
   heading: string | null;
   /** How often lattice lines were built and painted. */
   lattice_builds: number;
@@ -2689,7 +2689,7 @@ export interface Snapshot {
     controls: Record<string, Rect> | null;
   };
   /** The right drawer: where its conversation is drawn, each agent by task id (a session's: `<runner>:<id>`), and why no agent runs for the conversation on show. */
-  /** The top row's spaces in order, hidden ones too: Home first, with no tabs. */
+  /** The top row's spaces in order, hidden ones too. Not Home: it is off the row. */
   spaces: SpaceRow[];
   /** Each live task's badge letters, by task id: the same on the bar, its panes, its row and the rail. */
   badges: Record<string, string>;

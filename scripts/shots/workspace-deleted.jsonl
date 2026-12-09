@@ -2,7 +2,7 @@
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}
-{"click":"space:0"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"section","section":"workbook"}
 {"cmd":"key","keys":"cmd-ctrl-e","as":"user"}
 {"cmd":"key","keys":"j j","as":"user"}

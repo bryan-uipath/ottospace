@@ -628,7 +628,7 @@ mod tests {
         let first = main_id(&m);
         m.update(Action::KeyWindow { tab: first });
         // Another workspace, its only tab a terminal, folded out over the first.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::NewEmptyTab);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let (second, space) = (id(&m), m.tabs[m.active].space.clone());
@@ -948,14 +948,14 @@ mod tests {
     fn main_elsewhere(m: &mut Model) {
         let out = id(m);
         m.update(Action::KeyWindow { tab: main_id(m) });
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::KeyWindow { tab: out });
     }
 
     #[test]
     fn a_new_task_from_the_window_out_joins_its_workspace() {
         let mut m = two();
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::NewEmptyTab);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let of = m.tabs[m.active].space.clone();
@@ -975,7 +975,7 @@ mod tests {
     #[test]
     fn a_draft_from_the_box_of_the_window_out_starts_its_task_where_the_user_is() {
         let mut m = two();
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::NewEmptyTab);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let of = m.tabs[m.active].space.clone();
