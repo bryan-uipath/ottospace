@@ -1,9 +1,8 @@
-# Shell lines as activity in the code city (`code_city`): one task's agent replays
+# Shell lines as activity in the code city: one task's agent replays
 # city-shell/fixtures: `cd <checkout> && ls m1/core` (`folder`: over that folder's plinth, its
 # cone on it, pulsing), then `cd <checkout> && git status` (`shell`: no path named, hovering over
 # the city, its icon pulsing). Made-up repository. Waits by time, not by the cone: a base
 # that does not place a shell line takes the same two pictures.
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

@@ -15,6 +15,15 @@ pub(crate) const SHELLS_ALONE: &str = "only the page says where it went";
 /// The longest address typed: a browser's own limit is near this.
 const MAX_ADDRESS: usize = 8192;
 
+/// A page of ottospace's own in a pane (`Kind::Page`): where its file is, the shell resolves and
+/// checks; it loads nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum Page {
+    /// A routine run's `report.html` (`routines::report_path`).
+    Report { task: crate::tasks::TaskId },
+}
+
 /// A step through a page's history, or a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,20 +92,28 @@ pub fn address(typed: &str) -> Option<String> {
 }
 
 impl Model {
-    /// The user's ⌘B (or the picker's Web page, `axis` its way): a web pane beside the focused
-    /// one, its address to type. On a web pane: that pane's address.
+    /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
+    /// type. ⌘B on a web pane: that pane's address.
     pub(crate) fn web_new(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if let Some(id) = web(self) {
+        if axis == crate::layout::Axis::Right
+            && !self.talk_typing_free()
+            && let Some(id) = web(self)
+        {
             return self.web_address_edit(id, effects);
         }
         self.web_beside(axis, effects);
     }
 
+    /// A conversation has the keys, no key reference over it: ⌘B there opens a new page, which takes them.
+    fn talk_typing_free(&self) -> bool {
+        self.mode() == super::Mode::Talk && !self.keys
+    }
+
     /// A new web pane `axis` of the focused one (the picker's Web page, always), its address to type.
     pub(crate) fn web_beside(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if !self.mark_input_may_start() {
+        if !self.mark_input_may_start() && !self.talk_typing_free() {
             return;
         }
         // The focused web pane's profile: a page beside a work page logs in as work.
@@ -104,6 +121,25 @@ impl Model {
         self.open(Kind::Web { url: String::new(), profile }, axis, None, effects);
         if let Some(id) = web(self) {
             self.web_address_edit(id, effects);
+        }
+    }
+
+    /// The user's ⌥⌘I or ⌥⌘⇧I: the focused page's DevTools in a pane `axis` of it, or the one open
+    /// already focused. On a DevTools pane: its page, focused. A page with no address has none.
+    pub(crate) fn web_tools(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let Some(focused) = self.focused else { return };
+        match self.pane(focused).map(|p| &p.kind) {
+            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+            Some(Kind::Web { url, .. }) if !url.is_empty() => {
+                let tools = Kind::WebTools { of: focused };
+                match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
+                    Some(open) => self.focus(open, effects),
+                    None => {
+                        self.open(tools, axis, Some(focused), effects);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -179,6 +215,37 @@ impl Model {
         }
     }
 
+    /// The pane showing `page`: one on show first. Not a closing workspace's.
+    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+        let on = |p: &&super::Pane| matches!(&p.kind, Kind::Page { page: of } if of == page) && !self.in_closing(p.id);
+        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+        let shown = self.shown_panes();
+        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+    }
+
+    /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
+    /// has an HTML one.
+    pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
+        let Page::Report { task } = &page;
+        if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
+            return;
+        }
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        match self.page_pane(&page) {
+            Some(id) => self.focus(id, effects),
+            None => drop(self.open(Kind::Page { page }, crate::layout::Axis::Right, None, effects)),
+        }
+    }
+
+    /// What a page's header says in place of an address: `report · made-up-ci`.
+    pub fn page_title(&self, page: &Page) -> String {
+        let Page::Report { task } = page;
+        let run = self.tasks.get(*task);
+        let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
+        format!("report · {name}")
+    }
+
     /// An address typed for a pane that closed meanwhile: the typing ends.
     pub(crate) fn settle_web_address(&mut self) {
         if let Some(MarkInput::Address { pane, .. }) = &self.mark_input
@@ -192,6 +259,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Axis;
     use crate::model::{Action, Origin};
 
     fn web(m: &mut Model) -> PaneId {
@@ -284,8 +352,9 @@ mod tests {
     fn the_users_key_opens_a_web_pane_with_its_address_to_type() {
         let mut m = Model::default();
         let before = m.panes.len();
-        assert_eq!(m.refusal(&Action::WebNew, Origin::Socket), Some(USERS_ALONE));
-        m.update(Action::WebNew);
+        let right = Action::WebNew { axis: Axis::Right };
+        assert_eq!(m.refusal(&right, Origin::Socket), Some(USERS_ALONE));
+        m.update(right.clone());
         assert_eq!(m.panes.len(), before + 1);
         let pane = m.focused.unwrap_or_default();
         assert_eq!(url(&m, pane).as_deref(), Some(""));
@@ -293,7 +362,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("example.com".into()) });
         assert!(m.update(Action::MarkSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
         // Again on the web pane: its address, no other pane.
-        m.update(Action::WebNew);
+        m.update(right);
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
         m.update(Action::MarkCancel);
         // The picker's Web page on a web pane: a new pane, always.
@@ -302,12 +371,92 @@ mod tests {
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
         m.update(Action::MarkCancel);
-        // Off: none.
-        let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
-        m.update(Action::SetFeatures { features: off });
-        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
-        m.update(Action::WebNew);
-        assert_eq!(m.panes.len(), before + 2);
+        // ⌘⇧B on a web pane: a page below it, not its address.
+        let on = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let new = m.focused.unwrap_or_default();
+        let below = |tree: &crate::layout::Node| on.is_some_and(|on| tree.is_split(on, new, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(below)), (before + 3, true));
+        m.update(Action::MarkCancel);
+        // ⌘⇧B on another pane: a web pane below it.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let term = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let below = m.focused.unwrap_or_default();
+        let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
+        m.update(Action::MarkCancel);
+    }
+
+    #[test]
+    fn the_users_key_opens_a_web_pane_while_a_conversation_has_the_keys() {
+        for axis in [Axis::Right, Axis::Down] {
+            let mut m = Model::default();
+            let talk = |m: &mut Model| {
+                let task = crate::talk::Subject::Task(1);
+                (m.talk, m.agents) =
+                    (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+            };
+            talk(&mut m);
+            assert_eq!(m.mode(), crate::model::Mode::Talk);
+            let before = m.panes.len();
+            m.update(Action::WebNew { axis });
+            let pane = m.focused.unwrap_or_default();
+            assert_eq!((m.panes.len(), url(&m, pane).as_deref()), (before + 1, Some("")), "{axis:?}");
+            assert_eq!(
+                (m.field().map(|(of, _)| of), m.mode()),
+                (Some("address"), crate::model::Mode::Mark),
+                "{axis:?}"
+            );
+            // The keys stay with the page, not the conversation.
+            m.update(Action::MarkCancel);
+            assert_eq!(m.mode(), crate::model::Mode::Normal, "{axis:?}");
+            // The conversation's keys again, a web pane focused: a new page, not that one's address.
+            talk(&mut m);
+            m.update(Action::WebNew { axis });
+            assert_ne!(m.focused, Some(pane), "{axis:?}");
+            assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")), "{axis:?}");
+            m.update(Action::MarkCancel);
+            // Under the key reference: none.
+            talk(&mut m);
+            m.keys = true;
+            m.update(Action::WebNew { axis });
+            assert_eq!(m.panes.len(), before + 2, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn the_users_key_opens_a_pages_devtools_beside_it_once() {
+        let mut m = Model::default();
+        let page = web(&mut m);
+        let tools = Kind::WebTools { of: page };
+        assert_eq!(m.refusal(&Action::WebTools { axis: Axis::Down }, Origin::Socket), Some(USERS_ALONE));
+        // The key reference has the keyboard: nothing opens under it.
+        let before = m.panes.len();
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Down });
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.panes.len(), before);
+        m.update(Action::WebTools { axis: Axis::Down });
+        let open = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(open).map(|p| &p.kind), Some(&tools));
+        assert!(m.layout.as_ref().is_some_and(|tree| tree.is_split(page, open, Axis::Down, false)));
+        // Its id only in the state: never the page's address.
+        let state = serde_json::to_string(&m.pane(open).map(|p| &p.kind)).unwrap_or_default();
+        assert_eq!(state, format!(r#"{{"type":"web_tools","of":{page}}}"#));
+        // On DevTools: its page. On the page again: the DevTools open, no second.
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.focused, Some(page));
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!((m.focused, m.panes.iter().filter(|p| p.kind == tools).count()), (Some(open), 1));
+        // A page with no address yet, or no page: none.
+        m.update(Action::WebNew { axis: Axis::Right });
+        m.update(Action::MarkCancel);
+        let before = m.panes.len();
+        m.update(Action::WebTools { axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.panes.len(), before + 1);
     }
 
     #[test]

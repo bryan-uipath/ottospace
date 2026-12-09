@@ -1,6 +1,5 @@
 # A setting proposed by an agent (`settings_propose`): Decisions shows one card with the key, its
 # value now, the one proposed and the agent's reason. Nothing is written until the user's ↵.
-{"env":{"OTTOSPACE_FEATURES":"decisions,decision_sources"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"settings_propose","key":"tasks_view","value":"project","why":"Most of your open tasks have a #project: grouped by project they read as your week."}
 {"settle":300}

@@ -5,12 +5,25 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`).
-static PRESSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`), and
+/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on).
+static PRESSED: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// Comment mode's keys while registered (`EventHotKeyRef`s), to unregister them.
+static COMMENT_REFS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
 const RETURN: u32 = 1;
 const CAPTURE: u32 = 2;
+/// Esc, ↑, ↓: ids 3, 4, 5, by their key codes.
+const COMMENT: [(u32, u32); 3] = [(3, 53), (4, 126), (5, 125)];
+
+/// A key of comment mode, pressed in any app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentKey {
+    Escape,
+    Up,
+    Down,
+}
 
 #[repr(C)]
 struct EventTypeSpec {
@@ -44,6 +57,7 @@ unsafe extern "C" {
         options: u32,
         out_hot_key: *mut *mut c_void,
     ) -> i32;
+    fn UnregisterEventHotKey(hot_key: *mut c_void) -> i32;
     fn GetEventParameter(
         event: *mut c_void,
         name: u32,
@@ -138,7 +152,37 @@ pub fn register_capture(key_code: u32, modifiers: u32) -> Result<(), String> {
     register_as(CAPTURE, key_code, modifiers)
 }
 
+/// Comment mode's Esc, ↑ and ↓, from any app while it is on (`on`), given back when it ends.
+/// Not exclusive: a key another app holds is shared for the while. Main thread.
+pub fn comment_keys(on: bool) {
+    let Ok(mut refs) = COMMENT_REFS.lock() else { return };
+    for hot_key in refs.drain(..) {
+        unsafe { UnregisterEventHotKey(hot_key as *mut c_void) };
+    }
+    for (id, _) in COMMENT {
+        PRESSED[id as usize - 1].store(false, Relaxed);
+    }
+    if on {
+        for (id, key_code) in COMMENT {
+            if let Ok(hot_key) = register_ref(id, key_code, 0, 0) {
+                refs.push(hot_key as usize);
+            }
+        }
+    }
+}
+
+/// The comment key pressed since the last call, if one was.
+pub fn take_comment_key() -> Option<CommentKey> {
+    let keys = [CommentKey::Escape, CommentKey::Up, CommentKey::Down];
+    COMMENT.iter().zip(keys).find(|((id, _), _)| PRESSED[*id as usize - 1].swap(false, Relaxed)).map(|(_, key)| key)
+}
+
 fn register_as(id: u32, key_code: u32, modifiers: u32) -> Result<(), String> {
+    const EXCLUSIVE: u32 = 1; // kEventHotKeyExclusive
+    register_ref(id, key_code, modifiers, EXCLUSIVE).map(drop)
+}
+
+fn register_ref(id: u32, key_code: u32, modifiers: u32, options: u32) -> Result<*mut c_void, String> {
     // 'keyb' / kEventHotKeyPressed
     let pressed = EventTypeSpec { class: 0x6b65_7962, kind: 5 };
     unsafe {
@@ -154,13 +198,12 @@ fn register_as(id: u32, key_code: u32, modifiers: u32) -> Result<(), String> {
         }
         let id = EventHotKeyId { signature: 0x6f74_746f, id }; // 'otto'
         let mut hot_key = std::ptr::null_mut();
-        const EXCLUSIVE: u32 = 1; // kEventHotKeyExclusive
-        let status = RegisterEventHotKey(key_code, modifiers, id, target, EXCLUSIVE, &mut hot_key);
+        let status = RegisterEventHotKey(key_code, modifiers, id, target, options, &mut hot_key);
         if status != 0 {
             return Err(format!("the key is taken by another app (status {status})"));
         }
+        Ok(hot_key)
     }
-    Ok(())
 }
 
 /// True once per press of the return key since the last call.

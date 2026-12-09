@@ -13,15 +13,21 @@ impl Model {
         if !self.features.on(Feature::PlaceBox) || self.welcome() {
             return None;
         }
-        let at = self.main_at();
+        let at = self.active;
         let tab = self.tabs.get(at)?;
         let empty = match self.tree_at(at) {
             None => tab.space != Owner::Home,
             Some(_) => {
-                self.tab_panes().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
+                self.tab_leaves().get(at).is_some_and(|panes| matches!(panes[..], [pane] if self.lone_empty(pane)))
             }
         };
-        empty.then_some(tab.id)
+        // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
+        // undone Done's. Not an empty place, or the box would open over it.
+        let filling = self.features.on(Feature::PaneTabs)
+            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+            && self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
+            && self.annotated().is_none();
+        (empty && !filling).then_some(tab.id)
     }
 
     /// The line put aside at an empty place's foot, as its blurred box shows it.
@@ -33,29 +39,33 @@ impl Model {
     /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
         let here = self.box_place();
-        self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
+        // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
+        let own = self.compose_centred && !self.edits_compose();
+        own && self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
     pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
-        let only_bar =
-            matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar | Action::WorkbookAddTab { .. });
+        let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
         let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. });
         (action.for_panes() && !only_bar) || fills
     }
 
     /// The user arrived at an empty place: its box opens at its foot, with the line put aside
-    /// there before. Once per arrival: after Esc it stays blurred until the user asks.
-    pub(super) fn settle_place_box(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
-        // A tab out has the keyboard: the main window's empty tab is arrived at once it comes back.
-        if self.away.is_some() {
-            return;
-        }
+    /// there before. Once per arrival: after Esc it stays blurred until the user asks. True: it
+    /// opened the box. `opened`: this step's earlier call did.
+    pub(super) fn settle_place_box(&mut self, origin: Origin, opened: bool, effects: &mut Vec<Effect>) -> bool {
         let here = self.box_place();
         if here == self.place_seen {
-            return;
+            return false;
         }
-        self.place_seen = here;
+        let left = std::mem::replace(&mut self.place_seen, here);
+        // The place filled in the step that opened its box (a conversation's pane, `pane_tabs`): the
+        // box is put aside. Not one the user has typed in since, nor one moved away from (pinned).
+        let on_show = self.tabs.get(self.active).map(|tab| tab.id);
+        if opened && here.is_none() && on_show == left {
+            self.put_compose_aside();
+        }
         // Only the user's own move takes the keyboard, and only from nothing else holding it.
         let free = self.compose.is_none()
             && self.mode() == Mode::Normal
@@ -66,7 +76,9 @@ impl Model {
             self.by_user = true;
             self.open_box(String::new(), true, effects);
             self.by_user = false;
+            return true;
         }
+        false
     }
 }
 
@@ -80,7 +92,8 @@ mod tests {
     /// A workspace with one terminal, on show.
     fn workspace() -> Model {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all() });
+        // Top-row tabs: with tabs in panes a new tab is one in a pane.
+        m.update(Action::SetFeatures { features: Features::all().with(crate::features::Feature::PaneTabs, false) });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         assert!(m.box_place().is_none() && m.compose.is_none());
         m
@@ -92,6 +105,18 @@ mod tests {
 
     fn line(m: &Model) -> Option<String> {
         m.compose_line().cloned()
+    }
+
+    /// A place filled later (a window arriving, a client's pane): the box the user types in stays.
+    #[test]
+    fn a_later_fill_leaves_the_box_the_user_types_in() {
+        let mut m = workspace();
+        m.update(Action::NewEmptyTab);
+        typed(&mut m, "half a thought");
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::Socket));
+        assert!(m.box_place().is_none(), "filled");
+        assert_eq!(line(&m).as_deref(), Some("half a thought"));
+        assert!(m.compose.is_some());
     }
 
     /// The user's ⌘T arrives at an empty place: the box is open at its foot, typing.
@@ -173,12 +198,26 @@ mod tests {
         assert!(!m.drawer_open && !m.talk.as_ref().is_some_and(|talk| talk.open));
     }
 
-    /// Adding the tab to a workbook changes only the bar: the box keeps its line.
+    /// A new pane tab over a task's conversation is an empty place: the box opens at its foot.
+    #[test]
+    fn a_pane_tab_over_a_conversation_opens_the_box() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, true) });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeSubmit { open: true });
+        assert!(m.compose.is_none(), "its conversation fills its workspace");
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::PaneTabNew);
+        assert!(m.compose_placed());
+    }
+
+    /// Closing the bar changes only the bar: the box keeps its line.
     #[test]
     fn a_bar_only_action_keeps_the_line() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
         typed(&mut m, "keep");
-        assert_eq!(m.beside_box(&Action::WorkbookAddTab { workbook: 1, cwds: vec![], histories: vec![] }), Some(false));
+        assert_eq!(m.beside_box(&Action::CloseSidebar), Some(false));
     }
 }

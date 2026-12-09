@@ -1,0 +1,18 @@
+# The task header as the page draws it (`web_conversation`, mockup §7; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): running (a skill), needing you (a question),
+# collapsed (⌘⇧A). The stand-in `claude` replays chat-page-head/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"record the task fill >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"sleep_ms":6500}
+{"shot":"running"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"settle":1500}
+{"shot":"needs-you"}
+{"cmd":"key","keys":"cmd-shift-a","as":"user"}
+{"settle":1000}
+{"shot":"collapsed"}

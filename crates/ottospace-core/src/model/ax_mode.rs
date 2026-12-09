@@ -11,7 +11,8 @@ use crate::features::Feature;
 impl Model {
     /// After every step (`origin`: whose it was; `sneak_was`: sneak mode was on before it): an
     /// app has a mode entry only while a reason holds. The user's own sneak entry on an app pane is
-    /// its app's reason, while the mode lasts and the pane is there; a client's is none. A new
+    /// its app's reason, while the mode lasts and the pane is there; a client's is none. So is each
+    /// app the user's comment mode went over, while it lasts. A new
     /// reason asks whether the mode is on already; one gone writes off only what ottospace wrote.
     /// With the flag off there is none.
     pub(super) fn settle_ax_mode(&mut self, origin: Origin, sneak_was: bool, effects: &mut Vec<Effect>) {
@@ -34,6 +35,13 @@ impl Model {
         {
             wanted.insert(pid, (name.clone(), mode, vec![Reason::Sneak]));
         }
+        // The user's comment mode: each app it went over (comment actions are the user's alone).
+        let commented = self.comment.as_ref().map(|comment| &comment.apps).into_iter().flatten();
+        for (&pid, (name, bundle, family)) in commented.filter(|_| self.features.on(Feature::AxMode)) {
+            if let Some(mode) = ax_mode::profile(bundle.as_deref(), *family) {
+                wanted.entry(pid).or_insert_with(|| (name.clone(), mode, Vec::new())).2.push(Reason::Comment);
+            }
+        }
         let mut apps = Vec::new();
         for mut app in std::mem::take(&mut self.ax_mode.apps) {
             match wanted.remove(&app.pid) {
@@ -54,9 +62,15 @@ impl Model {
             self.ax_mode.checks += 1;
             let (check, count) = (self.ax_mode.checks, !self.ax_mode.wrote_off.contains(&pid));
             effects.push(Effect::AxModeCheck { pid, check, attribute, full_nodes, count });
-            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check });
+            apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check, settling: false });
         }
         self.ax_mode.apps = apps;
+        // The window under comment mode's pointer is of an app building its tree: the panel says so.
+        if let Some(comment) = &mut self.comment {
+            let pid = comment.under.as_ref().filter(|under| !under.ignored).map(|under| under.pid);
+            // Only once ottospace's write is made: a check may find it on already.
+            comment.building = pid.and_then(|pid| self.ax_mode.app(pid)).is_some_and(|app| app.settling);
+        }
     }
 
     pub(super) fn ax_mode_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -82,13 +96,18 @@ impl Model {
                 if already {
                     app.by = By::Already;
                 } else {
-                    app.by = By::Ottospace;
+                    (app.by, app.settling) = (By::Ottospace, true);
                     effects.push(write(app, true));
                 }
             }
             Action::AxModeFilled { pid, filled } => {
                 if let Some(app) = self.ax_mode.apps.iter_mut().find(|app| app.pid == pid && app.ours()) {
-                    app.filled = filled;
+                    (app.filled, app.settling) = (filled, false);
+                    // Read again even if not seen to fill: the count is of its main window, and a
+                    // slow tree may fill after the watch.
+                    if app.reasons.contains(&Reason::Comment) {
+                        self.comment_filled(pid, effects);
+                    }
                 }
             }
             // Its reason goes; the settle writes it off. The user's next sneak entry gives it again.
@@ -291,6 +310,65 @@ mod tests {
         let late = Action::AxModeChecked { pid: SLACK, check: first, already: false };
         assert_eq!(writes(&m.update(late.sent_by(Origin::System))), []);
         assert_eq!(m.ax_mode.app(SLACK).map(|app| app.by), Some(By::Checking));
+    }
+
+    /// Comment mode over a Slack window that is not in a pane: its mode goes on, the window is
+    /// read again once the tree fills, and off when the mode ends.
+    #[test]
+    fn comment_mode_over_an_electron_window_turns_its_mode_on_and_reads_it_again() {
+        use crate::capture::Source;
+        use crate::model::comment::ScreenWindow;
+        let mut m = Model::default();
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        let source = Source::App {
+            name: "Slack".into(),
+            bundle: Some("com.tinyspeck.slackmacgap".into()),
+            title: String::new(),
+        };
+        let frame = crate::ax::Frame::new(0., 0., 800., 600.);
+        let family = ax_mode::Family::Electron;
+        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family };
+        let effects = m.update(Action::CommentPoint { at: [10., 10.], window: Some(window.clone()) });
+        assert!(effects.contains(&Effect::CommentRead { window: 7, pid: SLACK, read: 1 }), "{effects:?}");
+        assert!(effects.iter().any(|e| matches!(e, Effect::AxModeCheck { pid: SLACK, .. })), "{effects:?}");
+        assert_eq!(m.ax_mode.app(SLACK).map(|app| app.reasons.clone()), Some(vec![Reason::Comment]));
+        // Which apps the pointer went over is not in the state.
+        assert_eq!(serde_json::to_value(&m.ax_mode).unwrap_or_default()["apps"], serde_json::json!([]));
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building), "checking: nothing builds yet");
+        assert_eq!(writes(&checked(&mut m, SLACK, false)), [(SLACK, true)]);
+        assert!(m.comment.as_ref().is_some_and(|c| c.building), "written: it builds");
+        // The first tree came back thin; the filled one is asked for.
+        let read = m.comment.as_ref().map_or(0, |c| c.read);
+        let root = crate::ax::Node { role: "AXWindow".into(), frame: Some(frame), ..Default::default() };
+        m.update(Action::CommentTree { window: 7, read, root, truncated: false }.sent_by(Origin::System));
+        // Read again even if the watch did not see it fill (a slow tree, another window).
+        let effects = m.update(Action::AxModeFilled { pid: SLACK, filled: false }.sent_by(Origin::System));
+        assert_eq!(effects, [Effect::CommentRead { window: 7, pid: SLACK, read: 2 }]);
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none() && !c.building));
+        // Over another app, the mode stays on: the pointer may come back.
+        let elsewhere = ScreenWindow { id: 8, pid: 9, family: ax_mode::Family::AppKit, ..window };
+        assert_eq!(writes(&m.update(Action::CommentPoint { at: [10., 10.], window: Some(elsewhere) })), []);
+        // The mode ends: off.
+        assert_eq!(writes(&m.update(Action::CommentEnd)), [(SLACK, false)]);
+        assert!(m.ax_mode.apps.is_empty());
+    }
+
+    /// An app whose mode is on already is never said to be building, nor read again.
+    #[test]
+    fn comment_mode_over_an_app_already_on_says_nothing_builds() {
+        use crate::capture::Source;
+        use crate::model::comment::ScreenWindow;
+        let mut m = Model::default();
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        let source = Source::App { name: "Slack".into(), bundle: None, title: String::new() };
+        let frame = crate::ax::Frame::new(0., 0., 800., 600.);
+        let family = ax_mode::Family::Electron;
+        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family };
+        m.update(Action::CommentPoint { at: [10., 10.], window: Some(window) });
+        let effects = checked(&mut m, SLACK, true);
+        assert_eq!(writes(&effects), []);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::CommentRead { .. })), "{effects:?}");
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building));
     }
 
     #[test]

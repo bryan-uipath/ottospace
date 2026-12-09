@@ -132,9 +132,9 @@ fn claude_asks_is_allowed_is_interrupted_and_exits() {
             "=One file changed: `src/main.rs`. See [the docs](https://example.com/docs)."
         ]
     );
-    let usage = Event::Usage { context: None, window: Some(1_000_000), cost_micro_usd: Some(12_300) };
+    let usage = Event::Usage { context: None, window: Some(1_000_000), cost_micro_usd: Some(12_300), output: None };
     assert!(first.contains(&usage), "{first:#?}");
-    assert!(first.contains(&Event::Usage { context: Some(2322), window: None, cost_micro_usd: None }));
+    assert!(first.contains(&Event::Usage { context: Some(2322), window: None, cost_micro_usd: None, output: None }));
     let Some(Event::Exited { code, signal, stderr }) = second.last() else { panic!() };
     assert_eq!((*code, *signal, stderr.text()), (Some(3), None, "fake claude: stdin closed\n"));
 
@@ -170,7 +170,12 @@ fn codex_asks_is_allowed_is_interrupted_and_exits() {
     assert!(first.iter().any(|event| matches!(event, Event::PermissionClosed { .. })));
     assert!(first.iter().any(|event| matches!(event, Event::ToolEnd { failed: false, .. })));
     assert_eq!(texts(&first), ["+Checking ", "+the tests.", "=Checking the tests."]);
-    assert!(first.contains(&Event::Usage { context: Some(12_300), window: Some(272_000), cost_micro_usd: None }));
+    assert!(first.contains(&Event::Usage {
+        context: Some(12_300),
+        window: Some(272_000),
+        cost_micro_usd: None,
+        output: Some(300)
+    }));
     let Some(Event::Exited { code, stderr, .. }) = second.last() else { panic!() };
     assert_eq!((*code, stderr.text()), (Some(4), "fake codex: stdin closed\n"));
 

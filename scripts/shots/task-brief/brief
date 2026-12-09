@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in: a made-up brief, its needs the row's line.
+cat > /dev/null
+echo '{"status":"Redirect keeps the return path","next":"Open the PR","needs_you":"Review the redirect fix before the PR","artifacts":[{"kind":"pr","ref":"#12","url":"https://github.com/made-up/app/pull/12"},{"kind":"ticket","ref":"APP-4","url":null}]}'

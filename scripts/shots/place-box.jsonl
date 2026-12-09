@@ -1,11 +1,9 @@
 # The new-task box at an empty place's foot (flag `place_box`): a repository's tab with its last
 # pane closed draws its city, the box under it (blurred: a client's step opens none); the user's
 # ⌘N opens it there, typing; Esc puts it aside, its line kept. Before: the hints' New task row,
-# and ⌘N's box centred over the dimmed city. Flags by settings only, `place_box` once the city is
+# and ⌘N's box centred over the dimmed city. `place_box` by settings only, once the city is
 # up: main knows no such flag and keeps the settings it had. A task filed first: with none, the
 # box is the first run's drawer. place-box/ is a link to code-city/.
-{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"code_city\": true}}\n"}
-{"until": "state.features", "is": ["code_city"]}
 {"cmd": "task_new", "line": "tidy the notes"}
 {"tree": "repos/notes", "files": 400}
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
@@ -16,7 +14,7 @@
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"until": "city.picture", "timeout_ms": 60000}
-{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\", \"{ROOT}/repos/notes\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"code_city\": true, \"place_box\": true}}\n"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\", \"{ROOT}/repos/notes\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"place_box\": true}}\n"}
 {"sleep_ms": 3000}
 {"settle": 800}
 {"shot": "empty"}

@@ -1,4 +1,4 @@
-//! The code city behind an empty place (`atlas`, flag `code_city`): which empty places are on
+//! The code city behind an empty place (`atlas`): which empty places are on
 //! show, which folder each is the map of, and which files are lit. The shell reads the folders'
 //! files and draws.
 
@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use crate::PaneId;
 use crate::activity::{Pulse, Station};
 use crate::city_shell;
-use crate::features::Feature;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
 use crate::model::spaces::Owner;
@@ -199,7 +198,7 @@ pub(crate) struct Cameras {
     /// own starts from it; it is kept in the layout file (`layout.json`'s `cameras`).
     pub(crate) views: BTreeMap<String, View>,
     /// By place and the checkout it shows: its own, once the user moved it or another place of
-    /// its checkout on show. Two places of one checkout (a tab folded out, two panes) turn
+    /// its checkout on show. Two places of one checkout (two panes) turn
     /// apart; a tab reused for another checkout starts afresh. Dropped with its tab or pane.
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
@@ -249,18 +248,13 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: in the main window and each folded-out one, the tab if it has
-    /// no pane, else its empty panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes.
     pub fn empty_places(&self) -> Vec<At> {
-        let out = self.tabs_out().into_iter().filter_map(|(id, _)| self.tabs.iter().position(|tab| tab.id == id));
-        let shown = std::iter::once(self.main_at()).chain(out);
-        shown
-            .filter_map(|at| Some((self.tabs.get(at)?.id, self.tree_at(at))))
-            .flat_map(|(tab, tree)| match tree {
-                None => vec![At::Tab(tab)],
-                Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
-            })
-            .collect()
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        match &self.layout {
+            None => vec![At::Tab(tab.id)],
+            Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
+        }
     }
 
     fn is_empty_pane(&self, id: PaneId) -> bool {
@@ -284,7 +278,7 @@ impl Model {
         })
     }
 
-    /// The city an empty place draws, with the flag on: the map of its folder. Lit: the files
+    /// The city an empty place draws: the map of its folder. Lit: the files
     /// the agents are at now (`Activity::files`), each in its task's colour: in a task's space
     /// its tasks' (its own and those that joined it); elsewhere every task that works in that
     /// folder (`task_worktree`, as the Repos section's dots); everywhere, the sessions no task has.
@@ -308,9 +302,8 @@ impl Model {
     /// The main window's tab whose city is drawn behind its panes (`city_behind`): one with
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
     pub fn behind_tab(&self) -> Option<u32> {
-        let on = self.features.on(Feature::CityBehind) && self.features.on(Feature::CodeCity);
-        let tree = self.tree_at(self.main_at()).filter(|_| on)?;
-        let tab = self.tabs.get(self.main_at())?.id;
+        let tree = self.layout.as_ref()?;
+        let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
@@ -332,7 +325,7 @@ impl Model {
 
     /// The panes of the tab whose city is behind them that let it show, with their opacity.
     pub fn see_through_panes(&self) -> Vec<(PaneId, f32)> {
-        let Some(tree) = self.behind_tab().and_then(|_| self.tree_at(self.main_at())) else { return Vec::new() };
+        let Some(tree) = self.behind_tab().and_then(|_| self.layout.as_ref()) else { return Vec::new() };
         tree.leaves().into_iter().map(|id| (id, self.see_through(id))).filter(|(_, o)| *o < 1.).collect()
     }
 
@@ -343,9 +336,6 @@ impl Model {
     }
 
     fn city_of(&self, at: At) -> Option<City<'_>> {
-        if !self.features.on(Feature::CodeCity) {
-            return None;
-        }
         let dir = self.empty_folder(at)?;
         let space = match at {
             At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
@@ -518,24 +508,18 @@ impl Model {
         Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
     }
 
-    /// The checkout whose files go-to lists, with `city_goto`: its city is lit and not dimmed.
+    /// The checkout whose files go-to lists: its city is lit and not dimmed.
     pub fn goto_folder(&self) -> Option<&str> {
-        let on = self.features.on(Feature::CityGoto) && self.features.on(Feature::CodeCity);
-        let goto = self.palette.as_ref()?.goto.as_ref().filter(|_| on)?;
+        let goto = self.palette.as_ref()?.goto.as_ref()?;
         goto.drill.as_ref()?.row.folder.as_deref()
     }
 
-    /// Whether go-to lists the files of a checkout whose city is on show in the main window (the
-    /// palette's; a tab out's is lit, but not under it): then nothing dims it.
+    /// Whether go-to lists the files of a checkout whose city is on show (the palette's): then
+    /// nothing dims it.
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
-        let main = self.tabs.get(self.main_at()).map(|tab| tab.id);
-        let in_main = |at: &At| match at {
-            At::Tab(id) => Some(*id) == main,
-            At::Pane(pane) => self.tab_of(*pane) == main,
-        };
         let behind = self.behind_tab().map(At::Tab);
-        let places = self.empty_places().into_iter().filter(in_main).chain(behind);
+        let places = self.empty_places().into_iter().chain(behind);
         places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
@@ -610,9 +594,6 @@ impl Model {
     /// a terminal (a live chat is its own), its runner one whose files are watched. Its runner,
     /// id and folder, for the shell's readers (`Action::SessionEvents`).
     pub fn city_follows(&self) -> Vec<(RunnerId, String, String)> {
-        if !self.features.on(Feature::CodeCity) {
-            return Vec::new();
-        }
         let shown = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
         let dirs: Vec<&str> = shown.filter_map(|at| self.empty_folder(at)).collect();
         let live = |s: &crate::sessions::Found| {
@@ -793,9 +774,7 @@ impl Model {
     /// The changes layer of `at`'s city of `dir` (`review`): the change's files, and the file a
     /// review list of `dir` on its tab has its cursor on.
     fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
-        let Some(change) = self.changes.get(dir).filter(|_| self.features.on(Feature::Review)) else {
-            return (&[], None);
-        };
+        let Some(change) = self.changes.get(dir) else { return (&[], None) };
         let changes = change.files();
         let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
             Some(crate::review::Pick::File(path)) => Some(path.as_str()),
@@ -816,7 +795,7 @@ impl Model {
         if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
             return;
         }
-        let Some(change) = self.changes.get(&dir).filter(|_| self.features.on(Feature::Review)) else { return };
+        let Some(change) = self.changes.get(&dir) else { return };
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return };
         let Some(file) = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed) else {
             return;
@@ -837,8 +816,7 @@ impl Model {
     /// file of the change there. Then a double-click opens nothing more.
     pub fn city_changed(&self, at: At, id: &str) -> bool {
         let id = id.strip_suffix('/').unwrap_or(id);
-        let change =
-            self.empty_folder(at).and_then(|dir| self.changes.get(dir)).filter(|_| self.features.on(Feature::Review));
+        let change = self.empty_folder(at).and_then(|dir| self.changes.get(dir));
         change.is_some_and(|c| c.files().iter().any(|f| f.path == id && f.status != crate::review::Status::Removed))
     }
 
@@ -907,7 +885,7 @@ mod tests {
     /// Two listed checkouts, `/code/app` (with a worktree `/code/app-fix`) and `/code/web`.
     fn listed() -> Model {
         let mut m = Model::default();
-        let fix = Worktree { name: "app-fix".into(), path: "/code/app-fix".into(), branch: None };
+        let fix = Worktree { name: "app-fix".into(), path: "/code/app-fix".into(), branch: None, locked: false };
         let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![fix] };
         let web = Repo { name: "web".into(), path: "/code/web".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![app, web] });
@@ -953,7 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tasks_empty_tab_is_the_city_of_its_checkout_and_only_with_the_flag() {
+    fn a_tasks_empty_tab_is_the_city_of_its_checkout() {
         let mut m = task_in_app();
         let colour = m.tasks.get(1).and_then(|task| task.colour);
         assert_eq!(dir(&m), Some("/code/app"));
@@ -962,13 +940,11 @@ mod tests {
         assert_eq!(city(&m), None);
         m.update(Action::Close { pane: None });
         assert!(city(&m).is_some());
-        // Home, and the flag off: none.
+        // Home: none.
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(city(&m), None);
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         assert!(colour.is_some() && city(&m).is_some());
-        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        assert_eq!(city(&m), None);
     }
 
     #[test]
@@ -1088,7 +1064,7 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
-        assert!(matches!(m.shown_space(), Owner::Workbook { .. }), "{:?}", m.shown_space());
+        assert!(matches!(m.space(), Owner::Workbook { .. }), "{:?}", m.space());
         let lit = city(&m).map(|city| city.lit.into_iter().map(|lit| (lit.label, lit.colour)).collect::<Vec<_>>());
         let colour = m.tasks.get(two).and_then(|task| task.colour);
         assert_eq!(lit, Some(vec![("src/main.rs", one), ("src/lib.rs", colour)]));
@@ -1520,7 +1496,8 @@ mod tests {
         let mut m = task_in_app();
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(city(&m).map(|c| c.agents[0].context), Some(None));
-        let usage = |context| Event::Usage { context: Some(context), window: Some(200), cost_micro_usd: None };
+        let usage =
+            |context| Event::Usage { context: Some(context), window: Some(200), cost_micro_usd: None, output: None };
         events(&mut m, vec![usage(50)]);
         assert_eq!(city(&m).map(|c| c.agents[0].context), Some(Some((0.25, Level::Calm))));
         events(&mut m, vec![usage(150)]);
@@ -1838,14 +1815,10 @@ src/main.rs:9:loop
         m.update(Action::ToggleKeys);
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), None);
         assert!(m.empty_places().contains(&at));
-        // With the flag off, no city: nothing opens.
-        let mut m = task_in_app();
-        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), None);
     }
 
     /// The user's camera moves, stays in its clamps, survives switching tabs, and comes back
-    /// to the fitted view on Reset; a client's step is refused; with the flag off nothing moves.
+    /// to the fitted view on Reset; a client's step is refused.
     #[test]
     fn the_users_camera_moves_within_its_clamps_and_a_clients_is_refused() {
         let mut m = task_in_app();
@@ -1866,12 +1839,6 @@ src/main.rs:9:loop
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         assert_eq!(m.city_at(at).map(|city| city.view), Some(moved));
         assert_eq!(step(&mut m, CameraStep::Reset, Origin::User), Some(View::default()));
-        // The flag off: nothing moves; on again, as it was.
-        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        m.update(Action::CityCamera { at, step: CameraStep::Orbit { yaw: 10., pitch: 0. } });
-        let on = Features::parse_list("code_city").unwrap();
-        m.update(Action::SetFeatures { features: on }.sent_by(Origin::System));
-        assert_eq!(m.city_at(at).map(|city| city.view), Some(View::default()));
     }
 
     /// Two places of one checkout turn apart: each keeps its own camera. A new place starts from
@@ -1939,7 +1906,7 @@ src/main.rs:9:loop
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
         let mut m = task_in_app();
-        let tab = m.tabs[m.main_at()].id;
+        let tab = m.tabs[m.active].id;
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Explorer { root: "/code/app".into() } });
@@ -1970,10 +1937,6 @@ src/main.rs:9:loop
         settings(&mut m, r#"{"opacity": 0.2}"#);
         assert_eq!(opacities(&m), [0.6, 0.6, 0.6, 1.]);
         assert!(m.city_behind().is_some());
-        // The flag off: none, all opaque.
-        m.update(Action::SetFeatures { features: m.features.with(Feature::CityBehind, false) }.sent_by(Origin::System));
-        assert!(m.city_behind().is_none());
-        assert_eq!(opacities(&m), [1., 1., 1., 1.]);
     }
 
     /// A spin is a full turn, in motion all the way (half-size pictures, as a drag), and leaves
@@ -2050,7 +2013,7 @@ src/main.rs:9:loop
     }
 
     /// The changes layer: the city lights its checkout's changed files by kind (a removed one has
-    /// no building); off, none; a review list on its tab puts its cursor's beam on that file.
+    /// no building); a review list on its tab puts its cursor's beam on that file.
     #[test]
     fn a_city_lights_its_checkouts_change_by_kind_and_the_lists_cursor() {
         use crate::review::Status;
@@ -2074,10 +2037,6 @@ src/main.rs:9:loop
         m.update(Action::Focus { pane: list });
         m.update(Action::ReviewKey { key: "down".into() });
         assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("src/a.rs".into()));
-        let mut off = with_change();
-        off.update(Action::SetFeatures { features: Features::all().with(Feature::Review, false) });
-        assert!(off.city_at(at).is_some_and(|c| c.changes.is_empty() && c.cursor.is_none()));
-        assert!(off.changes.is_empty(), "nothing read with the flag off");
     }
 
     /// The user's click on a changed building opens its diff from the base, in the empty place;
@@ -2115,9 +2074,9 @@ src/main.rs:9:loop
         assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
     }
 
-    /// ⌘P over a checkout's city (`city_goto`): its best matches lit, the highlighted one brighter,
+    /// ⌘P over a checkout's city: its best matches lit, the highlighted one brighter,
     /// as the query and the highlight change, and nothing dims it; nothing typed, another
-    /// checkout's files, closed, or the flag off: none lit, dimmed as before.
+    /// checkout's files, or closed: none lit, dimmed as before.
     #[test]
     fn go_to_lights_its_matches_in_the_city_on_show() {
         use crate::edit::{Edit, Motion};
@@ -2152,13 +2111,6 @@ src/main.rs:9:loop
         // Closed: none.
         m.update(Action::ClosePalette);
         assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
-        // The flag off: none, dimmed.
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::CityGoto, false) }.sent_by(Origin::System),
-        );
-        m.update(Action::PaletteGoTo);
-        typed(&mut m, "ma");
-        assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
     }
 
     /// At most `GOTO_LIT` of go-to's matches are lit, the best; the highlight lights below them too.
@@ -2177,41 +2129,5 @@ src/main.rs:9:loop
         assert_eq!((lit.len(), lit.first().copied()), (GOTO_LIT, Some("f000.rs")));
         m.update(Action::PaletteMove { delta: GOTO_LIT as i32 + 5 });
         assert_eq!(city(&m).and_then(|c| c.goto.selected), Some("f055.rs"));
-    }
-
-    /// A tab out's city lights go-to's matches, but the main window's palette over a terminal
-    /// is dimmed: that city is not under it (review).
-    #[test]
-    fn go_to_dims_the_main_window_when_the_city_it_lights_is_in_a_tab_out() {
-        use crate::edit::Edit;
-        let mut m = listed();
-        let display = |uid: &str, x| crate::model::displays::Display {
-            uid: uid.into(),
-            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
-            scale: 2.,
-        };
-        let two = vec![display("left", 0.), display("right", 1728.)];
-        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
-        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
-        m.update(Action::Close { pane: None });
-        let out = m.tabs[m.active].id;
-        m.update(Action::TabOut { tab: None });
-        let stand_in = m.tabs[m.main_at()].id;
-        assert_ne!(stand_in, out);
-        m.update(Action::KeyWindow { tab: stand_in });
-        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
-        m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
-        // "app" ties with app-fix: Tab goes into the highlighted one, app's.
-        m.update(Action::FieldEdit { edit: Edit::Insert("app".into()) });
-        m.update(Action::GoToDrill);
-        assert_eq!(m.goto_folder(), Some("/code/app"));
-        let paths = ["src/main.rs"].map(String::from).to_vec();
-        m.update(
-            Action::GoToFiles { folder: "/code/app".into(), paths: Some(paths), cut: false }.sent_by(Origin::System),
-        );
-        m.update(Action::FieldEdit { edit: Edit::Insert("main".into()) });
-        let lit = m.city_at(At::Tab(out)).map(|c| c.goto.files.len());
-        assert_eq!((lit, m.goto_over_city()), (Some(1), false));
     }
 }

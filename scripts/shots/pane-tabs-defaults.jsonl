@@ -1,0 +1,11 @@
+# The previews on as a new install has them (7c): tabs in panes and the box in an empty place.
+# A task in a worktree with a pull request; the repos-prs fixture: a stand-in gh, made-up repositories.
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"place_box,pane_tabs"}}
+{"cmd":"task_new","line":"Rework zoom and pan >canvas-app-3"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"header"}

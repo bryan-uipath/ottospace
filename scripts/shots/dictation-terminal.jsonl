@@ -1,6 +1,6 @@
-# Dictation into a terminal (`dictation` flag): Right ⌥ held over a focused terminal, the pane
+# Dictation into a terminal: Right ⌥ held over a focused terminal, the pane
 # ringed and the words in a chip over its foot, never in the pty until kept.
-{"env":{"OTTOSPACE_FEATURES":"dictation","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl"}}
+{"env":{"OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl"}}
 {"cmd":"split"}
 {"cmd":"type","text":"echo ready\r"}
 {"settle":500}

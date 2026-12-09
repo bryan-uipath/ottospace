@@ -1,0 +1,1 @@
+{"level":"critical","incident_key":"made-up-ci#1","headline":"Made-up: main red since 09:00, 3 failed runs","summary":"Made-up summary.","evidence":["3 of 3 runs failed"],"action":"Look at the made-up failing test."}

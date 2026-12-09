@@ -18,8 +18,6 @@ pub enum Surface {
     /// An empty pane alone in its tab (⌘T's): as a tab with no pane, each hint fills it
     /// (`Model::empty_surface`).
     LonePane,
-    /// A tab with no pane, folded out to a window of its own.
-    OutTab,
 }
 
 /// A way to fill it: its key's caps and what it does.
@@ -34,6 +32,8 @@ pub enum Hint {
     Explorer,
     /// ⌘N: a new task, in the workspace on show.
     NewTask,
+    /// ⌘⇧R: the workspace's conversation, closed, back in a pane (`Model::reopens_conversation`).
+    Conversation,
 }
 
 impl Hint {
@@ -44,6 +44,7 @@ impl Hint {
             Hint::Terminal => Command::SplitRight,
             Hint::Explorer => Command::FileExplorer,
             Hint::NewTask => Command::NewTask,
+            Hint::Conversation => Command::DrawerToggle,
         }
     }
 
@@ -54,6 +55,7 @@ impl Hint {
             Hint::Terminal => "Terminal",
             Hint::Explorer => "File explorer",
             Hint::NewTask => "New task",
+            Hint::Conversation => "Reopen conversation",
         }
     }
 
@@ -64,6 +66,7 @@ impl Hint {
             Hint::Terminal => "terminal",
             Hint::Explorer => "explorer",
             Hint::NewTask => "new_task",
+            Hint::Conversation => "conversation",
         }
     }
 }
@@ -79,7 +82,7 @@ pub const CITY_LEAST: (f32, f32) = (320., 220.);
 pub enum Backdrop {
     None,
     Lattice,
-    /// The city of the place's folder (`Model::city_at`), with the `code_city` flag.
+    /// The city of the place's folder (`Model::city_at`).
     City,
 }
 
@@ -95,13 +98,11 @@ pub const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::
 /// `ALL` but the explorer: a place with no checkout.
 const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::NewTask];
 
-/// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder, and the
-/// flag on: `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
+/// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder:
+/// `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
 /// hint only where its action fills that place: beside a pane ⌘D splits it and ⌘N fills
 /// nothing, so a pane among others shows ⌘E and ⌘⇧X (the explorer opens in an empty pane), and
-/// one alone in its tab all, as the tab would; in a folded-out window the picker and the explorer
-/// open in the main window, so a folded-out tab shows ⌘D (a terminal there) and ⌘N (a task in its
-/// workspace). ⌘⇧X only with a checkout. Home has no folder, so never a city nor an explorer.
+/// one alone in its tab all, as the tab would. ⌘⇧X only with a checkout. Home has no folder, so never a city nor an explorer.
 pub fn empty(surface: Surface, size: (f32, f32), city: bool, folder: bool) -> Empty {
     let folder = folder && surface != Surface::Home;
     let hints = match surface {
@@ -109,7 +110,6 @@ pub fn empty(surface: Surface, size: (f32, f32), city: bool, folder: bool) -> Em
         Surface::Home | Surface::Tab | Surface::LonePane => NO_FOLDER,
         Surface::Pane if folder => &[Hint::OpenApp, Hint::Explorer],
         Surface::Pane => &ALL[..1],
-        Surface::OutTab => &[Hint::Terminal, Hint::NewTask],
     };
     let pane = matches!(surface, Surface::Pane | Surface::LonePane);
     let under = |least: (f32, f32)| pane && (size.0 < least.0 || size.1 < least.1);
@@ -125,7 +125,7 @@ pub fn empty(surface: Surface, size: (f32, f32), city: bool, folder: bool) -> Em
 mod tests {
     use super::*;
 
-    const EVERY: [Surface; 5] = [Surface::Home, Surface::Tab, Surface::Pane, Surface::LonePane, Surface::OutTab];
+    const EVERY: [Surface; 4] = [Surface::Home, Surface::Tab, Surface::Pane, Surface::LonePane];
 
     /// Every surface's hints are rows of the one list, in its order and words.
     #[test]
@@ -139,14 +139,13 @@ mod tests {
         assert_eq!(empty(Surface::Tab, big, false, false).hints, empty(Surface::Home, big, false, false).hints);
         assert_eq!(empty(Surface::Pane, big, false, false).hints, [Hint::OpenApp]);
         assert_eq!(empty(Surface::LonePane, big, false, false).hints, NO_FOLDER, "alone in its tab: as the tab");
-        assert_eq!(empty(Surface::OutTab, big, false, true).hints, [Hint::Terminal, Hint::NewTask]);
         let labels: Vec<&str> = ALL.iter().map(|hint| hint.label()).collect();
         assert_eq!(labels, ["Open an app", "Terminal", "File explorer", "New task"]);
     }
 
     /// A place with a checkout offers its explorer (⌘⇧X), where the explorer opens in it: a tab,
-    /// a pane alone or beside others. Not Home (no checkout), nor a folded-out tab (it opens in
-    /// the main window), nor a place with no checkout (⌘⇧X there only says so).
+    /// a pane alone or beside others. Not Home (no checkout), nor a place with no checkout (⌘⇧X
+    /// there only says so).
     #[test]
     fn a_place_with_a_checkout_offers_its_explorer() {
         let big = (1000., 800.);
@@ -154,7 +153,7 @@ mod tests {
         for surface in [Surface::Tab, Surface::LonePane, Surface::Pane] {
             assert!(offers(surface, true) && !offers(surface, false), "{surface:?}");
         }
-        assert!(!offers(Surface::Home, true) && !offers(Surface::OutTab, true));
+        assert!(!offers(Surface::Home, true));
         assert_eq!(empty(Surface::Tab, big, true, true).hints, ALL);
         assert_eq!(empty(Surface::Pane, big, true, true).hints, [Hint::OpenApp, Hint::Explorer]);
     }

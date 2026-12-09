@@ -123,6 +123,19 @@ fn git_remove(repo: &Path, path: &Path, force: Option<&str>) -> Result<(), (Stri
     })
 }
 
+/// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of `path`, off the
+/// main thread. Its end comes on `done`: why not, for the status bar.
+pub fn start_lock(repo: String, path: String, lock: bool, done: mpsc::Sender<Result<(), String>>) {
+    std::thread::spawn(move || {
+        let verb = if lock { "lock" } else { "unlock" };
+        let args = [OsStr::new("worktree"), OsStr::new(verb), OsStr::new("--"), OsStr::new(&path)];
+        let said = git(Path::new(&repo), &args)
+            .and_then(|(ok, said)| if ok { Ok(()) } else { Err(format!("Not {verb}ed: {}", git_said(&said))) });
+        let _ = done.send(said);
+        ottospace_mac::wake::post();
+    });
+}
+
 /// What a fresh worktree's refusal says: a ref has `branch`.
 fn taken_said(branch: &str) -> String {
     format!("A branch {branch} is there already: no worktree made")

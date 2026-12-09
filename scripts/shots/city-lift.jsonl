@@ -1,6 +1,5 @@
-# The code city's vertical pan (`code_city`): the fitted view; a middle drag up by 150 points (the
+# The code city's vertical pan: the fitted view; a middle drag up by 150 points (the
 # city slides up as far); then down past the fitted view. 400 made-up files in a repository's tab.
-{"env":{"OTTOSPACE_FEATURES":"code_city"}}
 {"tree":"repos/app","files":400}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
