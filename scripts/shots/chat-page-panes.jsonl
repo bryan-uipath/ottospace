@@ -15,6 +15,6 @@
 {"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac13000a","at":[0.3,0.3]}
 {"settle":2500}
 {"shot":"two-panes"}
-{"click":{"rect":"bounds.2"}}
+{"click":{"rect":"bounds.1"}}
 {"settle":1500}
 {"shot":"first-shown"}

@@ -1112,7 +1112,8 @@ impl Transcript {
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
-        self.spent.settle(None);
+        // Their time is kept to the newest event, as the hover counted it.
+        self.spent.settle(self.spent.last());
         if !resumed {
             return;
         }
@@ -1458,7 +1459,11 @@ impl Transcript {
                 self.activity.clear_holds();
             }
             Event::Hook => self.activity.hook(at),
-            Event::Recorded { at } => self.recorded = Some(at),
+            Event::Recorded { at } => {
+                self.recorded = Some(at);
+                // Any record with a time, a reply's too, is as far as a file's open calls count.
+                self.spent.seen(self.time(at));
+            }
             Event::MessageElsewhere => {
                 self.message_there(at);
                 self.push(Entry::Notice(if self.past { Notice::MessageBefore } else { Notice::MessageElsewhere }));
@@ -1913,6 +1918,27 @@ mod tests {
     }
 
     #[test]
+    fn a_files_open_calls_count_to_its_newest_record_and_keep_that_time_on_a_resume() {
+        let mut t = Transcript::default();
+        let total = |t: &Transcript| t.spent.view(9_000_000, None, false, t.live).and_then(|w| w.total);
+        // Read at 9_000_000: a call 1–3 s, two left open from 5 s and 8 s, a reply recorded at 12 s.
+        for (at, event) in [(1_000, call_start("a")), (3_000, call_end("a")), (5_000, call_start("b"))] {
+            t.fold(Event::Recorded { at }, 9_000_000);
+            t.fold(event, 9_000_000);
+        }
+        t.fold(Event::Recorded { at: 8_000 }, 9_000_000);
+        t.fold(call_start("c"), 9_000_000);
+        t.fold(Event::Recorded { at: 12_000 }, 9_000_000);
+        t.fold(Event::Text { text: Text::new("made-up reply") }, 9_000_000);
+        // 2 s, then 5–12 s: the reply's record bounds them, not the read.
+        assert_eq!(total(&t).as_deref(), Some("9s"));
+        // Resumed: the open calls end at that record, their time kept.
+        t.past = true;
+        t.started(true);
+        assert_eq!(total(&t).as_deref(), Some("9s"));
+    }
+
+    #[test]
     fn a_files_calls_take_their_records_times_and_none_without() {
         let mut t = Transcript::default();
         // Read at once at 900_000: the records say when.
@@ -2267,11 +2293,11 @@ mod tests {
         // The first answered at 30 s: the second still waits; the last at 41 s.
         assert_eq!(t.answer(true, 30_000), Some(8));
         assert_eq!(t.answer(true, 41_000), Some(9));
-        let w = t.spent.view(50_000, None, false).unwrap_or_else(|| panic!("a wait"));
+        let w = t.spent.view(50_000, None, false, true).unwrap_or_else(|| panic!("a wait"));
         let you = w.rows.iter().find(|r| r.station == Station::You).map(|r| (r.pct, r.tops.clone()));
         assert_eq!(you, Some((Some(100), "2 prompts".to_string())));
-        // The model 0–1 s and 41–50 s, of 50 s.
-        assert_eq!((w.total.as_deref(), w.model), (Some("50s"), Some(20)));
+        // No call ran: no total, and no model share beside it.
+        assert_eq!((w.total.as_deref(), w.model), (None, None));
     }
 
     #[test]
