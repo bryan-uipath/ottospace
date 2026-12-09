@@ -15749,8 +15749,9 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
 }
 
 /// An image on the clipboard (the test's stand-in: a made-up PNG) pasted in the composer is a chip;
-/// sent, it reaches the agent as an image block and its file goes. Pasted in the new-task box, it
-/// is the task's, kept for its first message. The state counts them, never names them.
+/// sent, it reaches the agent as an image block and shows under the message, a thumbnail the
+/// user's click shows big; its file stays while it shows. Pasted in the new-task box, it is the
+/// task's, kept for its first message. The state counts them, never names them.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_pasted_image_goes_with_the_message_in_both_boxes() {
@@ -15771,9 +15772,7 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     std::fs::create_dir_all(&picture).unwrap();
     // A made-up PNG: its signature and a header that says 64 by 64, then bytes of no picture.
     let png = picture.join("made-up.png");
-    let header =
-        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 64, 0, 0, 0, 64];
-    std::fs::write(&png, [&header[..], &[7u8; 64]].concat()).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png"), &png).unwrap();
     let image = png.to_str().unwrap().to_string();
     let (root, record, env) = native_setup("pasted-image", &fixtures, &[("OTTOSPACE_CLIPBOARD_IMAGE", &image)]);
     let home = PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1);
@@ -15795,14 +15794,26 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     assert!(!pasted.to_string().contains(".png"), "an image's name is never in the state");
     otto.user_key("l o o k enter");
     otto.wait_for("sent with its image", |_| stdin().contains(r#""type":"image""#).then_some(()));
-    otto.wait_for("its file gone", |o| (chat(o)["images"] == 0 && kept() == 0).then_some(()));
+    // Under the message, read from its file, which stays while the message shows it.
+    let sent = otto.wait_for("its thumbnail", |o| {
+        let chat = chat(o);
+        let entries = chat["transcript"]["entries"].as_array()?.clone();
+        let mine = entries.iter().rev().find(|e| e["kind"] == "user")?.clone();
+        (chat["images"] == 0 && mine["images"] == 1 && mine["images_read"] == 1).then_some(o.controls())
+    });
+    assert_eq!(kept(), 1);
+    let thumb = sent.iter().find(|(id, _)| id.starts_with("chat-image:") && id.ends_with(":0")).expect("drawn").1;
+    let shown = otto.user_click(at(thumb, 0.5, 0.5));
+    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
+    assert!(!shown.to_string().contains(".png"), "an image's name is never in the state");
+    otto.user_key("escape");
     // The new-task box: the image is the task's, kept for its first message.
     let boxed = otto.user_key("cmd-n s e e space t h i s cmd-v");
     assert_eq!(boxed["compose_images"], 1, "{}", boxed["notice"]);
     let filed = otto.user_key("cmd-shift-enter");
     let task = filed["state"]["tasks"]["list"].as_array().unwrap().iter().find(|t| t["title"] == "see this").cloned();
     assert_eq!(task.map(|t| t["images"].clone()), Some(json!(1)));
-    assert_eq!(kept(), 1);
+    assert_eq!(kept(), 2, "the sent message's and the task's");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&picture);
@@ -17959,6 +17970,62 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A watched session's prompt with a picture (Claude Code's base64 image block) shows it under its
+/// words, a thumbnail the user's click shows big. Its copy is ottospace's, in its images folder;
+/// the session file is only read; the state counts it, never names it or carries its bytes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_watched_sessions_prompt_shows_its_picture() {
+    use base64::Engine;
+    let root = support::temp(&format!("ottospace-e2e-watch-image-{}", std::process::id()));
+    let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png")).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let content = json!([{"type": "text", "text": "made-up prompt [Image #1]"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]);
+    let user = json!({"type": "user", "message": {"role": "user", "content": content},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
+    let home = user_folder("watch-image", &settings.to_string());
+    let otto = Otto::launch_with("watch-image", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    let row = format!("session:claude:{id}");
+    otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
+    otto.user_click(at(otto.control(&row), 0.3, 0.3));
+    let key = format!("claude:{id}");
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
+    otto.wait_for("the prompt's picture, read", |o| {
+        let entry = chat(o)["transcript"]["entries"][0].clone();
+        (entry["kind"] == "user" && entry["images"] == 1 && entry["images_read"] == 1).then_some(())
+    });
+    let thumb = otto.wait_for("its thumbnail", |o| {
+        o.controls().into_iter().find(|(control, _)| control.starts_with("chat-image:") && control.ends_with(":0"))
+    });
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains(&data[..24]) && !state.contains(".png"), "never its bytes or its name");
+    let kept: Vec<_> = std::fs::read_dir(home.join("images")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let shown = otto.user_click(at(thumb.1, 0.5, 0.5));
+    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the session file is only read");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The owner's case: a session another terminal runs, opened
 /// from its card, shows in the drawer where the user is: no tab. The sidebar closes as the row
 /// opens, yet the session is still read: what lands in its file shows, the status bar still counts it.
@@ -19683,7 +19750,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
     let reply = otto.user_key("r e n a m e - S E C R E T enter");
     assert_eq!(reply["state"]["mark_input"], Value::Null);
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
     assert_eq!(view(&reply, 2)["select"], Value::Null, "kept, the selection ends");
     // A second, further down; `[n` and `]n` select each.
     let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
@@ -19694,7 +19761,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(at("] n"), second);
     // `dc` deletes the one selected.
     let reply = otto.user_key("d c");
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5]}]));
+    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
     drop(otto);
     // Off: `V` is no viewer's key.
@@ -19703,6 +19770,41 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     otto.call(json!({"cmd": "open_file", "path": path}));
     viewer_read(&otto, 2, 80);
     assert_eq!(view(&otto.user_key("shift-v"), 2)["select"], Value::Null);
+}
+
+/// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
+/// in the new-task box, as one message, and the tray empties.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
+    let dir = support::temp(&format!("ottospace-e2e-comment-tray-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let lines: Vec<String> = (1..=40).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let otto = Otto::launch_with("comment-tray", &[DIFF_COMMENTS]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, 40);
+    otto.user_key("2 j shift-v j c f i r s t - S E C R E T enter");
+    otto.user_key("1 0 j shift-v c s e c o n d enter");
+    let tray = |reply: &Value| reply["viewers"]["2"]["tray"].clone();
+    let comments = |reply: &Value| reply["state"]["diff_comments"].as_array().map_or(0, Vec::len);
+    let reply = otto.drawn();
+    assert_eq!(comments(&reply), 2);
+    // × discards both; Undo brings them back.
+    otto.user_click(centre(&tray(&reply)["discard"]));
+    let reply = otto.drawn();
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"][0]["count"]), (0, &json!(2)));
+    otto.user_click(centre(&tray(&reply)["undo"]));
+    let reply = otto.drawn();
+    assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]), (2, &json!([])));
+    assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
+    // ⌘↵, no agent: one message in the new-task box, the tray empty.
+    let reply = otto.user_key("cmd-enter");
+    let text = reply["state"]["compose"].as_str().unwrap_or_default().to_string();
+    assert!(text.starts_with("Review comments (2):") && text.contains("first-SECRET"), "{text}");
+    assert_eq!(comments(&reply), 0);
 }
 
 #[test]

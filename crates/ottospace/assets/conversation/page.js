@@ -198,9 +198,22 @@
     return d;
   }
 
+  // A message's images under its words, by place: a thumbnail once read, else its number.
+  function shots(r) {
+    const s = el("div", "shots"); s.dataset.you = r.id;
+    r.pics.forEach((p, n) => {
+      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
+      const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
+      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.title = "Show it big";
+      s.appendChild(img);
+    });
+    return s;
+  }
+
   function row(r) {
     switch (r.kind) {
-      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); return d; }
+      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0 }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
       case "group": return group(r);
       case "call": return call(r);
@@ -854,7 +867,12 @@
       return;
     }
     const pic = e.target.closest("img[data-pic]");
-    if (pic) { const say = pic.closest("[data-say]"); if (say) post({ t: "picture", id: +say.dataset.say, n: +pic.dataset.pic, cmd: e.metaKey }); return; }
+    if (pic) {
+      const say = pic.closest("[data-say]"), you = pic.closest("[data-you]");
+      const id = say ? +say.dataset.say : you ? +you.dataset.you : null;
+      if (id !== null) post({ t: "picture", id, n: +pic.dataset.pic, cmd: e.metaKey });
+      return;
+    }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
     const head = e.target.closest("summary");
