@@ -1294,8 +1294,8 @@ impl Workspace {
     }
 
     /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
-    /// above, the opened brief floating over its foot, `under` below it, then the summary, the
-    /// card, the ended line and the composer. One place: both renderers get every part.
+    /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
+    /// composer. One place: both renderers get every part.
     fn chat_frame(
         &self,
         subject: &Subject,
@@ -1306,9 +1306,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = &chat.transcript;
-        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
+        // The open brief takes its own room under the transcript, which ends above it (`brief_panel`).
         let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows).children(brief);
+        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows);
         let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // As wide as the drawer, never wider: text wraps, code scrolls sideways.
         div()
@@ -1322,6 +1322,7 @@ impl Workspace {
             .children(watching)
             .children(over)
             .child(list)
+            .children(brief)
             .children(under)
             .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
@@ -2342,7 +2343,7 @@ impl Workspace {
     /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
     /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
     /// the foot never shifts.
-    /// A new brief comes open over the transcript (`brief_panel`); a click folds or opens it.
+    /// A new brief comes open under the transcript (`brief_panel`); a click folds or opens it.
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
@@ -2383,7 +2384,7 @@ impl Workspace {
         )
     }
 
-    /// The opened brief, over the transcript's foot, scrolling where taller: nothing moves. What it
+    /// The open brief, under the transcript, scrolling past half the drawer. What it
     /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
     fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let brief = self.model.brief(id)?;
@@ -2418,11 +2419,8 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
         let panel = div()
             .id("brief-panel")
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .max_h_full()
+            .flex_none()
+            .max_h(gpui::relative(0.5))
             .overflow_y_scroll()
             .p_3()
             .flex()

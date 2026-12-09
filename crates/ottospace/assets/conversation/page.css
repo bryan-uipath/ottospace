@@ -59,9 +59,9 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .offerline a.done { color: var(--ok); }
 .offerline a.again { color: var(--brand-hi); }
 .offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
-/* The brief's slot: its row in flow; opened, it floats over the transcript's foot, the row's bottom kept. */
-.briefslot { position: relative; margin: 0 12px 8px; height: 32px; }
-.briefslot > .brief { margin: 0; position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-height: 60vh; overflow-y: auto; }
+/* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
+.briefslot { margin: 0 12px 8px; min-height: 32px; }
+.briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
 .brief-row.still:hover { background: none; }

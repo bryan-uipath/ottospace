@@ -14662,7 +14662,7 @@ fn the_page_composer_types_queues_and_sends_now() {
 }
 
 /// The brief's readout in the page's composer (mockup §4) and its suggestion (§5): ⇥ takes the
-/// ghost text, the brief comes open over the transcript and the user's click folds it, its link opens, Copy copies,
+/// ghost text, the brief comes open under the transcript and the user's click folds it, its link opens, Copy copies,
 /// ↻ asks again; then choices, ⌥2 or a click takes one. A client's click does nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -24892,7 +24892,7 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent.matches("<task>").count(), 1, "{sent}");
     assert!(sent.contains("<title>fix login</title>") && sent.contains(&format!("<agent>{reply}</agent>")), "{sent}");
-    // It came open over the transcript, which stays put; a client's click folds nothing.
+    // It came open under the transcript, which stays put; a client's click folds nothing.
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     let now = |o: &Otto| o.call(json!({"cmd": "state"}));
     otto.click(middle(otto.control("talk:brief-toggle")), 1);
