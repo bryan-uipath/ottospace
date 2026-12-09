@@ -1009,10 +1009,12 @@ pub enum Action {
     ToggleKeys,
     CloseKeys,
     /// The user's click on a chat's picture: that message's pictures (checked by the shell), the
-    /// one clicked on show over the window (`quick_look`). The user's alone.
+    /// one clicked on show over the window (`quick_look`). The user's alone. `pane`: Open in Pane
+    /// is offered (a reply's picture, in the checkout; never a message's image, a private file).
     QuickLookOpen {
         pictures: Vec<String>,
         at: usize,
+        pane: bool,
     },
     /// The next (positive) or an earlier picture of its message; it stops at either end.
     QuickLookStep {
@@ -12632,7 +12634,9 @@ impl Model {
         if let Some(slot) = pick.filter(|slot| self.pane(*slot).is_some_and(|p| matches!(p.kind, Kind::Slot { .. }))) {
             self.slot_picked(slot, &kind);
         }
-        let empty = target.filter(|t| self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
+        // An empty pane takes the new one's kind, but never becomes its own inspector: that goes beside it.
+        let own = |t: &PaneId| matches!(kind, Kind::Inspector { of } if of == *t);
+        let empty = target.filter(|t| !own(t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
         let id = match empty.and_then(|t| self.panes.iter_mut().find(|p| p.id == t)) {
             Some(pane) => {
                 pane.kind = kind;
@@ -14322,7 +14326,7 @@ mod tests {
             Action::InspectorFilter { on: true },
             Action::ToggleKeys,
             Action::CloseKeys,
-            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 },
+            Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0, pane: true },
             Action::QuickLookStep { delta: 1 },
             Action::QuickLookClose,
             Action::QuickLookPane,

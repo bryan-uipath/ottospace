@@ -362,7 +362,11 @@ impl Gen<'_> {
             14 if self.rng.coin() => Said::Hook,
             14 => Said::Recorded { at: self.rng.pick(&[0, 5, 2_000]) },
             12 if self.rng.coin() => Said::MessageElsewhere,
-            12 => Said::UserText { text },
+            // Now and then with an image, a name the shell made (`tasks::Pasted`).
+            12 => {
+                let image = crate::tasks::Pasted::new(&format!("{:016x}", self.rng.below(4)), "png");
+                Said::UserText { text, images: image.into_iter().filter(|_| self.rng.coin()).collect() }
+            }
             13 if self.rng.coin() => Said::CaughtUp,
             13 => Said::WatchFromStart,
             0 | 1 => Said::TurnStarted,
@@ -1337,7 +1341,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let n = g.rng.below(4);
         let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
-        Action::QuickLookOpen { pictures, at: g.rng.below(4) }
+        Action::QuickLookOpen { pictures, at: g.rng.below(4), pane: g.rng.coin() }
     },
     |g| Action::QuickLookStep { delta: g.delta() },
     |_| Action::QuickLookClose,
@@ -3621,6 +3625,10 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!chat.armed || t.turn.is_some(), "{subject:?} waits for a second Esc with no turn");
         // Built from a file: another program's (read-only) or a task's past, never both, never live.
         ensure!(!t.past || (!t.watched && !t.live && subject.task().is_some()), "{subject:?} is past and more");
+        // A message's image is kept while it shows: its file is not dropped under it.
+        for image in t.images() {
+            ensure!(m.images_held.contains(image), "{subject:?} shows {image:?}, not held");
+        }
     }
     // A stop asked for is of an agent that runs, until its process is gone.
     for subject in &m.ending {
@@ -8378,7 +8386,13 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
-        Said::UserText { text: t } => format!("Said::UserText {{ text: {} }}", text(t)),
+        Said::UserText { text: t, images } => {
+            let images: Vec<String> = images
+                .iter()
+                .map(|i| format!("crate::tasks::Pasted::new({:?}, {:?}).expect(\"a name\")", i.id(), i.kind()))
+                .collect();
+            format!("Said::UserText {{ text: {}, images: vec![{}] }}", text(t), images.join(", "))
+        }
         Said::WatchFromStart => "Said::WatchFromStart".into(),
         Said::CaughtUp => "Said::CaughtUp".into(),
         Said::Recorded { at } => format!("Said::Recorded {{ at: {at} }}"),
@@ -12449,4 +12463,26 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
         restore_tasks("[]", 0).sent_by(Origin::Socket),
     ])
     .unwrap();
+}
+
+/// Seed 1383: the inspector of a pane waiting to be filled, with tabs in panes, took that empty
+/// pane itself (`Inspector { of: 2 }` as pane 2), which still waited; it now opens beside it.
+#[test]
+fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
+    let mut run = Run::default();
+    for sent in [
+        Action::Open { kind: slack(7), axis: Axis::Right, beside: None }.into(),
+        mark(MarkOf::Tab(None), 'c', "u3").into(),
+        Action::CloseTab { index: Some(0) }.into(),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
+        set_features(&["pane_tabs"]).into(),
+        Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    // Pane 2 still empty, waiting for its mark; its inspector a pane of its own.
+    let kind = |id: u32| run.m.pane(id).map(|pane| pane.kind.clone());
+    assert_eq!(kind(2), Some(Kind::Empty));
+    let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: 2 }).map(|pane| pane.id);
+    assert!(inspector.is_some_and(|id| id != 2), "no inspector of pane 2 beside it: {inspector:?}");
 }

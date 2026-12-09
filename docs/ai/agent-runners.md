@@ -592,8 +592,9 @@ gist and the output, as it carries an edit's change). Not built: Codex gists, â†
 (the drawer has no row focus: a click or a sneak label opens it).
 
 A run of two or more of the agent's own calls, with only calls between, is one group
-(`transcript::groups`): a sub-agent's calls inside a run go with it, and before the run's first
-call they stay rows. Its head: the first call's description (`Gist::description`: a command's
+(`transcript::groups`): a sub-agent's calls inside a run go with its call. A resumed sub-agent's
+(SendMessage), its call not in the run, count as the agent's own: a run of them is a group, titled
+by its sub-agent's description when its call is earlier in the transcript. Its head: the first call's description (`Gist::description`: a command's
 note, a sub-agent's description), else `<n> calls`; a braille dot a call (`transcript::dots`, eight
 to a cell), done ones green, failed ones their own red cells and `<n> failed`, and a spinner
 (`transcript::SPINNER`, a frame each 100 ms on the working line's frames, `counts.shimmer_frames`;

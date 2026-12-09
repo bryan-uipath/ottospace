@@ -469,8 +469,12 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
    at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
-   says it takes none). Each is kept privately in `~/.ottospace/images` until it is sent (from the
-   new-task box: until its task is done), then removed. Stop sits in the header, in
+   says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
+   (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
+   message shows the images its file holds the same way (Claude Code's image blocks, Codex's
+   `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
+   `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
+   task is done), then removed; copies from session files go at the next start too. Stop sits in the header, in
    Done's place: it, or Esc Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
