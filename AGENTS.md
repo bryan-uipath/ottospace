@@ -571,15 +571,16 @@ Design note: `docs/ai/attention/plan.md`.
      calls) listed in the body.
 
   Only a pull request the agent opened for the user; never another author's, never a force-push or
-  a push to `main`. It stays a draft until all four hold. A judgment call the person must make (a product choice, a tradeoff the xreview
+  a push to `main`. It stays a draft until it may land: all four hold, or 2 to 4 and it carries
+  `ready-to-land`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
 - **`ready-to-land`** (a label) says the author's part is done on the latest commit: 2 to 4 above
   hold, no judgment call waits for the person, and the e2e tests the change adds or changes pass.
   The author adds it when its xreview is done and those hold (`gh pr edit <n> --add-label
-  ready-to-land`), and removes it before pushing again.
+  ready-to-land`), marks the draft ready with it, and removes it before pushing again.
 - **A lander** (the `land` skill, one per machine) merges the user's agents' pull requests to `main`,
   oldest first: each labelled `ready-to-land`, and each unlabelled one whose xreview is done in its
-  body, never a draft (its author marks it ready only when everything has passed), with no judgment call waiting, its last push over 15 minutes old. It says so in a comment,
+  body, never a draft, with no judgment call waiting, its last push over 15 minutes old. It says so in a comment,
   runs the smoke set on the latest commit (unless the body has that commit's summary), and
   squash-merges that commit while it merges cleanly, its checks are green and main is not red.
   A stacked pull request lands after its base, retargeted to `main`. A conflict it may resolve is
