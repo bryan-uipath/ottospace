@@ -1,8 +1,7 @@
-# Go-to over the code city (`city_goto`): ⌘P on code-city's small repository (`app`; city-goto/
+# Go-to over the code city: ⌘P on code-city's small repository (`app`; city-goto/
 # is a link to code-city/), "login" typed (two lit, the highlighted brighter), then "mod" and ↓
 # (three lit, the highlight moved). Before: the base has no `city_goto`; run this with `code_city`
 # alone on it (`--bin`), never `--compare` with the flag.
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_goto"}}
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
 {"cmd":"close"}
 {"cmd":"key","keys":"escape","as":"user"}

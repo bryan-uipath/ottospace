@@ -1,0 +1,10 @@
+#!/bin/sh
+# The brief's stand-in (`suggested_reply` on): a made-up free reply first, then, asked again, choices.
+cat > /dev/null
+n=$(cat '{ROOT}/asked' 2>/dev/null || echo 0)
+echo $((n + 1)) > '{ROOT}/asked'
+if [ "$n" = 0 ]; then
+  echo '{"status":"Redirect keeps the return path","next":"Open the PR","needs_you":"Choose: open the PR or add a test first","reply":"Open the PR, then add the expired-session test in a follow-up"}'
+else
+  echo '{"status":"Redirect keeps the return path","next":"Open the PR","needs_you":"Choose: open the PR or add a test first","choices":["Open the PR now","Add the expired-session test first","Both, the test in a follow-up"],"recommended":2}'
+fi

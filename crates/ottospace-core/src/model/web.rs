@@ -15,6 +15,15 @@ pub(crate) const SHELLS_ALONE: &str = "only the page says where it went";
 /// The longest address typed: a browser's own limit is near this.
 const MAX_ADDRESS: usize = 8192;
 
+/// A page of ottospace's own in a pane (`Kind::Page`): where its file is, the shell resolves and
+/// checks; it loads nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum Page {
+    /// A routine run's `report.html` (`routines::report_path`).
+    Report { task: crate::tasks::TaskId },
+}
+
 /// A step through a page's history, or a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,6 +31,94 @@ pub enum WebStep {
     Back,
     Forward,
     Reload,
+}
+
+/// The web helper's exit when it cannot confirm WebRTC taken out of a page of ours
+/// (`bin/web_helper.rs`): no Chromium result code (those end at 43, sandbox ones start at 7006).
+pub const WEBRTC_EXIT: i32 = 77;
+
+/// How a page's renderer ended, as Chromium says (`on_render_process_terminated`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", content = "code", rename_all = "snake_case")]
+pub enum RendererEnd {
+    /// Exited with this non-zero status.
+    Exited(i32),
+    /// Killed (SIGKILL, or by the system): Chromium's code.
+    Killed(i32),
+    /// Crashed: its signal.
+    Crashed(i32),
+    OutOfMemory,
+    /// Never started.
+    NotLaunched,
+    /// Any other end Chromium names: its code.
+    Other(i32),
+}
+
+impl RendererEnd {
+    /// A non-zero exit as Chromium gives it: on macOS the raw wait status (`_exit(77)`: 19712),
+    /// else the status itself. Either way the status (77).
+    pub fn exited(code: i32) -> Self {
+        let raw = code > 0xff && code & 0x7f == 0;
+        Self::Exited(if raw { (code >> 8) & 0xff } else { code })
+    }
+
+    /// The signal that ended it, as Chromium gives it on macOS (the raw wait status): SIGSEGV
+    /// with its core dumped is 139, signal 11.
+    pub fn signal(code: i32) -> i32 {
+        code & 0x7f
+    }
+}
+
+/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageStop {
+    pub end: RendererEnd,
+}
+
+impl PageStop {
+    /// The helper quit rather than run the page with WebRTC in it.
+    pub fn webrtc(self) -> bool {
+        self.end == RendererEnd::Exited(WEBRTC_EXIT)
+    }
+
+    /// `webrtc` or `crashed`: for the state and the event log.
+    pub fn kind(self) -> &'static str {
+        if self.webrtc() { "webrtc" } else { "crashed" }
+    }
+
+    /// Reload is offered after a crash, never after the WebRTC stop: it would stop again, every time.
+    pub fn reloads(self) -> bool {
+        !self.webrtc()
+    }
+
+    /// The page's headline.
+    pub fn title(self) -> &'static str {
+        if self.webrtc() { "Stopped for safety" } else { "This page crashed" }
+    }
+
+    /// What it means, in a sentence.
+    pub fn summary(self) -> &'static str {
+        if self.webrtc() {
+            "WebRTC couldn't be removed from this page, so it wasn't run."
+        } else {
+            "Its renderer ended while the page was open. Reload opens it again."
+        }
+    }
+
+    /// The error itself: what ended the renderer, and its status.
+    pub fn detail(self) -> String {
+        match self.end {
+            RendererEnd::Exited(WEBRTC_EXIT) => {
+                format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
+            }
+            RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
+            RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
+            RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
+            RendererEnd::NotLaunched => "Renderer never started".into(),
+            RendererEnd::Other(code) => format!("Renderer ended (code {code})"),
+        }
+    }
 }
 
 /// A web page's address as it is kept and shown: `http` or `https`, no space or control
@@ -83,20 +180,28 @@ pub fn address(typed: &str) -> Option<String> {
 }
 
 impl Model {
-    /// The user's ⌘B (or the picker's Web page, `axis` its way): a web pane beside the focused
-    /// one, its address to type. On a web pane: that pane's address.
+    /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
+    /// type. ⌘B on a web pane: that pane's address.
     pub(crate) fn web_new(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if let Some(id) = web(self) {
+        if axis == crate::layout::Axis::Right
+            && !self.talk_typing_free()
+            && let Some(id) = web(self)
+        {
             return self.web_address_edit(id, effects);
         }
         self.web_beside(axis, effects);
     }
 
+    /// A conversation has the keys, no key reference over it: ⌘B there opens a new page, which takes them.
+    fn talk_typing_free(&self) -> bool {
+        self.mode() == super::Mode::Talk && !self.keys
+    }
+
     /// A new web pane `axis` of the focused one (the picker's Web page, always), its address to type.
     pub(crate) fn web_beside(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if !self.mark_input_may_start() {
+        if !self.mark_input_may_start() && !self.talk_typing_free() {
             return;
         }
         // The focused web pane's profile: a page beside a work page logs in as work.
@@ -104,6 +209,25 @@ impl Model {
         self.open(Kind::Web { url: String::new(), profile }, axis, None, effects);
         if let Some(id) = web(self) {
             self.web_address_edit(id, effects);
+        }
+    }
+
+    /// The user's ⌥⌘I or ⌥⌘⇧I: the focused page's DevTools in a pane `axis` of it, or the one open
+    /// already focused. On a DevTools pane: its page, focused. A page with no address has none.
+    pub(crate) fn web_tools(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        let Some(focused) = self.focused else { return };
+        match self.pane(focused).map(|p| &p.kind) {
+            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+            Some(Kind::Web { url, .. }) if !url.is_empty() => {
+                let tools = Kind::WebTools { of: focused };
+                match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
+                    Some(open) => self.focus(open, effects),
+                    None => {
+                        self.open(tools, axis, Some(focused), effects);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -179,6 +303,46 @@ impl Model {
         }
     }
 
+    /// The pane showing `page`: one on show first. Not a closing workspace's.
+    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+        let on = |p: &&super::Pane| matches!(&p.kind, Kind::Page { page: of } if of == page) && !self.in_closing(p.id);
+        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+        let shown = self.shown_panes();
+        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+    }
+
+    /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
+    /// has an HTML one.
+    pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
+        let Page::Report { task } = &page;
+        if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
+            return;
+        }
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        match self.page_pane(&page) {
+            Some(id) => self.focus(id, effects),
+            None => drop(self.open(Kind::Page { page }, crate::layout::Axis::Right, None, effects)),
+        }
+    }
+
+    /// What a page's header says in place of an address: `report · made-up-ci`.
+    pub fn page_title(&self, page: &Page) -> String {
+        let Page::Report { task } = page;
+        let run = self.tasks.get(*task);
+        let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
+        format!("report · {name}")
+    }
+
+    /// The user's Reload on a page of ours that `stop`ped, in pane `pane` (None: the drawer's
+    /// conversation): opened again, unless it was the WebRTC stop.
+    pub(crate) fn page_reload(&self, pane: Option<PaneId>, stop: PageStop, effects: &mut Vec<Effect>) {
+        let ours = |id| matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }));
+        if stop.reloads() && pane.is_none_or(ours) {
+            effects.push(Effect::PageReload { pane });
+        }
+    }
+
     /// An address typed for a pane that closed meanwhile: the typing ends.
     pub(crate) fn settle_web_address(&mut self) {
         if let Some(MarkInput::Address { pane, .. }) = &self.mark_input
@@ -192,6 +356,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Axis;
     use crate::model::{Action, Origin};
 
     fn web(m: &mut Model) -> PaneId {
@@ -284,8 +449,9 @@ mod tests {
     fn the_users_key_opens_a_web_pane_with_its_address_to_type() {
         let mut m = Model::default();
         let before = m.panes.len();
-        assert_eq!(m.refusal(&Action::WebNew, Origin::Socket), Some(USERS_ALONE));
-        m.update(Action::WebNew);
+        let right = Action::WebNew { axis: Axis::Right };
+        assert_eq!(m.refusal(&right, Origin::Socket), Some(USERS_ALONE));
+        m.update(right.clone());
         assert_eq!(m.panes.len(), before + 1);
         let pane = m.focused.unwrap_or_default();
         assert_eq!(url(&m, pane).as_deref(), Some(""));
@@ -293,7 +459,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("example.com".into()) });
         assert!(m.update(Action::MarkSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
         // Again on the web pane: its address, no other pane.
-        m.update(Action::WebNew);
+        m.update(right);
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
         m.update(Action::MarkCancel);
         // The picker's Web page on a web pane: a new pane, always.
@@ -302,12 +468,92 @@ mod tests {
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
         m.update(Action::MarkCancel);
-        // Off: none.
-        let off = crate::features::Features::all().with(crate::features::Feature::WebPanes, false);
-        m.update(Action::SetFeatures { features: off });
-        m.focused = m.panes.iter().find(|p| p.id != pane).map(|p| p.id);
-        m.update(Action::WebNew);
-        assert_eq!(m.panes.len(), before + 2);
+        // ⌘⇧B on a web pane: a page below it, not its address.
+        let on = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let new = m.focused.unwrap_or_default();
+        let below = |tree: &crate::layout::Node| on.is_some_and(|on| tree.is_split(on, new, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(below)), (before + 3, true));
+        m.update(Action::MarkCancel);
+        // ⌘⇧B on another pane: a web pane below it.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let term = m.focused;
+        m.update(Action::WebNew { axis: Axis::Down });
+        let below = m.focused.unwrap_or_default();
+        let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
+        assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
+        m.update(Action::MarkCancel);
+    }
+
+    #[test]
+    fn the_users_key_opens_a_web_pane_while_a_conversation_has_the_keys() {
+        for axis in [Axis::Right, Axis::Down] {
+            let mut m = Model::default();
+            let talk = |m: &mut Model| {
+                let task = crate::talk::Subject::Task(1);
+                (m.talk, m.agents) =
+                    (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+            };
+            talk(&mut m);
+            assert_eq!(m.mode(), crate::model::Mode::Talk);
+            let before = m.panes.len();
+            m.update(Action::WebNew { axis });
+            let pane = m.focused.unwrap_or_default();
+            assert_eq!((m.panes.len(), url(&m, pane).as_deref()), (before + 1, Some("")), "{axis:?}");
+            assert_eq!(
+                (m.field().map(|(of, _)| of), m.mode()),
+                (Some("address"), crate::model::Mode::Mark),
+                "{axis:?}"
+            );
+            // The keys stay with the page, not the conversation.
+            m.update(Action::MarkCancel);
+            assert_eq!(m.mode(), crate::model::Mode::Normal, "{axis:?}");
+            // The conversation's keys again, a web pane focused: a new page, not that one's address.
+            talk(&mut m);
+            m.update(Action::WebNew { axis });
+            assert_ne!(m.focused, Some(pane), "{axis:?}");
+            assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")), "{axis:?}");
+            m.update(Action::MarkCancel);
+            // Under the key reference: none.
+            talk(&mut m);
+            m.keys = true;
+            m.update(Action::WebNew { axis });
+            assert_eq!(m.panes.len(), before + 2, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn the_users_key_opens_a_pages_devtools_beside_it_once() {
+        let mut m = Model::default();
+        let page = web(&mut m);
+        let tools = Kind::WebTools { of: page };
+        assert_eq!(m.refusal(&Action::WebTools { axis: Axis::Down }, Origin::Socket), Some(USERS_ALONE));
+        // The key reference has the keyboard: nothing opens under it.
+        let before = m.panes.len();
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Down });
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.panes.len(), before);
+        m.update(Action::WebTools { axis: Axis::Down });
+        let open = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(open).map(|p| &p.kind), Some(&tools));
+        assert!(m.layout.as_ref().is_some_and(|tree| tree.is_split(page, open, Axis::Down, false)));
+        // Its id only in the state: never the page's address.
+        let state = serde_json::to_string(&m.pane(open).map(|p| &p.kind)).unwrap_or_default();
+        assert_eq!(state, format!(r#"{{"type":"web_tools","of":{page}}}"#));
+        // On DevTools: its page. On the page again: the DevTools open, no second.
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.focused, Some(page));
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!((m.focused, m.panes.iter().filter(|p| p.kind == tools).count()), (Some(open), 1));
+        // A page with no address yet, or no page: none.
+        m.update(Action::WebNew { axis: Axis::Right });
+        m.update(Action::MarkCancel);
+        let before = m.panes.len();
+        m.update(Action::WebTools { axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.panes.len(), before + 1);
     }
 
     #[test]
@@ -354,6 +600,52 @@ mod tests {
         // Never in the state.
         let state = serde_json::to_string(&m.panes).unwrap_or_default();
         assert!(!state.contains("work"), "{state}");
+    }
+
+    #[test]
+    fn the_webrtc_stop_and_a_crash_say_apart_what_stopped_the_page() {
+        let webrtc = PageStop { end: RendererEnd::Exited(WEBRTC_EXIT) };
+        assert!(webrtc.webrtc() && !webrtc.reloads());
+        assert_eq!((webrtc.kind(), webrtc.title()), ("webrtc", "Stopped for safety"));
+        assert!(webrtc.detail().contains("status 77"), "{}", webrtc.detail());
+        // Any other end is a crash, which may be reloaded: another exit status too.
+        for end in [
+            RendererEnd::Exited(1),
+            RendererEnd::Killed(9),
+            RendererEnd::Crashed(11),
+            RendererEnd::OutOfMemory,
+            RendererEnd::NotLaunched,
+            RendererEnd::Other(3),
+        ] {
+            let stop = PageStop { end };
+            assert!(!stop.webrtc() && stop.reloads(), "{end:?}");
+            assert_eq!((stop.kind(), stop.title()), ("crashed", "This page crashed"));
+        }
+        assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
+        assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
+        assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
+        assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
+        assert_eq!(RendererEnd::exited(1 << 8), RendererEnd::Exited(1));
+        assert_eq!((RendererEnd::signal(0x80 | 11), RendererEnd::signal(9)), (11, 9));
+    }
+
+    #[test]
+    fn only_the_users_reload_opens_a_crashed_page_again_never_the_webrtc_stop() {
+        let mut m = Model::default();
+        let web_pane = web(&mut m);
+        let report = m.open(Kind::Page { page: Page::Report { task: 1 } }, Axis::Right, None, &mut Vec::new());
+        let crashed = PageStop { end: RendererEnd::Crashed(11) };
+        let webrtc = PageStop { end: RendererEnd::Exited(WEBRTC_EXIT) };
+        for pane in [None, Some(report)] {
+            assert_eq!(m.update(Action::PageReload { pane, stop: crashed }), [Effect::PageReload { pane }]);
+            assert_eq!(m.update(Action::PageReload { pane, stop: webrtc }), [], "it would stop again");
+            for origin in [Origin::Socket, Origin::System] {
+                assert_eq!(m.refusal(&Action::PageReload { pane, stop: crashed }, origin), Some(USERS_ALONE));
+            }
+        }
+        // Not a page of ours: a web pane reloads by its ↻.
+        assert_eq!(m.update(Action::PageReload { pane: Some(web_pane), stop: crashed }), []);
     }
 
     #[test]

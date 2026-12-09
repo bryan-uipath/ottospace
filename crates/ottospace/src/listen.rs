@@ -261,6 +261,7 @@ impl Workspace {
                 return true;
             }
             // The header's →, as ⌘⇧R.
+            "listen-collapse" if self.model.tools_left() => Action::ListenShow { on: false },
             "listen-collapse" => Action::TalkToggle,
             // Only a label comes here (a click opens it itself): the keys on its first item.
             "listen-menu" => {
@@ -306,17 +307,6 @@ impl Workspace {
         if self.listen_feed.as_ref().is_some_and(|feed| feed.id == id) {
             stop_off_main(self.listen_feed.take().and_then(|feed| feed.live), cx);
             self.listen_meter = None;
-        }
-    }
-
-    /// A transcript a turned-off flag ended, outside a dispatch: its file's end, its streams' close.
-    pub(crate) fn listen_ended(&mut self, effects: &[Effect], cx: &App) {
-        for effect in effects {
-            match effect {
-                Effect::ListenWrite { id, records } => self.listen_write(id, records),
-                Effect::ListenClose { id } => self.listen_close(id, cx),
-                _ => {}
-            }
         }
     }
 
@@ -969,7 +959,14 @@ impl Workspace {
     /// The drawer's transcript view, `width` wide: its header over its body.
     fn listen_panel(&self, width: f32, header: Div, body: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
         // At the header's right end: collapsed into the rail, the transcript goes on.
-        let header = header.child(self.drawer_collapse("listen-collapse", cx).ml_auto());
+        // Over the left rail (`tools_left`): ← back into it.
+        let collapse = match self.model.tools_left() {
+            true => self
+                .slide_button("listen-collapse", (crate::slide::LEFT, ""), "Collapse into the rail")
+                .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx))),
+            false => self.drawer_collapse("listen-collapse", cx),
+        };
+        let header = header.child(collapse.ml_auto());
         let header = header.id("drawer-head");
         div()
             .id("listen")

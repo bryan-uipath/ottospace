@@ -1,0 +1,6 @@
+# The left rail's tools: Skills, Calendar and Marks at its foot under the divider, the transcript
+# (tabs in panes) under them; the places of work (Repos, Tasks) on top.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs,skills","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
+{"cmd":"split","kind":"empty"}
+{"settle":400}
+{"shot":"rail"}

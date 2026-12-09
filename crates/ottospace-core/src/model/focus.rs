@@ -182,9 +182,6 @@ impl Model {
     /// The card for the week's focus Decisions has to show, if any: a proposal waiting first, else
     /// "keep last week's focus?".
     pub fn week_card(&self) -> Option<WeekCard> {
-        if !self.features.on(crate::features::Feature::DecisionSources) {
-            return None;
-        }
         // The week's proposal, then a setting's, then "keep last week's?".
         match &self.focus.pending {
             Some(p) => Some(WeekCard::Proposal(p.revision)),
@@ -192,10 +189,9 @@ impl Model {
         }
     }
 
-    /// An agent's proposal of one setting waiting, as its card (`decision_sources`).
+    /// An agent's proposal of one setting waiting, as its card.
     pub fn setting_card(&self) -> Option<WeekCard> {
-        let on = self.features.on(crate::features::Feature::DecisionSources);
-        self.setting_asks.pending.as_ref().filter(|_| on).map(|p| WeekCard::Setting(p.revision))
+        self.setting_asks.pending.as_ref().map(|p| WeekCard::Setting(p.revision))
     }
 
     /// The card a Decisions run shows next in the week's place: after the week's own card was
@@ -207,8 +203,7 @@ impl Model {
     /// Agents' proposals waiting for the user (the week's focus, a setting): the status bar says
     /// how many beside needs you, as triage's to sort.
     pub fn proposals_waiting(&self) -> usize {
-        let on = self.features.on(crate::features::Feature::DecisionSources);
-        usize::from(on && self.focus.pending.is_some()) + usize::from(self.setting_card().is_some())
+        usize::from(self.focus.pending.is_some()) + usize::from(self.setting_card().is_some())
     }
 
     /// How many cards wait in the week's place for a run: the week's own (unless answered in it,
@@ -601,16 +596,6 @@ mod tests {
         // The palette over it closes it, setting nothing.
         m.update(Action::FocusEditOpen { from: Seed::Current });
         m.update(Action::PaletteOpen);
-        assert!(m.focus_edit.is_none());
-    }
-
-    #[test]
-    fn the_flag_off_opens_no_editor() {
-        let mut m = Model::default();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::DecisionSources, false),
-        });
-        m.update(Action::FocusEditOpen { from: Seed::Current });
         assert!(m.focus_edit.is_none());
     }
 }

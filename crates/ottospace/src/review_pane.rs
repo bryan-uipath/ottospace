@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
-use ottospace_core::review::{Entry, File, Listing, Status, parse_change, ref_name};
+use ottospace_core::review::{Entry, File, LAST_COMMIT, Listing, Status, parse_change, ref_name};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -36,8 +36,8 @@ pub struct Read {
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
-    /// Each checkout's ask last sent (`Model::changes_asked`).
-    sent: std::collections::HashMap<String, u64>,
+    /// The asks sent, by number (`Model::changes_asked`): a checkout may have two, the Changes section's own.
+    sent: std::collections::HashSet<u64>,
 }
 
 impl Reader {
@@ -68,7 +68,9 @@ fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Opti
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    let Some(base) = bases.iter().filter(|base| ref_name(base)).find(has) else { return (None, None, false) };
+    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(has) else {
+        return (None, None, false);
+    };
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
@@ -88,13 +90,13 @@ impl Workspace {
     pub(crate) fn take_review_reads(&mut self, window: &Window, cx: &mut Context<Self>) {
         let asked = self.model.changes_asked();
         let reader = &mut self.review_reader;
-        reader.sent.retain(|root, _| asked.iter().any(|(of, ..)| of == root));
+        reader.sent.retain(|sent| asked.iter().any(|(_, _, at)| at == sent));
         let fresh: Vec<(&str, &[String], u64)> =
-            asked.into_iter().filter(|(root, _, at)| reader.sent.get(*root) != Some(at)).collect();
+            asked.into_iter().filter(|(_, _, at)| !reader.sent.contains(at)).collect();
         if !fresh.is_empty() {
             let roots = self.model.checkout_roots();
             for (root, bases, at) in fresh {
-                reader.sent.insert(root.to_string(), at);
+                reader.sent.insert(at);
                 let job = Job { root: root.into(), bases: bases.to_vec(), roots: roots.clone() };
                 let _ = reader.jobs.send(job);
             }

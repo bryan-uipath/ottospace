@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/e2e-for's selection: fixture changes in a temp git repo holding this e2e.rs, and the
-# table against the tests that exist. No build, no screen, no network: git and python3 only.
+# table against the tests that exist; and --run's slot with a stand-in cargo. No build, no screen,
+# no network: git and python3 only.
 #   scripts/test-e2e-for.sh
 set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -9,7 +10,27 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 for_="$root/scripts/e2e-for"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+
+# --run's slot, screen and other runs are the test's own, never the machine's. cargo is a stand-in
+# that logs each build and run.
+export E2E_FOR_LOCK_DIR="$work/slot" E2E_FOR_POLL=0.2 E2E_FOR_LOCKED="$work/locked"
+export E2E_FOR_RUNNING="e2e-for-fake-run-$$" FAKE_LOG="$work/cargo.log"
+mkdir -p "$work/bin"
+cat >"$work/bin/cargo" <<'EOF'
+#!/bin/sh
+case "$*" in
+  "nextest --version") exit 0 ;;
+  *--no-run*) echo "build ${FAKE_NAME:-run}" >>"$FAKE_LOG"; exit 0 ;;
+esac
+echo "start ${FAKE_NAME:-run} $*" >>"$FAKE_LOG"
+# Held until the test lets it end.
+if [ -n "${FAKE_UNTIL:-}" ]; then while [ ! -e "$FAKE_UNTIL" ]; do sleep 0.1; done; fi
+echo "end ${FAKE_NAME:-run}" >>"$FAKE_LOG"
+echo "     Summary [   0.100s] 5 tests run: 5 passed, 0 skipped"
+EOF
+chmod +x "$work/bin/cargo"
+export PATH="$work/bin:$PATH"
 
 passed=0
 failed=0
@@ -63,13 +84,34 @@ check "matches this repository's tests and source files" [ "$status" = 0 ]
 run "$for_" --check
 check "and the fixture's" [ "$status" = 0 ]
 
-echo "# docs only: the smoke set"
+echo "# docs only: no test"
 change docs sh -c "echo more >>'$repo/docs/zz-notes.md'"
 run "$for_" main
 check "exits 0" [ "$status" = 0 ]
+check "lists no test" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 0 ]
+check "says none is affected" says "no e2e test is affected"
+run "$for_" main --run
+check "--run runs none: exits 0" [ "$status" = 0 ]
+check "--run: the summary says so" says "## e2e-for summary"
+
+echo "# docs and a source file: the smoke set too"
+git -C "$repo" checkout -q main
+change docs-and-area sh -c "echo more >>'$repo/docs/zz-notes.md'; echo '// more' >>'$repo/crates/ottospace/src/calendar.rs'"
+run "$for_" main
 check "the smoke set" picks splits_are_drawn_where_the_layout_says
 check "says why" says "smoke"
-check "nothing else" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 5 ]
+check "and the area's" picks the_calendar_says_it_loads_what_failed_and_tries_again
+
+echo "# built, though no test reads it: the smoke set"
+for f in crates/ottospace-mac/swift/listen/zz.swift docs/reference.md; do
+  git -C "$repo" checkout -q main
+  change "built-${f//\//-}" sh -c "mkdir -p '$repo/$(dirname "$f")'; echo x >>'$repo/$f'"
+  run "$for_" main
+  check "$f: the smoke set" picks splits_are_drawn_where_the_layout_says
+done
+git -C "$repo" checkout -q main
+run "$for_" main --head main
+check "no change: the smoke set" picks splits_are_drawn_where_the_layout_says
 
 echo "# a test changed in e2e.rs"
 git -C "$repo" checkout -q main
@@ -111,6 +153,15 @@ check "exits 0" [ "$status" = 0 ]
 check "says it reaches every test" says "(Otto, not a test) reaches every test"
 check "prints the full suite" says "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e"
 check "lists no test" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 0 ]
+run "$for_" main --smoke
+check "--smoke: the smoke set, not the full suite" picks splits_are_drawn_where_the_layout_says
+check "--smoke: no full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+git -C "$repo" checkout -q case-docs-and-area
+run "$for_" main --smoke
+check "--smoke: not the area's" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
+git -C "$repo" checkout -q case-docs
+run "$for_" main --smoke
+check "--smoke, docs alone: no test" says "no e2e test is affected"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
 run "$for_" main
@@ -124,6 +175,32 @@ check "a calendar test" picks the_calendar_says_it_loads_what_failed_and_tries_a
 check "says which path and what matched" says 'crates/ottospace/src/calendar.rs ("calendar")'
 check "not a transcript's own" sh -c "! printf '%s' \"\$1\" | grep -q '^  a_transcript_starts'" _ "$out"
 
+echo "# a fixture with a row of its own: that row, not the full suite"
+git -C "$repo" checkout -q main
+mkdir -p "$repo/crates/ottospace/tests/fixtures"
+change fixture sh -c "echo '[]' >'$repo/crates/ottospace/tests/fixtures/mcp-tools.json'"
+run "$for_" main
+check "picks its row's test" picks the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
+check "not the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+git -C "$repo" checkout -q main
+change fixture-other sh -c "mkdir -p '$repo/crates/ottospace/tests/fixtures'; echo x >'$repo/crates/ottospace/tests/fixtures/zz-other.txt'"
+run "$for_" main
+check "another fixture: the full suite" says "fixtures/zz-other.txt reaches every test"
+
+echo "# ottospace-mac, by module"
+git -C "$repo" checkout -q main
+mkdir -p "$repo/crates/ottospace-mac/src"
+change mac-speech sh -c "echo '//' >'$repo/crates/ottospace-mac/src/speech.rs'"
+run "$for_" main
+check "speech: a transcript's test" picks a_transcript_starts_pauses_and_stops_by_the_users_hand_alone
+check "not the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'full suite'" _ "$out"
+for f in window.rs zz_new.rs; do
+  git -C "$repo" checkout -q main
+  change "mac-$f" sh -c "mkdir -p '$repo/crates/ottospace-mac/src'; echo '//' >'$repo/crates/ottospace-mac/src/$f'"
+  run "$for_" main
+  check "$f: the full suite" says "crates/ottospace-mac/src/$f reaches every test"
+done
+
 echo "# a file the table does not know"
 git -C "$repo" checkout -q main
 change unknown sh -c "echo '//' >'$repo/crates/ottospace/src/zz_new_thing.rs'"
@@ -131,8 +208,7 @@ run "$for_" main
 check "exits 0" [ "$status" = 0 ]
 check "says so" says "the table does not know crates/ottospace/src/zz_new_thing.rs"
 check "prints the full suite" says "run the full suite instead"
-run "$for_" main --run --ci-size
-check "--run runs nothing: exits 3" [ "$status" = 3 ]
+run "$for_" main --ci-size
 check "--ci-size names the window" says "OTTOSPACE_E2E_WINDOW=1024x674 cargo nextest run"
 
 echo "# the working tree, untracked files too"
@@ -148,7 +224,7 @@ echo "# a path with a space"
 git -C "$repo" checkout -q main
 echo x >"$repo/docs/my notes.md"
 run "$for_" main
-check "is one path, docs: smoke only" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 5 ]
+check "is one path, docs: no test" says "no test reads the 1 changed paths"
 rm "$repo/docs/my notes.md"
 
 echo "# --head"
@@ -158,6 +234,182 @@ run "$for_" main --head case-area --run
 check "--run with --head is refused" [ "$status" = 2 ]
 run "$for_" --head
 check "--head with no revision is a usage error" [ "$status" = 2 ]
+
+echo "# an include_str! of a file outside crates/ that BUILT does not name"
+git -C "$repo" checkout -q main
+echo 'const X: &str = include_str!("../../../docs/zz-notes.md");' >"$repo/crates/ottospace/src/terminal.rs"
+run "$for_" --check
+check "fails" [ "$status" = 1 ]
+check "names it" says "includes docs/zz-notes.md, not in BUILT"
+git -C "$repo" checkout -q -- crates/ottospace/src/terminal.rs
+
+# --run in the background: bg <name> <out> <dir> <e2e-for args>, its exit in <out>.rc.
+bg() {
+  local name="$1" o="$2" dir="$3"
+  shift 3
+  (cd "$dir" && FAKE_NAME="$name" "$for_" "$@" >"$o" 2>&1; echo $? >"$o.rc") &
+}
+# Waits up to 30 s for a line in cargo's log, or (said <file> <text>) in a run's output.
+said() { for _ in $(seq 300); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+logged() { said "$FAKE_LOG" "$1"; }
+# before <a> <b>: a's line comes before b's in cargo's log.
+before() { [ "$(grep -n "$1" "$FAKE_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n "$2" "$FAKE_LOG" | head -1 | cut -d: -f1)" ]; }
+fresh() {
+  : >"$FAKE_LOG"
+  rm -f "$work/go"
+}
+
+echo "# --run, the slot free"
+# A built doc: the smoke set (docs alone would pick none, and run nothing).
+git -C "$repo" checkout -q case-built-docs-reference.md
+fresh
+run "$for_" main --run --ci-size
+check "exits 0" [ "$status" = 0 ]
+check "builds, then runs the picked tests" before "^build" "^start run .*-E test(="
+check "the summary" says "5 tests picked against main"
+check "--wait needs --run" sh -c "cd '$repo' && ! '$for_' main --wait"
+
+echo "# --run, every test reached: the full suite, itself"
+git -C "$repo" checkout -q case-unknown
+fresh
+run "$for_" main --run
+check "exits 0" [ "$status" = 0 ]
+check "runs it" sh -c "grep -q '^start run' '$FAKE_LOG' && ! grep -q -- '-E' '$FAKE_LOG'"
+check "says so" says "the full suite ("
+
+echo "# another e2e-for holds the slot"
+git -C "$repo" checkout -q case-built-docs-reference.md
+fresh
+FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
+logged "^start a"
+run "$for_" main --run
+check "without --wait: exits 2" [ "$status" = 2 ]
+check "says what holds it" says "another e2e run is on, one at a time (5 tests, pid"
+check "and builds nothing" sh -c "! grep -q '^build run' '$FAKE_LOG'"
+bg b "$work/b.out" "$repo" main --run --wait
+said "$work/b.out" "waiting:"
+touch "$work/go"
+wait
+check "--wait: exits 0" [ "$(cat "$work/b.out.rc")" = 0 ]
+check "after the holder ends" before "^end a" "^start b"
+check "says it waits, once" [ "$(grep -c 'waiting:' "$work/b.out")" = 1 ]
+
+echo "# waiters: the smallest selection first, unless one has waited too long"
+git -C "$repo" worktree add -q "$work/repo2" case-unknown
+for age in "" 0; do
+  fresh
+  E2E_FOR_AGE=$age FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
+  logged "^start a"
+  E2E_FOR_AGE=$age bg big "$work/big.out" "$work/repo2" main --run --wait
+  said "$work/big.out" "waiting:"
+  E2E_FOR_AGE=$age bg small "$work/small.out" "$repo" main --run --wait
+  said "$work/small.out" "waiting:"
+  # The later in line has seen its place before the holder ends.
+  if [ -z "$age" ]; then said "$work/big.out" "(2 of 2 in line)"; else said "$work/small.out" "(2 of 2 in line)"; fi
+  touch "$work/go"
+  wait
+  out="$(cat "$work/big.out" "$work/small.out")"
+  check "both ran (age ${age:-default})" [ "$(cat "$work/big.out.rc")$(cat "$work/small.out.rc")" = 00 ]
+  if [ -z "$age" ]; then
+    check "the 5 tests before the full suite, which came first" before "^start small" "^start big"
+    check "each says its place" sh -c "grep -q '(1 of 2 in line)' '$work/small.out' && grep -q '(2 of 2 in line)' '$work/big.out'"
+  else
+    check "past the age: by arrival" before "^start big" "^start small"
+  fi
+done
+
+echo "# a holder that died, a ticket whose waiter died"
+fresh
+mkdir -p "$E2E_FOR_LOCK_DIR/queue"
+/usr/bin/python3 -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.ftruncate(fd, 0)
+open(sys.argv[2], "w").write("held")
+time.sleep(60)' "$E2E_FOR_LOCK_DIR/lock" "$work/held" &
+holder=$!
+said "$work/held" held
+run "$for_" main --run
+check "a live holder: exits 2" [ "$status" = 2 ]
+kill -9 "$holder"
+wait "$holder" 2>/dev/null || true
+sleep 0 &
+dead=$!
+wait "$dead"
+echo "{\"pid\": $dead, \"tests\": 1, \"since\": 0, \"dir\": \"/gone\"}" >"$E2E_FOR_LOCK_DIR/queue/$dead"
+run "$for_" main --run
+check "once it died, the slot is free" [ "$status" = 0 ]
+check "the dead ticket is gone" [ ! -e "$E2E_FOR_LOCK_DIR/queue/$dead" ]
+
+echo "# an e2e run outside e2e-for"
+fresh
+/usr/bin/python3 -I -c 'import os, sys, time
+while not os.path.exists(sys.argv[1]): time.sleep(0.1)' "$work/go" "$E2E_FOR_RUNNING" &
+until pgrep -f "$E2E_FOR_RUNNING" >/dev/null; do sleep 0.1; done
+run "$for_" main --run
+check "without --wait: exits 2" [ "$status" = 2 ]
+check "says so" says "outside e2e-for"
+bg after "$work/after.out" "$repo" main --run --wait
+said "$work/after.out" "waiting:"
+check "--wait: has not run yet" sh -c "! grep -q '^start after' '$FAKE_LOG'"
+touch "$work/go"
+wait
+check "--wait: runs once it ends" [ "$(cat "$work/after.out.rc")" = 0 ]
+
+echo "# a locked screen"
+fresh
+touch "$work/locked"
+run "$for_" main --run
+check "without --wait: exits 2" [ "$status" = 2 ]
+check "says so" says "the screen is locked"
+bg unlocked "$work/u.out" "$repo" main --run --wait
+said "$work/u.out" "waiting:"
+check "--wait: has not run yet" sh -c "! grep -q '^start unlocked' '$FAKE_LOG'"
+rm "$work/locked"
+wait
+check "runs once it unlocks" [ "$(cat "$work/u.out.rc")" = 0 ]
+check "says it waits, once" [ "$(grep -c 'waiting: the screen is locked' "$work/u.out")" = 1 ]
+fresh
+touch "$work/locked"
+bg big "$work/big.out" "$work/repo2" main --run --wait
+said "$work/big.out" "waiting: the screen is locked"
+bg small "$work/small.out" "$repo" main --run --wait
+said "$work/big.out" "(2 of 2 in line)"
+rm "$work/locked"
+wait
+check "a smaller selection that came meanwhile goes first" before "^start small" "^start big"
+check "no ticket left" [ -z "$(ls "$E2E_FOR_LOCK_DIR/queue")" ]
+
+echo "# a ticket pruned while its waiter slept comes back, same arrival"
+fresh
+FAKE_UNTIL="$work/go" bg a "$work/a.out" "$repo" main --run
+logged "^start a"
+bg b "$work/b.out" "$repo" main --run --wait
+said "$work/b.out" "waiting:"
+ticket="$(ls "$E2E_FOR_LOCK_DIR/queue")"
+since="$(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["since"])' "$E2E_FOR_LOCK_DIR/queue/$ticket")"
+rm "$E2E_FOR_LOCK_DIR/queue/$ticket"
+for _ in $(seq 300); do [ -e "$E2E_FOR_LOCK_DIR/queue/$ticket" ] && break; sleep 0.1; done
+check "same arrival" grep -qF "\"since\": $since" "$E2E_FOR_LOCK_DIR/queue/$ticket"
+touch "$work/go"
+wait
+
+echo "# what counts as a run outside e2e-for"
+runs="$(/usr/bin/python3 -I -c 'import importlib.machinery as m, importlib.util as u, sys
+sys.dont_write_bytecode = True
+l = m.SourceFileLoader("e", sys.argv[1]); e = u.module_from_spec(u.spec_from_loader("e", l)); l.exec_module(e)
+print("\n".join(e.runs(sys.stdin.read())))' "$for_" <<'EOF'
+11 /Users/a b/target/debug/deps/e2e-0123abcd --exact x
+12 /Users/a/.cargo/bin/cargo-nextest nextest run -p ottospace --test e2e --profile e2e
+13 /bin/zsh -c while pgrep -x cargo-nextest; do sleep 1; done; cargo-nextest nextest run --test e2e
+14 /Users/a/.cargo/bin/cargo-nextest nextest run -p ottospace --test e2e --no-run
+15 /tmp/fix--no-run/target/debug/deps/e2e-0123abcd
+EOF
+)"
+check "a test binary, a path with a space too" sh -c "printf '%s\n' \"\$1\" | grep -q '^11 '" _ "$runs"
+check "nextest" sh -c "printf '%s\n' \"\$1\" | grep -q '^12 '" _ "$runs"
+check "a path with --no-run in it" sh -c "printf '%s\n' \"\$1\" | grep -q '^15 '" _ "$runs"
+check "not a shell that names one, nor a build" [ "$(printf '%s\n' "$runs" | grep -c .)" = 3 ]
 
 echo "# a table that names a test there is not"
 mkdir -p "$work/bad"
