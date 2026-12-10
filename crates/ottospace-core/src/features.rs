@@ -122,11 +122,10 @@ impl Feature {
             | Feature::CommentAnywhere
             | Feature::Skills
             | Feature::SuggestedReply
-            | Feature::WebConversation
             | Feature::Changes
             | Feature::DiffComments
             | Feature::SideQuestions => Stage::Experimental,
-            Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
+            Feature::PlaceBox | Feature::PaneTabs | Feature::WebConversation => Stage::Preview,
         }
     }
 
@@ -190,7 +189,7 @@ impl Feature {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
             Feature::WebConversation => {
-                "In the web build, a native conversation's transcript is drawn by a page of ottospace's own (bundled, no network): tool-call groups as cards, the thinking line at its end. The composer stays native; the lite build draws it natively"
+                "In the web build, a native conversation is drawn by a page of ottospace's own (bundled, no network): its transcript, header, composer and cards. The lite build draws it natively"
             }
             Feature::Changes => {
                 "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
@@ -338,7 +337,7 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs]), "the previews today");
+        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation]), "the previews today");
     }
 
     #[test]
@@ -346,14 +345,15 @@ mod tests {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
             Features::from_settings(&set(&[("routines", true)])),
-            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs])
+            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation])
         );
         assert_eq!(
             Features::from_settings(&set(&[
                 ("routines", false),
                 ("ax_mode", true),
                 ("place_box", false),
-                ("pane_tabs", false)
+                ("pane_tabs", false),
+                ("web_conversation", false)
             ]))
             .0,
             [Feature::AxMode]
@@ -439,7 +439,7 @@ mod tests {
                     ("task_summaries", false),
                     ("skills", false),
                     ("suggested_reply", false),
-                    ("web_conversation", false),
+                    ("web_conversation", true),
                     ("changes", false),
                     ("diff_comments", false),
                     ("side_questions", false)

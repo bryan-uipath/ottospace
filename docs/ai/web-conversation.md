@@ -1,6 +1,6 @@
 # The conversation in a web view
 
-Status: decided by the owner 2026-12-06; slice 1 behind the Experimental flag `web_conversation`.
+Status: decided by the owner 2026-12-06; the flag `web_conversation` is Preview, on by default (the web build; the lite build draws natively). Test runs keep it off unless they name it.
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
