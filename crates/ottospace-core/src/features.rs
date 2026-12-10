@@ -337,7 +337,11 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation]), "the previews today");
+        assert_eq!(
+            Features::default(),
+            Features(vec![Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation]),
+            "the previews today"
+        );
     }
 
     #[test]

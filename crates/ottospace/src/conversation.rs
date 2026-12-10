@@ -871,7 +871,8 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let wanted = self.model.session_follows();
+        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
         self.drawer.follows.retain(|k, _| keys.contains(k));
