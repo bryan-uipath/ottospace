@@ -1041,6 +1041,12 @@ pub enum Action {
         path: String,
         axis: Axis,
     },
+    /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
+    /// that repository. Only the user's.
+    RepoNewTask {
+        path: String,
+        axis: Axis,
+    },
     /// Fold a repository's rows under its name, or a group's repositories under its folder's
     /// (`fold`: `None` toggles what is shown).
     RepoFold {
@@ -2959,6 +2965,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
+                | Action::RepoNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::AppsFilter { .. }
@@ -3171,6 +3178,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
@@ -3786,6 +3794,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -6053,6 +6062,7 @@ impl Model {
                 Some(finish::USERS_ALONE)
             }
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+            Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -7244,6 +7254,7 @@ impl Model {
                 }
             }
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
+            Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -12983,6 +12994,7 @@ mod tests {
         Action::RepoRemove { .. },
         Action::OpenRepo { .. },
         Action::RepoClick { .. },
+        Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
@@ -13467,6 +13479,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
@@ -14556,6 +14569,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
@@ -16379,6 +16393,44 @@ mod tests {
         m.update(Action::TaskFromLine { line: "third >app-2".into(), known: Default::default(), open: false });
         m.update(click("/code/app-2"));
         assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 2));
+    }
+
+    /// The user's → on a repository: its workspace, the new-task box open there for that
+    /// repository, though the workspace's default is another; a client's is refused.
+    #[test]
+    fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        // No workspace yet: one of its own, its terminal, the box over it.
+        m.update(arrow("/code/app-2"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&WORKSPACE, Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo, None, "the workspace's own place: nothing to pick");
+        // A task in that workspace (its default still `app-2`) works in `app`: `app`'s → goes
+        // there, the box picks `app`.
+        keys(&mut m, "fix >app");
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&task_space(1), Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo.as_deref(), Some("app"));
+        // A line the user wrote stays as it is.
+        keys(&mut m, "mine");
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!((line(&m), m.mode()), ("mine", Mode::Compose));
+        // A client's opens nothing over the user's work.
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        m.update(arrow("/code/app").sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -22656,6 +22708,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),

@@ -402,7 +402,12 @@ impl Workspace {
                 self.click_apps_control(kind, window, cx);
                 None
             }
-            ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            // As its click: the repository's workspace, the new-task box open there.
+            ("repo-go", _) => {
+                self.repo_new_task(name.into(), Axis::Right, window, cx);
+                None
+            }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);

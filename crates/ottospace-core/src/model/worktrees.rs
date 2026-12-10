@@ -10,6 +10,9 @@ use crate::sessions;
 use crate::tasks::TaskId;
 use crate::workbook::Workbook;
 
+/// Why a client's → on a repository is refused: it opens the box over the user's work.
+pub const NEW_TASK_USERS: &str = "only the user opens a new task from a repository's →";
+
 /// How often a folder an agent moved into, that the Repos list does not hold yet, is looked for
 /// again (ms), and for how long: a worktree made a moment ago may not be read yet.
 pub(crate) const MOVE_RETRY_MS: u64 = 2_000;
@@ -451,6 +454,24 @@ impl Model {
         self.list = None;
         self.open_space(of, effects);
         self.open_terminal_at(axis, Some(path), effects);
+    }
+
+    /// The user's → on a repository: its workspace (`repo_click`), then the new-task box there
+    /// (as ⌘N). An empty line gets the repository picked when the workspace's own place is
+    /// another (its default `web`, a task there in `app`); a line the user wrote stays as it is.
+    /// A capture draft keeps the box: only the workspace opens.
+    pub(crate) fn repo_new_task(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+        self.repo_click(path.clone(), axis, true, effects);
+        let open = super::Action::OpenCompose { text: String::new() };
+        if self.capture.is_some() || self.waits(&open).is_some() {
+            return;
+        }
+        self.act(open, effects);
+        let empty = self.compose_line().is_some_and(|line| line.is_empty());
+        if empty && self.shared_place().0.as_deref() != Some(path.as_str()) {
+            let name = self.repos.iter().find(|repo| repo.path == path).map(|repo| repo.name.clone());
+            self.compose_pick('>', name);
+        }
     }
 
     /// The worktree a task's row and rail item name while its workspace's tasks work in more

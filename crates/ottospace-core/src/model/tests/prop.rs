@@ -1387,6 +1387,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
+    |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -2759,6 +2760,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskFromLine { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
             | Action::OpenFile { .. }
@@ -5327,6 +5329,7 @@ impl Run {
                 action,
                 Action::OpenRepo { .. }
                     | Action::RepoClick { .. }
+                    | Action::RepoNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::WorkbookOpen { .. }
                     | Action::WorkbookAddTab { .. }
