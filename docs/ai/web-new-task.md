@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: proposed (task 211). Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211). Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.
@@ -22,8 +22,27 @@ keep today's keys and tags (`#`, `>`, `@`, `^`, ⌘O, ⌘⇧M, ⌃G, Right ⌥).
 | B · Pre-flight | The task header to be (badge, title as typed, place line, Later/Start) over the composer; on ↵ it becomes the task's header | Most: the header in a not-started state, and the fly into the drawer |
 | C · Readout | A one-line bar while idle; on focus WHERE and WHO as the brief's mono rows, one click or ⌥1…9 each | Middle: new rows, keys for ⌥n |
 
-Recommendation: A first (one slice, ships alone), B's header after it if the handoff to the drawer
-should read as one object.
+Chosen: C.
+
+## C · Readout
+
+- **Idle** (the empty tab's foot before ⌘N, or put aside): one line, the kept line or "What needs
+  doing?", and `⌘N`. No pickers, no tools: the foot of an empty tab stays quiet.
+- **Open**: the field; under it two mono rows, as the brief's `k`/`v` grid:
+  - `WHERE`: the first listed repositories (`compose_picks().wheres`), `no repository`, and, where
+    there is a choice, `this checkout` / `new worktree` (`compose_worktree`).
+  - `WHO`: the default agent, then each runner and model (`compose_picks().whos`).
+  - `PROJECT`, a third row, only while some task has a project (`#`'s candidates); else `#` typed.
+  - The choice ↵ will use is lit (`compose_choices`). A click is `ComposePick` (`ComposeWorktree`
+    for the checkout), as the user's.
+  - ⌥1…9 numbers the options across the rows, in order. A new core action takes the n-th
+    (`ComposePickNth`, its rule and test in `pickers.rs`), so the numbering is the core's. Today ⌥
+    digits reach the input method and type ¡ ™ £ … (US layout): the box gives those up, as the
+    conversation's composer does for its suggestions (⌥n).
+  - Longer lists (a tenth repository, saved agents): the row's last option, `more ▾`, opens today's
+    picker list (`picker_menu`), in the page.
+- A tag typed in the line still wins; its row lights what it chose.
+- Then the tools row (+, ✎, ⌃G, mic, Start ↵) and the hint line (`compose_status`), as today.
 
 ## See-through
 
@@ -46,11 +65,14 @@ build keeps the native box.
 
 ## Slices
 
-1. Frame, field, tools and Start in the page; pickers and the tag dropdown still native, drawn
-   over it. Tests: the box's `compose_rects` and typing (`the_page_composer_*` as model).
-2. The tag dropdown and the three pickers in the page.
-3. File chips, `^` references, marked-up snapshots, the tags sheet (⌘/).
-4. (B only) the pre-flight header and its fly into the drawer.
+1. Core: `ComposePickNth` and what the rows show (a `Readout` from `compose_picks`,
+   `compose_choices` and `compose_worktree`), with unit tests and a property-test maker. No UI.
+2. Native: the readout rows in today's box, behind a flag, so C can be used before the page.
+   Before and after with `scripts/shot place-box new-task-centred`.
+3. Page: idle bar, field, readout, tools and Start in the page (`web_conversation`); the tag
+   dropdown still native over it. Tests: `compose_rects`, typing (`the_page_composer_*` as model).
+4. The tag dropdown and `more ▾`'s list in the page.
+5. File chips, `^` references, marked-up snapshots, the tags sheet (⌘/).
 
 ## Not in this
 

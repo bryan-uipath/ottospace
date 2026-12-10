@@ -100,7 +100,7 @@ html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 va
 <body>
 <div class="top">
   <h1>New-task box as a page</h1>
-  <label>Design <span class="seg2" data-pick="v"><span data-v="a" class="on">A · Composer twin</span><span data-v="b">B · Pre-flight</span><span data-v="c">C · Readout</span></span></label>
+  <label>Design <span class="seg2" data-pick="v"><span data-v="a">A · Composer twin</span><span data-v="b">B · Pre-flight</span><span data-v="c" class="on">C · Readout (chosen)</span></span></label>
   <label>Where <span class="seg2" data-pick="w"><span data-v="foot" class="on">Empty tab</span><span data-v="centre">⌘N over panes</span></span></label>
   <label>State <span class="seg2" data-pick="s"><span data-v="empty">Empty</span><span data-v="typed" class="on">Typed</span><span data-v="tag">Tag dropdown</span><span data-v="picker">Picker</span><span data-v="aside">Put aside</span></span></label>
   <label>Opacity <input type="range" id="a" min="0" max="100" value="55"></label>
@@ -117,7 +117,7 @@ html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 va
 </defs></svg>
 
 <script>
-const S = { v: "a", w: "foot", s: "typed" };
+const S = { v: "c", w: "foot", s: "typed" };
 let PHOTO = false;
 { const probe = new Image(); probe.onload = () => { PHOTO = true; draw(); }; probe.src = "backdrop-city.png"; }
 const NOTES = {
