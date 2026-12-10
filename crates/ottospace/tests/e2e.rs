@@ -14631,67 +14631,62 @@ fn streamed_turn(steps: usize, pause: f64) -> String {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put() {
     let Some(bin) = web_bin() else { return };
-    const STEPS: usize = 14;
-    let (root, _record, mut env) =
-        native_setup("page-stick", &[("turn1.jsonl", streamed_turn(STEPS, 1.2))], &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(&bin, "page-stick", &env);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.start_task(1);
+    const STEPS: u64 = 20;
+    let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
+    let (otto, root, _) = web_started("page-stick", &bin, &fixtures, "web_conversation", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let lone = |o: &Otto| page(o)["rows"]["calls"].as_u64().unwrap_or(0);
-    // The newest lone call's row, once `n` are in: drawn whole, its foot over the composer.
-    let newest = |o: &Otto, n: u64| {
-        o.wait_for("the newest row", |o| {
-            let rows = drawn_by_id(o, "chat-row:1:");
-            (lone(o) >= n && rows.len() as u64 >= 1).then(|| rows[rows.len() - 1].1)
-        })
-    };
-    let sticks = |o: &Otto, n: u64| {
-        let row = newest(o, n);
+    let num = |id: &str| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    let newest = |o: &Otto| drawn_by_id(o, "chat-row:1:").last().map(|(id, r)| (num(id), *r));
+    // A row newer than `after` drawn last, its foot over the composer: the newest, on show.
+    let sticks = |o: &Otto, after: u64| {
+        let (id, row) = o.wait_for("a newer row drawn last", |o| newest(o).filter(|(id, _)| *id > after));
         let composer = o.control("talk:composer");
         let gap = composer[1] - (row[1] + row[3]);
-        assert!(row[3] >= 16. && (0. ..=120.).contains(&gap), "row {row:?} over the composer {composer:?}: {gap}");
+        assert!((0. ..=120.).contains(&gap), "row {row:?} over the composer {composer:?}: {gap}");
+        (id, row)
     };
     otto.wait_for("the page's two groups", |o| {
         (page(o)["ready"] == true && page(o)["rows"]["groups"] == 2).then_some(())
     });
-    sticks(&otto, 2);
-    sticks(&otto, 3);
+    let (first, whole) = sticks(&otto, 0);
+    let (second, row) = sticks(&otto, first);
+    assert!(row[3] >= whole[3] - 0.5, "drawn whole: {row:?} {whole:?}");
     // The user's wheel up: what shows stays put while two more come under it.
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
-    for _ in 0..6 {
-        otto.call(
-            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 40, "precise": true, "as": "user"}),
+    let wheel = |o: &Otto, dy: f64| {
+        o.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
         );
-    }
+    };
+    (0..6).for_each(|_| wheel(&otto, 40.));
     std::thread::sleep(Duration::from_millis(400));
-    let (mark, was) = drawn_by_id(&otto, "chat-row:1:").into_iter().next().expect("a row on show");
+    // A row or a group's head on show, older than the newest.
+    let (mark, was) = drawn_by_id(&otto, "chat-").into_iter().next().expect("a row on show");
+    assert!(num(&mark) < second, "scrolled up: {mark}");
     let at_wheel = lone(&otto);
     otto.wait_for("two more rows", |o| (lone(o) >= at_wheel + 2).then_some(()));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(otto.control_opt(&mark), Some(was), "{mark} moved while scrolled up");
-    // Back at the bottom: it sticks again.
-    for _ in 0..30 {
-        otto.call(
-            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": -200, "precise": true, "as": "user"}),
-        );
-    }
-    let back = lone(&otto);
-    sticks(&otto, back + 1);
+    // Back at the bottom: the next row to come is followed.
+    (0..30).for_each(|_| wheel(&otto, -200.));
+    std::thread::sleep(Duration::from_millis(300));
+    let (shown, _) = newest(&otto).expect("a row on show");
+    assert!(lone(&otto) < STEPS, "the fixture ran ahead of the test");
+    sticks(&otto, shown);
     otto.wait_for("the turn's end", |o| (page(o)["rows"]["working"] == false).then_some(()));
-    // A row the user opens: it stays, the row under it pushed down.
-    let rows = drawn_by_id(&otto, "chat-row:1:");
-    let [(row, before), (under, under_before)] = [rows[rows.len() - 2].clone(), rows[rows.len() - 1].clone()];
+    // Its working line gone, the rows settled: two reads alike.
+    let rows = otto.wait_for("the rows at rest", |o| {
+        let rows = drawn_by_id(o, "chat-row:1:");
+        std::thread::sleep(Duration::from_millis(150));
+        (drawn_by_id(o, "chat-row:1:") == rows).then_some(rows)
+    });
+    // A row the user opens: it stays, the row under it pushed down, still on show.
+    let [(row, before), (under, under_before)] = [rows[rows.len() - 3].clone(), rows[rows.len() - 2].clone()];
     otto.user_click(at(before, 0.3, 0.5));
-    let under_after =
-        otto.wait_for("the row under moved", |o| Some(o.control_opt(&under)).filter(|r| *r != Some(under_before)));
-    assert!(under_after.is_none_or(|r| r[1] > under_before[1]), "the row under went up: {under_after:?}");
+    let under_after = otto.wait_for("the row under moved", |o| o.control_opt(&under).filter(|r| *r != under_before));
+    assert!(under_after[1] > under_before[1], "the row under went up: {under_after:?} {under_before:?}");
     assert_eq!(otto.control_opt(&row), Some(before), "the opened row moved");
     // The second group's head brought mid-view by the wheel, then opened: it stays.
     let head = otto.wait_for("the second group mid-view", |o| {
@@ -14700,10 +14695,7 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
         if mid == Some(true) {
             return heads.last().cloned();
         }
-        let dy = if heads.last().is_some_and(|(_, r)| r[1] <= body[1] + 60.) { -40 } else { 40 };
-        o.call(
-            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
-        );
+        wheel(o, if heads.last().is_some_and(|(_, r)| r[1] <= body[1] + 60.) { -40. } else { 40. });
         std::thread::sleep(Duration::from_millis(150));
         None
     });
@@ -14736,6 +14728,22 @@ fn web_chat(
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
+    let (otto, root, record) = web_started(name, bin, fixtures, features, extra);
+    otto.wait_for("the first reply", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
+    });
+    (otto, root, record)
+}
+
+/// As `web_chat`, its agent started: not waiting for its turn's end.
+fn web_started(
+    name: &str,
+    bin: &Path,
+    fixtures: &[(&str, String)],
+    features: &str,
+    extra: &[(String, String)],
+) -> (Otto, PathBuf, PathBuf) {
     let (root, record, mut env) = native_setup(name, fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     env.push(("OTTOSPACE_FEATURES".into(), features.into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
@@ -14746,10 +14754,6 @@ fn web_chat(
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
-    otto.wait_for("the first reply", |o| {
-        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
-    });
     (otto, root, record)
 }
 
