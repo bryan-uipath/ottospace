@@ -321,10 +321,12 @@ mod cef_pages {
         seq: u64,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
-        /// one a refresh, while a change settles; something on it moves (its own word); the last sent.
+        /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
+        /// last was due at (`pace`), and when it went.
         train: u32,
         moving: bool,
         begun: Option<std::time::Instant>,
+        sent: Option<std::time::Instant>,
         /// Begin frames sent since a change no paint has followed yet: sent on, a refresh apart,
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
@@ -694,7 +696,7 @@ mod cef_pages {
                     frame.waiting = stale.then_some(0);
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
-                    let wait = hold(&frame, REFRESH);
+                    let wait = hold(frame.begun, REFRESH);
                     drop(frame);
                     pace_at(wait);
                     if let Some(host) = &host {
@@ -1649,7 +1651,7 @@ mod cef_pages {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
         f.waiting = Some(0);
-        let wait = hold(&f, GAP);
+        let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
             return pace_at(wait);
@@ -1660,13 +1662,16 @@ mod cef_pages {
 
     /// Seconds until the next begin frame may go: `least` after the last (a change's at once, the
     /// paced ones a refresh apart).
-    fn hold(f: &Frame, least: f64) -> f64 {
-        let since = f.begun.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
+    fn hold(at: Option<std::time::Instant>, least: f64) -> f64 {
+        let since = at.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
         if since < least { least - since } else { 0. }
     }
 
     fn send_begin(frame: &RefCell<Frame>, host: &BrowserHost) {
-        frame.borrow_mut().begun = Some(std::time::Instant::now());
+        let now = Some(std::time::Instant::now());
+        let mut f = frame.borrow_mut();
+        (f.begun, f.sent) = (now, now);
+        drop(f);
         crate::chat_trace::mark("bf", || serde_json::json!({}));
         host.send_external_begin_frame();
     }
@@ -1695,15 +1700,21 @@ mod cef_pages {
         if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
             return None;
         }
-        let wait = hold(&frame, REFRESH);
+        let wait = hold(frame.begun, REFRESH);
         if wait > 0. {
             return Some(wait);
         }
         frame.train = frame.train.saturating_sub(1);
         frame.waiting = frame.waiting.map(|sent| sent + 1);
+        let due = frame.begun.map(|at| at + std::time::Duration::from_secs_f64(REFRESH));
         drop(frame);
         send_begin(&page.frame, &host);
-        Some(REFRESH)
+        // A refresh after the last one due, not after the timer's late turn: else each turn's lateness
+        // adds up (17-18 ms apart, ~57 Hz). Over half a refresh late, from now.
+        if let Some(due) = due.filter(|due| due.elapsed().as_secs_f64() < REFRESH / 2.) {
+            page.frame.borrow_mut().begun = Some(due);
+        }
+        Some(hold(page.frame.borrow().begun, REFRESH))
     }
 
     /// The conversation page's timer fires in `delay` seconds, if that is sooner than it would.
@@ -2372,6 +2383,7 @@ mod cef_pages {
             train: 0,
             moving: false,
             begun: None,
+            sent: None,
             waiting: None,
             laid: false,
             stopped: None,

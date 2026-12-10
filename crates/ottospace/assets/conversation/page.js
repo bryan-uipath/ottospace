@@ -1183,14 +1183,18 @@
   };
 
   // A scroll's frame times, once it settles: the app's measure of smooth scrolling.
-  let frames = [], last = 0, settle = 0, counting = false;
+  // One rAF at a time (`asked`): a scroll after a settle whose last rAF still waits would count twice, 0 ms apart.
+  let frames = [], last = 0, settle = 0, counting = false, asked = false;
   function count(now) {
+    asked = false;
+    if (!counting) return;
     if (last) frames.push(now - last);
     last = now;
-    if (counting) requestAnimationFrame(count);
+    asked = true;
+    requestAnimationFrame(count);
   }
   scroll.addEventListener("scroll", () => {
-    if (!counting) { counting = true; last = 0; requestAnimationFrame(count); }
+    if (!counting) { counting = true; last = 0; if (!asked) { asked = true; requestAnimationFrame(count); } }
     clearTimeout(settle);
     settle = setTimeout(() => {
       counting = false;
