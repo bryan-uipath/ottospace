@@ -15044,8 +15044,15 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     // ⇧⇥ back to the first, its tab clicked forward, ↵ to Review, a client's Submit sending nothing.
     otto.user_key("shift-tab");
     otto.wait_for("back on the first", |o| ask(o).filter(|a| a["tab"] == 0 && a["picked"] == json!([1])));
-    otto.user_click(at(otto.control("talk:chat-ask-tab:1"), 0.5, 0.5));
-    otto.wait_for("the second again", |o| ask(o).filter(|a| a["tab"] == 1));
+    // Clicked again until shown: the tab's rect may be the frame's before the page moved it (CI's slow page).
+    otto.wait_for("the second again", |o| {
+        let shown = ask(o).filter(|a| a["tab"] == 1);
+        if shown.is_none() {
+            o.user_click(at(o.control("talk:chat-ask-tab:1"), 0.5, 0.5));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        shown
+    });
     otto.user_key("enter");
     let review = otto.wait_for("Review", |o| ask(o).filter(|a| a["review"] == true));
     assert_eq!((&review["submit"], &review["rows"], &review["missing"]), (&json!("Submit"), &json!(2), &json!(0)));
