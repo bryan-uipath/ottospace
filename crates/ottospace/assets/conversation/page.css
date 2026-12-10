@@ -168,6 +168,8 @@ body.calm .flip .it.enter { opacity: 1; }
 .c8-card [data-card] { cursor: pointer; }
 /* A long question card scrolls its rows: its buttons and the composer stay in view. */
 .c8-opts { max-height: min(280px, 38vh); overflow-y: auto; }
+/* The model menu opens upward over the transcript, at the composer's left. */
+.c8-menu.c8-up { position: absolute; bottom: calc(100% - 6px); left: 0; min-width: 220px; z-index: 5; }
 .c8-rv.cur { background: var(--overlay); border-left-color: var(--brand-hi); }
 .c8-other { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dm.gone { color: var(--subtle); }

@@ -15044,8 +15044,15 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     // ⇧⇥ back to the first, its tab clicked forward, ↵ to Review, a client's Submit sending nothing.
     otto.user_key("shift-tab");
     otto.wait_for("back on the first", |o| ask(o).filter(|a| a["tab"] == 0 && a["picked"] == json!([1])));
-    otto.user_click(at(otto.control("talk:chat-ask-tab:1"), 0.5, 0.5));
-    otto.wait_for("the second again", |o| ask(o).filter(|a| a["tab"] == 1));
+    // Clicked again until shown: the tab's rect may be the frame's before the page moved it (CI's slow page).
+    otto.wait_for("the second again", |o| {
+        let shown = ask(o).filter(|a| a["tab"] == 1);
+        if shown.is_none() {
+            o.user_click(at(o.control("talk:chat-ask-tab:1"), 0.5, 0.5));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        shown
+    });
     otto.user_key("enter");
     let review = otto.wait_for("Review", |o| ask(o).filter(|a| a["review"] == true));
     assert_eq!((&review["submit"], &review["rows"], &review["missing"]), (&json!("Submit"), &json!(2), &json!(0)));
@@ -15084,6 +15091,61 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     otto.wait_for("declined by Esc", |o| (page(o)["rows"]["declined"] == 2 && ask(o).is_none()).then_some(()));
     let said = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!said.contains("bench"), "no Other… words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The model chip's menu in the page (mockup §8.4): the user's click opens it over the transcript,
+/// the one it runs on checked; a client's click opens nothing. Picked while idle, the CLI is asked
+/// at once; while a turn runs, the menu says "From the next turn", and the CLI is asked once the
+/// turn ends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_model_menu_switches_from_the_next_turn() {
+    let Some(bin) = web_bin() else { return };
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let fixtures = vec![
+        ("turn1.jsonl", format!("{init}\n{}", said("Planned."))),
+        ("turn2.jsonl", format!("{{\"_sleep\":4}}\n{}", said("Done."))),
+    ];
+    let (otto, root, record) = web_chat("page-model", &bin, &fixtures, "web_conversation", &[]);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let menu = |o: &Otto| Some(page(o)["menu"].clone()).filter(Value::is_object);
+    let sets = || {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        let lines = stdin.lines().filter(|line| line.contains(r#""subtype":"set_model""#));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    let chip = otto.wait_for("the page's model chip", |o| o.control_opt("talk:talk-model"));
+    // A client's click opens nothing.
+    otto.click(at(chip, 0.5, 0.5), 1);
+    assert!(menu(&otto).is_none());
+    otto.user_click(at(chip, 0.5, 0.5));
+    let open = otto.wait_for("the page's menu", |o| menu(o).filter(|_| o.control_opt("row-menu:3").is_some()));
+    assert_eq!(
+        (&open["rows"], &open["on"], &open["next"], &open["turn"]),
+        (&json!(4), &json!(1), &Value::Null, &json!(false))
+    );
+
+    // The user's pick: haiku, at once.
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    otto.wait_for("haiku asked", |_| sets().first().filter(|line| line.contains("claude-haiku-5-5")).map(|_| ()));
+    otto.wait_for("the menu closed", |o| menu(o).is_none().then_some(()));
+
+    // Mid-turn: the menu says so, and the pick waits for the turn's end.
+    page_field(&otto);
+    otto.user_key("g o enter");
+    otto.wait_for("a turn", |o| (page(o)["rows"]["working"] == true).then_some(()));
+    otto.user_click(at(otto.control("talk:talk-model"), 0.5, 0.5));
+    let mid = otto.wait_for("the menu mid-turn", |o| menu(o).filter(|_| o.control_opt("row-menu:0").is_some()));
+    assert_eq!(mid["turn"], true, "{mid}");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("the menu closed", |o| menu(o).is_none().then_some(()));
+    assert_eq!(sets().len(), 1, "not while the turn runs");
+    otto.wait_for("fable asked at the turn's end", |_| {
+        sets().get(1).filter(|l| l.contains("claude-fable")).map(|_| ())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

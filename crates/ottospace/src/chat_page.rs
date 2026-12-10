@@ -887,7 +887,9 @@ impl Workspace {
             .filter(|_| foot.is_some())
             .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)));
         let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
-        let card_text = format!("{card_json}{ask_json}");
+        let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
+        let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
         let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
         let rows_signature = self.signature(subject, still, "");
@@ -918,6 +920,7 @@ impl Workspace {
         view.head = head;
         view.card = card;
         view.ask = ask;
+        view.menu = menu;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -1000,6 +1003,7 @@ impl Workspace {
         if sent.card != card_text {
             patch["card"] = card_json;
             patch["ask"] = ask_json;
+            patch["menu"] = menu_json;
             sent.card = card_text;
         }
         if sent.foot != foot_text {
@@ -1582,6 +1586,8 @@ impl Workspace {
                 self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
                 drop(self.dispatch(Action::TalkAsk { ticket, act }, Origin::User, window, cx));
             }
+            // The model menu's row, as the native menu's click.
+            Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
@@ -1715,6 +1721,16 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "rect": if test { rect("talk:chat-ask") } else { None },
         })
     });
+    // The model menu it draws: how many rows, which is on, picked for next, the keys' row; never a name.
+    let menu = sent.view.as_ref().and_then(|view| view.menu.as_ref()).map(|menu| {
+        json!({
+            "rows": menu.rows.len(),
+            "on": menu.rows.iter().position(|row| row.on),
+            "next": menu.rows.iter().position(|row| row.next),
+            "selected": menu.selected,
+            "turn": menu.foot == "From the next turn",
+        })
+    });
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "on": on,
@@ -1724,6 +1740,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         "head": head,
         "card": card,
         "ask": ask,
+        "menu": menu,
         "selection": sent.selection,
         "controls": sent.rects.len(),
         "echo": if test { spread(&sent.echoes) } else { Value::Null },

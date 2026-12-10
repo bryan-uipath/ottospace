@@ -66,6 +66,8 @@ pub struct Chat {
     pub drilled: Option<String>,
     /// The list of the shown level's sub-agents is open ("+n").
     pub switcher: bool,
+    /// The model the user picked while a turn ran: its agent is switched once the turn ends.
+    pub model_next: Option<String>,
 }
 
 impl Chat {
@@ -145,6 +147,7 @@ impl Chat {
             images,
             drilled: None,
             switcher: false,
+            model_next: None,
         }
     }
 }
@@ -506,6 +509,12 @@ impl Model {
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         let Some(chat) = self.chat_mut(subject) else { return };
+        // A model picked mid-turn: its turn over, the agent switches before anything is sent.
+        if chat.transcript.turn.is_none()
+            && let Some(model) = chat.model_next.take()
+        {
+            effects.push(Effect::AgentSetModel { task: subject.clone(), model });
+        }
         if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
             return;
         }
@@ -1288,7 +1297,16 @@ impl Model {
                     }
                     _ => {}
                 }
-                effects.push(Effect::AgentSetModel { task: subject, model });
+                // Mid-turn it waits for the turn's end: the turn goes on as it began.
+                match self.chat_mut(&subject).filter(|chat| chat.transcript.turn.is_some()) {
+                    Some(chat) => chat.model_next = Some(model),
+                    None => {
+                        if let Some(chat) = self.chat_mut(&subject) {
+                            chat.model_next = None;
+                        }
+                        effects.push(Effect::AgentSetModel { task: subject, model });
+                    }
+                }
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
             // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
@@ -2706,6 +2724,34 @@ pub(in crate::model) mod tests {
         assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         assert_eq!(m.row_menu(), None);
+    }
+
+    /// A model picked while a turn runs waits for its end: the turn goes on as it began, and the
+    /// agent switches before the next message goes.
+    #[test]
+    fn a_model_picked_mid_turn_switches_at_the_turns_end() {
+        let mut m = two_live();
+        let one = first(&m);
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        typed(&mut m, "go");
+        m.update(Action::TalkSend);
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        let haiku = "claude-haiku-5-5".to_string();
+        assert_eq!(m.update(Action::TalkModel { model: haiku.clone() }), [], "not mid-turn");
+        assert_eq!(m.chat(&one).and_then(|chat| chat.model_next.clone()), Some(haiku.clone()));
+        // The menu says it waits: the page's foot, the native label.
+        m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Model(one.clone()), dots: None, keys: true });
+        let menu = crate::chat_page::model_menu(&m, &one).expect("the menu");
+        assert_eq!((menu.foot, menu.rows[3].next, menu.rows[1].on), ("From the next turn", true, true));
+        assert_eq!(m.menu_label(crate::row_menu::Item::Model(3)), "haiku-5.5 · next turn");
+        m.update(Action::RowMenuClose);
+        typed(&mut m, "next");
+        m.update(Action::TalkSend);
+        let ended = events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        let switched = Effect::AgentSetModel { task: one.clone(), model: haiku };
+        assert_eq!(ended, [switched, Effect::AgentSend { task: one.clone(), text: "next".into() }]);
+        assert_eq!(m.chat(&one).and_then(|chat| chat.model_next.clone()), None);
     }
 
     #[test]

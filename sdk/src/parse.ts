@@ -1813,6 +1813,16 @@ function chatPage(value: unknown, at: string): ChatPage {
       rect: orNull(rect)(c.rect, `${at}.rect`),
     };
   };
+  const menu = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return {
+      rows: num(m.rows, `${at}.rows`),
+      on: orNull(num)(m.on, `${at}.on`),
+      next: orNull(num)(m.next, `${at}.next`),
+      selected: orNull(num)(m.selected, `${at}.selected`),
+      turn: bool(m.turn, `${at}.turn`),
+    };
+  };
   const ask = (value: unknown, at: string): ChatPageAsk => {
     const a = fields(value, at);
     const other = (value: unknown, at: string) => {
@@ -1849,6 +1859,7 @@ function chatPage(value: unknown, at: string): ChatPage {
     head: orNull(chatPageHead)(o.head, `${at}.head`),
     card: orNull(card)(o.card, `${at}.card`),
     ask: orNull(ask)(o.ask, `${at}.ask`),
+    menu: orNull(menu)(o.menu, `${at}.menu`),
   };
 }
 

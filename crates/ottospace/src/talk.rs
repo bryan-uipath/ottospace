@@ -881,7 +881,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
                 }))
-                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
         Some(div().child(row))
     }

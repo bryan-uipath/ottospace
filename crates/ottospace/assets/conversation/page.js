@@ -19,7 +19,7 @@
   const rows = new Map();
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
-  let card = null, ask = null;
+  let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
@@ -406,6 +406,27 @@
     return d;
   }
 
+  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
+  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  function menuEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    const h = el("div", "h");
+    h.appendChild(el("span", null, "Model"));
+    d.appendChild(h);
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
+      i.dataset.menu = n;
+      i.appendChild(el("span", "ck", r.on ? "✓" : null));
+      const nm = el("span", "nm", r.name);
+      if (r.next) nm.appendChild(el("small", null, "Next turn"));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
+    d.appendChild(el("div", "c8-mf", m.foot));
+    return d;
+  }
+
   const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
@@ -632,7 +653,7 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
-    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : ""), f.model + (f.switch ? " ▾" : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the agent's next step"; } cf.appendChild(m); }
+    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
@@ -664,6 +685,7 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
+    if (menu) foot.appendChild(menuEl(menu));
     if (ask) {
       foot.appendChild(askEl(ask));
       // A long card scrolls its rows: the cursor's kept in view.
@@ -1031,7 +1053,7 @@
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1077,6 +1099,7 @@
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
     if ("ask" in patch) ask = patch.ask;
+    if ("menu" in patch) menu = patch.menu;
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
@@ -1178,8 +1201,9 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    const k = t.closest("[data-ask]");
-    if (act || q || b || o || img || c || k) e.preventDefault();
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    if (act || q || b || o || img || c || k || mi) e.preventDefault();
+    if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
     if (k) {
       const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
