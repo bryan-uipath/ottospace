@@ -1040,6 +1040,22 @@ mod tests {
         assert_ne!(m.tasks.get(2).and_then(|t| t.repo.as_deref()), Some(WORKTREE));
     }
 
+    /// Another task's record of a worktree: gone only while its path is unlisted. One made again
+    /// there (a removed record, the path listed) is live.
+    #[test]
+    fn another_tasks_record_says_gone_only_while_its_path_is_unlisted() {
+        let mut m = in_its_worktree();
+        let mut other = m.tasks.get(1).cloned().expect("task 1");
+        (other.id, other.made) = (2, None);
+        assert_eq!(m.made_gone(&other), None, "listed");
+        if let Some(made) = m.tasks.list.iter_mut().find(|t| t.id == 1).and_then(|t| t.made.as_mut()) {
+            made.removed = true;
+        }
+        assert_eq!(m.made_gone(&other), None, "removed, then made again");
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        assert_eq!(m.made_gone(&other).as_deref(), Some("/code/app"), "unlisted");
+    }
+
     /// Done on the one task of the workspace made for it: the workspace leaves the row and
     /// Workspaces, the neighbour on show. Undo brings it back, on show, the drawer on its task.
     #[test]

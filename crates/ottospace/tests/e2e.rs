@@ -2570,6 +2570,12 @@ fn a_task_whose_start_failed_shows_its_line_and_puts_it_back_in_the_box() {
     let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
     let reply = otto.user_click(at(button, 0.5, 0.5));
     assert_eq!(reply["state"]["compose"], "write the notes", "{}", reply["state"]);
+    // A task filed with no line (`task_add`): its title.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "task_add", "title": "fix the zoom"}));
+    otto.claim(2);
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    assert_eq!(otto.user_click(at(button, 0.5, 0.5))["state"]["compose"], "fix the zoom");
 }
 
 #[test]

@@ -10818,18 +10818,24 @@ impl Model {
         let away =
             || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(|id| self.put_away(*id)).max();
         let front = of.and_then(|of| self.front(of)).or_else(away).and_then(|id| self.tasks.get(id));
-        match front.and_then(|task| task.repo.as_deref()).and_then(|repo| self.made_gone(repo)) {
+        // A folder of its own is where it works: kept.
+        match front.filter(|task| task.folder.is_none()).and_then(|task| self.made_gone(task)) {
             Some(repo) => (Some(repo), None),
             None => front.map_or((None, None), |task| (task.repo.clone(), task.folder.clone())),
         }
     }
 
-    /// The repository of a worktree the box made at `path` that is gone: removed by Done, or no
-    /// longer listed while its repository is (git, a lander).
-    fn made_gone(&self, path: &str) -> Option<String> {
-        let made = self.tasks.list.iter().filter_map(|task| task.made.as_ref()).find(|made| made.path == path)?;
-        let gone = made.removed || (self.repo_listed(&made.repo) && !self.repo_listed(path));
-        gone.then(|| made.repo.clone())
+    /// The repository of the box-made worktree `task` works in, if it is gone: removed by its Done,
+    /// or no longer listed while its repository is (git, a lander). Another task's record counts
+    /// only while the path is unlisted: a worktree made there again is live.
+    fn made_gone(&self, task: &crate::tasks::Task) -> Option<String> {
+        let path = task.repo.as_deref()?;
+        let unlisted =
+            |made: &&crate::tasks::Made| made.path == path && self.repo_listed(&made.repo) && !self.repo_listed(path);
+        if let Some(made) = task.made.as_ref().filter(|made| made.path == path) {
+            return (made.removed || unlisted(&made)).then(|| made.repo.clone());
+        }
+        self.tasks.list.iter().filter_map(|t| t.made.as_ref()).find(unlisted).map(|made| made.repo.clone())
     }
 
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).

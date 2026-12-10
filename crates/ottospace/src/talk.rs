@@ -426,6 +426,10 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-start", _) => Action::TalkStart,
+            ("talk", "talk-refile", _) => match shown.as_ref().and_then(|subject| self.refile_line(subject)) {
+                Some(text) => Action::OpenCompose { text },
+                None => return true,
+            },
             ("talk", "talk-brief", Some(id)) if self.model.brief == Some(id) => Action::BriefClose,
             ("talk", "talk-brief", Some(id)) => Action::BriefShow { id },
             ("talk", "talk-stop", _) => match shown {
@@ -1054,6 +1058,12 @@ impl Workspace {
 
     /// The conversation: the agent's terminal as it is drawn in a pane. Stage 1 of the one seam
     /// (`docs/ai/task-conversation.md`): later stages draw the session natively here.
+    /// A task that never started (its start failed, say): its line, else its title, to read and file again.
+    fn refile_line(&self, subject: &Subject) -> Option<String> {
+        let task = subject.task().and_then(|id| self.model.tasks.get(id))?;
+        (self.model.talk_resumes() == Some(false)).then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
+    }
+
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
@@ -1087,10 +1097,7 @@ impl Workspace {
             // Nothing either while its session is read for a resume.
             let none = self.model.talk_note().is_none() && !self.model.talk_live(subject);
             // A task with a session (a conversation shown again at start, say) is gone on with by the user only.
-            // Never started (its start failed, say): its line stays to read, and to file again.
-            let line = (self.model.talk_resumes() == Some(false))
-                .then(|| subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.line.clone()))
-                .flatten();
+            let line = self.refile_line(subject);
             let again = line.clone().map(|text| {
                 let tip = "Put this task's line in the new-task box, to pick where it works";
                 self.talk_button("talk-refile", "Edit as new task", tip).on_click(cx.listener(
@@ -1100,9 +1107,10 @@ impl Workspace {
                 ))
             });
             let why = none.then(|| {
+                // Buttons above the line: a long one never pushes them out of reach.
                 muted("Not running.".into())
-                    .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
                     .child(div().pt_1().flex().children(self.start_button(cx)).children(again))
+                    .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
             });
             return div().relative().flex_1().child(record).children(why).into_any_element();
         };
