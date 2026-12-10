@@ -123,9 +123,10 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   is no focus handoff, so no keystroke can be lost on one.
 - **The foot** (`chat_page::Foot`): the draft, placeholder, ghost suggestion, hint, chips, queue
   (Send now only with `queue_sends`), brief readout (`Brief`: ready, pending, stale with its age,
-  failed), image chips, model chip, mic, btw, Start/Resume, the done offer and unread count. Every
+  failed), image chips, model chip, mic, Start/Resume, the done offer and unread count. Every
   ask about it is checked against what it shows (`ask`).
-- A waiting card (permission, question) keeps the native composer under the page; btw stays native.
+- A waiting card (permission, question) keeps the native composer under the page. The page has no
+  btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
   (`Sent::shown`).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:

@@ -418,7 +418,6 @@
     if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : ""), f.model + (f.switch ? " ▾" : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the agent's next step"; } cf.appendChild(m); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
-    if (f.btw) { const b = ctl(el("span", "btw", "btw"), "talk:chat-btw"); b.dataset.act = "btw"; b.title = "Ask on the side · ⌘⇧K"; cf.appendChild(b); }
     c.appendChild(cf);
     return c;
   }

@@ -794,7 +794,6 @@ impl Workspace {
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
-            btw: self.model.btw_offered(subject) && chat.btw.is_none(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
@@ -1419,7 +1418,6 @@ impl Workspace {
             }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
-            Ask::Btw => drop(self.dispatch(Action::BtwOpen, Origin::User, window, cx)),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer(_) => {}
