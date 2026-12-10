@@ -143,7 +143,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   when it says all of it (Edit, MultiEdit, Write; no other field; plain text; nothing cut);
   else the whole request is. The request scrolls in a bounded box: the buttons stay in view.
 - **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words),
-  Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent took back while its turn runs is drawn stale (dashed, dim, one line),
+  Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent
+  took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
 - The page has no btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
