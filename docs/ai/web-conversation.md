@@ -271,8 +271,8 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 |---|---|---|---|
 | `chat-group:<k>:<id>` | open a tool group | 1 | `the_conversation_page_draws_its_groups_and_the_users_click_opens_one` |
 | `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; e2e to add |
-| `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy) | e2e to add |
-| `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | e2e to add |
+| `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy: a message's Copy and Copy as Markdown, a code block's Copy, `chat-code-copy:<k>:<id>:<n>` by its place, lit while hovered; `Ask::Copy`, the shell copying its own text) | `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; `chat_page` unit tests |
+| `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | `chat-io-copy:` (an open call's input and output): `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; a diff has no Copy, natively neither |
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
 | `chat-stop` | stop the turn | 2 | e2e |
 | `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-details`, `chat-card-payload` | permission card | 3 | e2e |

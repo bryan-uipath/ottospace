@@ -13,7 +13,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
+use ottospace_core::chat_page::{self, Ask, CopyOf, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
@@ -1454,6 +1454,30 @@ impl Workspace {
                 let target = diff.and_then(|diff| diff.files.get(file)?.target(repo.as_deref()));
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            // What the native Copy copies: the message as written or plain, a code block, a call's part as drawn.
+            Ask::Copy { id, of } => {
+                use ottospace_core::transcript::Entry;
+                let entry = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
+                let blocks = || self.drawer.looks.get(subject).and_then(|look| look.blocks(id));
+                let text = match (of, entry.map(|item| &item.entry)) {
+                    (CopyOf::Plain | CopyOf::Markdown, Some(Entry::User { text, .. })) => Some(text.text().to_string()),
+                    (CopyOf::Markdown, Some(Entry::Assistant { text, .. })) => Some(text.text().to_string()),
+                    (CopyOf::Plain, Some(Entry::Assistant { .. })) => blocks().map(|b| crate::markdown::plain(&b)),
+                    (CopyOf::Code(n), Some(Entry::Assistant { .. })) => blocks().and_then(|b| {
+                        let mut all = Vec::new();
+                        crate::conversation::codes(&b, &mut |code| all.push(code.to_string()));
+                        all.into_iter().nth(n)
+                    }),
+                    (CopyOf::Input | CopyOf::Output, _) => self.sent_at(host).and_then(|sent| {
+                        let call = chat_page::shown_call(sent.view.as_ref()?, id)?;
+                        if of == CopyOf::Input { call.input.clone() } else { call.output.clone() }
+                    }),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    self.copy_untrusted(text, cx);
                 }
             }
             Ask::Selection(has) => {

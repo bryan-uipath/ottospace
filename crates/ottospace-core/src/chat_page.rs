@@ -885,6 +885,11 @@ pub enum Ask {
         file: usize,
         cmd: bool,
     },
+    /// A Copy's click on message or reply `id`, or on call `id`'s input or output.
+    Copy {
+        id: u64,
+        of: CopyOf,
+    },
     /// The transcript has a selection (⌘C copies it), or none.
     Selection(bool),
     /// What the user selected, asked for by ⌘C (`serial`: the shell's ask): part `part` of `of`,
@@ -909,6 +914,26 @@ pub enum Ask {
         p95: f32,
         max: f32,
     },
+}
+
+/// Call `id` as drawn: a row of its own, or in an open group.
+pub fn shown_call(view: &View, id: u64) -> Option<&CallRow> {
+    view.rows.iter().find_map(|row| match row {
+        Row::Call(call) if call.id == id => Some(call),
+        Row::Group { calls, open: true, .. } => calls.iter().find(|call| call.id == id),
+        _ => None,
+    })
+}
+
+/// What a Copy copies: a message as plain text or as written, a reply's `n`th code block (in
+/// the order its markdown lists them), a call's input or output as drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOf {
+    Plain,
+    Markdown,
+    Code(usize),
+    Input,
+    Output,
 }
 
 /// What an ask may do, and so which page is heard for it: every page tells its own reports; a
@@ -937,7 +962,12 @@ impl Ask {
             | Ask::Moving(_)
             | Ask::Frame
             | Ask::Frames { .. } => Reach::Told,
-            Ask::Group(_) | Ask::Row(_) | Ask::Link { .. } | Ask::Picture { .. } | Ask::DiffPath { .. } => Reach::Read,
+            Ask::Group(_)
+            | Ask::Row(_)
+            | Ask::Link { .. }
+            | Ask::Picture { .. }
+            | Ask::DiffPath { .. }
+            | Ask::Copy { .. } => Reach::Read,
             Ask::Press { .. }
             | Ask::Drag(_)
             | Ask::Queue { .. }
@@ -1134,6 +1164,36 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 calls.any(|call| call.diff.as_ref().is_some_and(|d| d.files.get(file).is_some_and(|f| f.linked)));
             linked.then_some(Ask::DiffPath { id, file, cmd: value["cmd"] == true }).ok_or_else(|| "no such path".into())
         }
+        Some("copy") => {
+            let id = id()?;
+            let yours = view.rows.iter().filter_map(|row| match row {
+                Row::You { id, born, .. } => Some((*id, *born)),
+                _ => None,
+            });
+            let of = match (value["of"].as_str(), value["n"].as_u64()) {
+                (Some("plain"), _) => CopyOf::Plain,
+                (Some("md"), _) => CopyOf::Markdown,
+                (Some("code"), Some(n)) => CopyOf::Code(n as usize),
+                (Some("in"), _) => CopyOf::Input,
+                (Some("out"), _) => CopyOf::Output,
+                _ => return Err("not a copy".into()),
+            };
+            match of {
+                CopyOf::Plain | CopyOf::Markdown => drawn(says().chain(yours).collect(), id)?,
+                CopyOf::Code(_) => drawn(says().collect(), id)?,
+                CopyOf::Input | CopyOf::Output => {
+                    drawn(calls().collect(), id)?;
+                    let part = |call: &CallRow| match of {
+                        CopyOf::Input => call.input.is_some(),
+                        _ => call.output.is_some(),
+                    };
+                    if !shown_call(view, id).is_some_and(|call| call.open && part(call)) {
+                        return Err("not open".into());
+                    }
+                }
+            }
+            Ok(Ask::Copy { id, of })
+        }
         Some("selection") => Ok(Ask::Selection(value["has"] == true)),
         Some("copied") => {
             let serial = value["serial"].as_u64().ok_or("no serial")?;
@@ -1187,9 +1247,27 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     });
                     return yours.any(|(of, len)| of == id && n < len).then_some(());
                 }
+                // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
+                // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
+                for (prefix, rows) in
+                    [("chat-code-copy:", says().collect::<Vec<_>>()), ("chat-io-copy:", calls().collect())]
+                {
+                    if let Some(rest) = name.strip_prefix(prefix) {
+                        let (id, last) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
+                        let id: u64 = id.parse().ok()?;
+                        let fits = if prefix == "chat-io-copy:" {
+                            matches!(last, "in" | "out")
+                        } else {
+                            last.parse::<usize>().is_ok()
+                        };
+                        return (fits && rows.iter().any(|(of, _)| *of == id)).then_some(());
+                    }
+                }
                 let (kind, rest) = name.split_once(':')?;
                 let n: u64 = rest.strip_prefix(key)?.strip_prefix(':')?.parse().ok()?;
+                let yours = || view.rows.iter().any(|row| matches!(row, Row::You { id, .. } if *id == n));
                 match kind {
+                    "chat-copy" | "chat-copy-md" => (says().any(|(s, _)| s == n) || yours()).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     _ => None,
@@ -1487,6 +1565,46 @@ mod tests {
         }
         assert!(ask("{", &view, "1").is_err());
         assert!(ask(&" ".repeat(MAX_ASK + 1), &view, "1").is_err());
+    }
+
+    /// A Copy names a reply (plain, as written, a code block) or an open call's input or output on
+    /// show: never a closed call's, a call's as a reply's, or a part it has not.
+    #[test]
+    fn a_copy_is_of_a_reply_or_an_open_calls_part_on_show() {
+        let t = transcript();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let (say, lone) = (ids[0], ids[4]);
+        let asked = |view: &View, m: Value| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.extend([("key".into(), json!("1")), ("rev".into(), json!(view.revision))]));
+            ask(&m.to_string(), view, "1")
+        };
+        let closed = view(&t, &look(&|_| false, &|_| false));
+        let copy = |of: &str| json!({"t": "copy", "id": say, "of": of, "n": 0});
+        assert_eq!(asked(&closed, copy("plain")), Ok(Ask::Copy { id: say, of: CopyOf::Plain }));
+        assert_eq!(asked(&closed, copy("md")), Ok(Ask::Copy { id: say, of: CopyOf::Markdown }));
+        assert_eq!(asked(&closed, copy("code")), Ok(Ask::Copy { id: say, of: CopyOf::Code(0) }));
+        assert!(asked(&closed, json!({"t": "copy", "id": say, "of": "code"})).is_err(), "no block named");
+        assert!(asked(&closed, json!({"t": "copy", "id": say, "of": "all"})).is_err());
+        assert!(asked(&closed, json!({"t": "copy", "id": lone, "of": "md"})).is_err(), "a call is no reply");
+        // A call's input, only while it is open; a running call printed nothing yet.
+        let input = json!({"t": "copy", "id": lone, "of": "in"});
+        assert!(asked(&closed, input.clone()).is_err(), "closed");
+        let open = view(&t, &look(&|_| false, &|_| true));
+        assert_eq!(asked(&open, input), Ok(Ask::Copy { id: lone, of: CopyOf::Input }));
+        assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
+        // Each is a control the page may report, by the native ids.
+        let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
+        for name in [format!("chat-copy:1:{say}"), format!("chat-copy-md:1:{say}"), format!("chat-code-copy:1:{say}:0")]
+        {
+            assert!(matches!(rects(&closed, name.clone()), Ok(Ask::Controls(_))), "{name}");
+        }
+        assert!(matches!(rects(&open, format!("chat-io-copy:1:{lone}:in")), Ok(Ask::Controls(_))));
+        for name in
+            [format!("chat-copy:1:{lone}"), format!("chat-io-copy:1:{say}:in"), format!("chat-io-copy:1:{lone}:x")]
+        {
+            assert!(rects(&open, name.clone()).is_err(), "{name}");
+        }
     }
 
     fn with_foot(mut view: View) -> View {

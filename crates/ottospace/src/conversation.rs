@@ -3917,6 +3917,16 @@ pub(crate) fn images(blocks: &[Block], each: &mut impl FnMut(&str)) {
     }
 }
 
+/// Each code block's text to copy, in the order the page numbers them (as `images`).
+pub(crate) fn codes(blocks: &[Block], each: &mut impl FnMut(&str)) {
+    for block in blocks {
+        if let Block::Code { copy, .. } = block {
+            each(copy)
+        }
+        markdown::inner(block).into_iter().for_each(|blocks| codes(blocks, each));
+    }
+}
+
 /// A reply's structure for the state: how many blocks of each kind (and list items with a task
 /// box, `task`), and links. No text.
 pub(crate) fn shape(blocks: &[Block]) -> serde_json::Value {
