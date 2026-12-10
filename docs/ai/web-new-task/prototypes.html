@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New-task box as a page: prototypes</title>
+<!-- The conversation page's own look, verbatim: the prototypes use its tokens and parts. -->
+<link rel="stylesheet" href="../../../crates/ottospace/assets/conversation/mockup.css">
+<style>
+html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+.top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 16px;
+  background: rgba(9,9,11,.92); border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); }
+.top h1 { font: 500 14px var(--sans); margin: 0 8px 0 0; }
+.top label { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); display: flex; gap: 6px; align-items: center; }
+.top .seg2 span { user-select: none; }
+.top input[type=range] { width: 90px; accent-color: var(--brand-hi); }
+.notes { max-width: 1180px; margin: 14px auto 0; padding: 0 16px; color: var(--muted); font-size: 13px; }
+.notes b { color: var(--fg-2); font-weight: 500; }
+
+/* The stage: a tab of the window, 1:1 in points. Behind: a stand-in for the code city, or two panes. */
+.stage { position: relative; width: 1180px; height: 640px; margin: 14px auto 40px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #070709; }
+.stage .cap { position: absolute; left: 12px; top: 8px; z-index: 5; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
+.city { position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 60% 45% at 52% 42%, rgba(34,211,238,.16), transparent 70%),
+    repeating-linear-gradient(60deg, rgba(34,211,238,.06) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(-60deg, rgba(34,211,238,.06) 0 1px, transparent 1px 28px), #070709; }
+/* The real empty tab, when its picture is beside this file (scripts/shot place-box, not committed). */
+.city.photo { background: #070709 url(backdrop-city.png) 52% 62% / 1400px auto no-repeat; }
+.city.photo i, .city.photo .lbl { display: none; }
+.city i { position: absolute; bottom: 0; border-radius: 2px 2px 0 0; background: linear-gradient(180deg, rgba(34,211,238,.55), rgba(8,51,68,.35));
+  box-shadow: 0 0 18px -4px rgba(34,211,238,.6); }
+.city i.p { background: linear-gradient(180deg, rgba(237,106,255,.55), rgba(80,20,90,.35)); box-shadow: 0 0 18px -4px rgba(237,106,255,.6); }
+.city .lbl { position: absolute; font: 11px var(--mono); color: var(--fg-2); background: rgba(24,24,27,.8); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
+.panes { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); }
+.panes > div { background: #0b0b0d; padding: 30px 14px 14px; font: 12px/1.6 var(--mono); color: var(--fg-2); white-space: pre; overflow: hidden; }
+.dim { position: absolute; inset: 0; background: rgba(0,0,0,.45); transition: opacity .15s; }
+
+/* Where the box sits: at the empty tab's foot, or centred over the panes (⌘N). */
+.spot { position: absolute; left: 50%; transform: translateX(-50%); width: min(680px, calc(100% - 64px)); z-index: 3; }
+.spot.foot { bottom: 28px; }
+.spot.centre { top: 22%; }
+
+/* Glass: the box's own surface at the chosen opacity, the city blurred under it. */
+.glass { background: rgba(24,24,27,var(--a, .55)); backdrop-filter: blur(var(--blur, 14px)) saturate(1.2); -webkit-backdrop-filter: blur(var(--blur, 14px)) saturate(1.2); }
+.composer.glass { box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55), 0 18px 40px -20px rgba(0,0,0,.9); }
+/* Put aside (Esc): the line kept, the box dim and blurred, a click or ⌘N away. */
+.aside { opacity: .55; filter: blur(.6px); }
+.aside .caret { display: none; }
+
+/* The field, as the page composer's: our caret, the typed tags in their colours. */
+.field { align-items: flex-start; gap: 8px; }
+.field .text { flex: 1; color: var(--fg); line-height: 20px; }
+.field .text.empty { color: var(--subtle); }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.tools { display: flex; align-items: center; gap: 2px; padding: 2px 6px 6px; }
+.tools .sp { flex: 1; }
+.tools .ib svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.start { font: 600 12px var(--sans); color: var(--surface); background: var(--brand-hi); border: 1px solid var(--brand-hi); border-radius: 6px; padding: 3px 10px;
+  box-shadow: 0 0 14px -5px rgba(34,211,238,.9); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.start kbd { font: 10px var(--mono); color: rgba(0,0,0,.55); }
+.start.later { color: var(--fg-2); background: transparent; border-color: var(--border-2); box-shadow: none; font-weight: 400; }
+.chip { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; white-space: nowrap; cursor: pointer; }
+.chip:hover { color: var(--fg); border-color: var(--brand-hi); }
+.chip .k { color: var(--subtle); margin-right: 4px; }
+.chip.repo .v { color: var(--brand-hi); } .chip.proj .v { color: #fbbf24; } .chip.agent .v { color: #ed6aff; }
+.cfoot { flex-wrap: wrap; row-gap: 6px; }
+.cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 12px 0; }
+.files .art { font-size: 11px; padding: 0 6px; }
+
+/* The tag's dropdown and a picker's list: the page's raised card, rows with a lit one. */
+.menu { position: absolute; width: 320px; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 4px 0; z-index: 6;
+  box-shadow: 0 12px 32px -12px rgba(0,0,0,.8), 0 0 24px -16px rgba(34,211,238,.6); }
+.menu .h { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding: 4px 10px 6px; display: flex; justify-content: space-between; }
+.menu .row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 13px; color: var(--fg-2); }
+.menu .row small { margin-left: auto; font: 11px var(--mono); color: var(--subtle); }
+.menu .row.on { background: var(--overlay); color: var(--fg); box-shadow: inset 2px 0 0 var(--brand-hi); }
+.menu .row .m { font: 11px var(--mono); width: 12px; }
+
+/* B: the pre-flight header (the task header to be), over the composer. */
+.preflight { border: 1px solid var(--border-2); border-radius: 10px; overflow: hidden; }
+.preflight .hdr { background: transparent; }
+.preflight .hdr .av { border-style: dashed; color: var(--muted); }
+.preflight .composer { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; }
+.preflight .ghostttl { color: var(--subtle) !important; font-style: italic; }
+.preflight.glass { box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55), 0 18px 40px -20px rgba(0,0,0,.9); }
+
+/* C: the readout: WHERE / WHO as the brief's mono rows, one click each. */
+.readout { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; padding: 8px 12px 2px; border-top: 1px solid var(--border); font-size: 12px; }
+.readout .k { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding-top: 3px; }
+.readout .v { display: flex; flex-wrap: wrap; gap: 6px; }
+.readout .opt { font: 12px var(--sans); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; cursor: pointer; }
+.readout .opt.on { color: var(--fg); border-color: rgba(34,211,238,.45); background: rgba(8,51,68,.55); box-shadow: 0 0 10px -4px rgba(34,211,238,.8); }
+.readout .opt .n { font: 10px var(--mono); color: var(--brand-hi); margin-right: 4px; }
+.collapsed { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.collapsed .text { flex: 1; color: var(--subtle); }
+.collapsed kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 3px; padding: 0 5px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>New-task box as a page</h1>
+  <label>Design <span class="seg2" data-pick="v"><span data-v="a" class="on">A · Composer twin</span><span data-v="b">B · Pre-flight</span><span data-v="c">C · Readout</span></span></label>
+  <label>Where <span class="seg2" data-pick="w"><span data-v="foot" class="on">Empty tab</span><span data-v="centre">⌘N over panes</span></span></label>
+  <label>State <span class="seg2" data-pick="s"><span data-v="empty">Empty</span><span data-v="typed" class="on">Typed</span><span data-v="tag">Tag dropdown</span><span data-v="picker">Picker</span><span data-v="aside">Put aside</span></span></label>
+  <label>Opacity <input type="range" id="a" min="0" max="100" value="55"></label>
+  <label>Blur <input type="range" id="blur" min="0" max="30" value="14"></label>
+</div>
+<div class="notes" id="notes"></div>
+<div class="stage" id="stage"></div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3-8 8H2.5v-3z"/></symbol>
+  <symbol id="i-ed" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7l2 1.5L5 10M8.5 10.5H11"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></symbol>
+</defs></svg>
+
+<script>
+const S = { v: "a", w: "foot", s: "typed" };
+let PHOTO = false;
+{ const probe = new Image(); probe.onload = () => { PHOTO = true; draw(); }; probe.src = "backdrop-city.png"; }
+const NOTES = {
+  a: "<b>A · Composer twin.</b> The conversation's composer, as is: same glow, caret, chips and hint line. Where and who become chips in its foot (a click opens the picker). The least to build: the page composer exists; the new-task state adds the chips, + ✎ ⌃G and Start. On ↵ the drawer opens on the same composer, so nothing changes shape.",
+  b: "<b>B · Pre-flight.</b> The task header to be, over the composer: the agent's badge (dashed: not started), the title as typed, the place line (repository · new worktree), Start/Later where Stop and Done will be. On ↵ it flies into the drawer and becomes that task's header: the box and the task pane are one thing, before and after.",
+  c: "<b>C · Readout.</b> A one-line glass bar while idle (the empty tab's foot stays quiet); on focus WHERE and WHO open as the brief's mono rows, each choice one click or ⌥1…9, the default lit. Tags typed in the line still win. Closest to today's one-click picks, in the page's language.",
+};
+const ic = id => `<svg><use href="#i-${id}"/></svg>`;
+const typed = S => S.s === "empty" ? "" : S.s === "tag" ? `fix the notes import <span class="t-repo">&gt;no</span>` : `fix the notes import <span class="t-proj">#docs</span> <span class="t-ref">^session.rs</span>`;
+function line(S) {
+  const t = typed(S);
+  if (!t) return `<span class="text empty"><span class="caret"></span>What needs doing?</span>`;
+  return `<span class="text">${t}<span class="caret"></span></span>`;
+}
+const tools = (S, start = true) => `<div class="tools">
+  <span class="ib" title="Attach files · ⌘O">${ic("plus")}</span><span class="ib" title="Mark up a pane · ⌘⇧M">${ic("pen")}</span>
+  <span class="ib" title="Write it in your editor · ⌃G">${ic("ed")}</span><span class="ib" title="Dictate · Right ⌥">${ic("mic")}</span>
+  <span class="sp"></span>${start ? `<span class="start">Start <kbd>↵</kbd></span>` : ""}</div>`;
+const files = S => S.s === "empty" ? "" : `<div class="files"><span class="art">session.rs</span></div>`;
+const hint = "↵ starts claude in a new worktree of notes · ⌘⇧↵ files it for later";
+const chips = `<span class="chip repo"><span class="k">&gt;</span><span class="v">notes</span> ▾</span><span class="chip proj"><span class="k">#</span><span class="v">docs</span> ▾</span><span class="chip agent"><span class="k">@</span><span class="v">claude · opus</span> ▾</span>`;
+
+function A(S) {
+  return `<div class="composer glass" style="margin:0">
+    ${files(S)}<div class="field">${line(S)}</div>${tools(S)}
+    <div class="cfoot">${chips}<span class="hint">${hint}</span><span class="chip" title="Tags you can type · ⌘/">?</span></div></div>`;
+}
+function B(S) {
+  const title = typed(S) ? `<b>fix the notes import</b>` : `<b class="ghostttl">Untitled task</b>`;
+  return `<div class="preflight glass"><div class="hdr"><div class="r1">
+      <div class="av">CL</div>
+      <div class="ttl">${title}<span class="place"><span class="where">notes · new worktree <i>quiet-otter</i> · #docs</span></span></div>
+      <div class="acts"><span class="act">Later <kbd>⌘⇧↵</kbd></span><span class="act done">Start <kbd>↵</kbd></span></div></div>
+      <div class="r2"><div class="stations"><span>●</span><span>●</span><span>●</span><span>●</span><span>●</span></div><span class="what" style="color:var(--fg-2)">claude · opus · not started</span></div>
+    </div>
+    <div class="composer">${files(S)}<div class="field">${line(S)}</div>${tools(S, false)}
+      <div class="cfoot">${chips}<span class="hint">⌘/ tags</span></div></div></div>`;
+}
+function C(S) {
+  if (S.s === "aside" || (S.s === "empty" && S.w === "foot"))
+    return `<div class="composer glass" style="margin:0"><div class="collapsed"><span class="text">${S.s === "aside" ? "fix the notes import #docs" : "What needs doing?"}</span><kbd>⌘N</kbd></div></div>`;
+  const opt = (n, t, on) => `<span class="opt${on ? " on" : ""}"><span class="n">⌥${n}</span>${t}</span>`;
+  return `<div class="composer glass" style="margin:0">
+    ${files(S)}<div class="field">${line(S)}</div>
+    <div class="readout">
+      <span class="k">Where</span><span class="v">${opt(1, "notes", true)}${opt(2, "app")}${opt(3, "no repository")}<span class="opt">new worktree ▾</span></span>
+      <span class="k">Who</span><span class="v">${opt(4, "claude · opus", true)}${opt(5, "claude · sonnet")}${opt(6, "codex")}</span>
+    </div>${tools(S)}<div class="cfoot"><span class="hint">${hint}</span></div></div>`;
+}
+function menu(S) {
+  if (S.s === "tag") return `<div class="menu" style="left:140px;bottom:calc(100% + 6px)"><div class="h"><span>Repository</span><span>↵ ⇥</span></div>
+    <div class="row on"><span class="m t-repo">&gt;</span>notes<small>~/code/notes</small></div><div class="row"><span class="m t-repo">&gt;</span>node-tools<small>~/code/node-tools</small></div></div>`;
+  if (S.s === "picker") return `<div class="menu" style="right:12px;bottom:calc(100% + 6px)"><div class="h"><span>Agent · type @</span><span>⌥↵ default</span></div>
+    <div class="row on"><span class="m t-agent">@</span>claude<small>opus · default</small></div><div class="row"><span class="m t-agent">@</span>claude<small>sonnet</small></div>
+    <div class="row"><span class="m t-agent">@</span>codex<small>gpt</small></div><div class="row"><span class="m t-agent">@</span>reviewer<small>saved agent</small></div></div>`;
+  return "";
+}
+function backdrop(S) {
+  if (S.w === "centre") return `<div class="panes"><div>$ cargo test -p notes
+   Compiling notes v0.3.1
+    Finished test [unoptimized] in 4.2s
+     Running unittests src/lib.rs
+test import::reads_front_matter ... ok
+test import::keeps_links ... FAILED
+</div><div>## notes
+- import drops wiki links
+- tags: keep case
+</div></div><div class="dim"></div>`;
+  let city = `<div class="city${PHOTO ? " photo" : ""}">`;
+  const b = [[380,180,40,"p"],[430,260,46],[490,120,34],[540,330,60],[612,210,44,"p"],[670,290,52],[735,160,38],[784,240,46],[840,120,30]];
+  b.forEach(([x,h,w,p]) => city += `<i class="${p||""}" style="left:${x}px;width:${w}px;height:${h}px;bottom:210px"></i>`);
+  [["import.rs",440,200],["notes.md",610,240],["lib.rs",680,170]].forEach(([t,x,y]) => city += `<span class="lbl" style="left:${x}px;top:${y}px">${t}</span>`);
+  return city + `</div>`;
+}
+function draw() {
+  const stage = document.getElementById("stage");
+  const body = { a: A, b: B, c: C }[S.v](S);
+  stage.innerHTML = `<span class="cap">${S.w === "foot" ? "An empty tab · its city" : "⌘N over two panes"}</span>${backdrop(S)}
+    <div class="spot ${S.w}${S.s === "aside" ? " aside" : ""}">${menu(S)}${body}</div>`;
+  document.getElementById("notes").innerHTML = NOTES[S.v];
+  stage.style.setProperty("--a", document.getElementById("a").value / 100);
+  stage.style.setProperty("--blur", document.getElementById("blur").value + "px");
+}
+document.querySelectorAll("[data-pick]").forEach(g => g.addEventListener("click", e => {
+  const t = e.target.closest("[data-v]"); if (!t) return;
+  g.querySelectorAll("span").forEach(s => s.classList.toggle("on", s === t));
+  S[g.dataset.pick] = t.dataset.v; draw();
+}));
+["a", "blur"].forEach(id => document.getElementById(id).addEventListener("input", draw));
+draw();
+</script>
+</body>
+</html>
