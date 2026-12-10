@@ -1706,12 +1706,14 @@ mod cef_pages {
         }
         frame.train = frame.train.saturating_sub(1);
         frame.waiting = frame.waiting.map(|sent| sent + 1);
+        // A refresh after the last one due, not after the timer's late turn: else each turn's lateness
+        // adds up (17-18 ms apart, ~57 Hz). Over a quarter refresh late, from now: none goes sooner
+        // than 3/4 of one after the last.
         let due = frame.begun.map(|at| at + std::time::Duration::from_secs_f64(REFRESH));
+        let due = due.filter(|due| due.elapsed().as_secs_f64() < REFRESH / 4.);
         drop(frame);
         send_begin(&page.frame, &host);
-        // A refresh after the last one due, not after the timer's late turn: else each turn's lateness
-        // adds up (17-18 ms apart, ~57 Hz). Over half a refresh late, from now.
-        if let Some(due) = due.filter(|due| due.elapsed().as_secs_f64() < REFRESH / 2.) {
+        if let Some(due) = due {
             page.frame.borrow_mut().begun = Some(due);
         }
         Some(hold(page.frame.borrow().begun, REFRESH))
