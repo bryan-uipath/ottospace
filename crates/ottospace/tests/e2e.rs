@@ -14877,7 +14877,9 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     let card = |o: &Otto| Some(page(o)["card"].clone()).filter(Value::is_object);
 
     // Waiting at the first open: the page draws the card and keeps its composer.
-    let first = otto.wait_for("the page's card", |o| card(o).filter(|_| o.control_opt("talk:chat-allow").is_some()));
+    let first = otto.wait_for("the page's card", |o| {
+        card(o).filter(|c| c["rect"].is_array() && o.control_opt("talk:chat-allow").is_some())
+    });
     assert_eq!((&first["icon"], &first["allowable"], &first["cut"]), (&json!("shell"), &json!(true), &json!(false)));
     assert_eq!((&first["claim"], &first["more"], &first["note"]), (&json!(true), &json!(0), &Value::Null), "{first}");
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
