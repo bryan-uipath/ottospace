@@ -2915,8 +2915,8 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     };
     let task = otto.wait_for("the task row's pull request", row);
     assert_eq!(
-        (&task["pr"]["number"], &task["pr"]["look"], &task["fact"]),
-        (&json!(12), &json!("ready"), &Value::Null)
+        (&task["pr"]["number"], &task["pr"]["look"], &task["fact"], &task["glyph"]),
+        (&json!(12), &json!("ready"), &Value::Null, &json!("pr"))
     );
     // Under the pointer the row's words show left of the mark: the user's click opens the pull request.
     let mark = format!("task-pr:1:{}", dir("app-ready"));

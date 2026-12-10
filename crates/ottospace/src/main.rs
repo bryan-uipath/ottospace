@@ -8148,7 +8148,7 @@ impl Workspace {
         div().flex_1().min_h_0().flex().flex_col().child(list).children(footer)
     }
 
-    /// A task's row: its badge with the state dot, title (`P1` before it when urgent) and one fact
+    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -8182,7 +8182,7 @@ impl Workspace {
             .items_start()
             .py(px(3.))
             .children(row.current.then(|| bar.bg(rgb(theme::PRIMARY))))
-            .child(div().h(px(20.)).flex().items_center().children(self.task_badge(id, 18.)))
+            .child(div().h(px(20.)).flex().items_center().child(self.task_glyph(task, row, 18.)))
             .child(
                 div()
                     .flex_1()
@@ -8570,7 +8570,7 @@ impl Workspace {
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
-    /// `task-pr:<id>` on a task's row.
+    /// `task-pr:<id>` on a task's row, whose badge draws the icon (`task_glyph`): there no icon.
     fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
@@ -8582,9 +8582,11 @@ impl Workspace {
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
-        let width = 16. + 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. };
+        let iconed = !of.starts_with("task-pr");
+        let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
         let state = if summary.draft { theme::MUTED } else { theme::PICK };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
+        let icon = iconed.then_some(icon);
         let path = path.to_string();
         let marker = div()
             .id(ElementId::Name(format!("{of}:{path}").into()))
@@ -8597,7 +8599,7 @@ impl Workspace {
             .line_height(px(17.))
             .text_color(rgb(state))
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .child(icon)
+            .children(icon)
             .child(number)
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))

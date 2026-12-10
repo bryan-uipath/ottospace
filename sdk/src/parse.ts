@@ -499,6 +499,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     current: bool(o.current, `${at}.current`),
     fact: orNull(str)(o.fact, `${at}.fact`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
+    glyph: oneOf(["pr", "branch", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
     live: orNull(str)(o.live, `${at}.live`),
     thinking: orNull(num)(o.thinking, `${at}.thinking`),
     shimmer: bool(o.shimmer, `${at}.shimmer`),
