@@ -2481,7 +2481,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/bryan-uipath/gpui?rev=dcc00e3de1e963fd25465c0db56a0448a87aab18#dcc00e3de1e963fd25465c0db56a0448a87aab18"
+source = "git+https://github.com/bryan-uipath/gpui?rev=bf8b079377e452b84e32f4002407ed292f9a8277#bf8b079377e452b84e32f4002407ed292f9a8277"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
@@ -3265,9 +3265,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiff"
-version = "1.0.3"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
  "jiff-core",
  "jiff-static",
@@ -3281,18 +3281,18 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.2"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "1.0.3"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
  "jiff-core",
  "proc-macro2",
@@ -4347,7 +4347,7 @@ name = "ottospace"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cef",
  "core-foundation 0.10.0",
  "core-video",
@@ -4367,7 +4367,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "rustybuzz 0.20.1",
- "screencapturekit 12.0.0",
+ "screencapturekit 12.0.1",
  "serde",
  "serde_json",
  "tree-sitter",
@@ -4430,7 +4430,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "ottospace-core",
- "screencapturekit 12.0.0",
+ "screencapturekit 12.0.1",
 ]
 
 [[package]]
@@ -5496,9 +5496,9 @@ dependencies = [
 
 [[package]]
 name = "screencapturekit"
-version = "12.0.0"
+version = "12.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5f891b0db00740f80bf876cfb83ae67c1484924be9cbf9d1b4aee87b1511108"
+checksum = "8cdad9dcfaa0590b9c4ac350775cd29570c5502d0d41c9c120f67645aae98493"
 dependencies = [
  "apple-cf",
  "apple-metal",

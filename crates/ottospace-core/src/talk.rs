@@ -43,17 +43,24 @@ pub struct Talk {
 }
 
 /// The agent chip at the tab row's end: the selected space's conversation while it is closed.
-/// A click on it opens the conversation (`Action::SpaceClick` on its space).
+/// A click on it opens the conversation (`Action::SpaceClick` on its space; on Home, `TalkToggle`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
     pub task: Subject,
-    /// Its space's place on the top row.
-    pub space: usize,
+    /// Its space's place on the top row. None: Home's, off the row.
+    pub space: Option<usize>,
     /// As its dial's centre; `needs_you` also while it waits and its task is under Needs you.
     pub state: Pulse,
     /// `Working · cargo test`, `Needs you · git push`, `Idle`, `Ended`, `Failed`. The part
     /// after the dot is the agent's: an untrusted label.
     pub line: String,
+}
+
+impl Chip {
+    /// What a click on it sends: on Home, off the row, the drawer's own key.
+    pub fn click(&self) -> crate::Action {
+        self.space.map_or(crate::Action::TalkToggle, |index| crate::Action::SpaceClick { index })
+    }
 }
 
 /// The most characters of a call's label in the chip's line.

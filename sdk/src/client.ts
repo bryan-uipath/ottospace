@@ -317,7 +317,7 @@ export class Client {
   cycleTab(args: { delta: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "cycle_tab", ...args });
   }
-  /** `index` is the place on the top row (Workspace is 0): hidden spaces are not counted. */
+  /** `index` is the place on the top row (its first is 0; Home is off it: `openSpace`): hidden spaces are not counted. */
   selectSpace(args: { index: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "select_space", ...args });
   }

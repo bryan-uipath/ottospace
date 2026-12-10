@@ -1,4 +1,4 @@
-# The top row: Home (a house), a task of one tab (no second row), one of three, Home on show, the
+# The top row (Home is off it): a task of one tab (no second row), one of three, Home on show, the
 # workspace made for the first pane, a task hidden then opened again from its row with the
 # drawer open, and many spaces clipping.
 {"cmd":"split"}
@@ -12,12 +12,12 @@
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"split"}
 {"shot":"multi-tab-task"}
-{"click":"space:0"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"shot":"home"}
-{"click":"space:1"}
+{"click":"space:0"}
 {"shot":"workbook"}
-{"click":"space:2"}
-{"click":"space-hide:2"}
+{"click":"space:1"}
+{"click":"space-hide:1"}
 {"shot":"hidden"}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}

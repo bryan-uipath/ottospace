@@ -838,6 +838,26 @@ pub struct Face {
     pub ended: Option<u64>,
 }
 
+/// The most faces the header shows; the rest are its `+n`.
+pub const FACES: usize = 3;
+
+impl Face {
+    /// Its type's first letter, as its face shows it.
+    pub fn letter(&self) -> String {
+        self.kind.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+    }
+
+    /// What it is (`Explore · Find every caller`) and its state at `now` (`running · 4s`).
+    pub fn said(&self, now: u64) -> (String, String) {
+        let (state, from) = match self.ended {
+            None => ("running", self.since),
+            Some(at) => ("done", at),
+        };
+        let time = crate::progress::duration(now.saturating_sub(from));
+        (format!("{} · {}", self.kind, self.about), format!("{state} · {time}"))
+    }
+}
+
 /// A sub-agent at work, for the code city: its call's id, the station of its newest running
 /// call, and the file that call is at (its label), if a file's.
 #[derive(Clone, Debug, PartialEq)]

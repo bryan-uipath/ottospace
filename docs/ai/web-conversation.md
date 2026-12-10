@@ -29,7 +29,7 @@ of its own.
   (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
   windowless pages paint transparent where the page does not); the window's background under it is
   the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
-  straight before its blend (the fork's `surface-premultiplied`), so glows and text edges keep their
+  straight before its blend (in the fork's `main`), so glows and text edges keep their
   brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
   `prefers-reduced-motion` stop the spinner, the shimmer, the caret's blink and every transition.
@@ -170,8 +170,8 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   idle. A change's goes at once.
 - While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
   one when its text changes. At rest none: no paint, no frame.
-- A paint draws the window at once (`window.draw`, 1–3 ms), as a native key's echo is, not at the
-  next display-link frame.
+- A paint has the window drawn and presented at that run loop pass's commit (`display_soon`, GPUI's
+  `displayLayer:`), not at the next display-link tick (below).
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
 - The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
@@ -197,11 +197,13 @@ timed to the first frame the window server showed (`displayTime`) with a pixel c
 on main after #823, ms p50: page key 32.2–34.6 against native 25.2–28.0, page click 32.3–36.2
 against native 26.7–32.2. The page's frame is ready about 6.5 ms after a key (paint 5.3, then the
 draw), sooner than native's display-link frame (7.6–8.3), but `window.draw` presents only at the next
-display-link tick, so a mid-refresh paint shows a refresh later. Presenting it at once in a Core
-Animation transaction (a GPUI change: `presents_with_transaction` for that one draw) measured page
-key 23.7–26.5 and click 23.0–24.4: native or better. GPUI's own `displayLayer:` path does the same
-without a GPUI change but leaks a CVDisplayLink (about 4.5 KB) per call; a plain present (no
-transaction) queues behind the tick's and gains 1–2 ms.
+display-link tick, so a mid-refresh paint shows a refresh later. Now the drawer page's paint marks
+GPUI's layer for display (`ottospace_mac::window::display_soon`): GPUI's `displayLayer:` draws and
+presents it in that run loop pass's Core Animation commit. Before, it recreated the window's display
+link on each call and leaked the old one (about 4.5 KB; the gpui fork's `main` (a6a1b07) pauses
+and resumes it instead). Three runs each, interleaved, same machine, ms p50: page click 31.5–32.2 →
+19.5–23.0 (native 16.6–25.4), page key 27.7–29.7 → 24.7–26.0 (native 17.1–20.4). Presenting from a
+task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner.
 
 ### Beyond the drawer: a page per conversation pane
 
@@ -283,7 +285,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face); back stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`; `chat_page` unit tests |
+| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|

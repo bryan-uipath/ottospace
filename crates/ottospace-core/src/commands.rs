@@ -131,7 +131,7 @@ commands! {
     NextChat: "Next in the Drawer's Rail", Tabs;
     PrevChat: "Previous in the Drawer's Rail", Tabs;
     HideSpace: "Hide", Tabs;
-    GoHome: "Go to Home", Tabs;
+    GoHome: "Go to Welcome", Tabs;
     CapturePane: "Capture the Pane", Tasks;
     CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;

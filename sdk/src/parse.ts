@@ -1490,7 +1490,6 @@ function spaceRow(value: unknown, at: string): SpaceRow {
 function glyph(value: unknown, at: string): Glyph {
   const o = fields(value, at);
   switch (o.kind) {
-    case "home":
     case "tasks":
     case "name":
       return { kind: o.kind };
@@ -1678,7 +1677,7 @@ function agentChip(value: unknown, at: string): AgentChip {
   const o = fields(value, at);
   return {
     task: subject(o.task, `${at}.task`),
-    space: num(o.space, `${at}.space`),
+    space: orNull(num)(o.space, `${at}.space`),
     state: pulse(o.state, `${at}.state`),
     line: str(o.line, `${at}.line`),
     rect: orNull(rect)(o.rect, `${at}.rect`),
@@ -1821,6 +1820,9 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
     context: orNull(num)(o.context, `${at}.context`),
     controls: list(str)(o.controls, `${at}.controls`),
     drawer: bool(o.drawer, `${at}.drawer`),
+    faces: num(o.faces, `${at}.faces`),
+    faces_more: num(o.faces_more, `${at}.faces_more`),
+    switcher: bool(o.switcher, `${at}.switcher`),
     rects: orNull(rects)(o.rects, `${at}.rects`),
   };
 }

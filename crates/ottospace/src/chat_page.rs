@@ -286,7 +286,14 @@ fn sized_json(image: &gpui::Image, most: usize, or: (f32, f32), size: fn(u32, u3
         _ => return None,
     };
     let (w, h) = crate::picture::size(&image.bytes).map_or(or, |(w, h)| size(w, h));
-    Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h }))
+    Some(json!({ "src": data_url(mime, &image.bytes), "w": w, "h": h, "anim": animated(image) }))
+}
+
+/// A GIF of two frames or more (a graphic control block, `21 F9 04`, each): it plays, so the page
+/// keeps its frames coming while it shows. A still one, or another format, asks for none.
+fn animated(image: &gpui::Image) -> bool {
+    image.format == gpui::ImageFormat::Gif
+        && image.bytes.windows(3).filter(|w| *w == [0x21, 0xF9, 0x04]).take(2).count() == 2
 }
 
 /// How many rows a patch sends (`chat_trace`).
@@ -587,12 +594,8 @@ impl Workspace {
             return self.page_transcript(subject).is_some();
         }
         let chat = self.model.chat(subject);
-        // While a sub-agent runs, the native header: its faces open the sub-agent (none in the page yet).
-        let own = chat.is_some_and(|chat| {
-            chat.drilled().is_none()
-                && !(chat.transcript.watched && !chat.transcript.live)
-                && chat.transcript.faces(None).is_empty()
-        });
+        let own =
+            chat.is_some_and(|chat| chat.drilled().is_none() && !(chat.transcript.watched && !chat.transcript.live));
         own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
     }
 
@@ -628,8 +631,10 @@ impl Workspace {
             return None;
         }
         let sent = self.sent_at(host)?;
-        // The matrix's hover floats over the strip: the native dot would cover it.
-        if sent.rect("talk:spent").is_some() {
+        // The matrix's hover and the faces' list float over the strip: the native dot would cover them.
+        let head = sent.view.as_ref().and_then(|view| view.head.as_ref());
+        let list = head.and_then(|head| head.faces.as_ref()).is_some_and(|faces| faces.list.is_some());
+        if sent.rect("talk:spent").is_some() || list {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;
@@ -684,9 +689,11 @@ impl Workspace {
         if let (Some(id), true) = (subject.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }
+        // To the second: its times and shares move once a second, so the head does too.
+        let now = crate::now_ms() / 1000 * 1000;
+        let collapsed = self.model.dial_collapsed(subject);
         Some(chat_page::Head {
-            // To the second: its times and shares move once a second, so the head does too.
-            readout: chat_page::readout(t, crate::now_ms() / 1000 * 1000),
+            readout: chat_page::readout(t, now),
             badge,
             title,
             tip,
@@ -697,7 +704,9 @@ impl Workspace {
             drawer: self.model.talk_pane(subject).is_none(),
             pulled: self.model.talk_pulled(),
             strip: chat.is_some_and(|chat| chat.added.is_some()),
-            collapsed: self.model.dial_collapsed(subject),
+            collapsed,
+            // The page's own transcript's faces: a file's too; its list open only by its chat.
+            faces: chat_page::faces(t, chat.is_some_and(|chat| chat.switcher), collapsed, now),
         })
     }
 
@@ -1173,7 +1182,13 @@ impl Workspace {
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
-        let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
+        // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
+        let cover = (!self.page_shown(host)).then(|| {
+            div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_pane(pane, e, window, cx)),
+            )
+        });
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
         Some(ground.flex().flex_col().child(body).into_any_element())
@@ -1511,7 +1526,13 @@ impl Workspace {
                         self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
                     }
                 }
-                name => drop(self.activate_drawer("talk", name, window, cx)),
+                name => {
+                    // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
+                    if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {
+                        self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                    }
+                    drop(self.activate_drawer("talk", name, window, cx))
+                }
             },
         }
     }
@@ -1575,6 +1596,10 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "context": head.readout.context.as_ref().map(|c| c.used),
             "controls": head.controls.iter().map(|c| c.id).collect::<Vec<_>>(),
             "drawer": head.drawer,
+            // The faces drawn, how many more, the list open; never their words.
+            "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
+            "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
+            "switcher": head.faces.as_ref().is_some_and(|f| f.list.is_some()),
             "rects": rects,
         })
     });
@@ -1595,6 +1620,16 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_gif_of_frames_plays() {
+        let gif = |bytes: &[u8]| gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes.to_vec());
+        assert!(animated(&gif(include_bytes!("../../../scripts/shots/chat-page-gif/repos/app/sweep.gif"))));
+        // A 1x1 GIF: one frame, its one control block.
+        let still = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+        assert!(!animated(&gif(still)));
+        assert!(!animated(&gpui::Image::from_bytes(gpui::ImageFormat::Png, b"\x21\xf9\x04\x21\xf9\x04".to_vec())));
+    }
 
     #[test]
     fn the_page_loads_nothing_and_runs_only_its_own_script() {

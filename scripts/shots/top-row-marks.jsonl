@@ -25,7 +25,7 @@
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.transcript.turn"}
 {"cmd":"key","keys":"cmd-shift-l","as":"user"}
-{"click":"space:0"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"settle":800}
 {"shot":"titled"}
 {"cmd":"key","keys":"cmd-shift-l","as":"user"}
@@ -36,6 +36,6 @@
 {"click":"task:5","at":[0.3,0.3]}
 {"section":"tasks"}
 {"click":"task:6","at":[0.3,0.3]}
-{"click":"space:0"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"settle":800}
 {"shot":"icon-only"}

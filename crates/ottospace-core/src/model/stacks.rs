@@ -445,7 +445,7 @@ mod tests {
         let mut m = two();
         m.update(Action::PaneTabNew);
         // Home on show: the workspace's tab is in the background.
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: crate::model::spaces::Owner::Home });
         let app = Kind::App { window: 9, title: "w".into(), bundle: None, name: "app".into() };
         m.update(Action::Adopt { kind: app, beside: Some(2), seen: None });
         let at = m.tabs.iter().position(|tab| Some(tab.id) == m.tab_of(1)).unwrap_or_default();

@@ -82,7 +82,7 @@ cef = { version = "=158.0.0", default-features = false, optional = true }
 # A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`), with `--features web` alone.
 # MIT OR Apache-2.0.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
-base64 = "0.22"
+base64 = "0.23"
 # A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
 url = "2"
 

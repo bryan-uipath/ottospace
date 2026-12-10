@@ -1350,8 +1350,8 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     assert_eq!(state()["state"]["back_to"], 1);
 
     // The window takes a title the rules say to leave alone: it is not captured again. (Back to
-    // the pane's space, after Home: the workspace made for the app.)
-    key("cmd-ctrl-2");
+    // the pane's space: the workspace made for the app.)
+    key("cmd-ctrl-1");
     canary.call(json!({"cmd": "retitle", "index": 0, "title": "Private notes"}));
     let refused = wait_for("the capture to be refused", || {
         let mut stream = UnixStream::connect(&otto.socket).ok()?;

@@ -51,7 +51,7 @@ jobs:
         with:
           path: ~/.cache/ottospace/cef-158
           key: ${{ steps.cef.outputs.key }}
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.149
       - name: Web bundle
@@ -61,6 +61,8 @@ jobs:
         env:
           OTTOSPACE_E2E_WINDOW: 1024x674
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
+          # The runner's 3-core VM draws the page at ~15 fps: its timing tests measure against it (#869).
+          OTTOSPACE_E2E_SLOW_PAGE: "1"
         run: |
           export OTTOSPACE_E2E_WEB_BIN="$PWD/target/web/ottospace.app/Contents/MacOS/ottospace"
           cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked \
