@@ -52,6 +52,22 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say a:hover { text-decoration: underline; }
 .say .streaming { color: var(--muted); }
 .say .cut { font: 11px var(--mono); color: var(--subtle); }
+/* A message's, a code block's and a call's part's Copy: over its top right, lit while hovered (the native words). */
+.say, .you, .codebox, .io { position: relative; }
+.say > .copies + * { margin-top: 0; }
+.say .codebox { margin: 0 0 8px; }
+.say > .codebox:last-child { margin-bottom: 0; }
+.say .codebox > pre { margin: 0; }
+.copies { position: absolute; top: -4px; right: 0; display: flex; gap: 2px; z-index: 1; }
+.you > .copies { top: 4px; right: 6px; }
+.copies, .codebox > .ib, .io > .ib { opacity: 0; user-select: none; }
+.say:hover > .copies, .you:hover > .copies, .codebox:hover > .ib, .io:hover > .ib { opacity: 1; }
+.copies .ib, .codebox > .ib, .io > .ib { background: var(--surface); }
+.codebox > .ib { position: absolute; top: 4px; right: 4px; }
+/* A reply that opens with code: its Copy under the message's, never over its MD. */
+.say > .copies + .codebox > .ib { top: 24px; }
+.io > .ib { position: absolute; top: -2px; right: 12px; }
+.ib.md::before { content: "MD"; font: 10px var(--mono); letter-spacing: .08em; }
 /* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. Cards stay raised. */
 body.clear, body.clear .drawer, body.clear .hdr { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
