@@ -20950,14 +20950,20 @@ mod tests {
             m.kept_transcript(s).and_then(|t| crate::chat_page::faces(t, false, false, 9_000_200))
         };
         assert_eq!(faces(&m, &idle).map(|f| f.shown.len()), Some(1));
-        assert_eq!(faces(&m, &astray), None, "never another's");
         assert_eq!(m.talk_view(&idle), View::Terminal, "its view stays");
         // The user focuses it: shown, its terminal; the other kept, read.
         m.update(Action::Focus { pane: a });
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&idle));
         assert_eq!(m.talk_view(&idle), View::Terminal);
         assert_eq!(m.talks_kept(), [(b, astray.clone())]);
-        assert_eq!(m.talks_kept_read().into_iter().map(|(s, ..)| s).collect::<Vec<_>>(), [astray]);
+        assert_eq!(m.talks_kept_read().into_iter().map(|(s, ..)| s).collect::<Vec<_>>(), [astray.clone()]);
+        // Its own file read, with no sub-agent: no face, never the other's.
+        let said = Event::UserText { text: Text::new("made-up words"), images: Vec::new() };
+        let events = vec![Event::WatchFromStart, said, Event::CaughtUp];
+        let read = Action::SessionEvents { runner: "claude".into(), id: ASTRAY.into(), events, at: 9_000_300 };
+        m.update(read.sent_by(Origin::System));
+        assert!(m.kept_transcript(&astray).is_some());
+        assert_eq!(faces(&m, &astray), None, "never another's");
         // No page to draw it without `web_conversation`: nothing read.
         let off = Features::all().with(Feature::PlaceBox, false).with(Feature::WebConversation, false);
         m.update(Action::SetFeatures { features: off });
