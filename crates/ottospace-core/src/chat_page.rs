@@ -302,18 +302,26 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
         Entry::Tool { .. } => Row::Call(call_row(item, look)?),
-        // A question card answered: one row, each answer in short.
-        Entry::Note { note: NoteKind::Answered { .. }, text } => Row::Answer {
-            id,
-            verdict: Verdict::Answered,
-            icon: Icon::Ask,
-            what: String::new(),
-            tool: String::new(),
-            words: note_words(text.text()),
-            message: None,
-            after: None,
-            stale: false,
-        },
+        // A question card answered: one row, each answer in short; how many, when not all.
+        Entry::Note { note: NoteKind::Answered { answered, of }, text } => {
+            let said = note_words(text.text());
+            let words = match (answered == of, said.is_empty()) {
+                (true, _) => said,
+                (false, true) => format!("{answered} of {of} answered"),
+                (false, false) => format!("{answered} of {of} · {said}"),
+            };
+            Row::Answer {
+                id,
+                verdict: Verdict::Answered,
+                icon: Icon::Ask,
+                what: String::new(),
+                tool: String::new(),
+                words,
+                message: None,
+                after: None,
+                stale: false,
+            }
+        }
         Entry::Note { note, text } => {
             let text = note_words(text.text());
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
@@ -482,7 +490,11 @@ pub struct AskView {
     pub cursor: usize,
     /// `Next`, or `Submit` on Review and on a card of one question.
     pub submit: &'static str,
+    /// `Decline`, or `Decline all` on a card of several questions.
+    pub decline: &'static str,
     pub hint: &'static str,
+    /// Questions answered.
+    pub answers: usize,
     pub more: usize,
 }
 
@@ -581,7 +593,9 @@ pub fn ask_view(
         rows,
         cursor,
         submit,
+        decline: if one { "Decline" } else { "Decline all" },
         hint,
+        answers: form.answers(),
         more: t.cards.len() - 1,
     })
 }
@@ -1496,16 +1510,18 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 return Err("not the card on show".into());
             }
             let n = |key: &str| value[key].as_u64().map(|n| n as usize).ok_or("no number");
-            // Only what the card shows: a row of the tab on show, a tab, its two buttons.
+            // Only what the card shows: a row of the tab on show, a tab, its two buttons. Not
+            // "Other…" again while its words are typed: a click in them would un-pick it.
+            let typing = |row: usize| row + 1 == ask.rows.len() && ask.cursor == row && !ask.review;
             let act = match value["do"].as_str() {
-                Some("row") if n("tab")? == ask.tab && n("row")? < ask.rows.len() => {
-                    let question = if ask.review { ask.tabs.len() } else { ask.tab };
-                    crate::ask::Act::Row { question, row: n("row")? }
+                Some("row") if n("tab")? == ask.tab && n("row")? < ask.rows.len() && !typing(n("row")?) => {
+                    crate::ask::Act::Row { question: ask.tab, row: n("row")? }
                 }
                 Some("tab") if n("tab")? <= ask.tabs.len() && !ask.tabs.is_empty() => {
                     crate::ask::Act::Show { tab: n("tab")? }
                 }
-                Some("submit") => crate::ask::Act::Submit,
+                // The tab it was drawn on: a second click of Next must not send from Review.
+                Some("submit") if n("tab")? == ask.tab => crate::ask::Act::Submit,
                 Some("decline") => crate::ask::Act::Decline,
                 _ => return Err("not a control on show".into()),
             };
@@ -1656,15 +1672,15 @@ fn rect_of(value: &Value) -> Result<[f32; 4], String> {
     Ok([at[0], at[1], at[2], at[3]])
 }
 
-/// The question card's controls, as `askEl` draws them: `chat-ask-row:<tab>:<row>`, `chat-ask-tab:<n>`.
+/// The question card's controls, as `askEl` draws them, the native card's ids: `chat-ask:<tab>:<row>`, `chat-ask-tab:<n>`.
 fn ask_control(ask: &AskView, name: &str) -> bool {
     let at = |prefix: &str| {
         name.strip_prefix(prefix).map(|rest| rest.split(':').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())
     };
     match name {
-        "chat-ask" | "chat-ask-submit" | "chat-ask-decline" => true,
+        "chat-ask" | "chat-ask-send" | "chat-ask-decline" => true,
         "ask-other" => ask.rows.last().is_some_and(|row| row.other.is_some()),
-        _ => match (at("chat-ask-row:"), at("chat-ask-tab:")) {
+        _ => match (at("chat-ask:"), at("chat-ask-tab:")) {
             (Some(Ok(at)), _) => matches!(at[..], [tab, row] if tab == ask.tab && row < ask.rows.len()),
             (_, Some(Ok(at))) => matches!(at[..], [tab] if !ask.tabs.is_empty() && tab <= ask.tabs.len()),
             _ => false,
@@ -2688,14 +2704,22 @@ mod tests {
         assert!(matches!(asked(&shown, tab(2)), Ok(Ask::Question { act: Act::Show { tab: 2 }, .. })), "Review");
         assert!(asked(&shown, tab(3)).is_err());
         for (act, want) in [("submit", Act::Submit), ("decline", Act::Decline)] {
-            let msg = json!({"t": "ask", "key": "1", "ticket": 1, "do": act});
+            let msg = json!({"t": "ask", "key": "1", "ticket": 1, "do": act, "tab": 0});
             assert!(matches!(asked(&shown, msg), Ok(Ask::Question { act, .. }) if act == want));
         }
+        // Next clicked twice: the second was drawn on a tab no longer on show.
+        let stale = json!({"t": "ask", "key": "1", "ticket": 1, "do": "submit", "tab": 1});
+        assert!(asked(&shown, stale).is_err(), "Next twice never sends from Review");
+        // "Other…" while its words are typed: a click in them is not a pick.
+        if let Some(card) = shown.ask.as_mut() {
+            card.cursor = 1;
+        }
+        assert!(asked(&shown, row(1, 0, 1)).is_err(), "a click in Other…'s words un-picks nothing");
         // Its controls are known while it shows; "Other…"'s words only while typed.
         let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]});
-        assert!(asked(&shown, rects("talk:chat-ask-row:0:1")).is_ok());
+        assert!(asked(&shown, rects("talk:chat-ask:0:1")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask-tab:2")).is_ok());
-        assert!(asked(&shown, rects("talk:chat-ask-row:1:0")).is_err());
+        assert!(asked(&shown, rects("talk:chat-ask:1:0")).is_err());
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
     }
 }

@@ -15004,11 +15004,11 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
             .map(|line| serde_json::from_str::<Value>(line).unwrap()["response"]["response"].clone())
             .collect::<Vec<_>>()
     };
-    let row = |o: &Otto, tab: u64, n: u64| at(o.control(&format!("talk:chat-ask-row:{tab}:{n}")), 0.5, 0.5);
+    let row = |o: &Otto, tab: u64, n: u64| at(o.control(&format!("talk:chat-ask:{tab}:{n}")), 0.5, 0.5);
 
     // Two questions: tabs, the cursor on the recommendation, nothing picked; the composer stays.
-    let first = otto
-        .wait_for("the page's question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-submit").is_some()));
+    let first =
+        otto.wait_for("the page's question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-send").is_some()));
     let shape = json!({"tabs": 2, "answered": 0, "tab": 0, "review": false, "multi": false, "rows": 4,
         "cursor": 1, "picked": [], "rec": 1, "missing": 0, "other": null, "submit": "Next", "more": 0});
     let mut drawn = first.clone();
@@ -15021,7 +15021,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
 
     // A client's click on a row and on Next pick and send nothing.
     otto.click(row(&otto, 0, 0), 1);
-    otto.click(at(otto.control("talk:chat-ask-submit"), 0.5, 0.5), 1);
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
     otto.call(json!({"cmd": "key", "keys": "1 enter"}));
     assert_eq!((ask(&otto).unwrap()["picked"].clone(), replies().len()), (json!([]), 0));
 
@@ -15030,7 +15030,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     otto.wait_for("Redis picked", |o| ask(o).filter(|a| a["picked"] == json!([0]) && a["cursor"] == 0));
     otto.user_key("2");
     otto.wait_for("SQLite picked", |o| ask(o).filter(|a| a["picked"] == json!([1])));
-    otto.user_click(at(otto.control("talk:chat-ask-submit"), 0.5, 0.5));
+    otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
     let second = otto.wait_for("the second question", |o| ask(o).filter(|a| a["tab"] == 1));
     assert_eq!((&second["multi"], &second["answered"], &second["picked"]), (&json!(true), &json!(1), &json!([])));
 
@@ -15049,9 +15049,9 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     otto.user_key("enter");
     let review = otto.wait_for("Review", |o| ask(o).filter(|a| a["review"] == true));
     assert_eq!((&review["submit"], &review["rows"], &review["missing"]), (&json!("Submit"), &json!(2), &json!(0)));
-    otto.click(at(otto.control("talk:chat-ask-submit"), 0.5, 0.5), 1);
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
     assert_eq!(replies().len(), 0);
-    otto.user_click(at(otto.control("talk:chat-ask-submit"), 0.5, 0.5));
+    otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
     let answers = otto.wait_for("the answers", |_| replies().first().cloned());
     let sent = json!({"Which database?": "SQLite (Recommended)", "Which checks?": "Unit tests, Full e2e, bench"});
     assert_eq!(answers["updatedInput"]["answers"], sent, "{answers}");

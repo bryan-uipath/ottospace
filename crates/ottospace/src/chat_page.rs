@@ -447,9 +447,8 @@ impl Workspace {
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
-    /// The page holds `subject`'s composer too, and a permission card over it: no question card
-    /// waits (it, and the composer under it, stay native). From its first push, so its layout is
-    /// the same once it shows.
+    /// The page holds `subject`'s composer too, and the card waiting over it. From its first push,
+    /// so its layout is the same once it shows.
     fn chat_page_foots(&self, subject: &Subject) -> bool {
         self.model.chat(subject).is_some() && self.chat_page_held().as_ref() == Some(subject)
     }
@@ -1701,7 +1700,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         json!({
             "ticket": ask.ticket,
             "tabs": ask.tabs.len(),
-            "answered": ask.tabs.iter().filter(|(_, answered)| *answered).count(),
+            "answered": ask.answers,
             "tab": ask.tab,
             "review": ask.review,
             "multi": ask.multi,

@@ -263,17 +263,15 @@ impl Form {
         Chosen { options, other }
     }
 
-    /// ↵. On a single-select question with nothing picked, the cursor's row is picked first once
-    /// the user moved it: ↓ ↵ answers, ↵ alone on the recommendation does not. One question: its answer, or `None` until it has one. Several: on a
+    /// ↵. On a single-select question with nothing picked, the cursor's row is picked first: ↓ ↵
+    /// answers. Not the recommendation the cursor started on: ↵ alone is a reflex, never an answer.
+    /// One question: its answer, or `None` until it has one. Several: on a
     /// question, the next tab shows and `None`; on Review, every answer, an unanswered one
     /// empty (no answer).
     pub fn submit(&mut self) -> Option<Vec<Chosen>> {
         let (q, r) = self.cursor;
-        if self.moved
-            && !self.review()
-            && !self.questions[q].multi
-            && !self.picked[q].contains(&true)
-            && !self.on_other()
+        let reflex = !self.moved && self.rec(q) == Some(r);
+        if !reflex && !self.review() && !self.questions[q].multi && !self.picked[q].contains(&true) && !self.on_other()
         {
             self.pick(q, r);
         }
@@ -510,8 +508,8 @@ pub(crate) mod tests {
         assert!(f.answered(1) && f.review(), "moved, ↵ picks");
         assert_eq!(f.parts(1), ["o2"], "drawn bare; it goes back by index, its label as it came");
         assert_eq!(f.chosen(1).options, [2]);
-        let mut alone = form(&[(2, false)]);
-        assert_eq!(alone.submit(), None, "↵ alone answers nothing");
+        let mut plain = form(&[(2, false)]);
+        assert!(plain.submit().is_some(), "no recommendation: ↵ answers with the cursor's row");
     }
 
     /// The state's shape: counts, picks and the cursor, never a word of the card's or the user's.

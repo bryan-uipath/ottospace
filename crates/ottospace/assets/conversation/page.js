@@ -360,7 +360,7 @@
     d.appendChild(q);
     const opts = el("div", "c8-opts");
     a.rows.forEach((r, n) => {
-      const id = "talk:chat-ask-row:" + a.tab + ":" + n;
+      const id = "talk:chat-ask:" + a.tab + ":" + n;
       if (a.review) {
         const rv = press(ctl(el("div", "c8-rv" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
         rv.appendChild(el("span", "k", r.label));
@@ -371,7 +371,9 @@
         opts.appendChild(rv);
         return;
       }
-      const o = press(ctl(el("div", "c8-opt" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
+      // Typing in Other…: a click in its words is the field's, never a pick.
+      const o = ctl(el("div", "c8-opt" + (n === a.cursor ? " cur" : "")), id);
+      if (!(r.other && n === a.cursor)) press(o, "row", a.tab, n);
       o.appendChild(el("span", "n", String(n + 1)));
       o.appendChild(el("span", "c8-mk" + (a.multi ? " sq" : "") + (r.picked ? " on" : ""), a.multi && r.picked ? "✓" : null));
       const body = el("span");
@@ -396,8 +398,8 @@
     d.appendChild(opts);
     const f = el("div", "c8-foot");
     f.appendChild(el("span", "hint", a.hint));
-    f.appendChild(press(ctl(el("span", "c8-btn", "Decline all"), "talk:chat-ask-decline"), "decline"));
-    const go = press(ctl(el("span", "c8-btn prim", a.submit), "talk:chat-ask-submit"), "submit");
+    f.appendChild(press(ctl(el("span", "c8-btn", a.decline), "talk:chat-ask-decline"), "decline"));
+    const go = press(ctl(el("span", "c8-btn prim", a.submit), "talk:chat-ask-send"), "submit", a.tab);
     go.appendChild(el("kbd", null, "↵"));
     f.appendChild(go);
     d.appendChild(f);
@@ -430,11 +432,14 @@
     const d = el("div", "c8-card stale");
     d.appendChild(cardHead(r.icon, r.what, r.tool, "", false));
     d.appendChild(request([[r.icon === "shell" ? "command" : "", r.words]]));
-    const acts = el("div", "c8-acts");
-    acts.appendChild(cardBtn("allow off", "Allow", "a"));
-    acts.appendChild(cardBtn("off", "Deny", "d"));
-    acts.appendChild(cardBtn("off", "Deny with a message", "m"));
-    d.appendChild(acts);
+    // A question's has no Allow or Deny to grey out.
+    if (r.icon !== "ask") {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(cardBtn("allow off", "Allow", "a"));
+      acts.appendChild(cardBtn("off", "Deny", "d"));
+      acts.appendChild(cardBtn("off", "Deny with a message", "m"));
+      d.appendChild(acts);
+    }
     const gone = el("div", "c8-gone");
     gone.appendChild(el("span", "dm gone", "⠿"));
     gone.appendChild(document.createTextNode("Withdrawn: the agent stopped waiting. Nothing to answer."));
@@ -659,7 +664,12 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
-    if (ask) foot.appendChild(askEl(ask));
+    if (ask) {
+      foot.appendChild(askEl(ask));
+      // A long card scrolls its rows: the cursor's kept in view.
+      const cur = foot.querySelector(".c8-opts .cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
