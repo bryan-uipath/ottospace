@@ -15035,16 +15035,24 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
     let result =
         json!({"type": "tool_result", "tool_use_id": "toolu_a", "content": "made-up printed", "is_error": false});
     let reply = "Made-up **words**.\n\n```sh\necho made-up\n```";
+    // A reply that opens with code: its Copy and the message's apart.
+    let first = "```sh\necho first\n```\n\nMade-up after.";
+    let opening = json!({"type": "text", "text": first});
     let turn = [
         format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#),
         format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#),
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{opening}]}}}}"#),
         said(reply),
     ];
     let (otto, root, _) = web_chat("page-copy", &bin, &[("turn1.jsonl", turn.join("\n"))], "web_conversation", &[]);
     let copied = |o: &Otto| o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string);
-    // The reply's id: the one with a code block.
-    let code = otto.wait_for("the code's Copy", |o| drawn_by_id(o, "chat-code-copy:1:").into_iter().next());
-    let say = code.0.split(':').nth(2).expect("its reply").to_string();
+    // The replies' ids, by their code blocks: the one that opens with code, then the last.
+    let reply_of = |id: &str| id.split(':').nth(2).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    let mut codes =
+        otto.wait_for("the codes' Copy", |o| Some(drawn_by_id(o, "chat-code-copy:1:")).filter(|c| c.len() == 2));
+    codes.sort_by_key(|(id, _)| reply_of(id));
+    let (opens, code) = (codes[0].clone(), codes[1].clone());
+    let say = reply_of(&code.0).to_string();
     let click = |id: &str, want: &str| {
         otto.user_click(at(otto.control(id), 0.5, 0.5));
         otto.wait_for(id, |o| copied(o).filter(|c| c == want));
@@ -15056,6 +15064,11 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
     click(&format!("chat-copy-md:1:{say}"), reply);
     click(&format!("chat-copy:1:{say}"), "Made-up words.\n\necho made-up");
     click(&code.0, "echo made-up");
+    // Opening with code: the message's MD clear of the code's Copy.
+    let md = otto.control(&format!("chat-copy-md:1:{}", reply_of(&opens.0)));
+    assert!(opens.1[1] >= md[1] + md[3], "the code's Copy {:?} under MD {md:?}", opens.1);
+    click(&format!("chat-copy-md:1:{}", reply_of(&opens.0)), first);
+    click(&opens.0, "echo first");
     // The call opened by the user's click: its input's and output's Copy.
     let (row, r) = otto.wait_for("the call's row", |o| drawn_by_id(o, "chat-row:1:").into_iter().next());
     let id = row.rsplit(':').next().expect("its id").to_string();
