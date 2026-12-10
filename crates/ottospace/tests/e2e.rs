@@ -2559,6 +2559,19 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
+/// and Edit as new task puts the line back in the box.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_start_failed_shows_its_line_and_puts_it_back_in_the_box() {
+    let otto = Otto::launch("refile");
+    otto.call(json!({"cmd": "task_new", "line": "write the notes"}));
+    otto.claim(1);
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    let reply = otto.user_click(at(button, 0.5, 0.5));
+    assert_eq!(reply["state"]["compose"], "write the notes", "{}", reply["state"]);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {

@@ -10812,18 +10812,24 @@ impl Model {
             let gone = self.removing(default).map(|made| made.repo.clone());
             return (Some(gone.unwrap_or_else(|| default.to_string())), None);
         }
-        // None in front (each put away, Done): the newest of them. Its own worktree removed by its
-        // Done: the repository it came from, not a folder that is gone.
+        // None in front (each put away, Done): the newest of them. A worktree the box made that
+        // is gone (Done, or removed outside ottospace): the repository it came from.
         let of = joins.as_ref();
         let away =
             || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(|id| self.put_away(*id)).max();
         let front = of.and_then(|of| self.front(of)).or_else(away).and_then(|id| self.tasks.get(id));
-        match front
-            .and_then(|task| task.made.as_ref().filter(|made| made.removed && task.repo.as_ref() == Some(&made.path)))
-        {
-            Some(made) => (Some(made.repo.clone()), None),
+        match front.and_then(|task| task.repo.as_deref()).and_then(|repo| self.made_gone(repo)) {
+            Some(repo) => (Some(repo), None),
             None => front.map_or((None, None), |task| (task.repo.clone(), task.folder.clone())),
         }
+    }
+
+    /// The repository of a worktree the box made at `path` that is gone: removed by Done, or no
+    /// longer listed while its repository is (git, a lander).
+    fn made_gone(&self, path: &str) -> Option<String> {
+        let made = self.tasks.list.iter().filter_map(|task| task.made.as_ref()).find(|made| made.path == path)?;
+        let gone = made.removed || (self.repo_listed(&made.repo) && !self.repo_listed(path));
+        gone.then(|| made.repo.clone())
     }
 
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).

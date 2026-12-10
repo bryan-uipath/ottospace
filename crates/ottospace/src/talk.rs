@@ -1087,8 +1087,23 @@ impl Workspace {
             // Nothing either while its session is read for a resume.
             let none = self.model.talk_note().is_none() && !self.model.talk_live(subject);
             // A task with a session (a conversation shown again at start, say) is gone on with by the user only.
-            let why =
-                none.then(|| muted("Not running.".into()).child(div().pt_1().flex().children(self.start_button(cx))));
+            // Never started (its start failed, say): its line stays to read, and to file again.
+            let line = (self.model.talk_resumes() == Some(false))
+                .then(|| subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.line.clone()))
+                .flatten();
+            let again = line.clone().map(|text| {
+                let tip = "Put this task's line in the new-task box, to pick where it works";
+                self.talk_button("talk-refile", "Edit as new task", tip).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        drop(this.dispatch(Action::OpenCompose { text: text.clone() }, this.input, window, cx))
+                    },
+                ))
+            });
+            let why = none.then(|| {
+                muted("Not running.".into())
+                    .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
+                    .child(div().pt_1().flex().children(self.start_button(cx)).children(again))
+            });
             return div().relative().flex_1().child(record).children(why).into_any_element();
         };
         let (screen, cell) = (agent.terminal.screen(), self.cell);

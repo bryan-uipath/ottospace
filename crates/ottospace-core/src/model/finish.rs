@@ -1024,6 +1024,22 @@ mod tests {
         assert_eq!((m.space() == &of, m.workbooks.bound_to(1)), (false, None), "its workspace gone");
     }
 
+    /// The task's worktree removed outside ottospace (git, a lander): a new task there gets a new
+    /// worktree of its repository, never the gone folder (an agent could not start in it).
+    #[test]
+    fn a_new_task_after_its_worktree_was_removed_elsewhere_gets_a_new_worktree() {
+        let mut m = in_its_worktree();
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "next".into() });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.repo == "app"), "{:?}", m.compose_worktree());
+        let effects = m.update(Action::ComposeEnter);
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::AddWorktree { repo, .. } if repo == "/code/app")),
+            "{effects:?}"
+        );
+        assert_ne!(m.tasks.get(2).and_then(|t| t.repo.as_deref()), Some(WORKTREE));
+    }
+
     /// Done on the one task of the workspace made for it: the workspace leaves the row and
     /// Workspaces, the neighbour on show. Undo brings it back, on show, the drawer on its task.
     #[test]
