@@ -394,6 +394,28 @@ impl Workspace {
 
 /// The input method (IME, dead keys, the accent menu, dictation) talks to the open field.
 /// Ranges are UTF-16; the core converts.
+impl Workspace {
+    /// Where the input method's candidate window goes for UTF-16 `range` of the field drawn in
+    /// `bounds`: at the page's caret, else under the range.
+    pub(crate) fn candidate(&self, range: Range<usize>, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let (_, field) = self.model.field()?;
+        let drawn = self.drawn();
+        let drawn = drawn.borrow();
+        // The page drew it: at its caret.
+        if let Some((caret, ..)) = drawn.page {
+            return Some(caret);
+        }
+        // Several rows: under the row the range starts on.
+        if let Some((x, top)) = drawn.place(field.byte(range.start)).filter(|_| !field.text().is_empty()) {
+            let (left, height) = (drawn.bounds.left() + x, drawn.line_height);
+            return Some(Bounds::new(point(left, top), size(px(1.), height)));
+        }
+        let line = drawn.line.as_ref().filter(|_| !field.text().is_empty())?;
+        let x = |utf16| bounds.left() + line.x_for_index(field.byte(utf16)) - drawn.scroll;
+        Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
+    }
+}
+
 impl EntityInputHandler for Workspace {
     fn text_for_range(
         &mut self,
@@ -455,21 +477,7 @@ impl EntityInputHandler for Workspace {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (_, field) = self.model.field()?;
-        let drawn = self.drawn();
-        let drawn = drawn.borrow();
-        // The page drew it: at its caret.
-        if let Some((caret, ..)) = drawn.page {
-            return Some(caret);
-        }
-        // Several rows: under the row the range starts on.
-        if let Some((x, top)) = drawn.place(field.byte(range.start)).filter(|_| !field.text().is_empty()) {
-            let (left, height) = (drawn.bounds.left() + x, drawn.line_height);
-            return Some(Bounds::new(point(left, top), size(px(1.), height)));
-        }
-        let line = drawn.line.as_ref().filter(|_| !field.text().is_empty())?;
-        let x = |utf16| bounds.left() + line.x_for_index(field.byte(utf16)) - drawn.scroll;
-        Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
+        self.candidate(range, bounds)
     }
 
     fn character_index_for_point(

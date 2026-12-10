@@ -272,6 +272,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         rows: { groups: 2, open: 1, calls: 1, says: 2, working: true },
         foot: {
           draft: true,
+          marked: null,
+          editing: false,
           queued: 2,
           send_now: true,
           brief: { state: "ready", open: false, needs: true },

@@ -17,6 +17,7 @@ import {
   focusSetReply,
   workspaceReply,
   captureReply,
+  inputMethodReply,
   inboxReply,
   markReply,
   marksReply,
@@ -59,6 +60,7 @@ import type {
   WorkspaceReply,
   CaptureArgs,
   CaptureReply,
+  InputMethodReply,
   CellArgs,
   Dir,
   DragArgs,
@@ -729,6 +731,14 @@ export class Client {
    */
   optionKey(args: { down: boolean; at?: number; shift?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "option_key", ...args });
+  }
+  /**
+   * For tests (`OTTOSPACE_E2E`): the input method's words in the field with the keyboard: `mark`
+   * composing (`selected` its caret, UTF-16), else `commit` final. Replies where the candidate
+   * window goes, not the state. Rejects outside a test run.
+   */
+  async inputMethod(args: { mark?: string; selected?: [number, number]; commit?: string }): Promise<InputMethodReply> {
+    return inputMethodReply(await this.send({ cmd: "input_method", ...args }));
   }
   /**
    * For tests (`OTTOSPACE_E2E`): the displays changed, as macOS says when one is plugged in or

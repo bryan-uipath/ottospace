@@ -351,6 +351,10 @@ Design note: `docs/ai/attention/plan.md`.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
+  - `input_method` (`"mark"`, `"selected"`, or `"commit"`): the input method's words in the field with the
+    keyboard, as the user's, as macOS hands them to its handler; the reply is the candidate window's
+    rect (`candidate`), not the state. The page composer's `drawer.page.foot.marked` counts the
+    marked UTF-16 units. Outside a test run only the user's input method types.
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change
     (`stall.rs`, `ottospace_mac::window::redraw`); the state's `counts.redraws` counts the kicks.

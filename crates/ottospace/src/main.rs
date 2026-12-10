@@ -3842,6 +3842,36 @@ impl Workspace {
                     let _ = reply.send(message);
                     continue;
                 }
+                // A test run only: the input method's words, as macOS hands them to the field's handler.
+                Request::InputMethod { mark, selected, commit } => {
+                    use ottospace_core::edit::Edit;
+                    if self.model.field().is_none() {
+                        let _ = reply.send(control::error("no field has the keyboard"));
+                        continue;
+                    }
+                    // As the field's input handler takes them (`field.rs`), the user's.
+                    let edit = match (mark, commit) {
+                        (Some(text), _) => Edit::Mark { range: None, text, selected: selected.map(|[a, b]| a..b) },
+                        (None, Some(text)) => Edit::Replace { range: None, text },
+                        (None, None) => Edit::Unmark,
+                    };
+                    self.dispatch(Action::FieldEdit { edit }, Origin::User, window, cx);
+                    // Where the candidate window goes: under what is marked, else at the caret.
+                    let at = self.model.field().map(|(_, field)| {
+                        let range = field.marked().unwrap_or_else(|| field.selection());
+                        field.utf16(range.start)..field.utf16(range.end)
+                    });
+                    let candidate = at.and_then(|at| self.candidate(at, Bounds::default())).map(|b| {
+                        [
+                            f32::from(b.origin.x),
+                            f32::from(b.origin.y),
+                            f32::from(b.size.width),
+                            f32::from(b.size.height),
+                        ]
+                    });
+                    let _ = reply.send(serde_json::json!({ "ok": true, "candidate": candidate }).to_string());
+                    continue;
+                }
                 Request::Wait { pane, pattern, timeout_ms } => {
                     self.wait(pane, &pattern, timeout_ms, pass, reply, cx);
                     continue;
@@ -11647,7 +11677,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 30] = [
+        const TESTS_ONLY: [&str; 31] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -11670,6 +11700,7 @@ mod tests {
             "pinch",
             "modifier_flags",
             "option_key",
+            "input_method",
             "window_width",
             "display_change",
             "ui_gallery",
