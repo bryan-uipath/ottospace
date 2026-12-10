@@ -14787,6 +14787,108 @@ fn the_page_composer_types_queues_and_sends_now() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The page composer's other keys, still GPUI's: the input method's marked text drawn in the page,
+/// its candidate window over the page's field and moving with the caret, then committed; a ⌘
+/// binding goes on to its binding (⌘/), the draft untouched; ⌃G hands the draft to the user's
+/// editor and back, nothing sent; esc stops the running turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let working = format!(
+        r#"{{"type":"stream_event",{S},"parent_tool_use_id":null,"event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Working"}}}}}}"#
+    );
+    let interrupted =
+        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}"#;
+    let fixtures = vec![
+        ("turn1.jsonl", said("Planned.")),
+        // A turn that runs until stopped.
+        ("turn2.jsonl", working),
+        ("turn2-interrupted.jsonl", interrupted.to_string()),
+    ];
+    let scratch = support::temp(&format!("ottospace-e2e-page-keys-editor-{}", std::process::id()));
+    let ctl = scratch.join("editor");
+    let editor = stand_in_editor(&ctl);
+    let extra = [("VISUAL".to_string(), editor.to_str().unwrap().to_string())];
+    let (otto, root, record) = web_chat("page-keys", &bin, &fixtures, "web_conversation", &extra);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
+    let given = || std::fs::read_to_string(ctl.join("given")).ok();
+    // The user's click gives the field the keyboard (through the page: not at once).
+    let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
+    page_field(&otto);
+    otto.wait_for("the field's keys", keyed);
+
+    // The input method composes: its words marked in the page, the candidate window at the page's
+    // caret, just after them (the caret the page last drew: asked again until it drew this one).
+    let ime = |args: Value| {
+        let mut request = json!({"cmd": "input_method"});
+        request.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        let reply = otto.call(request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        rect(&reply["candidate"])
+    };
+    let compose = |mark: &str| {
+        let n = mark.encode_utf16().count();
+        let args = json!({"mark": mark, "selected": [n, n]});
+        ime(args.clone());
+        otto.wait_for("the composition drawn, the candidate after it", |o| {
+            let marked = o.control_opt("talk:marked").filter(|_| page_foot(o)["marked"] == n)?;
+            let c = ime(args.clone());
+            let after = (c[0] - (marked[0] + marked[2])).abs() <= 2.;
+            let level = c[1] >= marked[1] - 4. && c[1] + c[3] <= marked[1] + marked[3] + 4.;
+            (after && level).then_some(marked)
+        })
+    };
+    let one = compose("に");
+    let three = compose("にほん");
+    assert!(three[2] > one[2], "the longer composition drawn wider: {one:?} {three:?}");
+    ime(json!({"commit": "日本"}));
+    let foot = otto.wait_for("committed", |o| Some(page_foot(o)).filter(|f| f["marked"].is_null()));
+    assert_eq!(foot["draft"], true, "{foot}");
+    assert_eq!(chat(&otto)["draft_chars"], 2);
+    otto.wait_for("no composition drawn", |o| o.control_opt("talk:marked").is_none().then_some(()));
+
+    // A ⌘ binding is the binding's, not the field's.
+    otto.user_key("cmd-/");
+    otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+    otto.user_key("cmd-/");
+    otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
+    assert_eq!(chat(&otto)["draft_chars"], 2, "the draft untouched");
+    // The key reference took the keyboard: the field's again by the user's click.
+    page_field(&otto);
+    otto.wait_for("the field's keys again", keyed);
+
+    // ⌃G: the draft in the user's editor; the page's composer says so, with no field.
+    otto.user_key("ctrl-g");
+    otto.wait_for("the editor", |_| given().filter(|g| g == "日本"));
+    otto.wait_for("the page says the editor has it", |o| {
+        let foot = page_foot(o);
+        (foot["editing"] == true && foot["draft"] == false).then_some(())
+    });
+    editor_quits(&ctl, Some("日本 fix\n"), 0);
+    otto.wait_for("the editor's end", |o| state(o)["editor"].is_null().then_some(()));
+    otto.wait_for("the draft back in the page", |o| {
+        let foot = page_foot(o);
+        (foot["editing"] == false && foot["draft"] == true).then_some(())
+    });
+    assert_eq!(chat(&otto)["draft_chars"], "日本 fix".chars().count());
+    assert!(!stdin().contains("fix"), "nothing sent: {}", stdin());
+
+    // ↵ sends it; esc stops the turn it starts.
+    otto.user_key("enter");
+    otto.wait_for("a running turn", |o| chat(o)["transcript"]["turn"].is_string().then_some(()));
+    otto.wait_for("the message sent", |_| stdin().contains("日本 fix").then_some(()));
+    otto.user_key("escape");
+    otto.wait_for("the interrupt", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
+    assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// The brief's readout in the page's composer (mockup §4) and its suggestion (§5): ⇥ takes the
 /// ghost text, the brief comes open under the transcript and the user's click folds it, its link opens, Copy copies,
 /// ↻ asks again; then choices, ⌥2 or a click takes one. A client's click does nothing.

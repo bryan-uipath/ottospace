@@ -248,7 +248,7 @@ Each with a test that fails when it does not hold.
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
-| IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`. Done. IME: no socket request types marked text; to add. Image paste: native path, page chip; e2e to add |
+| IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
 | First paint fast, no blank flash | page kept warm (below), the native drawer over it until it drew its rows: `scripts/chat-latency --first` |
@@ -289,13 +289,13 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | ⇥ | take the suggestion | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | ⌥1–3 | take a choice | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | ↑ (empty draft) | edit the last queued | 2, core `queue_key` | `the_page_composer_types_queues_and_sends_now`; `up_on_an_empty_composer_edits_the_last_queued` |
-| esc | leave, or stop the turn while one runs | 2 | e2e |
-| ⌃G | draft in the editor (`EditorOpen`) | 2 | e2e |
+| esc | leave, or stop the turn while one runs | 2, native key | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
+| ⌃G | draft in the editor (`EditorOpen`) | 2, native key; the page's composer says the editor has it | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
 | ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
 | Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| ⌘ anything else | goes on to its binding | 2 | e2e |
+| ⌘ anything else | goes on to its binding | 2, native key | ⌘/: `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 
 ## Tests
 

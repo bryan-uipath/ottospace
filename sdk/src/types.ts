@@ -1077,6 +1077,10 @@ export interface ChatPageHead {
 
 export interface ChatPageFoot {
   draft: boolean;
+  /** The input method's marked text, in UTF-16 units; never its words. */
+  marked: number | null;
+  /** The user's editor has the draft (⌃G). */
+  editing: boolean;
   queued: number;
   send_now: boolean;
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
@@ -3112,6 +3116,12 @@ export interface TaskPopReply {
   task: Task | null;
   /** False: the view could not change. */
   opened: boolean;
+}
+
+/** `input_method`'s reply: where the candidate window goes, `[x, y, w, h]` in the window's points. */
+export interface InputMethodReply {
+  ok: true;
+  candidate: Rect | null;
 }
 
 export interface CaptureReply {

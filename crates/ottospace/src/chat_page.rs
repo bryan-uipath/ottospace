@@ -1529,6 +1529,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let foot = sent.view.as_ref().and_then(|view| view.foot.as_ref()).map(|foot| {
         json!({
             "draft": foot.draft.is_some(),
+            // The input method's marked text, in UTF-16 units; never its words.
+            "marked": foot.draft.as_ref().and_then(|draft| draft.marked).map(|[from, to]| to - from),
+            "editing": foot.editing.is_some(),
             "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
             "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),

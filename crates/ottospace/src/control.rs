@@ -658,6 +658,18 @@ pub enum Request {
         #[serde(default)]
         shift: bool,
     },
+    /// For tests (`test_refusal`): the input method's words in the field with the keyboard, as
+    /// macOS hands them over: `mark` composing (marked; `selected` the caret in it, UTF-16), else
+    /// `commit` final. The reply: where the candidate window goes (`candidate`, the window's
+    /// points), not the state. Refused outside a test run: only the user's input method types.
+    InputMethod {
+        #[serde(default)]
+        mark: Option<String>,
+        #[serde(default)]
+        selected: Option<[usize; 2]>,
+        #[serde(default)]
+        commit: Option<String>,
+    },
     /// For tests (`test_refusal`): the displays changed, as macOS says when one is plugged in or
     /// taken away (a test cannot unplug one). The shell kicks GPUI to draw again, as it then
     /// does (`stall`). Never for an agent: it makes the window draw by paths of its own.
@@ -985,6 +997,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
         }
         Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
+        Request::InputMethod { .. } => {
+            Some("input_method is for tests (OTTOSPACE_E2E): only the user's input method types")
+        }
         Request::DisplayChange => {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
@@ -1281,6 +1296,10 @@ mod tests {
         let option = parse(r#"{"cmd":"option_key","down":true}"#);
         assert!(test_refusal(&option, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&option, true), None);
+        // Nor the input method's words: they would type as the user.
+        let ime = parse(r#"{"cmd":"input_method","mark":"に","selected":[1,1]}"#);
+        assert!(test_refusal(&ime, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&ime, true), None);
         // Nor the inspector: only the user opens it, on a window they host.
         let tree =
             r#"{"root":{"role":"AXWindow"},"count":1,"truncated":{"depth":false,"nodes":false,"timeout":false}}"#;

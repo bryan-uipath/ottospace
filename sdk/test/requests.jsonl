@@ -106,6 +106,7 @@
 {"cmd":"pinch","x":400,"y":300,"magnification":0.1,"as":"user"}
 {"cmd":"modifier_flags","changes":[{"at":0,"cmd":true},{"at":80,"cmd":false,"others":false,"input_at":null}]}
 {"cmd":"option_key","down":true}
+{"cmd":"input_method","mark":"に","selected":[1,1]}
 {"cmd":"display_change"}
 {"cmd":"ui_gallery","on":true}
 {"cmd":"ui_gallery","on":true,"page":"dialogs"}

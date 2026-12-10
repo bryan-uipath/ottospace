@@ -369,7 +369,10 @@
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
       const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : ""].join(" ").trim();
-      box.appendChild(cls ? el("span", cls, part) : document.createTextNode(part));
+      const span = cls ? el("span", cls, part) : document.createTextNode(part);
+      // The composition's first span, where the app's tests find it drawn.
+      if (at === m0 && at < m1) ctl(span, "talk:marked");
+      box.appendChild(span);
     }
     return box;
   }

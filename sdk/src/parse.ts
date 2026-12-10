@@ -224,6 +224,7 @@ import type {
   StyledSpan,
   Truncated,
   WaitReply,
+  InputMethodReply,
   Worktree,
   Zone,
   Zoom,
@@ -1835,6 +1836,8 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
   };
   return {
     draft: bool(o.draft, `${at}.draft`),
+    marked: orNull(num)(o.marked, `${at}.marked`),
+    editing: bool(o.editing, `${at}.editing`),
     queued: num(o.queued, `${at}.queued`),
     send_now: bool(o.send_now, `${at}.send_now`),
     brief: orNull(brief)(o.brief, `${at}.brief`),
@@ -3594,6 +3597,11 @@ export function taskPopReply(value: unknown): TaskPopReply {
 export function captureReply(value: unknown): CaptureReply {
   const o = fields(value, "reply");
   return { ok: true, pane: num(o.pane, "pane"), text: str(o.text, "text") };
+}
+
+export function inputMethodReply(value: unknown): InputMethodReply {
+  const o = fields(value, "reply");
+  return { ok: true, candidate: orNull(rect)(o.candidate, "candidate") };
 }
 
 export function waitReply(value: unknown): WaitReply {
