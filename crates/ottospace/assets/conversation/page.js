@@ -965,6 +965,13 @@
   const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+  // At the foot, it stays there as the view or its rows change size outside a push (the dock or
+  // window shrinks, a narrower page rewraps): only a scroll moves it off.
+  let stuck = true;
+  scroll.addEventListener("scroll", () => { stuck = atFoot(); }, { passive: true });
+  const restick = new ResizeObserver(() => { if (stuck && !anchor) scroll.scrollTop = scroll.scrollHeight; });
+  restick.observe(scroll);
+  restick.observe(stream);
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
@@ -1027,6 +1034,7 @@
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
+    stuck = atFoot();
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
