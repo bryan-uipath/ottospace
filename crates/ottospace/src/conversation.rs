@@ -3492,7 +3492,7 @@ impl Native {
     }
 
     /// A request's whole payload, for "Show all".
-    fn full(&self, ticket: u64) -> Option<String> {
+    pub(crate) fn full(&self, ticket: u64) -> Option<String> {
         self.tickets.iter().find(|(n, _)| *n == ticket).map(|(_, t)| t.full().text().to_string())
     }
 }
@@ -3978,10 +3978,16 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
-        Notice::Allowed { tool, label } => {
+        Notice::Allowed { tool, label, .. } => {
             format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
         }
-        Notice::Denied { tool, label } => format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label)),
+        Notice::Denied { tool, label, .. } => {
+            format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label))
+        }
+        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
+        Notice::Withdrawn { tool, label, .. } => {
+            format!("Withdrawn: {}. The agent stopped waiting.", ottospace_core::chat_page::tool_line(tool, label))
+        }
         Notice::Declined => "You declined to answer.".into(),
         Notice::DeniedBy { tool, by } => {
             let by = match by {

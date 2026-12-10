@@ -14814,6 +14814,141 @@ fn web_started(
     (otto, root, record)
 }
 
+/// The permission card in the page (mockup §8.1), docked over the page's composer, which stays
+/// the page's while it waits. A client's click and ↵ answer nothing; `m` opens the Deny's words in
+/// the card (the composer's draft untouched), Esc closes them, ↵ denies with them, and the answer
+/// folds into a row quoting them. A cut request's Allow waits for Show all, then the page's Allow
+/// allows it. A card the agent takes back mid-turn is drawn stale, a Withdrawn row at the turn's end.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let long = "x".repeat(6000);
+    let ask = |id: &str, command: &str| {
+        let input = json!({"command": command, "description": "Push the branch"});
+        json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool",
+            "tool_name": "Bash", "input": input, "tool_use_id": format!("toolu_{id}")}})
+        .to_string()
+    };
+    let tool = |id: &str, command: &str| {
+        let block =
+            json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "Bash", "input": {"command": command}});
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#)
+    };
+    let text = |words: &str| {
+        let block = json!({"type": "text", "text": words});
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#)
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#.to_string();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let cancel = r#"{"type":"control_cancel_request","request_id":"6"}"#.to_string();
+    let interrupted = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#.to_string();
+    let fixtures = vec![
+        (
+            "turn1.jsonl",
+            [init, text("Tests pass. Pushing the branch next."), tool("1", "git push"), ask("1", "git push")]
+                .join("\n"),
+        ),
+        ("turn1-denied.jsonl", [text("Reading the vendored copy instead."), done.clone()].join("\n")),
+        ("turn2.jsonl", [tool("2", &long), ask("2", &long)].join("\n")),
+        ("turn2-allowed.jsonl", [text("Done."), done.clone()].join("\n")),
+        ("turn3.jsonl", [tool("3", "git push"), ask("3", "git push")].join("\n")),
+        ("turn3-denied.jsonl", done.clone()),
+        ("turn4.jsonl", [tool("4", "git push"), ask("4", "git push")].join("\n")),
+        ("turn4-denied.jsonl", done.clone()),
+        ("turn5.jsonl", [tool("5", "git push"), ask("5", "git push")].join("\n")),
+        ("turn5-allowed.jsonl", done),
+        ("turn6.jsonl", [tool("6", "git push"), ask("6", "git push"), cancel].join("\n")),
+        ("turn2-interrupted.jsonl", interrupted),
+    ];
+    let (root, record, mut env) = native_setup("page-card", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "page-card", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let card = |o: &Otto| Some(page(o)["card"].clone()).filter(Value::is_object);
+
+    // Waiting at the first open: the page draws the card and keeps its composer.
+    let first = otto.wait_for("the page's card", |o| card(o).filter(|_| o.control_opt("talk:chat-allow").is_some()));
+    assert_eq!((&first["icon"], &first["allowable"], &first["cut"]), (&json!("shell"), &json!(true), &json!(false)));
+    assert_eq!((&first["claim"], &first["more"], &first["note"]), (&json!(true), &json!(0), &Value::Null), "{first}");
+    assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
+    assert!(first["rect"].is_array(), "{first}");
+
+    // A client's click and the user's ↵ answer nothing.
+    otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
+    otto.user_key("enter");
+    assert!(!stdin().contains("behavior"), "{}", stdin());
+
+    // m: the Deny's words in the card; Esc closes them, the composer's draft untouched.
+    otto.user_click(at(otto.control("talk:chat-deny-note"), 0.5, 0.5));
+    let open = otto.wait_for("the Deny's words", |o| card(o).filter(|c| c["note"].is_object()));
+    assert_eq!(open["note"]["keys"], true, "{open}");
+    otto.user_key("n o p e");
+    otto.wait_for("the words typed", |o| card(o).filter(|c| c["note"]["chars"] == 4));
+    otto.user_key("escape");
+    otto.wait_for("the words closed", |o| card(o).filter(|c| c["note"].is_null()));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["draft_chars"], 0);
+    otto.user_key("m u s e space z e d enter");
+    otto.wait_for("the denied turn to end", |o| {
+        let rows = page(o)["rows"].clone();
+        (rows["denied"] == 1 && rows["quoted"] == 1 && card(o).is_none()).then_some(())
+    });
+    assert!(stdin().contains(r#""behavior":"deny""#) && stdin().contains("use zed"), "{}", stdin());
+
+    // A cut request: Allow waits for Show all; then the page's Allow allows it.
+    otto.wait_for("the page's field", |o| o.control_opt("talk:field"));
+    otto.user_key("g o enter");
+    let cut = otto.wait_for("a cut card", |o| card(o).filter(|c| c["cut"] == true));
+    assert_eq!(cut["allowable"], false);
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.user_key("a");
+    assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
+    otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
+    otto.wait_for("shown whole", |o| card(o).filter(|c| c["expanded"] == true && c["allowable"] == true));
+    otto.user_key("a");
+    otto.wait_for("allowed", |o| (page(o)["rows"]["allowed"] == 1 && card(o).is_none()).then_some(()));
+    assert!(stdin().contains(r#""behavior":"allow""#), "{}", stdin());
+
+    // The page's Deny, d, and the page's Allow, each a card of its own.
+    let ask_next = |o: &Otto, line: &str| {
+        o.wait_for("the page's field", |o| o.control_opt("talk:field"));
+        o.user_key(line);
+        o.wait_for("a card", |o| card(o).filter(|_| o.control_opt("talk:chat-deny").is_some()));
+    };
+    ask_next(&otto, "t h r e e enter");
+    otto.user_click(at(otto.control("talk:chat-deny"), 0.5, 0.5));
+    otto.wait_for("denied by click", |o| (page(o)["rows"]["denied"] == 2 && card(o).is_none()).then_some(()));
+    ask_next(&otto, "f o u r enter");
+    otto.user_key("d");
+    otto.wait_for("denied by d", |o| (page(o)["rows"]["denied"] == 3 && card(o).is_none()).then_some(()));
+    ask_next(&otto, "f i v e enter");
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.wait_for("allowed by click", |o| (page(o)["rows"]["allowed"] == 2 && card(o).is_none()).then_some(()));
+    assert_eq!(page(&otto)["rows"]["quoted"], 1, "only the first Deny had words");
+
+    // Taken back mid-turn: stale while the turn runs, a Withdrawn row once it ends.
+    otto.user_key("a g a i n enter");
+    otto.wait_for("a stale card", |o| (page(o)["rows"]["stale"] == 1 && card(o).is_none()).then_some(()));
+    otto.user_key("escape");
+    otto.wait_for("a Withdrawn row", |o| {
+        let rows = page(o)["rows"].clone();
+        (rows["stale"] == 0 && rows["withdrawn"] == 1).then_some(())
+    });
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!said.contains("use zed"), "no Deny's words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// What the page's composer shows (`drawer.page.foot`), counted.
 fn page_foot(o: &Otto) -> Value {
     o.call(json!({"cmd": "state"}))["drawer"]["page"]["foot"].clone()
