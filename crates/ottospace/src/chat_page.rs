@@ -823,8 +823,10 @@ impl Workspace {
     /// The permission card the page draws over `subject`'s composer: only with its composer.
     fn chat_page_card(&self, subject: &Subject, foot: bool) -> Option<chat_page::CardView> {
         let chat = self.model.chat(subject).filter(|_| foot)?;
-        let ticket = chat.transcript.cards.front()?.ticket;
-        let full = self.drawer.native.get(subject).and_then(|native| native.full(ticket));
+        let front = chat.transcript.cards.front()?;
+        // The whole request only once shown whole: a cut one's preview needs none.
+        let ticket = front.ticket;
+        let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
         let note = chat.deny.then(|| self.page_draft(&chat.note, true));
         chat_page::card(chat, full.as_deref(), note, self.repo_of(subject).as_deref())
     }

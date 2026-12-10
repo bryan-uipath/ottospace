@@ -277,10 +277,10 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
     });
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
-    let last_you = all.iter().rev().find(|item| matches!(item.entry, Entry::User { .. })).map_or(0, |item| item.id);
+    // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
         if let Row::Answer { id, verdict: Verdict::Withdrawn, stale, .. } = row {
-            *stale = t.turn.is_some() && *id > last_you;
+            *stale = t.turn.as_ref().is_some_and(|turn| *id >= turn.from);
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
@@ -322,8 +322,12 @@ fn answer(id: u64, verdict: Verdict, tool: &str, label: &str, said: &transcript:
         icon: tool_icon(tool),
         what: card_what(tool, &said.request),
         tool: clean(tool),
-        // A command as asked; another tool by its call's label (`src/a.rs`), never its whole input.
-        words: if tool_icon(tool) == Icon::Shell { said.request.clone() } else { clean(label) },
+        // A command as asked, its secrets hidden as its call row's are; another tool by its call's
+        // label (`src/a.rs`), never its whole input.
+        words: match tool {
+            "Bash" | "PowerShell" => crate::secrets::hide(&said.request),
+            _ => clean(label),
+        },
         message: message.map(clean),
         after: said.after.map(crate::activity::clock),
         stale: false,
@@ -345,11 +349,11 @@ fn tool_icon(tool: &str) -> Icon {
 }
 
 /// What a card asks to do, as a verb: `Run a shell command`, `Edit auth.rs`, `Use mcp__x__y`.
-pub fn card_what(tool: &str, request: &str) -> String {
+fn card_what(tool: &str, request: &str) -> String {
     let file = || {
         let path = request.trim();
         let name = path.rsplit('/').next().filter(|name| !name.is_empty() && !name.contains(' ')).unwrap_or("a file");
-        clean(name)
+        clean(&crate::secrets::hide(name))
     };
     match tool {
         "Bash" | "PowerShell" => "Run a shell command".into(),
@@ -408,10 +412,10 @@ pub fn card(
             (clean(label), clean(value))
         })
         .collect();
-    // An edit shows its change, made from the very input Allow approves, and only whole: a diff it
-    // cuts (lines, files, a long line) is not drawn, its request is, all of it.
+    // An edit shows its change, made from the very input Allow approves, and only when the change
+    // says all of it: a field it does not draw, or lines it cuts, and its request is drawn instead.
     let whole = if card.cut { full.filter(|_| card.expanded) } else { Some(card.detail.text()) };
-    let input = whole.and_then(card_input);
+    let input = whole.and_then(card_input).filter(|input| diff_says_all(&card.tool, input));
     let change = input.and_then(|input| crate::diff::claude(&card.tool, &input)).filter(diff_whole);
     let diff = change.map(|diff| diff_card(&diff, repo));
     Some(CardView {
@@ -431,30 +435,39 @@ pub fn card(
     })
 }
 
-/// A request's tool input (its `input:` line, as `payload` wrote it escaped), parsed.
+/// A request's tool input (its `input:` line, as the runner wrote it escaped), parsed.
 fn card_input(payload: &str) -> Option<Value> {
     let line = payload.lines().find_map(|line| line.strip_prefix("input: "))?;
-    let mut text = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            text.push(c);
-            continue;
-        }
-        text.push(match chars.next()? {
-            '\\' => '\\',
-            'n' => '\n',
-            'r' => '\r',
-            't' => '\t',
-            // `\u{200b}`: a character escaped to be seen.
-            'u' => {
-                let hex: String = chars.by_ref().skip_while(|c| *c == '{').take_while(|c| *c != '}').collect();
-                char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
-            }
-            _ => return None,
-        });
+    serde_json::from_str(&crate::escape::unescaped(line)?).ok()
+}
+
+/// A tool's input the change draws whole: an edit, edits or a file written, with no field it leaves
+/// out. Not `NotebookEdit` (its cell and mode), nor one edit of several made everywhere (which?).
+fn diff_says_all(tool: &str, input: &Value) -> bool {
+    // Its words drawn as they are: a tab would be drawn as spaces, `\r` and hidden marks not at all.
+    let shown = |c: char| c == '\n' || (crate::capture::shows(c) && !matches!(c, '\u{2028}' | '\u{2029}'));
+    let plain = |value: &Value| value.as_str().is_none_or(|s| s.chars().all(shown));
+    let fields = |value: &Value| value.as_object().is_some_and(|o| o.values().all(plain));
+    if !fields(input) || !input["edits"].as_array().is_none_or(|edits| edits.iter().all(fields)) {
+        return false;
     }
-    serde_json::from_str(&text).ok()
+    let only =
+        |value: &Value, keys: &[&str]| value.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
+    let edit = |value: &Value| {
+        only(value, &["old_string", "new_string"]) && value["old_string"].is_string() && value["new_string"].is_string()
+    };
+    match tool {
+        "Edit" => {
+            only(input, &["file_path", "old_string", "new_string", "replace_all"])
+                && (input["replace_all"].is_null() || input["replace_all"].is_boolean())
+        }
+        "MultiEdit" => {
+            only(input, &["file_path", "edits"])
+                && input["edits"].as_array().is_some_and(|edits| edits.iter().all(edit))
+        }
+        "Write" => only(input, &["file_path", "content"]),
+        _ => false,
+    }
 }
 
 /// Nothing of the change left out: every line and file kept, none cut short.
@@ -468,7 +481,9 @@ fn diff_whole(diff: &crate::diff::Diff) -> bool {
 fn why_asks(t: &Transcript, card: &transcript::Card) -> Option<String> {
     let outside = card.detail.text().lines().any(|line| line.starts_with("blocked path: "));
     // The same: the whole request, never a cut one.
-    let whole = (!card.cut).then(|| card.detail.text());
+    // A tool named by a fallback (`mcp`, `tool`) is not known to be the same one.
+    let named = !matches!(card.tool.as_str(), "mcp" | "tool");
+    let whole = (!card.cut && named).then(|| card.detail.text());
     let before = whole.is_some_and(|whole| {
         t.items().any(|item| {
             matches!(&item.entry, Entry::Notice(Notice::Allowed { tool, said, .. }) if *tool == card.tool && said.whole.as_deref() == Some(whole))
@@ -1674,12 +1689,12 @@ mod tests {
     #[test]
     fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
         let mut t = transcript();
-        t.turn = Some(Turn { since: 1_000, tool: None, tokens: None });
+        t.turn = Some(Turn { since: 1_000, from: 0, tool: None, tokens: None });
         let view = view(&t, &look(&|_| false, &|_| false));
         let working = view.working.expect("a turn runs");
         assert_eq!((working.elapsed_ms, working.tokens), (60_000, None));
         assert!(crate::working::VERBS.contains(&working.label.as_str()));
-        t.turn = Some(Turn { since: 1_000, tool: Some("cargo test".into()), tokens: Some(2_150) });
+        t.turn = Some(Turn { since: 1_000, from: 0, tool: Some("cargo test".into()), tokens: Some(2_150) });
         let view = super::view(&t, &look(&|_| false, &|_| false));
         let working = view.working.map(|w| (w.label, w.tokens));
         assert_eq!(working, Some(("Working · cargo test".into(), Some("↓ 2.1k tokens".into()))));
@@ -2232,6 +2247,17 @@ mod tests {
         t.answer(false, 6);
         t.fold(permission(4, "command: cat /etc/hosts\nblocked path: /etc/hosts"), 7);
         assert_eq!(why_asks(&t, &t.cards[0]).as_deref(), Some("It reaches outside the folders the session may use."));
+        // Two tools under one fallback name (`mcp`) are not known to be the same.
+        t.answer(false, 8);
+        let mcp = |ticket| {
+            let (tool, label, claim) = ("mcp".to_string(), "mcp".to_string(), Text::default());
+            let detail = Text::new("input: {}");
+            Event::Permission { ticket, tool, label, detail, len: 9, cut: false, claim, questions: Vec::new() }
+        };
+        t.fold(mcp(5), 9);
+        t.answer(true, 10);
+        t.fold(mcp(6), 11);
+        assert_eq!(why_asks(&t, &t.cards[0]), None);
     }
 
     /// Found in review: a cut request was "the same" as another sharing its shown part.
@@ -2262,7 +2288,7 @@ mod tests {
 
     fn edit_card(ticket: u64, input: &Value) -> Event {
         let (tool, label, claim) = ("Edit".to_string(), "src/login.rs".to_string(), Text::default());
-        let detail = Text::new(&format!("input: {}", input.to_string().replace('\\', "\\\\")));
+        let detail = Text::new(&format!("input: {}", crate::escape::escaped(&input.to_string())));
         Event::Permission { ticket, tool, label, detail, len: 9, cut: false, claim, questions: Vec::new() }
     }
 
@@ -2280,11 +2306,11 @@ mod tests {
     #[test]
     fn a_cards_change_is_its_own_requests_never_another_calls() {
         let mut chat = crate::model::chat::Chat::new(crate::talk::Subject::Task(1));
-        let (first, second) = (edit_input("first\tline"), edit_input("second"));
+        let (first, second) = (edit_input("first \\ \"line\""), edit_input("second"));
         chat.transcript.fold(start("a", "Edit", first.clone(), None), 1);
         chat.transcript.fold(start("b", "Edit", second.clone(), None), 1);
         chat.transcript.fold(edit_card(1, &first), 2);
-        assert_eq!(added(&drawn(&chat)), ["first    line"], "the first call's, not the last's");
+        assert_eq!(added(&drawn(&chat)), ["first \\ \"line\""], "the first call's, not the last's");
         chat.transcript.answer(true, 3);
         chat.transcript.fold(edit_card(2, &second), 4);
         assert_eq!(added(&drawn(&chat)), ["second"]);
@@ -2305,6 +2331,33 @@ mod tests {
         let wide = "y".repeat(crate::diff::MAX_LINE + 1);
         chat.transcript.fold(edit_card(2, &edit_input(&wide)), 3);
         assert!(drawn(&chat).diff.is_none(), "a line cut short");
+        // Words a diff would draw as something else: a tab (spaces), a return, a hidden mark.
+        for (n, odd) in ["a\tb", "a\r\nb", "a\u{202e}b"].into_iter().enumerate() {
+            chat.transcript.answer(true, 4);
+            chat.transcript.fold(edit_card(10 + n as u64, &edit_input(odd)), 4);
+            assert!(drawn(&chat).diff.is_none(), "{odd:?}");
+        }
+        // Fields the change does not draw: every occurrence of several edits, a notebook's cell.
+        let some =
+            json!({"file_path": "/r/a.rs", "edits": [{"old_string": "a", "new_string": "b", "replace_all": true}]});
+        let cell = json!({"notebook_path": "/r/a.ipynb", "cell_id": "c7", "edit_mode": "replace", "new_source": "x"});
+        let extra = json!({"file_path": "/r/a.rs", "old_string": "a", "new_string": "b", "mode": "x"});
+        for (n, (tool, input)) in [("MultiEdit", some), ("NotebookEdit", cell), ("Edit", extra)].into_iter().enumerate()
+        {
+            chat.transcript.answer(true, 4);
+            let mut card = edit_card(20 + n as u64, &input);
+            if let Event::Permission { tool: t, .. } = &mut card {
+                *t = tool.into();
+            }
+            chat.transcript.fold(card, 4);
+            assert!(drawn(&chat).diff.is_none(), "{tool}");
+        }
+        // One edit made everywhere says so.
+        chat.transcript.answer(true, 4);
+        let all = json!({"file_path": "/r/a.rs", "old_string": "a", "new_string": "b", "replace_all": true});
+        chat.transcript.fold(edit_card(30, &all), 4);
+        let view = drawn(&chat);
+        assert_eq!(view.diff.map(|d| d.files[0].what), Some(Some("every occurrence")));
         // A cut request draws no change until shown whole.
         chat.transcript.answer(true, 4);
         let mut cut = edit_card(3, &edit_input("z"));
@@ -2327,6 +2380,8 @@ mod tests {
         t.send("again", 6);
         t.fold(permission(3, "command: git push"), 7);
         t.fold(Event::PermissionClosed { ticket: 3 }, 8);
+        // A message sent into the turn does not end it: still stale.
+        t.send("steer", 8);
         let answers = |view: &View| {
             let rows = view.rows.iter().filter_map(|row| match row {
                 Row::Answer { verdict, message, stale, .. } => Some((*verdict, message.clone(), *stale)),

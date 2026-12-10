@@ -383,6 +383,17 @@ pub enum Notice {
     },
 }
 
+impl Notice {
+    /// The words an answered card's row keeps, toward the transcript's cap.
+    fn bytes(&self) -> usize {
+        match self {
+            Notice::Allowed { said, .. } | Notice::Withdrawn { said, .. } => said.bytes(),
+            Notice::Denied { said, message, .. } => said.bytes() + message.as_ref().map_or(0, String::len),
+            _ => 0,
+        }
+    }
+}
+
 /// What denied a call without asking the user: from Claude's `decision_reason_type`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -523,7 +534,7 @@ impl Entry {
             }
             Entry::Note { text, .. } => text.len() + 32,
             Entry::AutoDenied { detail, .. } => detail.len() + 64,
-            Entry::Notice(_) => 32,
+            Entry::Notice(notice) => 32 + notice.bytes(),
         }
     }
 
@@ -747,6 +758,10 @@ pub struct Said {
 }
 
 impl Said {
+    fn bytes(&self) -> usize {
+        self.request.len() + self.whole.as_ref().map_or(0, String::len)
+    }
+
     fn of(card: &Card, at: Option<u64>) -> Self {
         let request = match &card.ask {
             Some(form) => form.questions.first().map(|q| clean(q.question.text())).unwrap_or_default(),
@@ -800,6 +815,8 @@ impl Card {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn {
     pub since: u64,
+    /// Its first entry's id: those from here on are its own.
+    pub from: u64,
     pub tool: Option<String>,
     pub tokens: Option<u64>,
 }
@@ -1011,7 +1028,7 @@ impl Transcript {
         } else {
             self.settle();
             self.push(entry);
-            self.turn = Some(Turn { since: at, tool: None, tokens: None });
+            self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None });
         }
         self.spent.turn(Some(at));
         self.activity.message(at);
@@ -1181,7 +1198,7 @@ impl Transcript {
     /// chat's does, so its files held and its glances count.
     pub(crate) fn set_working(&mut self, working: bool, at: u64) {
         match (working, self.turn.is_some()) {
-            (true, false) => self.turn = Some(Turn { since: at, tool: None, tokens: None }),
+            (true, false) => self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None }),
             (false, true) => self.turn = None,
             _ => {}
         }
@@ -1355,7 +1372,7 @@ impl Transcript {
                     self.spent.turn(self.time(at));
                     self.glances.clear();
                 }
-                self.turn.get_or_insert(Turn { since: at, tool: None, tokens: None });
+                self.turn.get_or_insert(Turn { since: at, from: self.next, tool: None, tokens: None });
             }
             Event::TextDelta { text } => match self.items.back_mut() {
                 // The live reply block: it goes on.

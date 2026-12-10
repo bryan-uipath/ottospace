@@ -315,7 +315,10 @@ impl Model {
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
             // Its draft's chat: also an ended one the composer goes on with.
-            Some(("talk", _)) => self.shown_draft_chat().is_some_and(|chat| chat.answers_other() || chat.untrusted),
+            // A Deny's words (`chat.deny`): the user's, for the agent alone.
+            Some(("talk", _)) => {
+                self.shown_draft_chat().is_some_and(|chat| chat.answers_other() || chat.untrusted || chat.deny)
+            }
             _ => false,
         }
     }
@@ -2762,6 +2765,7 @@ pub(in crate::model) mod tests {
         m.update(Action::TalkDenyNote);
         assert!(m.talk_typing());
         typed(&mut m, "use git diff");
+        assert!(m.field_hidden(), "the Deny's words are never in the state");
         let denied =
             Effect::AgentAnswer { task: one.clone(), ticket: 2, allow: false, message: Some("use git diff".into()) };
         assert_eq!(m.update(Action::TalkAnswer { allow: false, ticket: 2 }), [denied]);

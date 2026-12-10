@@ -157,8 +157,9 @@ body.calm .flip .it.enter { opacity: 1; }
 .fswitch .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .fswitch .when { flex: none; color: var(--muted); font-size: 11px; }
 .fswitch .hint { padding: 4px 8px; border-top: 1px solid var(--border); font: 10px var(--mono); color: var(--subtle); }
-/* Cards (mockup §8): a request shown whole scrolls in a box of fixed height; the Deny's words. */
-.c8-req.all { max-height: 208px; overflow-y: auto; }
+/* Cards (mockup §8): a request shown whole scrolls in a box, so the card's buttons stay in view
+   however long it is; the Deny's words. */
+.c8-req:not(.cut) { max-height: min(208px, 32vh); overflow-y: auto; }
 .c8-head .c8-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .c8-note .words { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .c8-note .words:not(.keys) .caret { display: none; }

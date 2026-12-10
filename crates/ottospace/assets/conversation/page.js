@@ -252,10 +252,12 @@
     const q = el("div", "c8-req");
     d.files.forEach((f, n) => {
       if (n) q.appendChild(document.createTextNode("\n"));
-      q.appendChild(el("span", "k", f.path + (f.to ? " → " + f.to : "")));
+      // What it does beyond its lines, e.g. `every occurrence`: never left unsaid.
+      q.appendChild(el("span", "k", f.path + (f.to ? " → " + f.to : "") + (f.what ? " · " + f.what : "")));
       for (const [sign, text] of f.lines) {
-        if (sign === "@") continue;
         q.appendChild(document.createTextNode("\n"));
+        // The break between two edits.
+        if (sign === "@") { q.appendChild(el("span", "k", "⋯")); continue; }
         if (sign === "+") q.appendChild(el("span", "a", "+ " + text));
         else if (sign === "−") q.appendChild(el("span", "r", "- " + text));
         else { q.appendChild(el("span", "k", " ")); q.appendChild(document.createTextNode(" " + text)); }
