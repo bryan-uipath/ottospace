@@ -9234,7 +9234,8 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
 }
 
 /// The owner: "an arrow at the repo's header … opens the workspace of the default worktree".
-/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click.
+/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click,
+/// and the new-task box open there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_repos_arrow_goes_to_its_own_folders_workspace() {
@@ -9256,6 +9257,9 @@ fn a_repos_arrow_goes_to_its_own_folders_workspace() {
     assert!(otto.control_opt(&format!("repo:{}", path("app"))).is_none(), "not folded");
     let went = otto.user_click(at(otto.control(&format!("repo-go:{}", path("app"))), 0.5, 0.5));
     assert_eq!(space(&went)["worktree"], json!(path("app")), "{}", space(&went));
+    // The new-task box is open there, its line with the keys, for this repository.
+    assert_eq!(went["mode"], json!("compose"), "{went}");
+    assert_eq!(went["compose_worktree"]["repo"], json!("app"), "{}", went["compose_worktree"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

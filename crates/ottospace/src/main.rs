@@ -8469,14 +8469,16 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
-        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not),
+        // and opens the new-task box there: what the user does next.
         let go = {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
                 this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+                this.new_task(window, cx);
             };
-            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
