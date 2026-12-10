@@ -5296,9 +5296,9 @@ pub struct Model {
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
     #[serde(skip)]
     palette_over_talk: bool,
-    /// The key reference was opened over the conversation with the keyboard: closing it gives it back.
+    /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
     #[serde(skip)]
-    keys_over_talk: bool,
+    keys_over_talk: Option<Subject>,
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
@@ -5712,7 +5712,7 @@ impl Default for Model {
             recent_files: Vec::new(),
             inspector: None,
             palette_over_talk: false,
-            keys_over_talk: false,
+            keys_over_talk: None,
             installed: (Vec::new(), Vec::new()),
             confirm: None,
             clip: None,
@@ -8688,16 +8688,17 @@ impl Model {
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
-                    self.keys_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
+                    self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
                     self.leave(effects);
                 } else {
                     self.keys_closed(effects);
                 }
             }
-            Action::CloseKeys => {
+            Action::CloseKeys if self.keys => {
                 self.keys = false;
                 self.keys_closed(effects);
             }
+            Action::CloseKeys => {}
             Action::QuickLookOpen { .. }
             | Action::QuickLookStep { .. }
             | Action::QuickLookClose
@@ -10258,8 +10259,10 @@ impl Model {
     }
 
     /// The key reference closed: the keyboard goes back into the conversation it was taken from.
+    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
-        if std::mem::take(&mut self.keys_over_talk) {
+        let over = self.keys_over_talk.take();
+        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
     }
@@ -23872,8 +23875,20 @@ mod tests {
         m.update(Action::ToggleKeys);
         m.update(Action::CloseKeys);
         assert!(!m.keys && keys(&m));
+        // Put away by a picture over it: a later esc gives nothing back.
+        m.update(Action::ToggleKeys);
+        m.update(Action::QuickLookOpen { pictures: vec!["/repo/shot.png".into()], at: 0, pane: false });
+        m.update(Action::QuickLookClose);
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
+        // Another conversation in the drawer by then: it gets none.
+        m.update(Action::TalkKeys { on: true });
+        m.update(Action::ToggleKeys);
+        m.talk = Some(talk::Talk { task: Subject::Task(id + 1), open: true, keys: false });
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
         // Opened with the keyboard elsewhere: closing it gives the conversation none.
-        m.update(Action::TalkKeys { on: false });
+        m.talk = Some(talk::Talk { task: Subject::Task(id), open: true, keys: false });
         m.update(Action::ToggleKeys);
         m.update(Action::CloseKeys);
         assert!(!keys(&m));

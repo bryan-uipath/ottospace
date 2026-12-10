@@ -14490,7 +14490,7 @@ fn closing_the_key_reference_gives_the_composer_its_keyboard_back() {
     otto.start_task(1);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
-    otto.wait_for("the first reply", |o| (chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    otto.wait_for("the first reply", |o| answered(o).then_some(()));
     let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.wait_for("the field's keys", keyed);
