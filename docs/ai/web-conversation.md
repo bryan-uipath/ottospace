@@ -132,6 +132,9 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   shows only what ottospace knows: a path outside the session's folders, or the same request
   allowed earlier in the task; else no line. No "Allow always". A click is `Ask::Card`, checked
   against the card on show (its ticket, a button it shows) and dispatched as the user's.
+- **An edit's change** is drawn from the card's own request (the payload Allow approves), and only
+  when it says all of it (Edit, MultiEdit, Write; no other field; plain text; nothing cut);
+  else the whole request is. The request scrolls in a bounded box: the buttons stay in view.
 - **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words), or
   Withdrawn. One the agent took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
@@ -263,7 +266,7 @@ Each with a test that fails when it does not hold.
 |---|---|
 | Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
-| Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
+| Stick to the bottom while streaming; no jump when a group opens | `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`: the newest row drawn over the composer; scrolled up, a row's rect unchanged as rows come; an opened row's and group's head's before and after. Done |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
@@ -281,7 +284,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | Native | What | Slice | Test |
 |---|---|---|---|
 | `chat-group:<k>:<id>` | open a tool group | 1 | `the_conversation_page_draws_its_groups_and_the_users_click_opens_one` |
-| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; e2e to add |
+| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put` |
 | `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy) | e2e to add |
 | `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | e2e to add |
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
