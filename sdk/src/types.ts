@@ -1042,6 +1042,9 @@ export interface ChatPage {
     open: number;
     calls: number;
     says: number;
+    /** Notes (a subtask's, the CLI's) and notices drawn on a rule (stopped, resumed). */
+    notes: number;
+    dividers: number;
     working: boolean;
     allowed: number;
     denied: number;
@@ -1148,6 +1151,9 @@ export interface ChatPageFoot {
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
   brief: { state: string; open: boolean; needs: boolean } | null;
   ghost: boolean;
+  /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
+  unread: number | null;
+  unread_open: boolean;
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;

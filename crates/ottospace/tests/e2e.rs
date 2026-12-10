@@ -15151,6 +15151,91 @@ fn the_page_model_menu_switches_from_the_next_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
+/// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
+/// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
+/// The page's Stop stops the turn alone. The state counts them, never a word.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work() {
+    let Some(bin) = web_bin() else { return };
+    let rows = row_fixtures(Path::new("/made/up/repos/app")).remove(0).1;
+    let mut lines: Vec<String> = rows.lines().map(str::to_string).collect();
+    lines.pop();
+    lines.push(
+        r#"{"type":"system","subtype":"made_up_kind","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#.into(),
+    );
+    lines.push(long_turn(12));
+    let resume = r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart:resume","session_id":"s"}"#;
+    let finish = finish_fixtures();
+    let fixtures = vec![
+        ("turn1.jsonl", lines.join("\n")),
+        ("turn2.jsonl", finish[1].1.clone()),
+        ("turn2-interrupted.jsonl", finish[2].1.clone()),
+        ("resume.jsonl", resume.to_string()),
+    ];
+    let root = support::temp(&format!("ottospace-e2e-page-parts-{}", std::process::id()));
+    let sessions = root.join("sessions/claude");
+    let extra = [("FAKE_SESSIONS".to_string(), sessions.to_str().unwrap().to_string())];
+    let (otto, home, record) = web_chat("page-parts", &bin, &fixtures, "web_conversation", &extra);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+
+    // Notes and the unread lines; the user's click lists their kinds.
+    let drawn = otto.wait_for("the page's notes", |o| {
+        let p = page(o);
+        (p["ready"] == true && p["rows"]["notes"].as_u64() >= Some(3)).then_some(p)
+    });
+    assert_eq!(drawn["rows"]["dividers"], 0, "{drawn}");
+    assert!(drawn["foot"]["unread"].as_u64() >= Some(1), "{drawn}");
+    otto.user_click(at(otto.control("talk:chat-unread"), 0.5, 0.5));
+    otto.wait_for("their kinds", |o| (page(o)["foot"]["unread_open"] == true).then_some(()));
+
+    // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(otto.control_opt("talk:chat-latest").is_none(), "at the newest");
+    let composer = otto.control("talk:composer");
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
+    let latest = otto.wait_for("Jump to latest", |o| {
+        o.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 200, "precise": true, "as": "user"}),
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        o.control_opt("talk:chat-latest")
+    });
+    assert_eq!(otto.control("talk:composer"), composer, "the composer stayed put");
+    assert!(latest[1] + latest[3] <= composer[1], "over the stream: {latest:?} {composer:?}");
+    otto.user_click(at(latest, 0.5, 0.5));
+    otto.wait_for("back at the newest", |o| o.control_opt("talk:chat-latest").is_none().then_some(()));
+
+    // The page's Stop: the turn stops, its agent runs on.
+    page_field(&otto);
+    otto.user_key("g o enter");
+    otto.wait_for("a turn", |o| (page(o)["rows"]["working"] == true).then_some(()));
+    otto.user_click(at(otto.wait_for("the page's Stop", |o| o.control_opt("talk:chat-stop")), 0.5, 0.5));
+    otto.wait_for("the turn's end", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains(r#""subtype":"interrupt""#), "{stdin}");
+    assert_eq!(chat(&otto)["transcript"]["live"], true);
+
+    // The agent stopped, then resumed: one divider.
+    stop_the_agent(&otto);
+    otto.wait_for("the end", |o| (chat(o)["transcript"]["live"] == false).then_some(()));
+    otto.wait_for("a divider", |o| (page(o)["rows"]["dividers"] == 1).then_some(()));
+    otto.user_start();
+    otto.wait_for("it runs again", |o| (chat(o)["transcript"]["live"] == true).then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(page(&otto)["rows"]["dividers"], 1, "one divider: stopped · resumed");
+    let said = page(&otto).to_string();
+    for word in ["Find the redirect", "Fast mode", "made_up_kind", "Made-up step"] {
+        assert!(!said.contains(word), "{word}: {said}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// What the page's composer shows (`drawer.page.foot`), counted.
 fn page_foot(o: &Otto) -> Value {
     o.call(json!({"cmd": "state"}))["drawer"]["page"]["foot"].clone()

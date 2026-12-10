@@ -295,8 +295,8 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put` |
 | `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy) | e2e to add |
 | `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | e2e to add |
-| `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
-| `chat-stop` | stop the turn | 2 | e2e |
+| `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | done: notes, dividers and unread drawn (`rows.notes`, `rows.dividers`, `foot.unread`; a click lists unread kinds), `chat-latest` over the stream while scrolled away (nothing moves) | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |
+| `chat-stop` | stop the turn | done | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |
 | `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-card-payload`, `deny-note`, `chat-deny-send` | permission card | 3, done (`chat-details` to add) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
 | `chat-ask*` (rows, tabs, send, decline), `ask-other` | question card | 3, done | `the_page_draws_the_question_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |

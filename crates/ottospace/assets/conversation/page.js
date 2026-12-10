@@ -1044,6 +1044,18 @@
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
 
+  // ↓ Jump to latest: over the stream's foot while scrolled away from the newest; nothing moves.
+  const latestEl = ctl(el("span", "act latest", "↓ Jump to latest"), "talk:chat-latest");
+  latestEl.title = "Back to the newest message";
+  latestEl.hidden = true;
+  foot.parentElement.appendChild(latestEl);
+  function latest() {
+    const away = !atFoot() && rows.size > 0;
+    latestEl.hidden = !away;
+    if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
+  }
+  latestEl.addEventListener("mousedown", e => { e.preventDefault(); scroll.scrollTop = scroll.scrollHeight; latest(); });
+
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   // The push waiting for its frame to say it drew; each group's open, as drawn.
@@ -1107,6 +1119,7 @@
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
+    latest();
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
@@ -1151,7 +1164,7 @@
       caret();
     });
   }
-  scroll.addEventListener("scroll", report, { passive: true });
+  scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
   addEventListener("resize", report);
 
   // ---- The user's hand ----

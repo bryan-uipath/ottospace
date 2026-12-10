@@ -175,3 +175,7 @@ body.calm .flip .it.enter { opacity: 1; }
 .dm.gone { color: var(--subtle); }
 .call.answer { cursor: default; }
 .call.answer .desc .words { white-space: normal; }
+/* ↓ Jump to latest over the stream, opaque: it covers what is under it, nothing moves. */
+.act.latest { position: absolute; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--surface); }
+.act.latest[hidden] { display: none; }
+.act.latest:hover { background: var(--raised); }

@@ -1753,7 +1753,8 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let queue = foot.queue.as_ref();
     let brief = foot.brief.as_ref();
     match name {
-        "field" | "composer" | "caret" | "dock" => true,
+        // `chat-latest`: the page draws it while scrolled away from the newest.
+        "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
@@ -2091,8 +2092,15 @@ mod tests {
         }
         let rect = |name: &str| json!([name, 1.0, 2.0, 30.0, 4.0]);
         let controls = |names: &[&str]| json!({"t": "controls", "key": "1", "rects": names.iter().map(|n| rect(n)).collect::<Vec<_>>()});
-        let ok =
-            ["talk:field", "talk:queue-now", "talk:queue-edit:7", "talk:brief-link:0", "talk:suggest:0", "dictate-mic"];
+        let ok = [
+            "talk:field",
+            "talk:chat-latest",
+            "talk:queue-now",
+            "talk:queue-edit:7",
+            "talk:brief-link:0",
+            "talk:suggest:0",
+            "dictate-mic",
+        ];
         assert!(matches!(ask(&controls(&ok).to_string(), &view, "1"), Ok(Ask::Controls(r)) if r.len() == ok.len()));
         for wrong in ["talk:queue-edit:8", "talk:brief-link:1", "talk:talk-model", "talk:anything"] {
             assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
