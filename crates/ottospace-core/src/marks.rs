@@ -1029,6 +1029,9 @@ impl Model {
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web pane is not marked: its page is kept with its tab".into());
                 }
+                if let Kind::Page { .. } = pane.kind {
+                    return Err("a page is opened from its task again: nothing to mark".into());
+                }
                 if let Kind::WebTools { .. } = pane.kind {
                     return Err("a page's DevTools end with its page: nothing to mark".into());
                 }

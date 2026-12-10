@@ -8739,6 +8739,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
+/// another kind (seed 931). A page is not marked.
+#[test]
+fn a_report_page_is_not_marked() {
+    let task =
+        r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
+    replay(&[
+        restore_tasks(task, 1).sent_by(Origin::Socket),
+        Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
+    ])
+    .unwrap();
+}
+
 /// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
 /// the focus went back to the card, visual mode left on the terminal (seed 224).
 #[test]
