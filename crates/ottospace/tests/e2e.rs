@@ -14816,10 +14816,13 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
     let given = || std::fs::read_to_string(ctl.join("given")).ok();
+    // The user's click gives the field the keyboard (through the page: not at once).
+    let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
     page_field(&otto);
-    let field = otto.control("talk:field");
+    otto.wait_for("the field's keys", keyed);
 
-    // The input method composes: marked in the page, its candidate window over the page's field.
+    // The input method composes: its words marked in the page, the candidate window at the page's
+    // caret, just after them (the caret the page last drew: asked again until it drew this one).
     let ime = |args: Value| {
         let mut request = json!({"cmd": "input_method"});
         request.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
@@ -14827,22 +14830,26 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
         assert_eq!(reply["ok"], true, "{reply}");
         rect(&reply["candidate"])
     };
-    let first = ime(json!({"mark": "に", "selected": [1, 1]}));
-    otto.wait_for("marked in the page", |o| (page_foot(o)["marked"] == 1).then_some(()));
-    let inside = |r: [f64; 4]| r[0] >= field[0] && r[0] <= field[0] + field[2] && r[1] >= field[1] - 4.;
-    assert!(inside(first), "the candidate {first:?} over the field {field:?}");
-    // Once the page drew the longer one, the candidate follows its caret.
-    ime(json!({"mark": "にほん", "selected": [3, 3]}));
-    otto.wait_for("three marked", |o| (page_foot(o)["marked"] == 3).then_some(()));
-    let later = otto.wait_for("the candidate moved", |_| {
-        let r = ime(json!({"mark": "にほん", "selected": [3, 3]}));
-        (r[0] > first[0]).then_some(r)
-    });
-    assert!(inside(later), "{later:?} over {field:?}");
+    let compose = |mark: &str| {
+        let n = mark.encode_utf16().count();
+        let args = json!({"mark": mark, "selected": [n, n]});
+        ime(args.clone());
+        otto.wait_for("the composition drawn, the candidate after it", |o| {
+            let marked = o.control_opt("talk:marked").filter(|_| page_foot(o)["marked"] == n)?;
+            let c = ime(args.clone());
+            let after = (c[0] - (marked[0] + marked[2])).abs() <= 2.;
+            let level = c[1] >= marked[1] - 4. && c[1] + c[3] <= marked[1] + marked[3] + 4.;
+            (after && level).then_some(marked)
+        })
+    };
+    let one = compose("に");
+    let three = compose("にほん");
+    assert!(three[2] > one[2], "the longer composition drawn wider: {one:?} {three:?}");
     ime(json!({"commit": "日本"}));
     let foot = otto.wait_for("committed", |o| Some(page_foot(o)).filter(|f| f["marked"].is_null()));
     assert_eq!(foot["draft"], true, "{foot}");
     assert_eq!(chat(&otto)["draft_chars"], 2);
+    otto.wait_for("no composition drawn", |o| o.control_opt("talk:marked").is_none().then_some(()));
 
     // A ⌘ binding is the binding's, not the field's.
     otto.user_key("cmd-/");
@@ -14852,6 +14859,7 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     assert_eq!(chat(&otto)["draft_chars"], 2, "the draft untouched");
     // The key reference took the keyboard: the field's again by the user's click.
     page_field(&otto);
+    otto.wait_for("the field's keys again", keyed);
 
     // ⌃G: the draft in the user's editor; the page's composer says so, with no field.
     otto.user_key("ctrl-g");
@@ -14872,7 +14880,7 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     // ↵ sends it; esc stops the turn it starts.
     otto.user_key("enter");
     otto.wait_for("a running turn", |o| chat(o)["transcript"]["turn"].is_string().then_some(()));
-    assert!(stdin().contains("日本 fix"), "{}", stdin());
+    otto.wait_for("the message sent", |_| stdin().contains("日本 fix").then_some(()));
     otto.user_key("escape");
     otto.wait_for("the interrupt", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
     assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());

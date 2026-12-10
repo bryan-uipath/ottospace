@@ -392,15 +392,14 @@ impl Workspace {
     }
 }
 
-/// The input method (IME, dead keys, the accent menu, dictation) talks to the open field.
-/// Ranges are UTF-16; the core converts.
 impl Workspace {
     /// Where the input method's candidate window goes for UTF-16 `range` of the field drawn in
-    /// `bounds`: at the page's caret, else under the range.
-    pub(crate) fn candidate(&self, range: Range<usize>, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    /// `bounds` (none: where it was last drawn): at the page's caret, else under the range.
+    pub(crate) fn candidate(&self, range: Range<usize>, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
         let (_, field) = self.model.field()?;
         let drawn = self.drawn();
         let drawn = drawn.borrow();
+        let bounds = bounds.unwrap_or(drawn.bounds);
         // The page drew it: at its caret.
         if let Some((caret, ..)) = drawn.page {
             return Some(caret);
@@ -416,6 +415,8 @@ impl Workspace {
     }
 }
 
+/// The input method (IME, dead keys, the accent menu, dictation) talks to the open field.
+/// Ranges are UTF-16; the core converts.
 impl EntityInputHandler for Workspace {
     fn text_for_range(
         &mut self,
@@ -477,7 +478,7 @@ impl EntityInputHandler for Workspace {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.candidate(range, bounds)
+        self.candidate(range, Some(bounds))
     }
 
     fn character_index_for_point(

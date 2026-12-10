@@ -3121,7 +3121,7 @@ export interface TaskPopReply {
 /** `input_method`'s reply: where the candidate window goes, `[x, y, w, h]` in the window's points. */
 export interface InputMethodReply {
   ok: true;
-  candidate: number[] | null;
+  candidate: Rect | null;
 }
 
 export interface CaptureReply {

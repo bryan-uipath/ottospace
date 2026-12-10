@@ -1225,6 +1225,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let brief = foot.brief.as_ref();
     match name {
         "field" | "composer" | "caret" | "dock" => true,
+        "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
@@ -1568,6 +1569,13 @@ mod tests {
             assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
         }
         assert!(ask(&controls(&["talk:field"]).to_string(), &bare, "1").is_err());
+        // The input method's composition, only while the draft has one.
+        assert!(ask(&controls(&["talk:marked"]).to_string(), &view, "1").is_err(), "nothing marked");
+        let mut marking = view.clone();
+        if let Some(draft) = marking.foot.as_mut().and_then(|foot| foot.draft.as_mut()) {
+            draft.marked = Some([0, 1]);
+        }
+        assert!(ask(&controls(&["talk:marked"]).to_string(), &marking, "1").is_ok());
     }
 
     #[test]

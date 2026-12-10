@@ -3601,7 +3601,7 @@ export function captureReply(value: unknown): CaptureReply {
 
 export function inputMethodReply(value: unknown): InputMethodReply {
   const o = fields(value, "reply");
-  return { ok: true, candidate: orNull(list(num))(o.candidate, "candidate") };
+  return { ok: true, candidate: orNull(rect)(o.candidate, "candidate") };
 }
 
 export function waitReply(value: unknown): WaitReply {

@@ -3856,19 +3856,12 @@ impl Workspace {
                         (None, None) => Edit::Unmark,
                     };
                     self.dispatch(Action::FieldEdit { edit }, Origin::User, window, cx);
-                    // Where the candidate window goes: under what is marked, else at the caret.
+                    // Where the candidate window goes: the page's caret as last drawn, else under what is marked.
                     let at = self.model.field().map(|(_, field)| {
                         let range = field.marked().unwrap_or_else(|| field.selection());
                         field.utf16(range.start)..field.utf16(range.end)
                     });
-                    let candidate = at.and_then(|at| self.candidate(at, Bounds::default())).map(|b| {
-                        [
-                            f32::from(b.origin.x),
-                            f32::from(b.origin.y),
-                            f32::from(b.size.width),
-                            f32::from(b.size.height),
-                        ]
-                    });
+                    let candidate = at.and_then(|at| self.candidate(at, None)).map(rect);
                     let _ = reply.send(serde_json::json!({ "ok": true, "candidate": candidate }).to_string());
                     continue;
                 }
