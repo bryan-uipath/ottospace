@@ -4347,7 +4347,7 @@ name = "ottospace"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cef",
  "core-foundation 0.10.0",
  "core-video",
