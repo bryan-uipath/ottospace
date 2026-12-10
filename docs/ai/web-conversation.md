@@ -200,7 +200,7 @@ draw), sooner than native's display-link frame (7.6–8.3), but `window.draw` pr
 display-link tick, so a mid-refresh paint shows a refresh later. Now the drawer page's paint marks
 GPUI's layer for display (`ottospace_mac::window::display_soon`): GPUI's `displayLayer:` draws and
 presents it in that run loop pass's Core Animation commit. Before, it recreated the window's display
-link on each call and leaked the old one (about 4.5 KB; the gpui fork's `present-now` branch pauses
+link on each call and leaked the old one (about 4.5 KB; the gpui fork's `main` (a6a1b07) pauses
 and resumes it instead). Three runs each, interleaved, same machine, ms p50: page click 31.5–32.2 →
 19.5–23.0 (native 16.6–25.4), page key 27.7–29.7 → 24.7–26.0 (native 17.1–20.4). Presenting from a
 task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner.
