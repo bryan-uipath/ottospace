@@ -14956,57 +14956,117 @@ fn echo_times(bin: &Path, web: bool) -> Value {
 
 /// A key's echo in the page's composer is about as fast as in the native field: 43 keys, one at a
 /// time. The page costs CEF's paint, drawn at once as native's echo is: p95 10 ms in release, 15 ms
-/// in a dev build (CI's), native's 1-14. Past 25 ms more than native at the 95th percentile (half a
+/// in a dev build, native's 1-14. Past 25 ms more than native at the 95th percentile (half a
 /// refresh over the dev gap), or 50 ms at all, its frames are late again (before: p95 31 ms).
+/// On a runner that says it cannot draw the page at 60 Hz (`slow_page`), the median is held to 25 ms
+/// of 60 Hz scaled to its page's rate: its p95 is a few of its stalls.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
     let Some(bin) = web_bin() else { return };
+    let slow = slow_page(&bin, "echo-refresh");
     let native = echo_times(&bin, false);
     let page = echo_times(&bin, true);
     eprintln!("echo ms: native {native}, page {page}");
-    let p95 = |v: &Value| v["p95"].as_f64().unwrap_or(f64::MAX);
-    assert!(p95(&page) <= p95(&native) + 25., "page {page} vs native {native}");
-    assert!(p95(&page) < 50., "page {page}");
+    let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
+    match slow {
+        None => {
+            assert!(at(&page, "p95") <= at(&native, "p95") + 25., "page {page} vs native {native}");
+            assert!(at(&page, "p95") < 50., "page {page}");
+        }
+        Some(short) => {
+            let times = at(&short, "p50") / (1000. / 60.);
+            assert!(
+                at(&page, "p50") <= at(&native, "p50") + 25. * times,
+                "page {page} vs native {native}, {times:.1}x"
+            );
+        }
+    }
 }
 
-/// A long transcript in the page (the 400 entries kept of 600 replies, each a paragraph and code) scrolls smoothly: the
-/// page's own frame times while the user's wheel scrolls (`drawer.page.frames`): the median at 60 Hz, and
-/// the 95th percentile no worse than one missed refresh (a loaded machine misses some).
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_long_transcript_scrolls_smoothly_in_the_page() {
-    let Some(bin) = web_bin() else { return };
+/// The median frame of a page drawn at 60 Hz, a little slack.
+const SMOOTH: f64 = 17.5;
+
+/// Made-up stream-json: `n` replies, each a paragraph and code.
+fn long_turn(n: usize) -> String {
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
     let mut turn = Vec::new();
-    for n in 0..600 {
+    for n in 0..n {
         let code: Vec<String> = (0..6).map(|i| format!("    let made_up_{i} = step({n}, {i});")).collect();
         let text = format!("Made-up step {n} of the run.\n\n```rust\nfn step_{n}() {{\n{}\n}}\n```", code.join("\n"));
         let block = json!({"type": "text", "text": text});
         turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
     }
     turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
-    let fixtures = vec![("turn1.jsonl", turn.join("\n"))];
-    let (otto, root, _) = web_chat("page-scroll", &bin, &fixtures, "web_conversation", &[]);
+    turn.join("\n")
+}
+
+/// The page's own frame times (`drawer.page.frames`) while the user's wheel scrolls a transcript of
+/// `replies` replies: 90 wheels of 40 points, at least 30 frames. The page reports each scroll once it
+/// settles (300 ms still): a slow machine's pause between wheels splits one, so up to three goes.
+fn scroll_frames(bin: &Path, name: &str, replies: usize) -> Value {
+    let fixtures = vec![("turn1.jsonl", long_turn(replies))];
+    let (otto, root, _) = web_chat(name, bin, &fixtures, "web_conversation", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-    otto.wait_for("every reply kept drawn", |o| (page(o)["rows"]["says"].as_u64() >= Some(400)).then_some(()));
+    // The page keeps the latest 400 entries drawn.
+    let kept = replies.min(400) as u64;
+    otto.wait_for("every reply kept drawn", |o| (page(o)["rows"]["says"].as_u64() >= Some(kept)).then_some(()));
     // The first scroll, to the latest, is the load's: settled, then the user's.
     std::thread::sleep(Duration::from_millis(600));
-    let before = page(&otto)["frames"].clone();
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
-    for _ in 0..90 {
-        otto.call(
-            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 40, "precise": true, "as": "user"}),
-        );
+    let mut frames = Value::Null;
+    // Up, then back down: never stopped at an end.
+    for dy in [40, -40, 40] {
+        let before = page(&otto)["frames"].clone();
+        for _ in 0..90 {
+            otto.call(
+                json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
+            );
+        }
+        otto.wait_for("the scroll's frames", |o| Some(page(o)["frames"].clone()).filter(|f| *f != before));
+        // Its last report: the scroll's end, settled.
+        std::thread::sleep(Duration::from_millis(500));
+        frames = page(&otto)["frames"].clone();
+        if frames["n"].as_u64() >= Some(30) {
+            break;
+        }
     }
-    let frames = otto.wait_for("the scroll's frames", |o| Some(page(o)["frames"].clone()).filter(|f| *f != before));
-    eprintln!("scroll frame ms: {frames}");
-    assert!(frames["n"].as_u64() >= Some(30), "{frames}");
-    assert!(frames["p50"].as_f64() <= Some(17.5), "{frames}");
-    assert!(frames["p95"].as_f64() <= Some(34.), "{frames}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+    frames
+}
+
+/// A runner that cannot draw the page at 60 Hz, as it says (`OTTOSPACE_E2E_SLOW_PAGE`: e2e-web.yml's
+/// 3-core VM draws it at ~15 fps, its app's main thread pegged): the frames of a short transcript
+/// (40 replies) scrolled, its pace; None where the limits are 60 Hz's. Never set elsewhere, so a
+/// slowdown of every page still fails there.
+fn slow_page(bin: &Path, name: &str) -> Option<Value> {
+    std::env::var_os("OTTOSPACE_E2E_SLOW_PAGE")?;
+    let short = scroll_frames(bin, name, 40);
+    eprintln!("short scroll frame ms: {short}");
+    assert!(short["n"].as_u64() >= Some(30), "{short}");
+    let p50 = short["p50"].as_f64().expect("its median");
+    (p50 > SMOOTH).then_some(short)
+}
+
+/// A long transcript in the page (the 400 entries kept of 600 replies, each a paragraph and code) scrolls smoothly: the
+/// page's own frame times while the user's wheel scrolls (`drawer.page.frames`): the median at 60 Hz, and
+/// the 95th percentile no worse than one missed refresh (a loaded machine misses some). On a runner
+/// that cannot draw the page at 60 Hz (`slow_page`), at most twice a short transcript's median and
+/// 95th percentile (CI: 1.4-1.7x; locally 1.1-1.4x): a long page that costs much more still fails.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_transcript_scrolls_smoothly_in_the_page() {
+    let Some(bin) = web_bin() else { return };
+    let slow = slow_page(&bin, "scroll-refresh");
+    let frames = scroll_frames(&bin, "page-scroll", 600);
+    eprintln!("scroll frame ms: {frames}");
+    let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
+    let (p50, p95) = slow.map_or((SMOOTH, 34.), |short| (at(&short, "p50") * 2., at(&short, "p95") * 2.));
+    assert!(frames["n"].as_u64() >= Some(30), "{frames}");
+    assert!(at(&frames, "p50") <= p50, "{frames}, limit {p50:.1}");
+    assert!(at(&frames, "p95") <= p95, "{frames}, limit {p95:.1}");
 }
 
 /// A page selection past one message's limit (256 KiB) copies whole, in parts: two made-up replies

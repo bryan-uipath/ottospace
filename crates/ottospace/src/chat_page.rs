@@ -1156,7 +1156,13 @@ impl Workspace {
         let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
-        let cover = (!self.page_shown(host)).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)));
+        // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
+        let cover = (!self.page_shown(host)).then(|| {
+            div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_pane(pane, e, window, cx)),
+            )
+        });
         let body = self.page_pointer(div().id(("chat-kept", pane as usize)), host, cx);
         let body = body.child(page).children(self.head_strip(host, subject, cx)).children(cover);
         Some(ground.flex().flex_col().child(body).into_any_element())
