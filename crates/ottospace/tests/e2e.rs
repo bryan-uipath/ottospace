@@ -15007,8 +15007,9 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     let row = |o: &Otto, tab: u64, n: u64| at(o.control(&format!("talk:chat-ask:{tab}:{n}")), 0.5, 0.5);
 
     // Two questions: tabs, the cursor on the recommendation, nothing picked; the composer stays.
-    let first =
-        otto.wait_for("the page's question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-send").is_some()));
+    let first = otto.wait_for("the page's question card", |o| {
+        ask(o).filter(|a| a["rect"].is_array() && o.control_opt("talk:chat-ask-send").is_some())
+    });
     let shape = json!({"tabs": 2, "answered": 0, "tab": 0, "review": false, "multi": false, "rows": 4,
         "cursor": 1, "picked": [], "rec": 1, "missing": 0, "other": null, "submit": "Next", "more": 0});
     let mut drawn = first.clone();
