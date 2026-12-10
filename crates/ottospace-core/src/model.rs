@@ -5296,6 +5296,9 @@ pub struct Model {
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
     #[serde(skip)]
     palette_over_talk: bool,
+    /// The key reference was opened over the conversation with the keyboard: closing it gives it back.
+    #[serde(skip)]
+    keys_over_talk: bool,
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
@@ -5709,6 +5712,7 @@ impl Default for Model {
             recent_files: Vec::new(),
             inspector: None,
             palette_over_talk: false,
+            keys_over_talk: false,
             installed: (Vec::new(), Vec::new()),
             confirm: None,
             clip: None,
@@ -8684,10 +8688,16 @@ impl Model {
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
+                    self.keys_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                     self.leave(effects);
+                } else {
+                    self.keys_closed(effects);
                 }
             }
-            Action::CloseKeys => self.keys = false,
+            Action::CloseKeys => {
+                self.keys = false;
+                self.keys_closed(effects);
+            }
             Action::QuickLookOpen { .. }
             | Action::QuickLookStep { .. }
             | Action::QuickLookClose
@@ -10244,6 +10254,13 @@ impl Model {
         self.chat_moves(&from, &to);
         if runs {
             effects.push(Effect::AgentMoved { from, to });
+        }
+    }
+
+    /// The key reference closed: the keyboard goes back into the conversation it was taken from.
+    fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
+        if std::mem::take(&mut self.keys_over_talk) {
+            self.talk_keys(true, effects);
         }
     }
 
@@ -23829,6 +23846,37 @@ mod tests {
         m.update(Action::ToggleKeys);
         m.update(Action::CloseKeys);
         assert!(!m.keys);
+    }
+
+    #[test]
+    fn closing_the_key_reference_gives_the_conversation_its_keyboard_back() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "t".into(),
+            priority: 3,
+            state: State::Running,
+            tab: None,
+            assign: Assign::default(),
+        });
+        let id = m.tasks.list[0].id;
+        m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        (m.talk, m.agents) =
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+        let keys = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.keys);
+        // ⌘/ takes it; ⌘/ again gives it back.
+        m.update(Action::ToggleKeys);
+        assert!(m.keys && !keys(&m));
+        m.update(Action::ToggleKeys);
+        assert!(!m.keys && keys(&m));
+        // Esc alike.
+        m.update(Action::ToggleKeys);
+        m.update(Action::CloseKeys);
+        assert!(!m.keys && keys(&m));
+        // Opened with the keyboard elsewhere: closing it gives the conversation none.
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::ToggleKeys);
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
     }
 
     #[test]
