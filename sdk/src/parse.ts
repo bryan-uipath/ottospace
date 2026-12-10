@@ -6,6 +6,7 @@ import type {
   ChatPage,
   PageStopped,
   ChatPageFoot,
+  ChatPageCard,
   ChatPageHead,
   CopyAsk,
   ExplorerShape,
@@ -1782,6 +1783,31 @@ function chatPage(value: unknown, at: string): ChatPage {
       calls: num(r.calls, `${at}.calls`),
       says: num(r.says, `${at}.says`),
       working: bool(r.working, `${at}.working`),
+      allowed: num(r.allowed, `${at}.allowed`),
+      denied: num(r.denied, `${at}.denied`),
+      quoted: num(r.quoted, `${at}.quoted`),
+      withdrawn: num(r.withdrawn, `${at}.withdrawn`),
+      stale: num(r.stale, `${at}.stale`),
+    };
+  };
+  const card = (value: unknown, at: string): ChatPageCard => {
+    const c = fields(value, at);
+    const note = (value: unknown, at: string) => {
+      const n = fields(value, at);
+      return { chars: num(n.chars, `${at}.chars`), keys: bool(n.keys, `${at}.keys`) };
+    };
+    return {
+      ticket: num(c.ticket, `${at}.ticket`),
+      icon: str(c.icon, `${at}.icon`),
+      allowable: bool(c.allowable, `${at}.allowable`),
+      cut: bool(c.cut, `${at}.cut`),
+      expanded: bool(c.expanded, `${at}.expanded`),
+      diff: bool(c.diff, `${at}.diff`),
+      claim: bool(c.claim, `${at}.claim`),
+      why: bool(c.why, `${at}.why`),
+      more: num(c.more, `${at}.more`),
+      note: orNull(note)(c.note, `${at}.note`),
+      rect: orNull(rect)(c.rect, `${at}.rect`),
     };
   };
   return {
@@ -1794,6 +1820,7 @@ function chatPage(value: unknown, at: string): ChatPage {
     echo: orNull(spread)(o.echo, `${at}.echo`),
     frames: orNull(spread)(o.frames, `${at}.frames`),
     head: orNull(chatPageHead)(o.head, `${at}.head`),
+    card: orNull(card)(o.card, `${at}.card`),
   };
 }
 

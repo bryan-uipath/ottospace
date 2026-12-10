@@ -1036,7 +1036,19 @@ export interface PageStopped {
 export interface ChatPage {
   on: boolean;
   ready: boolean;
-  rows: { groups: number; open: number; calls: number; says: number; working: boolean } | null;
+  /** Answered cards' rows by verdict (`quoted`: a Deny with words; `stale`: taken back mid-turn); never what they asked. */
+  rows: {
+    groups: number;
+    open: number;
+    calls: number;
+    says: number;
+    working: boolean;
+    allowed: number;
+    denied: number;
+    quoted: number;
+    withdrawn: number;
+    stale: number;
+  } | null;
   /** The composer it draws (slice 2), once sent: what docks on it, counted; never a word. */
   foot: ChatPageFoot | null;
   /** The user selected text in it: ⌘C asks it for the words. */
@@ -1048,6 +1060,24 @@ export interface ChatPage {
   frames: Spread | null;
   /** The task header it draws (mockup §7), once sent; never a word. */
   head: ChatPageHead | null;
+  /** The permission card over its composer (mockup §8.1); never its words. */
+  card: ChatPageCard | null;
+}
+
+export interface ChatPageCard {
+  ticket: number;
+  icon: string;
+  allowable: boolean;
+  cut: boolean;
+  expanded: boolean;
+  diff: boolean;
+  claim: boolean;
+  why: boolean;
+  more: number;
+  /** The Deny's words while written: their count, and whether keys go to them. */
+  note: { chars: number; keys: boolean } | null;
+  /** Test runs only. */
+  rect: Rect | null;
 }
 
 export interface ChatPageHead {

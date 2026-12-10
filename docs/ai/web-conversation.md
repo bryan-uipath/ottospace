@@ -125,8 +125,20 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   (Send now only with `queue_sends`), brief readout (`Brief`: ready, pending, stale with its age,
   failed), image chips, model chip, mic, Start/Resume, the done offer and unread count. Every
   ask about it is checked against what it shows (`ask`).
-- A waiting card (permission, question) keeps the native composer under the page. The page has no
-  btw: it is native only, behind `side_questions`.
+- **The permission card** (`chat_page::CardView`, mockup §8.1) docks over the page's composer,
+  which stays the page's while it waits; a question card still keeps the native composer. ↵ does
+  nothing on it (an Allow is never a reflex); `a`, `d`, `s`, `m` stay; Esc never denies. Deny with
+  a message is typed in the card (`Chat::note`), the composer's draft untouched. "Why it asks"
+  shows only what ottospace knows: a path outside the session's folders, or the same request
+  allowed earlier in the task; else no line. No "Allow always". A click is `Ask::Card`, checked
+  against the card on show (its ticket, a button it shows) and dispatched as the user's.
+- **An edit's change** is drawn from the card's own request (the payload Allow approves), and only
+  when it says all of it (Edit, MultiEdit, Write; no other field; plain text; nothing cut);
+  else the whole request is. The request scrolls in a bounded box: the buttons stay in view.
+- **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words), or
+  Withdrawn. One the agent took back while its turn runs is drawn stale (dashed, dim, one line),
+  a Withdrawn row at the turn's end.
+- The page has no btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
   (`Sent::shown`).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
@@ -277,7 +289,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | `chat-io-copy:` (an open call's input and output): `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; a diff has no Copy, natively neither |
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
 | `chat-stop` | stop the turn | 2 | e2e |
-| `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-details`, `chat-card-payload` | permission card | 3 | e2e |
+| `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-card-payload`, `deny-note`, `chat-deny-send` | permission card | 3, done (`chat-details` to add) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
 | `chat-ask*` (rows, tabs, send, decline, show all) | question card | 3 | e2e |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |
 | `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:` with thumbnails, `talk-start` done; attach, editor to add (no folder: the header shows it) | `the_page_composer_types_queues_and_sends_now`, `an_image_pasted_into_the_page_composer_shows_its_thumbnail` |
@@ -300,7 +312,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | esc | leave, or stop the turn while one runs | 2, native key | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌃G | draft in the editor (`EditorOpen`) | 2, native key; the page's composer says the editor has it | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
-| a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
+| a, d, s, m on a card | allow, deny, show all, deny with a message | 3, done (permission card) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does` |
 | ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
 | Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | ⌘ anything else | goes on to its binding | 2, native key | ⌘/: `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |

@@ -506,6 +506,14 @@ impl Workspace {
                 }
             }
             ("talk", "chat-deny-note", _) => Action::TalkDenyNote,
+            // The page's ↵ in a Deny's words: the Deny, with them; never a send of the composer.
+            ("talk", "chat-deny-send", _) => {
+                let chat = self.model.shown_chat().filter(|chat| chat.deny);
+                let Some(ticket) = chat.and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket) else {
+                    return true;
+                };
+                Action::TalkAnswer { allow: false, ticket }
+            }
             // The Decisions card's Skip and Later, as their clicks.
             ("decision", "skip" | "later", _) => {
                 let Some((task, ticket)) = self.model.decision_card() else {
