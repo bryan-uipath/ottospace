@@ -29,7 +29,7 @@ of its own.
   (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
   windowless pages paint transparent where the page does not); the window's background under it is
   the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
-  straight before its blend (the fork's `surface-premultiplied`), so glows and text edges keep their
+  straight before its blend (in the fork's `main`), so glows and text edges keep their
   brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
   `prefers-reduced-motion` stop the spinner, the shimmer, the caret's blink and every transition.
