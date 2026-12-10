@@ -117,7 +117,7 @@ pub enum Request {
     CycleTab {
         delta: i32,
     },
-    /// Selects the space at `index` on the top row (Workspace is 0), on the tab it showed last.
+    /// Selects the space at `index` on the top row (its first is 0; Home is off it: `open_space`), on the tab it showed last.
     SelectSpace {
         index: usize,
     },

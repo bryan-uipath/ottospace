@@ -717,7 +717,7 @@ const TITLED_SPACE: f32 = 150.;
 const MAX_SPACE: f32 = 220.;
 /// Narrower than this, a space not selected has no ×.
 const NARROW_SPACE: f32 = 100.;
-/// Home's item on the top row: a house.
+/// Home's house, over the welcome screen's heading.
 const HOME_ICON: &str = "icons/home.svg";
 /// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
 const FILL_ICONS: [&str; 2] = ["icons/fill-expand.svg", "icons/fill-collapse.svg"];
@@ -726,8 +726,6 @@ const BUG_ICON: &str = "icons/bug.svg";
 const BUG_KEY: &str = "cmd-ctrl-b";
 /// A space drawn as its badge alone: its icon.
 const BADGE_SPACE: f32 = 36.;
-/// Home's item: its 16-point house, 12 points either side, and its border.
-const HOME_SPACE: f32 = 41.;
 const TRAFFIC_LIGHTS: f32 = 80.;
 /// The narrowest a tab shrinks to when the strip is full: a few letters of its title and its ×.
 const MIN_TAB: f32 = 80.;
@@ -2770,6 +2768,7 @@ impl Workspace {
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step } => self.web.go(*pane, *step),
+                Effect::PageReload { pane } => self.page_reload(*pane),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -3270,6 +3269,7 @@ impl Workspace {
         if display::take_change() {
             self.displays_changed = Some(now);
             self.stall.displays_changed(now);
+            self.city_painter.displays_changed(now);
             trace::record("displays", serde_json::json!({ "count": display::all().len() }));
             event_log::event("displays", displays());
         }
@@ -4995,6 +4995,8 @@ impl Workspace {
             // Each hosted pane's title-bar crop in points (0: none).
             "crop": crop,
             "terminals": terminals,
+            // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
+            "page_stops": self.page_stops(),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -7239,7 +7241,7 @@ impl Workspace {
     /// A click on a pane body. An app pane goes live, then the click is replayed so it lands in
     /// the app (otherwise the first click is spent on the swap). Other panes just take focus.
     /// What a click on an app pane does is the core's `hosted::click` (`hosting` here).
-    fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn click_pane(&mut self, id: PaneId, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         // While a picture is annotated, a click on another pane is a capture of that one.
         if self.model.annotated().is_some_and(|material| material.pane != Some(id)) {
             self.error = self.capture_pane(Some(id), self.input, window, cx).err();
@@ -8922,7 +8924,11 @@ impl Workspace {
             self.web_body(id, url, cx)
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
-                Some(url) => self.web_body(id, &url, cx),
+                // Its renderer ended: why, and Reload after a crash.
+                Some(url) => match self.web.stopped(id) {
+                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    None => self.web_body(id, &url, cx),
+                },
                 None => {
                     div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
                 }
@@ -9221,25 +9227,22 @@ impl Workspace {
     ) -> impl IntoElement {
         let selected = self.model.space().clone();
         let shown = self.model.shown_spaces();
-        // As Chrome's tabs: Home is its icon alone; the others share the row evenly (`share`, up to
-        // `MAX_SPACE`), the selected at least `TITLED_SPACE`. Under `MIN_SPACE` a space not selected
+        // As Chrome's tabs: they share the row evenly (`share`, up to `MAX_SPACE`), the selected at
+        // least `TITLED_SPACE` (none on Home, which is off the row). Under `MIN_SPACE` a space not selected
         // is its icon alone, its title on hover; under `BADGE_SPACE` those that do not fit give way
         // to a count: the selected space always shows.
-        // Tabs in panes: the row is the selected workspace's header, Home's icon before it (⌘P switches).
+        // Tabs in panes: the row is the selected workspace's header (⌘P switches).
         let header = self.on(Feature::PaneTabs);
-        let others = shown.iter().filter(|space| !header && space.of != selected && space.of != Owner::Home).count();
+        let others = shown.iter().filter(|space| !header && space.of != selected).count();
         let titled = usize::from(selected != Owner::Home);
-        let selected_width = if room < HOME_SPACE + BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
-        let even = (room - HOME_SPACE) / (others + titled).max(1) as f32;
-        let share = if titled == 0 || even >= selected_width {
-            even
-        } else {
-            (room - HOME_SPACE - selected_width) / others.max(1) as f32
-        };
+        let selected_width = if room < BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
+        let even = room / (others + titled).max(1) as f32;
+        let share =
+            if titled == 0 || even >= selected_width { even } else { (room - selected_width) / others.max(1) as f32 };
         let share = share.clamp(BADGE_SPACE, MAX_SPACE).floor();
         let selected_width = selected_width.max(share);
         let compact = share < MIN_SPACE;
-        let fits = |n: usize| HOME_SPACE + titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
+        let fits = |n: usize| titled as f32 * selected_width + n as f32 * BADGE_SPACE <= room;
         let badges = if fits(others) { others } else { (0..others).rev().find(|n| fits(n + 1)).unwrap_or(0) };
         // An icon alone of a workspace says which: two letters, told apart (`talk::monograms`).
         let titles: Vec<String> =
@@ -9250,8 +9253,8 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .filter(|(_, space)| {
-                let keep = space.of == selected || space.of == Owner::Home || room_for > 0;
-                if keep && space.of != selected && space.of != Owner::Home {
+                let keep = space.of == selected || room_for > 0;
+                if keep && space.of != selected {
                     room_for -= 1;
                 }
                 keep
@@ -9288,12 +9291,12 @@ impl Workspace {
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
-            // As the header, Home's icon carries the dot of a space not drawn.
+            // As the header, it carries the dot of a space not drawn.
             let heard = (dots.contains(&ottospace_core::listen::Dot::Space(of.clone()))
-                || (header && dot_in_more && of == Owner::Home))
+                || (header && dot_in_more && of == selected))
                 .then(|| self.off_show_dot(format!("listen-dot:space:{place}"), cx).top(px(5.)).left(px(3.)));
             let on = of == selected;
-            let small = of == Owner::Home || (compact && !on);
+            let small = compact && !on;
             // A workspace's × closes it, Undo offered; another space's hides it.
             let closes = matches!(of, Owner::Workbook { .. });
             // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
@@ -9312,7 +9315,7 @@ Open the conversation (⌘⇧R)"
             .into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
-            // Home's house, a task's badge, a lone app's icon, a workbook's glyph; a session's chat
+            // A task's badge, a lone app's icon, a workbook's glyph; a session's chat
             // none. Which one is the core's (`Model::glyph`).
             let glyph = self.model.glyph(&of);
             let lead = match (&glyph, &of) {
@@ -9374,14 +9377,9 @@ Open the conversation (⌘⇧R)"
                     Some(lead.into_any_element())
                 }
                 (_, Owner::Session { .. }) if small => Some(div().child(letters[place].clone()).into_any_element()),
-                (Glyph::Home, _) => {
-                    let ink = if on { theme::TEXT } else { theme::MUTED };
-                    let house = svg().path(HOME_ICON).size(px(16.)).flex_none().text_color(rgb(ink));
-                    Some(house.into_any_element())
-                }
                 _ => None,
             };
-            let hide = (of != Owner::Home).then(|| {
+            let hide = (!header && !small && (on || share >= NARROW_SPACE)).then(|| {
                 div()
                     .id(("space-hide", place))
                     .flex_none()
@@ -9454,8 +9452,8 @@ Open the conversation (⌘⇧R)"
             div()
                 .id(("space", place))
                 .group("space")
-                // Home's is not carried: nothing goes before it. Nor one whose name is typed, nor the header's.
-                .when(of != Owner::Home && !renaming && !header, |d| {
+                // Not carried while its name is typed, nor the header.
+                .when(!renaming && !header, |d| {
                     d.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -9465,9 +9463,7 @@ Open the conversation (⌘⇧R)"
                 .h_full()
                 // Each its share of the row; the selected keeps its name (`selected_width`).
                 // Its name typed: room for it, as the selected's.
-                .when(of != Owner::Home && !(on && header), |d| {
-                    d.w(px(if on || renaming { selected_width } else { share }))
-                })
+                .when(!(on && header), |d| d.w(px(if on || renaming { selected_width } else { share })))
                 // Its title may be cut: whole on hover.
                 .tooltip({
                     let tip = tip.clone();
@@ -9475,15 +9471,14 @@ Open the conversation (⌘⇧R)"
                 })
                 .flex_none()
                 // Short of the room counted (`room` guesses the buttons'), the others give way, not the row's end.
-                .when(of != Owner::Home && !on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
+                .when(!on && !renaming, |d| d.flex_shrink().min_w(px(BADGE_SPACE)))
                 // The header's title gives way first.
                 .when(on && header, |d| d.flex_shrink().min_w_0())
                 .overflow_hidden()
                 .pl_3()
                 .pr_1()
-                // An icon alone, in the middle; Home's house as much room right as left. After `pr_1`, which would win.
+                // An icon alone, in the middle. After `pr_1`, which would win.
                 .when(small, |d| d.px_0().justify_center())
-                .when(of == Owner::Home, |d| d.px_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -9516,7 +9511,7 @@ Open the conversation (⌘⇧R)"
                 )
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
-                .children(hide.filter(|_| !header && !small && (on || share >= NARROW_SPACE)))
+                .children(hide)
                 // ⌘⌃1–9 select the first nine (`SpaceSelect`), as a click on one not selected.
                 .child(
                     self.controls.mark_key(
@@ -9571,6 +9566,15 @@ Open the conversation (⌘⇧R)"
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.dispatch(Action::SpaceCycle { delta: 1 }, this.input, window, cx);
                 }))
+        });
+        // As the header on Welcome nothing is drawn: the heard pane's dot stands alone.
+        let lone_dot = (header && dot_in_more && selected == Owner::Home).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .w(px(12.))
+                .h_full()
+                .child(self.off_show_dot("listen-dot:more".into(), cx).top(px(5.)).left(px(2.)))
         });
         // With one tab there is no second row: the agent chip is here, in room kept for it (`chip_reserve`).
         let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
@@ -9655,6 +9659,7 @@ Open the conversation (⌘⇧R)"
             .children(pr.take())
             .children(tail.take())
             .children(more)
+            .children(lone_dot)
             // The header's own controls, then the row's: a rule between.
             .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
             .child(new_space)
@@ -10882,7 +10887,7 @@ impl Workspace {
                 this.hide_space(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
-                this.dispatch(Action::SpaceSelect { index: 0 }, this.input, window, cx);
+                this.dispatch(Action::SpaceOpen { space: Owner::Home }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.dispatch(this.tab_step(1), this.input, window, cx);
@@ -11165,10 +11170,10 @@ impl Render for Workspace {
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;
-        // The chip whole only while Home and the selected space keep their room; else its badge alone.
+        // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
         let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140.;
-        let reserve = if whole <= free - HOME_SPACE - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
+        let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
         // round them, so they show through; while opaque, as one fill.

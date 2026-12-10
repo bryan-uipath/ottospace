@@ -437,7 +437,7 @@ impl Workspace {
             }
             ("task" | "home-row" | "home-node", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
-            ("agent-chip", _) => self.model.agent_chip().map(|chip| Action::SpaceClick { index: chip.space }),
+            ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {
                 if let Ok(index) = name.parse() {
                     self.hide_space(Some(index), window, cx);
@@ -581,6 +581,14 @@ impl Workspace {
                 Some(Action::ExplorerClick { pane: pane.parse().ok()?, row: row.parse().ok()? })
             }),
             ("explorer-ignored", _) => name.parse().ok().map(|pane| Action::ExplorerIgnored { pane }),
+            // A stopped page's Reload (`page-reload:talk`, `page-reload:3`).
+            ("page-reload", _) => {
+                let pane = if name == "talk" { Some(None) } else { name.parse().ok().map(Some) };
+                if let Some(pane) = pane {
+                    self.page_reload_press(pane, window, cx);
+                }
+                None
+            }
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

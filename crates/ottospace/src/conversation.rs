@@ -107,7 +107,7 @@ pub struct Look {
     /// Text selected in it (`chat_select`).
     pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
-    context: bool,
+    pub(crate) context: bool,
     /// The rows drawn last, to measure from (`Rows`).
     rows: std::cell::RefCell<Rows>,
 }
@@ -416,6 +416,13 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             }]
         }
         What::SubAgentEnd { id } => vec![Event::ToolEnd { id: id.clone(), failed: false, output: None }],
+        What::TaskNotice { status, summary } => {
+            let summary = summary.clone().unwrap_or_default();
+            match status {
+                Some(status) => vec![Event::SubtaskEnded { id: None, status: *status, summary }],
+                None => vec![Event::Note { text: summary }],
+            }
+        }
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
         What::Cwd { .. } => Vec::new(),
@@ -912,6 +919,10 @@ impl Workspace {
         if event.is_held && key == "enter" && chat.form().is_some() {
             return cx.stop_propagation();
         }
+        // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
+        if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
@@ -1139,6 +1150,14 @@ impl Workspace {
         let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        // Its page stopped (`web::PageStop`): why, in place of the conversation.
+        if self.chat_page_subject().as_ref() == Some(subject)
+            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
+        {
+            // The transcript's place only: its cards and composer stay native, the user's to answer.
+            let rows = self.page_stop_body(None, stop, cx);
+            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
+        }
         // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);
@@ -1183,7 +1202,7 @@ impl Workspace {
             // The page's header leaves the context dot's room under it (`head_strip`).
             let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
                 .map(|added| self.context_dot(subject, &key, added, cx));
-            let offer = (!drilled).then(|| self.done_offer_line(subject, cx)).flatten();
+            let offer = (!drilled).then(|| self.restart_line(subject, cx)).flatten();
             let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
             let foot = (offer.is_some() || unread.is_some())
                 .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
@@ -1319,7 +1338,7 @@ impl Workspace {
             .children(context.filter(|_| drilled.is_none()))
             .children(children)
             .child(self.drawer.texts.rows_end())
-            .children(drilled.is_none().then(|| self.done_offer_line(subject, cx)).flatten())
+            .children(drilled.is_none().then(|| self.restart_line(subject, cx)).flatten())
             .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
             .on_scroll_wheel(cx.listener({
                 let subject = subject.clone();
@@ -1350,8 +1369,9 @@ impl Workspace {
             &format!("chat:{key}"),
             Axis::Down,
             &scroll,
-            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then.
-            Fade { within: LATEST, ..Fade::to(theme::BACKGROUND) },
+            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then. In a
+            // see-through pane, as see-through (`city_behind`).
+            Fade { within: LATEST, through: self.talk_through(subject), ..Fade::to(theme::BACKGROUND) },
             !away,
             moved,
         );
@@ -1368,8 +1388,8 @@ impl Workspace {
     }
 
     /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
-    /// above, the opened brief floating over its foot, `under` below it, then the summary, the
-    /// card, the ended line and the composer. One place: both renderers get every part.
+    /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
+    /// composer. One place: both renderers get every part.
     fn chat_frame(
         &self,
         subject: &Subject,
@@ -1380,9 +1400,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = &chat.transcript;
-        // The opened brief floats over the transcript's foot, no taller than it (`brief_panel`).
+        // The open brief takes its own room under the transcript, which ends above it (`brief_panel`).
         let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows).children(brief);
+        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows);
         let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // As wide as the drawer, never wider: text wraps, code scrolls sideways.
         div()
@@ -1396,6 +1416,7 @@ impl Workspace {
             .children(watching)
             .children(over)
             .child(list)
+            .children(brief)
             .children(under)
             .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
@@ -2417,7 +2438,7 @@ impl Workspace {
     /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
     /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
     /// the foot never shifts.
-    /// A click on it opens the brief over the transcript (`brief_panel`); never by itself.
+    /// A new brief comes open under the transcript (`brief_panel`); a click folds or opens it.
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
@@ -2458,7 +2479,7 @@ impl Workspace {
         )
     }
 
-    /// The opened brief, over the transcript's foot, scrolling where taller: nothing moves. What it
+    /// The open brief, under the transcript, scrolling past half the drawer. What it
     /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
     fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let brief = self.model.brief(id)?;
@@ -2493,11 +2514,8 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
         let panel = div()
             .id("brief-panel")
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .max_h_full()
+            .flex_none()
+            .max_h(gpui::relative(0.5))
             .overflow_y_scroll()
             .p_3()
             .flex()
@@ -3116,23 +3134,14 @@ impl Workspace {
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
             // No task keeps a queue: ↵ goes into the turn.
-            _ if chat.transcript.turn.is_some() && subject.task().is_none() => (
-                "Write the next message",
-                if chat.armed { "esc again stops" } else { "↵ sends into the turn · esc esc stops" },
-            ),
+            _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
+                ("Write the next message", "↵ sends into the turn · esc stops")
+            }
             // ↵ queues; ⌘↵ sends now: into the turn, or after stopping it (the runner's capability).
-            _ if chat.transcript.turn.is_some() && self.model.send_now_stops(subject) => (
-                "Write the next message",
-                if chat.armed {
-                    "esc again stops"
-                } else {
-                    "↵ queues · ⌘↵ stops the turn and sends · esc esc stops"
-                },
-            ),
-            _ if chat.transcript.turn.is_some() => (
-                "Write the next message",
-                if chat.armed { "esc again stops" } else { "↵ queues · ⌘↵ sends now · esc esc stops" },
-            ),
+            _ if chat.transcript.turn.is_some() && self.model.send_now_stops(subject) => {
+                ("Write the next message", "↵ queues · ⌘↵ stops the turn and sends · esc stops")
+            }
+            _ if chat.transcript.turn.is_some() => ("Write the next message", "↵ queues · ⌘↵ sends now · esc stops"),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
@@ -3425,7 +3434,6 @@ impl Workspace {
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,
-                    "armed": chat.armed,
                     "away": look.is_some_and(|look| look.away),
                     // That the ended agent left details, and whether they show: never what they say.
                     "details": self.drawer.details.contains_key(&subject),
@@ -4074,7 +4082,14 @@ mod tests {
         use super::*;
         use ottospace_sessions::What;
         let file = [
-            (1_000, What::Words { user: true, text: ottospace_core::transcript::Text::new("made-up prompt") }),
+            (
+                1_000,
+                What::Words {
+                    user: true,
+                    text: ottospace_core::transcript::Text::new("made-up prompt"),
+                    images: Vec::new(),
+                },
+            ),
             (
                 2_000,
                 What::ToolStart {
@@ -4092,7 +4107,7 @@ mod tests {
         let month = 30 * 24 * 3_600_000;
         let mut t = ottospace_core::transcript::Transcript::default();
         for (at, what) in file {
-            for event in watched(&ottospace_sessions::Event { at, what }) {
+            for event in watched(&ottospace_sessions::Event { at, what }, false) {
                 t.fold(event, month);
             }
         }

@@ -141,19 +141,6 @@ impl Model {
         Some(Buttons { done: !ending, snooze })
     }
 
-    /// "Got what you needed? Snooze · ✓ Done" under the last reply: the shown conversation's agent
-    /// answered and idles, nothing waits on the user, and they have not begun to type.
-    pub fn done_offered(&self, subject: &Subject) -> bool {
-        let offered = self.finish(subject).is_some_and(|b| b.done) && !self.works(subject);
-        let Some(chat) = self.chat(subject).filter(|_| offered) else {
-            return false;
-        };
-        let t = &chat.transcript;
-        let quiet = t.live && t.turn.is_none() && t.cards.is_empty() && chat.draft.text().is_empty();
-        let said = t.items().rev().find(|item| matches!(item.entry, Entry::User { .. } | Entry::Assistant { .. }));
-        quiet && chat.queued.is_none() && said.is_some_and(|item| matches!(item.entry, Entry::Assistant { .. }))
-    }
-
     /// ⌘↵ in the conversation: its Done, while its agent idles. Mid-turn ⌘↵ sends now: a second
     /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
@@ -713,7 +700,6 @@ mod tests {
     fn done_on_an_idle_task_stops_its_agent_seals_it_and_undo_brings_it_back() {
         let mut m = idle();
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert!(m.done_offered(&ONE), "the quiet offer under the reply");
         assert_eq!((m.rail(), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1 }]);
@@ -764,7 +750,6 @@ mod tests {
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert_eq!(m.composer_button(), Some(Primary::Stop));
-        assert!(!m.done_offered(&ONE), "the offer waits for a reply");
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
@@ -921,17 +906,6 @@ mod tests {
             assert_eq!(m.refusal(&Action::TaskDone { id: 1 }, origin), Some(USERS_ALONE));
         }
         assert_eq!(m.refusal(&Action::TaskDone { id: 1 }, Origin::User), None);
-    }
-
-    #[test]
-    fn the_offer_line_goes_once_the_user_types_and_comes_back_after_the_next_reply() {
-        let mut m = idle();
-        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "and".into() } });
-        assert!(!m.done_offered(&ONE));
-        m.update(Action::TalkSend);
-        assert!(!m.done_offered(&ONE), "the agent at work");
-        replied(&mut m);
-        assert!(m.done_offered(&ONE));
     }
 
     /// Three tasks in one workspace: Done on the one in front folds the drawer, the next in front.
@@ -1605,6 +1579,23 @@ mod tests {
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
+    /// Its worktree removed outside ottospace (git, another agent): a new task in its workspace
+    /// starts from the repository, not the folder that is gone (task 207: "Not running").
+    #[test]
+    fn a_worktree_removed_elsewhere_is_no_new_tasks_folder() {
+        let mut m = in_its_worktree();
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "write docs".into() });
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+        // ↵: a new worktree of the repository, as from its own folder.
+        let effects = m.update(Action::ComposeEnter);
+        let repo = effects.iter().find_map(|effect| match effect {
+            Effect::AddWorktree { repo, .. } => Some(repo.as_str()),
+            _ => None,
+        });
+        assert_eq!(repo, Some("/code/app"), "{effects:?}");
+    }
+
     /// A task read from the tasks folder (maybe a shared notes repository) whose record names a
     /// worktree elsewhere: `root` and all, it is not trusted.
     fn planted(state: &str, removed: bool, path: &str, root: &str) -> Model {
@@ -1672,7 +1663,7 @@ mod tests {
         let mut m = in_the_checkout();
         m.update(Action::TaskDone { id: 1 });
         assert!(m.done_here());
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.done_here());
     }
 
@@ -1691,7 +1682,7 @@ mod tests {
         assert!(m.compose.is_some(), "the user's opens the box");
         // Not offered (another workspace on show): nothing, the user's too.
         m.update(Action::CloseCompose);
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::DoneNewTask);
         assert!(m.compose.is_none());
     }

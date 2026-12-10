@@ -263,6 +263,8 @@ impl Event {
                 | Event::MessageElsewhere
                 | Event::UserText { .. }
                 | Event::Text { .. }
+                | Event::SubtaskEnded { .. }
+                | Event::Note { .. }
                 | Event::WatchFromStart
                 | Event::CaughtUp
                 | Event::Recorded { .. }
@@ -834,6 +836,26 @@ pub struct Face {
     pub about: String,
     pub since: u64,
     pub ended: Option<u64>,
+}
+
+/// The most faces the header shows; the rest are its `+n`.
+pub const FACES: usize = 3;
+
+impl Face {
+    /// Its type's first letter, as its face shows it.
+    pub fn letter(&self) -> String {
+        self.kind.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+    }
+
+    /// What it is (`Explore · Find every caller`) and its state at `now` (`running · 4s`).
+    pub fn said(&self, now: u64) -> (String, String) {
+        let (state, from) = match self.ended {
+            None => ("running", self.since),
+            Some(at) => ("done", at),
+        };
+        let time = crate::progress::duration(now.saturating_sub(from));
+        (format!("{} · {}", self.kind, self.about), format!("{state} · {time}"))
+    }
 }
 
 /// A sub-agent at work, for the code city: its call's id, the station of its newest running
@@ -2464,6 +2486,10 @@ mod tests {
             gist: None,
         };
         assert!(start(diff.clone()).shows_when_watched());
+        // A background agent's end (a session file's `<task-notification>`): its note shows.
+        let ended = Event::SubtaskEnded { id: None, status: Status::Completed, summary: Text::default() };
+        assert!(ended.shows_when_watched());
+        assert!(Event::Note { text: Text::default() }.shows_when_watched());
         t.fold(start(diff.clone()), 1);
         t.fold(start(None), 2);
         let kept: Vec<Option<&Diff>> = t

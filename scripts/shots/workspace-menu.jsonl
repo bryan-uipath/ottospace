@@ -3,10 +3,10 @@
 {"click":"top:new_workspace"}
 {"click":"top:new_workspace"}
 {"shot":"row"}
-{"hover":"space:1","at":[0.5,0.5]}
+{"hover":"space:0","at":[0.5,0.5]}
 {"shot":"tip"}
 {"click":"space-menu:2"}
 {"shot":"menu"}
 {"cmd":"key","keys":"escape","as":"user"}
-{"click":"space-hide:2"}
+{"click":"space-hide:1"}
 {"shot":"closed"}

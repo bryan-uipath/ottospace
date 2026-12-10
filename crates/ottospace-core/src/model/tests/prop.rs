@@ -25,7 +25,7 @@ use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::reorder::{Reorder, ReorderItem};
-use crate::model::web::WebStep;
+use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -283,7 +283,7 @@ impl Gen<'_> {
             0 => ReorderItem::Project { path: self.project_path() },
             _ => {
                 let shown: Vec<Owner> = self.m.shown_spaces().iter().map(|space| space.of.clone()).collect();
-                let of = if self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
+                let of = if shown.is_empty() || self.rng.one_in(4) { self.owner() } else { self.rng.pick(&shown) };
                 ReorderItem::Space { of }
             }
         }
@@ -1433,6 +1433,16 @@ const MAKERS: &[Make] = &[
     |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
         Action::WebStep { pane: g.pane(), step }
+    },
+    |g| {
+        let ends = [
+            RendererEnd::Exited(WEBRTC_EXIT),
+            RendererEnd::Exited(1),
+            RendererEnd::Killed(9),
+            RendererEnd::Crashed(11),
+        ];
+        let pane = if g.rng.coin() { None } else { Some(g.pane()) };
+        Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
     },
     |g| {
         let urls = ["https://example.com/b", "about:blank", "javascript:x", "file:///etc/passwd"];
@@ -3371,7 +3381,7 @@ fn check_filed(m: &Model) -> Result<(), String> {
 
 /// The workbooks are by name, or each has its own place, in order: none lost or doubled by a drag;
 /// the top row in that order.
-/// A drag in flight carries a row listed or a space shown (not Home's), to a place among them.
+/// A drag in flight carries a row listed or a space shown, to a place among them.
 fn check_reorder(m: &Model) -> Result<(), String> {
     let orders: Vec<Option<u32>> = m.workbooks.list.iter().map(|book| book.order).collect();
     let by_name = orders.iter().all(Option::is_none);
@@ -3393,7 +3403,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     let len = match item {
         ReorderItem::Space { of } => {
             let shown = m.shown_spaces().iter().any(|space| space.of == *of);
-            ensure!(shown && *of != Owner::Home && *to >= 1, "a drag carries space {of:?} to {to}");
+            ensure!(shown, "a drag carries space {of:?} to {to}");
             m.shown_spaces().len()
         }
         ReorderItem::Repo { path } => {
@@ -3642,7 +3652,6 @@ fn check(m: &Model) -> Result<(), String> {
         }
         // A watched transcript is read-only: no turn to stop.
         ensure!(t.live || t.turn.is_none(), "{subject:?} has a turn and no agent");
-        ensure!(!chat.armed || t.turn.is_some(), "{subject:?} waits for a second Esc with no turn");
         // Built from a file: another program's (read-only) or a task's past, never both, never live.
         ensure!(!t.past || (!t.watched && !t.live && subject.task().is_some()), "{subject:?} is past and more");
         // A message's image is kept while it shows: its file is not dropped under it.
@@ -3783,7 +3792,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.talk
     );
     if let Some(chip) = &chip {
-        let its = m.shown_spaces().get(chip.space).map(|space| &space.of);
+        let its = chip.space.map_or(Some(&Owner::Home), |at| m.shown_spaces().get(at).map(|space| &space.of));
         ensure!(
             Some(&chip.task) == m.space_subject(m.space()).as_ref(),
             "the agent chip is not the selected space's: {chip:?}"
@@ -7423,6 +7432,15 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
+                Effect::PageReload { pane } => {
+                    let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
+                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    let ours = pane.is_none_or(|id| {
+                        matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
+                    });
+                    ensure!(ours, "pane {pane:?}, no page of ours, reloaded");
+                }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
@@ -8045,6 +8063,7 @@ fn code(sent: &Envelope) -> String {
         "Saved",
         "ScreenWindow",
         "Arm",
+        "PageStop",
         "Anchored",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
@@ -8098,6 +8117,7 @@ fn code(sent: &Envelope) -> String {
         ("read", "crate::viewer::Read"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
         ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -8738,6 +8758,39 @@ fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
         Action::ToggleVisual.into(),
         set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
             .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Tabs in panes, in Decisions: the user's drop of a task's conversation pane beside another closed
+/// it (Decisions shows one), after the step's check for emptied task spaces; its space stayed open
+/// and empty (seed 149).
+#[test]
+fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let ask = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        set_features(&["routines", "ax_mode", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::RowSnooze { id: 1, until: 0 }.into(),
+        Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
     ])
     .unwrap();
 }
@@ -10721,7 +10774,7 @@ fn seed_983_a_clients_hide_leaves_the_close_question_to_the_user() {
     let running = |pane| Running { pane, program: None, background: false };
     replay(&[
         by(Origin::User, Action::Open { kind: slack(3), axis: Axis::Right, beside: None }),
-        by(Origin::User, Action::SpaceHideAsked { index: Some(1), running: (1..5).map(running).collect() }),
+        by(Origin::User, Action::SpaceHideAsked { index: Some(0), running: (1..5).map(running).collect() }),
         by(Origin::Socket, Action::SpaceHide { index: None }),
     ])
     .unwrap();
@@ -10764,7 +10817,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
         Action::SelectTab { index: 1 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         restore_tasks("[]", 4294967295).sent_by(Origin::System),
-        Action::SpaceHideAsked { index: Some(1), running: vec![] }.into(),
+        Action::SpaceHideAsked { index: Some(0), running: vec![] }.into(),
         by(
             Origin::System,
             Action::OpenFile {
@@ -10974,7 +11027,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
         by(Origin::System, Action::ListenFixture),
         Action::ListenStart { source: crate::listen::Source::Pane(3), mic: false, id: "t2".into(), at: 0 }.into(),
         by(Origin::System, Action::ToggleKeys),
-        Action::SpaceHide { index: Some(1) }.into(),
+        Action::SpaceHide { index: Some(0) }.into(),
         by(Origin::Socket, Action::Tick { now: 60000 }),
     ])
     .unwrap();
@@ -11804,7 +11857,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         }
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
-        Action::SpaceHideAsked { index: Some(1), running: vec![] }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: Some(0), running: vec![] }.sent_by(Origin::User),
         set_features(&["ax_mode"]).sent_by(Origin::User),
     ])
     .unwrap();
@@ -12366,7 +12419,7 @@ fn seed_43_a_rail_click_beside_a_captures_box_opens_the_section() {
             images: false,
         }
         .sent_by(Origin::User),
-        Action::SpaceSelect { index: 0 }.sent_by(Origin::System),
+        Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::System),
         Action::ToggleSection { section: Section::Marks }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -12477,7 +12530,7 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
-        Action::SpaceSelect { index: 0 }.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::User),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
         set_features(&["place_box", "ax_mode", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
         Action::Adopt { kind: Kind::File { path: "/w/app/README.md".into() }, beside: None, seen: None }.sent_by(Origin::User),
@@ -12524,4 +12577,32 @@ fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
     assert_eq!(kind(2), Some(Kind::Empty));
     let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: 2 }).map(|pane| pane.id);
     assert!(inspector.is_some_and(|id| id != 2), "no inspector of pane 2 beside it: {inspector:?}");
+}
+
+/// Seed 408: a session looked at over Home, Home off the row, had no agent chip: it named no place.
+#[test]
+fn seed_408_a_session_over_home_has_its_agent_chip() {
+    let found = |id: &str, last| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last),
+        len: None,
+        active: id == "s1",
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999000), found("s2", 5)], day: 0 }.sent_by(Origin::User),
+        Action::SessionOpen { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+        Action::SessionHide { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }

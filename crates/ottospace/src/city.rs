@@ -924,9 +924,11 @@ pub struct Drawn {
     pictures: HashMap<Key, Made>,
     /// Sent to the picture's thread and not answered yet: never sent twice.
     sent: HashSet<Key>,
-    /// Why a picture could not be made (no GPU, a failed render): never asked for again. Its
-    /// places draw the lattice.
+    /// Why a picture could not be made (no GPU, a failed render): not asked for again until a
+    /// failed GPU may open again (`Backoff`). Its places draw the lattice.
     failed: HashMap<Key, String>,
+    /// The GPU's opens seen (`Painter::retry`).
+    opens_seen: u64,
     places: HashMap<Floor, Place>,
     renders: usize,
     paints: usize,
@@ -990,7 +992,8 @@ pub(crate) struct LiveStats {
 
 /// Renders pictures on a thread of its own, the newest each place asked for only (a camera or a
 /// size that moved on is skipped: `latest_each`). The GPU is opened at the first, or before it
-/// (`warm`), and kept; none (or `OTTOSPACE_CITY_NO_GPU` in a test run) and every picture fails.
+/// (`warm`), and kept; none (or `OTTOSPACE_CITY_NO_GPU` in a test run) and every picture fails
+/// until it opens again (`Backoff`). A device lost is opened anew.
 pub struct Painter {
     /// Rung for each picture made: the main thread takes it at once (`Bell::rung`), not at the
     /// loop's next tick, so a turn's picture is painted on the next frame.
@@ -1001,6 +1004,11 @@ pub struct Painter {
     pub(crate) live: LiveTargets,
     pub(crate) stats: Arc<LiveStats>,
     gpu: Locked<Option<Result<Gpu, String>>>,
+    /// When a GPU that failed to open opens again. Its own lock, held only briefly: the main
+    /// thread takes it.
+    backoff: Locked<Backoff>,
+    /// The device was lost (`Gpu::on_lost`): the next picture opens a new one.
+    lost: Arc<std::sync::atomic::AtomicBool>,
     /// The GPU's early opening was started (`warm`): once, never waited on.
     warming: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1008,27 +1016,153 @@ pub struct Painter {
 /// Owned by the picture's thread and, while it opens the GPU early, the warming one.
 type Locked<T> = Arc<std::sync::Mutex<T>>;
 
-/// The GPU, opened and warmed (`Gpu::new`, `Gpu::warm`); or why not. A panic opening it is a
-/// failure, never a poisoned lock.
-fn open_gpu() -> Result<Gpu, String> {
-    let refused = std::env::var_os("OTTOSPACE_E2E").and(std::env::var_os("OTTOSPACE_CITY_NO_GPU"));
-    if refused.is_some() {
-        return Err("no GPU (test)".into());
-    }
-    let gpu = std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| Err("opening the GPU panicked".into()))?;
-    gpu.warm();
-    Ok(gpu)
+/// A failed open's first wait, doubled at each failure after it, to `RETRY_MOST`.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MOST: Duration = Duration::from_secs(300);
+
+/// When a GPU that failed to open is opened again: 5 s after, doubling to 5 min; at once after
+/// the displays change. Only a picture asked for opens it.
+#[derive(Default)]
+pub(crate) struct Backoff {
+    /// Failed opens since the last that opened.
+    tries: u32,
+    /// Failures since the last display change: the wait doubles with them.
+    doubled: u32,
+    /// None: it may open now.
+    next: Option<Instant>,
+    /// The displays' last change.
+    displays: Option<Instant>,
+    /// Opens that opened: a failure cached before one is stale.
+    opens: u64,
 }
 
-/// The GPU's lock, whatever panicked while another held it.
-fn lock_gpu(gpu: &Locked<Option<Result<Gpu, String>>>) -> std::sync::MutexGuard<'_, Option<Result<Gpu, String>>> {
-    gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+impl Backoff {
+    /// Whether a failed GPU may open again at `now`. None failed: no.
+    pub(crate) fn due(&self, now: Instant) -> bool {
+        self.tries > 0 && self.next.is_none_or(|at| now >= at)
+    }
+
+    /// An open, started when the displays had last changed at `since`, failed at `now`: the tries
+    /// so far. A display change while it ran keeps the next at once.
+    fn failed(&mut self, now: Instant, since: Option<Instant>) -> u32 {
+        let wait = RETRY_FIRST.saturating_mul(1 << self.doubled.min(16)).min(RETRY_MOST);
+        let next = (self.displays == since).then_some(now + wait);
+        (self.tries, self.doubled, self.next) = (self.tries + 1, self.doubled + 1, next);
+        self.tries
+    }
+
+    fn opened(&mut self) {
+        (self.tries, self.doubled, self.next, self.opens) = (0, 0, None, self.opens + 1);
+    }
+
+    /// The displays changed at `now`: a failed GPU opens at the next picture, its wait from 5 s again.
+    pub(crate) fn displays_changed(&mut self, now: Instant) {
+        (self.doubled, self.next, self.displays) = (0, None, Some(now));
+    }
+}
+
+/// Opens the GPU's lock or the backoff's, whatever panicked while another held it.
+fn lock<T>(locked: &Locked<T>) -> std::sync::MutexGuard<'_, T> {
+    locked.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// wgpu's words for the log: its first line, ASCII, at most 200 chars. They name backends,
+/// features and limits, never a path or anything of the user's.
+fn words(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    line.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(200).collect()
+}
+
+/// Opens made in this run, for `OTTOSPACE_CITY_NO_GPU=<n>`.
+static OPENS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A test run's refusal (`OTTOSPACE_CITY_NO_GPU`): a number above 1 fails the first that many
+/// opens; any other value, every one.
+fn refused() -> bool {
+    let n = OPENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Some(value) = std::env::var_os("OTTOSPACE_E2E").and(std::env::var_os("OTTOSPACE_CITY_NO_GPU")) else {
+        return false;
+    };
+    value.to_str().and_then(|v| v.parse::<u32>().ok()).filter(|first| *first > 1).is_none_or(|first| n <= first)
+}
+
+/// The GPU, opened and warmed (`Gpu::new`, `Gpu::warm`); or why not, logged (`city_gpu_failed`)
+/// at a streak's 1st, 2nd, 4th.. failure. A panic opening it is a failure, never a poisoned lock.
+fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>) -> Result<Gpu, String> {
+    let since = lock(backoff).displays;
+    let opened = if refused() {
+        Err(crate::city_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
+    } else {
+        std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| {
+            Err(crate::city_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
+        })
+    };
+    let now = Instant::now();
+    let mut backoff = lock(backoff);
+    let no = match opened {
+        Ok(gpu) => {
+            backoff.opened();
+            drop(backoff);
+            lost.store(false, std::sync::atomic::Ordering::Relaxed);
+            let flag = lost.clone();
+            // `Destroyed` is a `Gpu` of ours dropped: no loss.
+            gpu.on_lost(move |reason, said| {
+                if reason == wgpu::DeviceLostReason::Unknown {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    crate::event_log::event("city_gpu_lost", serde_json::json!({ "error": words(&said) }));
+                }
+            });
+            gpu.warm();
+            return Ok(gpu);
+        }
+        Err(no) => no,
+    };
+    let tries = backoff.failed(now, since);
+    let display_ms = backoff.displays.map(|at| now.duration_since(at).as_millis() as u64);
+    // The log's write waits for its file: not while the main thread may wait for this lock.
+    drop(backoff);
+    if tries.is_power_of_two() {
+        let info = no.adapter.as_ref();
+        crate::event_log::event(
+            "city_gpu_failed",
+            serde_json::json!({
+                "stage": no.stage,
+                "error": words(&no.error),
+                "adapter": info.map(|i| words(&i.name)),
+                "backend": info.map(|i| i.backend.to_str()),
+                "device_type": info.map(|i| format!("{:?}", i.device_type)),
+                "driver": info.map(|i| words(&i.driver)),
+                "tries": tries,
+                "display_ms": display_ms,
+            }),
+        );
+    }
+    Err(no.to_string())
+}
+
+/// Drops the GPU held if it was lost, or failed and its wait is over (`Backoff`), and opens one
+/// if none is held: whether it opened one, and the GPU held.
+fn reopen<'a>(
+    slot: &'a mut Option<Result<Gpu, String>>,
+    backoff: &Locked<Backoff>,
+    lost: &Arc<std::sync::atomic::AtomicBool>,
+) -> (bool, &'a Result<Gpu, String>) {
+    let stale = match slot {
+        Some(Ok(_)) => lost.swap(false, std::sync::atomic::Ordering::Relaxed),
+        Some(Err(_)) => lock(backoff).due(Instant::now()),
+        None => true,
+    };
+    if stale {
+        *slot = None;
+    }
+    (stale, slot.get_or_insert_with(|| open_gpu(backoff, lost)))
 }
 
 impl Painter {
     pub fn new() -> Self {
         let gpu: Locked<Option<Result<Gpu, String>>> = Arc::default();
-        let held = gpu.clone();
+        let (backoff, lost) = (Locked::<Backoff>::default(), Arc::<std::sync::atomic::AtomicBool>::default());
+        let (held, backoff_held, lost_held) = (gpu.clone(), backoff.clone(), lost.clone());
         // The layouts made and their colours, by what they depend on, the newest last: a rise's
         // frames and a camera's moves lay one out once (two places of one checkout, two sizes).
         let mut last: Layouts = Vec::new();
@@ -1044,8 +1178,12 @@ impl Painter {
         let (jobs, made) = latest_each(
             |job: &PaintJob| job.0,
             move |(floor, key, plan, asked): &PaintJob| {
-                let mut gpu = lock_gpu(&held);
-                let opened = gpu.get_or_insert_with(open_gpu);
+                let mut gpu = lock(&held);
+                let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
+                // A new GPU makes its own surfaces.
+                if fresh {
+                    surfaces.clear();
+                }
                 // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
                 let picture = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     opened.as_ref().map_err(Clone::clone).and_then(|gpu| {
@@ -1102,7 +1240,7 @@ impl Painter {
                 ring.ring();
             },
         );
-        Self { bell, jobs, made, live, stats, gpu, warming: Arc::default() }
+        Self { bell, jobs, made, live, stats, gpu, backoff, lost, warming: Arc::default() }
     }
 
     /// Opens the GPU on a thread of its own, if not yet: a city on show asks before its first
@@ -1110,9 +1248,24 @@ impl Painter {
     /// Never waits: the main thread takes no lock the picture's thread holds while it renders.
     pub fn warm(&self) {
         if !self.warming.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            let gpu = self.gpu.clone();
-            std::thread::spawn(move || drop(lock_gpu(&gpu).get_or_insert_with(open_gpu)));
+            let (gpu, backoff, lost) = (self.gpu.clone(), self.backoff.clone(), self.lost.clone());
+            std::thread::spawn(move || {
+                lock(&gpu).get_or_insert_with(|| open_gpu(&backoff, &lost));
+            });
         }
+    }
+
+    /// The displays changed: a GPU that failed opens at the next picture.
+    pub(crate) fn displays_changed(&self, now: Instant) {
+        lock(&self.backoff).displays_changed(now);
+    }
+
+    /// Whether pictures that failed are asked for again: a failed GPU may open again, the device
+    /// was lost, or a GPU opened since `seen` opens (a failure that came before it is stale).
+    fn retry(&self, now: Instant, seen: &mut u64) -> bool {
+        let backoff = lock(&self.backoff);
+        let opened = std::mem::replace(seen, backoff.opens) != backoff.opens;
+        backoff.due(now) || opened || self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -1645,6 +1798,12 @@ impl Workspace {
             }
         }
         drawn.failed.retain(|key, _| used.iter().any(|used| used.standing() == *key));
+        // A GPU that failed to open is tried again once its wait is over, a lost one at once: its
+        // places ask again.
+        if self.city_painter.retry(Instant::now(), &mut drawn.opens_seen) && !drawn.failed.is_empty() {
+            drawn.failed.clear();
+            redraw = true;
+        }
         let retired = std::mem::take(&mut drawn.retired);
         drop(drawn);
         for image in retired {
@@ -3812,6 +3971,38 @@ fn beacon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays
+    /// change, the wait from 5 s again; never while none failed.
+    #[test]
+    fn a_failed_gpu_opens_again_after_a_doubling_wait_or_a_display_change() {
+        let (mut b, t) = (Backoff::default(), Instant::now());
+        let s = Duration::from_secs;
+        assert!(!b.due(t), "none failed");
+        assert_eq!(b.failed(t, b.displays), 1);
+        assert!(!b.due(t + s(4)) && b.due(t + s(5)));
+        assert_eq!(b.failed(t + s(5), b.displays), 2);
+        assert!(!b.due(t + s(14)) && b.due(t + s(15)));
+        let mut at = t + s(15);
+        for _ in 0..10 {
+            b.failed(at, b.displays);
+            at += s(301);
+        }
+        assert_eq!(b.next, Some(at - s(301) + RETRY_MOST), "capped");
+        b.displays_changed(at);
+        assert!(b.due(at), "at once");
+        b.failed(at, b.displays);
+        assert!(!b.due(at + s(4)) && b.due(at + s(5)), "from 5 s again");
+        assert_eq!(b.tries, 13, "tries go on across a display change");
+        // The displays change while an open runs: its failure keeps the next at once.
+        let since = b.displays;
+        b.displays_changed(at + s(1));
+        b.failed(at + s(2), since);
+        assert!(b.due(at + s(2)), "a change during the open");
+        b.opened();
+        assert!(!b.due(at + s(600)));
+        assert_eq!(b.opens, 1, "a failure cached before is stale");
+    }
 
     /// A checkout's folders left out (built in, and the setting's) are not in its plan, nor
     /// counted: the plan is as if they were never there.

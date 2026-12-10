@@ -642,7 +642,7 @@ mod tests {
         m.update(Action::Sneak { targets: Vec::new() });
         assert!(m.row_menu().is_some());
         // Its workspace off the row (a client's ×): closed.
-        m.update(Action::SpaceHide { index: Some(1) }.sent_by(Origin::Socket));
+        m.update(Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket));
         assert_eq!(m.row_menu(), None);
     }
 
@@ -769,7 +769,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::WorkbookNew { uid: UID.into() });
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::ToggleVisual);
         assert!(m.visual.is_some());
         m.update(open(MenuOf::Space(1), true));

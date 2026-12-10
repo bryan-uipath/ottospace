@@ -316,7 +316,9 @@ Design note: `docs/ai/attention/plan.md`.
     city's camera is in flight); `counts.city_frames`: frames a camera's reset asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
     Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
-    `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays.
+    `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
+    number above 1 fails only the first that many opens (`=2`), logged as `city_gpu_failed` (a streak's 1st, 2nd, 4th..);
+    a `display_change` opens it again at the next picture, not after its backoff.
   - State fields `keys_known` (the ids of the key bindings the user knows) and `key_reference`
     (while ⌘/ shows: its groups' row ids, the known ids, whether Known is open, its header's
     rect). Null outside a test run: what the user's keys are used for is never on the socket.
@@ -413,6 +415,15 @@ Design note: `docs/ai/attention/plan.md`.
   (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
+- `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `e2e-web.yml` alone): the runner cannot
+  draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
+  (`slow_page`). Unset, 60 Hz's limits hold.
+- `OTTOSPACE_E2E_WEBRTC_STAYS` (read only under `OTTOSPACE_E2E`, by the web helper): a page of ours'
+  renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
+  the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
+  (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
+  unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
+  (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page against the native drawer
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`

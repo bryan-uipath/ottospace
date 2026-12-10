@@ -375,7 +375,7 @@ pub struct Foot {
     pub placeholder: String,
     /// The placeholder is the suggested reply: ⇥ takes it.
     pub ghost: bool,
-    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc esc stops".
+    /// What the keys do now, e.g. "↵ queues · ⌘↵ sends now · esc stops".
     pub hint: String,
     /// The user's editor has the draft: what the composer says instead.
     pub editing: Option<String>,
@@ -396,7 +396,7 @@ pub struct Foot {
     pub btw: bool,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
-    /// Under the last reply: "Got what you needed?" and its buttons, or a usage limit's way on.
+    /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
     /// Lines from the agent no rule reads: how many, and their kinds for the hover.
     pub unread: Option<(usize, String)>,
@@ -404,12 +404,10 @@ pub struct Foot {
     pub unread_open: bool,
 }
 
-/// The offer line (`done_offer_line`): which of its links show.
+/// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
-    pub done: bool,
-    pub snooze: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -565,8 +563,50 @@ pub struct Head {
     pub pulled: bool,
     /// Room under it for the native strip drawn over the page (the context dot).
     pub strip: bool,
-    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station and time.
+    /// Collapsed (⌘⇧A, `Model::dial_collapsed`): one row, the LED, title, station, time, Snooze and Done.
     pub collapsed: bool,
+    /// The sub-agents' faces under the readout (`faces`).
+    pub faces: Option<Faces>,
+}
+
+/// The faces row, as the native one (`talk:face:N`): the first `FACES` of `Transcript::faces`,
+/// how many more (`+n`), and all of them while its list is open (`Chat::switcher`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Faces {
+    pub shown: Vec<FaceChip>,
+    pub more: usize,
+    pub list: Option<Vec<FaceChip>>,
+}
+
+/// A face: its call's id (a click names it: one moved since is refused), its letter, dimmed once
+/// done; what it is and its state, its hover and list row.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FaceChip {
+    pub id: String,
+    pub letter: String,
+    pub running: bool,
+    pub what: String,
+    pub when: String,
+}
+
+/// The agent's own sub-agents' faces at `now`; none while none runs or the readout is collapsed.
+pub fn faces(t: &Transcript, switcher: bool, collapsed: bool, now: u64) -> Option<Faces> {
+    if collapsed {
+        return None;
+    }
+    let all = t.faces(None);
+    if all.is_empty() {
+        return None;
+    }
+    let chip = |face: &transcript::Face| {
+        let (what, when) = face.said(now);
+        FaceChip { id: face.id.clone(), letter: face.letter(), running: face.ended.is_none(), what, when }
+    };
+    Some(Faces {
+        shown: all.iter().take(transcript::FACES).map(chip).collect(),
+        more: all.len().saturating_sub(transcript::FACES),
+        list: switcher.then(|| all.iter().map(chip).collect()),
+    })
 }
 
 /// Where its agent works: the repository's name, the path inside it, the checkout's pull request
@@ -735,7 +775,7 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
 }
 
 /// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
-/// pull request; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
+/// pull request, a face, `+n` and its list's rows; and the parts it reports for tests (`head`, `matrix`, `strip`), never pressed.
 fn head_control(head: &Head, name: &str) -> bool {
     match name {
         "head" | "matrix" | "dial" => true,
@@ -744,8 +784,21 @@ fn head_control(head: &Head, name: &str) -> bool {
         "view-chat" | "view-terminal" => head.view.is_some(),
         "talk-wide" | "talk-close" => head.drawer,
         "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
+        "faces-more" => head.faces.as_ref().is_some_and(|faces| faces.more > 0),
+        _ if name.starts_with("face:") || name.starts_with("switch:") => head_face(head, name).is_some(),
         _ => head.controls.iter().any(|control| control.id == name),
     }
+}
+
+/// The face `face:N` or list row `switch:N` names, on show.
+fn head_face<'a>(head: &'a Head, name: &str) -> Option<&'a FaceChip> {
+    let faces = head.faces.as_ref()?;
+    let (of, n) = match name.split_once(':')? {
+        ("face", n) => (&faces.shown, n),
+        ("switch", n) => (faces.list.as_ref()?, n),
+        _ => return None,
+    };
+    of.get(n.parse::<usize>().ok()?)
 }
 
 /// The most bytes of one message from the page.
@@ -809,7 +862,7 @@ pub enum Ask {
     Model,
     Btw,
     Start,
-    /// The offer line's links: `offer-done`, `offer-snooze`, `offer-restart`.
+    /// The offer line's link: `offer-restart`.
     Offer(&'static str),
     /// A press in the composer: the keyboard to it.
     Keys,
@@ -1012,8 +1065,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("offer") => {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
-                Some("done") if offer.done => Ok(Ask::Offer("offer-done")),
-                Some("snooze") if offer.snooze => Ok(Ask::Offer("offer-snooze")),
                 Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
                 _ => Err("not the offer's".into()),
             }
@@ -1043,11 +1094,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄ shows; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || name == "dial")
+                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
-            (pressable && head_control(head, name))
+            // A face or list row names its sub-agent too: one that moved since it was drawn is refused.
+            let face = head_face(head, name);
+            let moved = face.is_some_and(|face| value["face"].as_str() != Some(face.id.as_str()));
+            (pressable && !moved && head_control(head, name))
                 .then(|| Ask::Head(name.to_string()))
                 .ok_or_else(|| "not a header control on show".into())
         }
@@ -1171,8 +1225,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
     let brief = foot.brief.as_ref();
     match name {
         "field" | "composer" | "caret" | "dock" => true,
-        "offer-done" => foot.offer.is_some_and(|o| o.done),
-        "offer-snooze" => foot.offer.is_some_and(|o| o.snooze),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
@@ -1231,7 +1283,7 @@ mod tests {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
         let press = Ask::Press { at: 0, count: 1, shift: false };
-        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-done")] {
+        for act in [press, Ask::QueueNow, Ask::Keys, Ask::Head("talk-done".into()), Ask::Offer("offer-restart")] {
             assert_eq!(reach(act.clone()), Reach::Act, "{act:?}");
         }
     }
@@ -1739,6 +1791,7 @@ mod tests {
             pulled: false,
             strip: false,
             collapsed: false,
+            faces: None,
         });
         let asked = |m: Value| ask(&m.to_string(), &view, "k");
         assert_eq!(asked(json!({"t": "head", "key": "k", "id": "talk-done"})), Ok(Ask::Head("talk-done".into())));
@@ -1761,7 +1814,12 @@ mod tests {
         if let Some(head) = view.head.as_mut() {
             head.collapsed = true;
         }
-        assert!(ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "view-chat"}).to_string(), &view, "k").is_err());
+        // Done stays: the header is its only place.
+        assert_eq!(
+            ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k"),
+            Ok(Ask::Head("talk-done".into()))
+        );
         assert_eq!(
             ask(&json!({"t": "head", "key": "k", "id": "dial"}).to_string(), &view, "k"),
             Ok(Ask::Head("dial".into()))
@@ -1769,5 +1827,82 @@ mod tests {
         view.head = None;
         let refused = ask(&json!({"t": "head", "key": "k", "id": "talk-done"}).to_string(), &view, "k");
         assert!(refused.is_err(), "no header on show");
+    }
+
+    /// The faces row, as the native one: none while no sub-agent runs or collapsed; running first,
+    /// at most `FACES`, then `+n`; the list of all while open. A click names a face on show only.
+    #[test]
+    fn the_header_shows_running_sub_agents_as_faces_then_plus_n() {
+        let mut t = Transcript::default();
+        let agent = |id: &str| {
+            let input = json!({"subagent_type": "Explore", "description": format!("search {id}")});
+            let mut event = start(id, "Agent", input.clone(), None);
+            if let Event::ToolStart { station, gist: g, label, .. } = &mut event {
+                (*station, *g, *label) = (Station::Agents, gist::claude("Agent", &input), "Explore".into());
+            }
+            event
+        };
+        assert_eq!(faces(&t, false, false, 0), None, "none started");
+        for (at, id) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
+            t.fold(agent(id), at as u64 * 1000);
+        }
+        t.fold(end("a", false), 6000);
+        let row = faces(&t, false, false, 9000).expect("faces");
+        let letters: Vec<_> = row.shown.iter().map(|face| (face.letter.as_str(), face.running)).collect();
+        assert_eq!(letters, [("E", true), ("E", true), ("E", true)]);
+        assert_eq!((row.shown[0].what.as_str(), row.shown[0].when.as_str()), ("Explore · search e", "running · 5s"));
+        assert_eq!((row.more, row.list.is_none()), (2, true));
+        let open = faces(&t, true, false, 9000).and_then(|row| row.list).expect("its list");
+        assert_eq!(open.len(), 5);
+        assert_eq!(
+            (open[4].what.as_str(), open[4].when.as_str(), open[4].running),
+            ("Explore · search a", "done · 3s", false)
+        );
+        assert_eq!(faces(&t, false, true, 9000), None, "collapsed: none");
+
+        let mut view = view(&t, &look(&|_| false, &|_| false));
+        view.head = Some(Head {
+            readout: readout(&t, 0),
+            badge: "FL".into(),
+            title: "fix login".into(),
+            tip: String::new(),
+            place: None,
+            controls: Vec::new(),
+            view: None,
+            drawer: false,
+            pulled: false,
+            strip: false,
+            collapsed: false,
+            faces: faces(&t, false, false, 9000),
+        });
+        let named = |view: &View, id: &str, face: &str| {
+            ask(&json!({"t": "head", "key": "k", "id": id, "face": face}).to_string(), view, "k")
+        };
+        let asked = |view: &View, id: &str| named(view, id, "e");
+        assert_eq!(asked(&view, "face:0"), Ok(Ask::Head("face:0".into())));
+        assert_eq!(named(&view, "face:2", "c"), Ok(Ask::Head("face:2".into())));
+        assert_eq!(asked(&view, "faces-more"), Ok(Ask::Head("faces-more".into())));
+        // Drawn at 0, moved since (another ended, `d` before it): refused, never another sub-agent.
+        assert!(named(&view, "face:0", "d").is_err());
+        assert!(ask(&json!({"t": "head", "key": "k", "id": "face:0"}).to_string(), &view, "k").is_err());
+        for id in ["face:3", "face:x", "switch:0"] {
+            assert!(asked(&view, id).is_err(), "{id}");
+        }
+        if let Some(head) = view.head.as_mut() {
+            head.faces = faces(&t, true, false, 9000);
+        }
+        assert_eq!(named(&view, "switch:4", "a"), Ok(Ask::Head("switch:4".into())));
+        assert!(named(&view, "switch:5", "a").is_err());
+        let rects =
+            json!({"t": "controls", "key": "k", "rects": [["talk:face:0", 0, 0, 9, 9], ["talk:switch:4", 0, 0, 9, 9]]});
+        assert!(matches!(ask(&rects.to_string(), &view, "k"), Ok(Ask::Controls(r)) if r.len() == 2));
+        // None runs: no faces, and a click queued on one is refused.
+        for id in ["b", "c", "d", "e"] {
+            t.fold(end(id, false), 10_000);
+        }
+        if let Some(head) = view.head.as_mut() {
+            head.faces = faces(&t, true, false, 11_000);
+        }
+        assert!(asked(&view, "face:0").is_err());
     }
 }

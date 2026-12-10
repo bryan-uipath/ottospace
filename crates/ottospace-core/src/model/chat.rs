@@ -44,8 +44,6 @@ pub struct Chat {
     pub draft: Field,
     /// The composer holds the user's words for a Deny: ↵ denies the card with them.
     pub deny: bool,
-    /// Esc was pressed once while a turn ran: a second stops the turn.
-    pub armed: bool,
     /// A message ↵ sent while its agent was not running: sent once the agent it started has.
     pub queued: Option<String>,
     /// Its btw column, while open (`btw`): side questions to its running agent.
@@ -135,7 +133,6 @@ impl Chat {
             transcript,
             draft,
             deny: false,
-            armed: false,
             queued,
             btw,
             untrusted: false,
@@ -187,7 +184,7 @@ pub enum Key {
 /// written) or not.
 /// On a card ↵ does nothing, so an Allow is never a reflex: `a` allows, `d` denies, `s` shows
 /// all, `m` writes a message for the Deny. In the composer ↵ sends (or denies with the message),
-/// ⇧↵ or ⌥↵ starts a new line, Esc leaves, or stops a turn when pressed twice. ⌃G, card or not: the
+/// ⇧↵ or ⌥↵ starts a new line, Esc leaves, or stops a running turn. ⌃G, card or not: the
 /// draft in the user's editor, or back to the editor that has it.
 pub fn key(key: &str, mods: crate::keys::Mods, card: Option<u64>) -> Key {
     if mods.cmd {
@@ -477,7 +474,7 @@ impl Model {
         let now = self.now;
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.started(resumed);
-            (chat.deny, chat.armed, chat.btw) = (false, false, None);
+            (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
@@ -684,9 +681,6 @@ impl Model {
                 queue.insert(0, queued);
             }
             if running && !carded && !ending {
-                if let Some(chat) = self.chat_mut(&subject) {
-                    chat.armed = false;
-                }
                 effects.push(Effect::AgentInterrupt { task: subject.clone() });
             }
         }
@@ -706,7 +700,7 @@ impl Model {
         }
         // A btw is of its process: it ends with it; so does a sub-agent's view, and the list.
         if let Some(chat) = self.chat_mut(subject) {
-            (chat.deny, chat.armed, chat.btw, chat.drilled, chat.switcher) = (false, false, None, None, false);
+            (chat.deny, chat.btw, chat.drilled, chat.switcher) = (false, None, None, false);
         }
         let switching = self.switching.contains(subject);
         self.switching.retain(|of| of != subject);
@@ -870,7 +864,7 @@ impl Model {
         if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
             return None;
         }
-        let space = self.shown_spaces().iter().position(|space| space.of == *self.space())?;
+        let space = self.shown_spaces().iter().position(|space| space.of == *self.space());
         let chat = self.chat(subject);
         // Its transcript says it while it is fed: drawn natively, or watched.
         let fed = chat.filter(|chat| chat.transcript.live || chat.transcript.watched);
@@ -1014,15 +1008,12 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
-                let finished = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
                         chat.transcript.fold(event, at);
                     }
                 }
-                // A turn that ended in this batch takes its Esc with it, also when the next starts.
-                chat.armed &= chat.transcript.turn.is_some() && !finished;
                 // Its agent gone: the agent's view again. The list closes once none of it runs.
                 if !chat.transcript.live {
                     (chat.drilled, chat.switcher) = (None, false);
@@ -1247,12 +1238,9 @@ impl Model {
                 if chat.transcript.turn.is_none() {
                     return self.talk_keys(false, effects);
                 }
-                // Esc, Esc: the turn stops, and what is queued waits for the user. One Esc only says so.
-                chat.armed = !chat.armed;
-                if !chat.armed {
-                    chat.held = true;
-                    effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
-                }
+                // Esc stops the turn, as in the agent's own CLI; what is queued waits for the user.
+                chat.held = true;
+                effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
             }
             Action::TalkDrill { id } => {
                 let Some(chat) = self.shown_chat_mut() else { return };
@@ -1273,7 +1261,7 @@ impl Model {
             }
             Action::TalkInterrupt => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
-                    (chat.armed, chat.held) = (false, true);
+                    chat.held = true;
                     effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
                 }
             }
@@ -1595,9 +1583,8 @@ pub(in crate::model) mod tests {
         assert_eq!(depth(&m), Some(1), "Esc closes the list first");
         m.update(Action::TalkBack);
         assert_eq!(depth(&m), Some(0));
-        // At the agent's level Esc is the turn's again: one Esc arms.
-        m.update(Action::TalkEscape);
-        assert!(m.chat(&one).is_some_and(|chat| chat.armed));
+        // At the agent's level Esc is the turn's again: one Esc stops it.
+        assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
     }
 
     /// Found in review: Esc leaves a sub-agent's view before it declines a question; a call its
@@ -1727,7 +1714,7 @@ pub(in crate::model) mod tests {
         // Its process gone: ended. Workspace has no conversation: no chip.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!(chip(&m).map(|(_, line)| line), Some("Ended".to_string()));
-        m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::SpaceOpen { space: crate::model::spaces::Owner::Home });
         assert_eq!((chip(&m), m.talk.as_ref()), (None, None));
     }
 
@@ -1805,7 +1792,7 @@ pub(in crate::model) mod tests {
     fn no_agent_chip_while_the_transcript_is_in_the_drawer() {
         let mut m = two_live();
         m.update(Action::TalkToggle);
-        let at = m.agent_chip().map(|chip| chip.space);
+        let at = m.agent_chip().and_then(|chip| chip.space);
         assert!(at.is_some());
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         m.update(Action::ListenFixture.sent_by(Origin::System));
@@ -1818,6 +1805,36 @@ pub(in crate::model) mod tests {
         assert!(m.listen.shown && m.talk.as_ref().is_some_and(|talk| !talk.open));
     }
 
+    /// A session looked at over Home: its chip names no place on the row (Home is off it), and
+    /// its click is the drawer's own key.
+    #[test]
+    fn a_session_over_home_has_a_chip_whose_click_opens_it() {
+        let mut m = Model::default();
+        let found = |id: &str| crate::sessions::Found {
+            runner: "claude".into(),
+            id: id.into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            last_activity: Some(5),
+            len: None,
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: vec![],
+        };
+        m.update(Action::SetSessions { found: vec![found("s1"), found("s2")], day: 0 });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: "s2".into() });
+        m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() });
+        assert_eq!(m.space(), &crate::model::spaces::Owner::Home);
+        let chip = m.agent_chip().expect("a chip on Home");
+        assert_eq!((chip.space, chip.click()), (None, Action::TalkToggle));
+    }
+
     /// The user's click on the selected space (or the chip) opens its closed conversation, as
     /// ⌘⇧R does. A client's click only selects, and so does a click on another space.
     #[test]
@@ -1826,7 +1843,7 @@ pub(in crate::model) mod tests {
         let open = |m: &Model| m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open, talk.keys));
         let (one, two) = (first(&m), second(&m));
         m.update(Action::TalkToggle);
-        let at = m.agent_chip().map(|chip| chip.space).unwrap();
+        let at = m.agent_chip().and_then(|chip| chip.space).unwrap();
         assert_eq!(m.shown_spaces()[at].of, crate::model::spaces::Owner::of(&one));
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.update(Action::SpaceClick { index: at }.sent_by(origin)), []);
@@ -2413,9 +2430,8 @@ pub(in crate::model) mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Still at work: the header's Done stops it, the offer under the reply waits.
+        // Still at work: the header's Done stops it.
         assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
-        assert!(!m.done_offered(&one));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);
@@ -2691,12 +2707,11 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn esc_esc_interrupts_a_turn_and_esc_leaves_an_idle_one() {
+    fn esc_interrupts_a_turn_and_leaves_an_idle_one() {
         let mut m = two_live();
         let one = first(&m);
         typed(&mut m, "go");
         m.update(Action::TalkSend);
-        assert_eq!(m.update(Action::TalkEscape), []);
         assert_eq!(m.update(Action::TalkEscape), [Effect::AgentInterrupt { task: one.clone() }]);
         assert_eq!(m.update(Action::TalkInterrupt.sent_by(Origin::Socket)), []);
         assert_eq!(m.update(Action::TalkInterrupt), [Effect::AgentInterrupt { task: one.clone() }]);

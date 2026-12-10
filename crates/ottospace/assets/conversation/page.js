@@ -35,6 +35,10 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
   const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Spinners' shared frame (10 fps, the interval's). A spinner made by a push starts on it, not on
+  // frame 0: pushes many a second (streaming) would otherwise flick it back and spin it fast.
+  let frame = 0;
+  const spun = (kind, calm = reduced()) => calm ? (kind === "think" ? "●" : "⠿") : SPIN[frame % SPIN.length];
   // The header's motion: Reduce Motion alone (`still` also stills a working line while a card waits).
   let calm = false;
   const headStill = () => calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -43,7 +47,7 @@
 
   // A call's status cell: a running one spins, a done one is a still ⠿, a failed one a red ⠿.
   function dm(state) {
-    const d = el("span", "dm " + (state === "running" ? "run" : state === "failed" ? "fail" : "ok"), "⠿");
+    const d = el("span", "dm " + (state === "running" ? "run" : state === "failed" ? "fail" : "ok"), state === "running" ? spun("") : "⠿");
     if (state === "running") d.dataset.spin = "";
     return d;
   }
@@ -101,6 +105,7 @@
           if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
           const img = el("img", "pic");
           img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
+          if (b.pic.anim) img.dataset.anim = "";
           img.title = "Show it big";
           parent.appendChild(img); break;
         }
@@ -169,7 +174,7 @@
     const m = el("span", "meter");
     m.appendChild(el("span", "ok", cells(g.done)));
     if (g.failed) m.appendChild(el("span", "fail", cells(g.failed)));
-    if (g.running) { const r = el("span", "run", "⠋"); r.dataset.spin = ""; m.appendChild(r); }
+    if (g.running) { const r = el("span", "run", spun("")); r.dataset.spin = ""; m.appendChild(r); }
     return m;
   }
 
@@ -205,6 +210,7 @@
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
       img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      if (p.anim) img.dataset.anim = "";
       img.title = "Show it big";
       s.appendChild(img);
     });
@@ -227,7 +233,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     const d = el("div", "think");
-    const g = el("span", "glyph", reduced() ? "●" : SPIN[0]);
+    const g = el("span", "glyph", spun("think"));
     g.dataset.spin = "think";
     d.appendChild(g);
     d.appendChild(el("span", "shimmer", w.label));
@@ -236,7 +242,7 @@
     meta.appendChild(time);
     if (w.tokens) meta.appendChild(el("span", null, w.tokens));
     const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" ")); stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
     meta.appendChild(stop);
     d.appendChild(meta);
     return d;
@@ -255,7 +261,7 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's readout: one LED, its words; opened (the user's click), its fields and links.
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
     const box = el("div", "brief" + (b.open ? " open" : ""));
@@ -272,7 +278,7 @@
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
     } else if (b.state === "stale") {
-      // The previous reply's brief, dim: the user's click opens it while the next is on its way.
+      // The previous reply's brief, dim: open unless the user folded it, while the next is on its way.
       txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
       chev = b.open ? "▾" : "▴";
       ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
@@ -420,12 +426,6 @@
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
-    else if (o) d.appendChild(document.createTextNode("Got what you needed?"));
-    if (o && o.done) {
-      if (o.restart) d.appendChild(document.createTextNode("·"));
-      if (o.snooze) { d.appendChild(link(null, "Snooze", "offer-snooze", "snooze")); d.appendChild(document.createTextNode("·")); }
-      d.appendChild(link("done", "✓ Done", "offer-done", "done"));
-    }
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
@@ -561,7 +561,16 @@
     return bar;
   }
 
-  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, ⌄ opens it.
+  // A header button, by its native id: its words, key hint and hover.
+  function act(c) {
+    const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
+    a.title = c.tip;
+    if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
+    return a;
+  }
+
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
+  // (the header is their only place), ⌄ opens it.
   function compact(h) {
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
@@ -569,6 +578,7 @@
     const s = h.status;
     row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
+    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
     row.appendChild(open);
     const bar = ctxBar(h);
@@ -605,13 +615,45 @@
       term.title = "Show this conversation natively, or in the CLI's own terminal";
     }
     const acts = r3.appendChild(el("span", "acts"));
-    for (const c of h.controls) {
-      const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
-      a.title = c.tip;
-      if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
-      acts.appendChild(a);
-    }
+    for (const c of h.controls) acts.appendChild(act(c));
     return box;
+  }
+
+  // A sub-agent's face: its type's letter in a ring, dimmer once done.
+  const faceMark = f => el("span", "fmark" + (f.running ? "" : " done"), f.letter);
+
+  // The sub-agents' faces, as the native row: at most three, then `+n`; its list floats under it
+  // while open. Built anew when they change; a tick changes only their times, in place (hovers stay).
+  function drawFaces(box, f) {
+    let row = box.querySelector(":scope > .faces");
+    const shape = f && JSON.stringify([f.shown.map(x => [x.letter, x.running]), f.more, f.list && f.list.map(x => [x.letter, x.running, x.what])]);
+    if (!f) { if (row) row.remove(); return; }
+    const tip = x => x.what + " · " + x.when + " · click to open";
+    if (row && row.dataset.shape === shape) {
+      row.querySelectorAll(":scope > .fmark").forEach((m, i) => { m.title = tip(f.shown[i]); });
+      row.querySelectorAll(".frow .when").forEach((w, i) => { w.textContent = f.list[i].when; });
+      return;
+    }
+    const fresh = el("div", "faces");
+    fresh.dataset.shape = shape;
+    const face = (e, x, id) => { headCtl(e, id).dataset.face = x.id; return e; };
+    f.shown.forEach((x, i) => { face(fresh.appendChild(faceMark(x)), x, "face:" + i).title = tip(x); });
+    if (f.more) fresh.appendChild(headCtl(el("span", "more", "+" + f.more), "faces-more"));
+    if (f.list) {
+      const list = fresh.appendChild(el("div", "fswitch")), rows = list.appendChild(el("div", "rows"));
+      f.list.forEach((x, i) => {
+        const r = rows.appendChild(face(el("div", "frow"), x, "switch:" + i));
+        r.appendChild(faceMark(x));
+        r.appendChild(el("span", "what", x.what));
+        r.appendChild(el("span", "when", x.when));
+      });
+      list.appendChild(el("div", "hint", "esc closes"));
+      rows.addEventListener("scroll", report, { passive: true });
+    }
+    if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
+    // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
+    const rows = fresh.querySelector(".fswitch .rows");
+    if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
   }
 
   // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
@@ -637,6 +679,7 @@
       av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
       drawDots(box.querySelector(".mx"), h.dots, first);
       drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
+      drawFaces(box, h.faces);
       const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
       if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
       else if (was) was.remove();
@@ -696,7 +739,7 @@
     pressed = null;
     // Released on the button pressed, in the conversation pressed in.
     if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
-    post({ t: "head", id: was.id });
+    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id });
   });
   headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
@@ -767,6 +810,7 @@
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
+    document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
     for (const [id, r] of Object.entries(patch.rows)) {
@@ -842,7 +886,8 @@
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const by = stream.contains(e) ? clip : view;
+        const list = e.closest(".fswitch .rows");
+        const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
@@ -979,16 +1024,22 @@
   // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
   // that changes; a change of its own otherwise (the clock) asks for one frame.
   let moving = false;
+  // A GIF that plays (`anim`, the app's) steps only on frames: one in view moves (else it steps only at a push, e.g. a key).
+  function gifInView() {
+    const v = scroll.getBoundingClientRect();
+    return [...document.querySelectorAll("img[data-anim]")].some(g => { const r = g.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && r.right > v.left && r.left < v.right; });
+  }
   function motion() {
-    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running");
+    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running") || gifInView();
     if (now !== moving) { moving = now; post({ t: "moving", on: now }); }
   }
   for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
     document.addEventListener(ev, () => setTimeout(motion, 0));
   }
+  // A GIF scrolled into view or out: at once, not at the next second's check.
+  scroll.addEventListener("scroll", motion, { passive: true });
 
   // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
-  let frame = 0;
   // Off show (`__shown`, the app's) its clock and spinners wait: nothing of it is drawn.
   setInterval(() => {
     if (window.__shown === false) return;
@@ -996,8 +1047,8 @@
     tick();
     if (frame % 10 === 0) motion();
     frame++;
-    if (reduced()) { for (const s of document.querySelectorAll("[data-spin]")) s.textContent = s.dataset.spin === "think" ? "●" : "⠿"; }
-    else for (const s of document.querySelectorAll("[data-spin]")) s.textContent = SPIN[frame % SPIN.length];
+    const calm = reduced();
+    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin, calm);
     if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
   }, 100);
 

@@ -25,6 +25,12 @@ of its own.
   annotated.
 - Keys: slice 1 gives the page none; the composer stays native and keeps the keyboard. Slice 2
   routes keys to the page while the composer is the page's (below), the shell's ⌘ bindings first.
+- Over the city (`city_behind`): a conversation pane is see-through at `opacity`, as a terminal
+  (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
+  windowless pages paint transparent where the page does not); the window's background under it is
+  the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
+  straight before its blend (the fork's `surface-premultiplied`), so glows and text edges keep their
+  brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
   `prefers-reduced-motion` stop the spinner, the shimmer, the caret's blink and every transition.
 - Controls: after each render, scroll and resize the page reports its controls' rects
@@ -87,8 +93,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 - A page selection over 256 KiB copies in parts (`Ask::Copied`, 32 K characters each, at most
   `MAX_COPY_PARTS`); past that, or a part lost, the error bar says so: never a silent miss
   (`a_selection_over_256_kib_copies_whole_from_the_page`).
-- The stale brief row opens the previous brief (the mockup's ▴) on the user's toggle
-  (`Model::brief_act`, `the_stale_brief_opens_on_the_users_toggle`); no refresh or copy on it.
+- The stale brief row shows the previous brief (the mockup's ▴) open unless the user folded it
+  (`Model::brief_act`, `a_folded_brief_opens_again_with_the_next`); no refresh or copy on it.
 - No folder in the foot: the drawer's header shows it.
 - Image chips carry their thumbnail, as the native chips (PNG, JPEG, WebP; none for a GIF)
   (`an_image_pasted_into_the_page_composer_shows_its_thumbnail`).
@@ -99,7 +105,7 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 
 1. **Slice 1 (this):** the transcript (everything above the composer) is the page: replies as
    markdown, the user's messages, tool groups as cards with the braille meter and a row per call
-   with its icon, the working line (spinner, shimmer, time, `↓ 2.1k tokens`, esc esc to stop; the
+   with its icon, the working line (spinner, shimmer, time, `↓ 2.1k tokens`, esc to stop; the
    latest thought when the model has it). Clicks act as the native drawer's. Composer native.
 2. **Slice 2:** the composer, queue, brief and suggested reply in the page; edit diffs and local image thumbnails in the transcript. The composer keeps the
    mockup's glowing block caret (a caret element of its own, not the system's) and its cyan glow
@@ -269,21 +275,21 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:` with thumbnails, `talk-start` done; attach, editor to add (no folder: the header shows it) | `the_page_composer_types_queues_and_sends_now`, `an_image_pasted_into_the_page_composer_shows_its_thumbnail` |
 | `talk-model`, mode and effort pickers | model, mode, effort | 2: model chip done (its picker native); mode, effort to add | `chat_page::ask` unit tests; e2e to add |
 | `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
-| `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
-| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `the_stale_brief_opens_on_the_users_toggle` (core) |
+| `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
+| `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
 | `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
-| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face); back stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`; `chat_page` unit tests |
+| `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
 | ↵ | send (`TalkSend`); on a card nothing | 2, native key | `the_page_composer_types_queues_and_sends_now` |
 | ⇧↵, ⌥↵ | new line | 2, native key | `scripts/shots/chat-page-queue.jsonl` |
 | ⌘↵ | send now (`TalkSendNow`) | 2, native key | native e2e; Send now's click: `the_page_composer_types_queues_and_sends_now` |
-| ⇥ | take the suggestion | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
-| ⌥1–3 | take a choice | 2, native key | `the_page_brief_opens_on_the_users_click_and_its_suggestion_is_taken` |
+| ⇥ | take the suggestion | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
+| ⌥1–3 | take a choice | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | ↑ (empty draft) | edit the last queued | 2, core `queue_key` | `the_page_composer_types_queues_and_sends_now`; `up_on_an_empty_composer_edits_the_last_queued` |
-| esc, esc esc | leave; stop the turn | 2 | e2e |
+| esc | leave, or stop the turn while one runs | 2 | e2e |
 | ⌃G | draft in the editor (`EditorOpen`) | 2 | e2e |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |

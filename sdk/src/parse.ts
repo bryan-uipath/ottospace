@@ -4,6 +4,7 @@
 
 import type {
   ChatPage,
+  PageStopped,
   ChatPageFoot,
   ChatPageHead,
   CopyAsk,
@@ -1489,7 +1490,6 @@ function spaceRow(value: unknown, at: string): SpaceRow {
 function glyph(value: unknown, at: string): Glyph {
   const o = fields(value, at);
   switch (o.kind) {
-    case "home":
     case "tasks":
     case "name":
       return { kind: o.kind };
@@ -1584,7 +1584,6 @@ function nativeChat(value: unknown, at: string): NativeChat {
     held: bool(o.held, `${at}.held`),
     editing: bool(o.editing, `${at}.editing`),
     deny: bool(o.deny, `${at}.deny`),
-    armed: bool(o.armed, `${at}.armed`),
     away: bool(o.away, `${at}.away`),
     details: bool(o.details, `${at}.details`),
     details_open: bool(o.details_open, `${at}.details_open`),
@@ -1678,7 +1677,7 @@ function agentChip(value: unknown, at: string): AgentChip {
   const o = fields(value, at);
   return {
     task: subject(o.task, `${at}.task`),
-    space: num(o.space, `${at}.space`),
+    space: orNull(num)(o.space, `${at}.space`),
     state: pulse(o.state, `${at}.state`),
     line: str(o.line, `${at}.line`),
     rect: orNull(rect)(o.rect, `${at}.rect`),
@@ -1759,6 +1758,17 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
   };
 }
 
+function pageStopped(value: unknown, at: string): PageStopped {
+  const o = fields(value, at);
+  const end = fields(o.end, `${at}.end`);
+  return {
+    pane: orNull(num)(o.pane, `${at}.pane`),
+    stop: oneOf(["webrtc", "crashed"] as const, "a page's stop")(o.stop, `${at}.stop`),
+    reload: bool(o.reload, `${at}.reload`),
+    end: { how: str(end.how, `${at}.end.how`), ...(end.code === undefined ? {} : { code: num(end.code, `${at}.end.code`) }) },
+  };
+}
+
 function chatPage(value: unknown, at: string): ChatPage {
   const o = fields(value, at);
   const rows = (value: unknown, at: string) => {
@@ -1810,6 +1820,9 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
     context: orNull(num)(o.context, `${at}.context`),
     controls: list(str)(o.controls, `${at}.controls`),
     drawer: bool(o.drawer, `${at}.drawer`),
+    faces: num(o.faces, `${at}.faces`),
+    faces_more: num(o.faces_more, `${at}.faces_more`),
+    switcher: bool(o.switcher, `${at}.switcher`),
     rects: orNull(rects)(o.rects, `${at}.rects`),
   };
 }
@@ -2323,14 +2336,11 @@ function finish(value: unknown, at: string): Finish {
   return {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
-    offered: bool(o.offered, `${at}.offered`),
     restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
-      offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
       offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
@@ -3231,6 +3241,8 @@ export function snapshot(value: unknown): Snapshot {
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),
     terminals: map(terminal)(o.terminals, "terminals"),
+    // Absent from an older build: none.
+    page_stops: o.page_stops === undefined ? [] : list(pageStopped)(o.page_stops, "page_stops"),
     viewers: map(viewerDrawn)(o.viewers, "viewers"),
     explorers: map(explorerShape)(o.explorers, "explorers"),
     reviews: map(reviewShape)(o.reviews, "reviews"),

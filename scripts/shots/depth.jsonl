@@ -9,7 +9,7 @@
 {"cmd":"split"}
 {"settle":300}
 {"click":"top:new_workspace"}
-{"click":"space:1"}
+{"click":"space:0"}
 {"cmd":"select_tab","index":1}
 {"settle":500}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}

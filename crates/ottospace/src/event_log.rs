@@ -181,6 +181,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_audio" => &["bundle", "pids", "playing", "unoffered"],
         "listen_audio_filter" => &["bundle", "pids"],
         "listen_quiet" => &["bundle", "pids", "buffers"],
+        // A page of ours whose renderer ended (`web::PageStop`): its kind and why; never its address.
+        "page_stopped" => &["page", "stop", "end"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
         // Asked at a transcript's or dictation's start.
@@ -214,6 +216,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
             "new",
             "boxes",
         ],
+        // The code city's GPU failed to open, or was lost: wgpu's words (backends, features,
+        // limits) and the adapter's hardware names, never a path.
+        "city_gpu_failed" => &["stage", "error", "adapter", "backend", "device_type", "driver", "tries", "display_ms"],
+        "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
         // The developer's timed typing: times by stage and counts only.
@@ -442,6 +448,7 @@ mod tests {
             ("listen_audio", json!({ "bundle": "us.zoom.xos", "pids": 2, "playing": true, "unoffered": 0 })),
             ("listen_audio_filter", json!({ "bundle": "us.zoom.xos", "pids": 3 })),
             ("listen_quiet", json!({ "bundle": "us.zoom.xos", "pids": 1, "buffers": 0 })),
+            ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
             ("speech_ready", json!({ "status": "Installed", "up_min": 130, "ports": 1504 })),
@@ -496,7 +503,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 31, "{text}");
+        assert_eq!(text.lines().count(), 32, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)
