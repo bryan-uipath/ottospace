@@ -15531,8 +15531,16 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
     codes.sort_by_key(|(id, _)| reply_of(id));
     let (opens, code) = (codes[0].clone(), codes[1].clone());
     let say = reply_of(&code.0).to_string();
+    // Where a control rests: two reads alike (a slow page may still be moving it).
+    let rest = |o: &Otto, id: &str| {
+        o.wait_for(id, |o| {
+            let was = o.control_opt(id)?;
+            std::thread::sleep(Duration::from_millis(200));
+            o.control_opt(id).filter(|now| *now == was)
+        })
+    };
     let click = |id: &str, want: &str| {
-        otto.user_click(at(otto.control(id), 0.5, 0.5));
+        otto.user_click(at(rest(&otto, id), 0.5, 0.5));
         otto.wait_for(id, |o| copied(o).filter(|c| c == want));
     };
     // A client's click reaches no page.
