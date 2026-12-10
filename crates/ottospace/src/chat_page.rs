@@ -795,7 +795,7 @@ impl Workspace {
             queue: chat_page::queue(&self.model, chat),
             brief,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
-            model: fact("Model"),
+            model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,

@@ -15,6 +15,7 @@
 {"shot":"idle"}
 {"click":"talk:talk-model"}
 {"settle":400}
+{"click":"talk:composer"}
 {"cmd":"key","keys":"g o space o n enter","as":"user"}
 {"settle":800}
 {"click":"talk:talk-model"}

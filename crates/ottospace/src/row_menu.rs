@@ -194,12 +194,13 @@ impl Workspace {
                 (f32::from(event.position.x) - f32::from(at.x), f32::from(event.position.y) - f32::from(at.y));
             Some(px >= x && px < x + w && py >= y && py < y + h)
         };
-        let own: Vec<String> = own.into_iter().collect();
-        // On a row the page drew: the page's click picks it; the press is the menu's, so nothing
-        // under it (the drawer taking the keyboard) closes the menu first.
-        // On a row the page drew: picked here, as the native row's click, before anything under it
-        // (the drawer taking the keyboard) closes the menu. The page's own click then finds none.
-        if let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true)) {
+        // A left press on a row the page drew: picked here, as the native row's click, before anything
+        // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
+        let drawn = matches!(&menu.row, MenuOf::Model(subject) if self.chat_page_footed(subject));
+        if drawn
+            && event.button == MouseButton::Left
+            && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
+        {
             self.row_menu_choose(Some(index), window, cx);
             return true;
         }

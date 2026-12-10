@@ -394,6 +394,15 @@ impl Model {
         }
     }
 
+    /// The model's chip: what it runs on, and a pick waiting for the turn's end: `opus-5.5 → haiku-5.5`.
+    pub fn model_chip(&self, subject: &Subject, on: &str) -> String {
+        let next = self.chat(subject).and_then(|chat| chat.model_next.as_deref());
+        match next.map(|id| crate::sessions::short_model(id).unwrap_or_else(|| id.to_string())) {
+            Some(next) => format!("{on} → {next}"),
+            None => on.to_string(),
+        }
+    }
+
     /// True if `subject`'s agent runs on `model`, its 1M window or not: `claude-opus-5-5[1m]`.
     pub fn talk_on(&self, subject: &Subject, model: &str) -> bool {
         let on = self.chat(subject).and_then(|chat| chat.transcript.model.as_deref());
@@ -504,17 +513,30 @@ impl Model {
         self.send_queued(subject, effects);
     }
 
+    /// A model picked, kept for its resume: a task's `@agent` tag (on disk), a session's here.
+    fn keep_model(&mut self, subject: &Subject, model: &str) {
+        match (subject, self.runner_of(subject)) {
+            (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, model)),
+            (Subject::Session { .. }, _) => {
+                self.session_models.retain(|(of, _)| of != subject);
+                self.session_models.push((subject.clone(), model.to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// A model picked mid-turn, its turn over: kept, and the agent switched before anything is sent.
+    fn switch_model_next(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let Some(model) = self.chat_mut(subject).and_then(|chat| chat.model_next.take()) else { return };
+        self.keep_model(subject, &model);
+        effects.push(Effect::AgentSetModel { task: subject.clone(), model });
+    }
+
     /// The next queued message, if the conversation is idle: live, no turn, no card, not stopping,
     /// and not held by the user's stop. Each is a turn of its own; the next waits for its end.
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         let Some(chat) = self.chat_mut(subject) else { return };
-        // A model picked mid-turn: its turn over, the agent switches before anything is sent.
-        if chat.transcript.turn.is_none()
-            && let Some(model) = chat.model_next.take()
-        {
-            effects.push(Effect::AgentSetModel { task: subject.clone(), model });
-        }
         if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
             return;
         }
@@ -722,6 +744,10 @@ impl Model {
         // A btw is of its process: it ends with it; so does a sub-agent's view, and the list.
         if let Some(chat) = self.chat_mut(subject) {
             (chat.deny, chat.btw, chat.drilled, chat.switcher) = (false, None, None, false);
+        }
+        // A model picked mid-turn: the next process starts on it.
+        if let Some(model) = self.chat_mut(subject).and_then(|chat| chat.model_next.take()) {
+            self.keep_model(subject, &model);
         }
         let switching = self.switching.contains(subject);
         self.switching.retain(|of| of != subject);
@@ -1029,6 +1055,8 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
+                // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
+                let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
@@ -1043,6 +1071,9 @@ impl Model {
                 chat.switcher &= !chat.transcript.faces(level.as_deref()).is_empty();
                 // A Deny's message is for the card it was written under: another one in front ends it.
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
+                if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
+                    self.switch_model_next(&subject, effects);
+                }
                 if turns {
                     self.chat_state(&subject);
                     self.send_queued(&subject, effects);
@@ -1284,29 +1315,26 @@ impl Model {
                 }
             }
             Action::TalkModel { model } => {
-                // The one it runs on asks nothing: `claude-opus-5-5` would drop its `[1m]` window.
-                let switch =
-                    |subject: &Subject| self.talk_models(subject).contains(&model) && !self.talk_on(subject, &model);
-                let Some(subject) = shown.filter(switch) else { return };
-                // Kept for its resume: a task's `@agent` tag (on disk), a session's here.
-                match (&subject, self.runner_of(&subject)) {
-                    (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, &model)),
-                    (Subject::Session { .. }, _) => {
-                        self.session_models.retain(|(of, _)| *of != subject);
-                        self.session_models.push((subject.clone(), model.clone()));
+                let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
+                let Some(chat) = self.chat_mut(&subject) else { return };
+                let turn = chat.transcript.turn.is_some();
+                // The one it runs on asks nothing (`claude-opus-5-5` would drop its `[1m]` window),
+                // and takes back a pick waiting for the turn's end.
+                if self.talk_on(&subject, &model) {
+                    if let Some(chat) = self.chat_mut(&subject) {
+                        chat.model_next = None;
                     }
-                    _ => {}
+                    return;
                 }
-                // Mid-turn it waits for the turn's end: the turn goes on as it began.
-                match self.chat_mut(&subject).filter(|chat| chat.transcript.turn.is_some()) {
-                    Some(chat) => chat.model_next = Some(model),
-                    None => {
-                        if let Some(chat) = self.chat_mut(&subject) {
-                            chat.model_next = None;
-                        }
-                        effects.push(Effect::AgentSetModel { task: subject, model });
+                // Mid-turn it waits for the turn's end (or the agent's): the turn goes on as it began.
+                if turn {
+                    if let Some(chat) = self.chat_mut(&subject) {
+                        chat.model_next = Some(model);
                     }
+                    return;
                 }
+                self.keep_model(&subject, &model);
+                effects.push(Effect::AgentSetModel { task: subject, model });
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
             // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
@@ -2752,6 +2780,37 @@ pub(in crate::model) mod tests {
         let switched = Effect::AgentSetModel { task: one.clone(), model: haiku };
         assert_eq!(ended, [switched, Effect::AgentSend { task: one.clone(), text: "next".into() }]);
         assert_eq!(m.chat(&one).and_then(|chat| chat.model_next.clone()), None);
+    }
+
+    /// A pick mid-turn: taken back by the one it runs on; switched by an end with the next start in
+    /// its batch; kept for the resume when the agent ends first.
+    #[test]
+    fn a_model_picked_mid_turn_is_taken_back_switched_once_or_kept_for_the_resume() {
+        let mut m = two_live();
+        let one = first(&m);
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        let (opus, haiku) = ("claude-opus-5-5".to_string(), "claude-haiku-5-5".to_string());
+        let id = m.tasks.list[0].id;
+        let tag = |m: &Model| m.tasks.get(id).and_then(|task| task.agent.clone());
+        let before = tag(&m);
+        let turn = |m: &mut Model| drop(events(m, &one, vec![Event::TurnStarted]));
+        let end = Event::TurnFinished { outcome: Outcome::Completed };
+        turn(&mut m);
+        m.update(Action::TalkModel { model: haiku.clone() });
+        assert_eq!(m.model_chip(&one, "opus-5.5"), "opus-5.5 → haiku-5.5");
+        assert_eq!(m.update(Action::TalkModel { model: opus.clone() }), []);
+        assert_eq!((m.chat(&one).and_then(|chat| chat.model_next.clone()), tag(&m)), (None, before.clone()));
+        assert_eq!(events(&mut m, &one, vec![end.clone()]), [], "taken back");
+        turn(&mut m);
+        m.update(Action::TalkModel { model: haiku.clone() });
+        let switched = Effect::AgentSetModel { task: one.clone(), model: haiku.clone() };
+        assert_eq!(events(&mut m, &one, vec![end.clone(), Event::TurnStarted]), [switched]);
+        assert_eq!(tag(&m), Some(haiku.clone()));
+        let sonnet = "claude-sonnet-5-5".to_string();
+        m.update(Action::TalkModel { model: sonnet.clone() });
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!((m.chat(&one).and_then(|chat| chat.model_next.clone()), tag(&m)), (None, Some(sonnet)));
     }
 
     #[test]

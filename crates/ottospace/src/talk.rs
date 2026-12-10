@@ -874,7 +874,7 @@ impl Workspace {
                 .rounded_sm()
                 .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
                 .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-                .child(format!("{model} ▾"))
+                .child(format!("{} ▾", self.model.model_chip(subject, &model)))
                 .child(self.controls.mark("talk:talk-model"))
                 // The press must not reach the drawer, which takes the keyboard on a press.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

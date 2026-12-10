@@ -424,6 +424,7 @@
       d.appendChild(i);
     });
     d.appendChild(el("div", "c8-mf", m.foot));
+    d.addEventListener("scroll", report, { passive: true });
     return d;
   }
 
@@ -1140,7 +1141,7 @@
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows");
+        const list = e.closest(".fswitch .rows, .c8-menu");
         const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
