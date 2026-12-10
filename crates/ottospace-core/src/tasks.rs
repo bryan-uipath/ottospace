@@ -141,8 +141,10 @@ pub struct TaskRow {
     pub group: Group,
     /// Its tabs are the ones on show.
     pub current: bool,
-    /// The one fact at its right (`fact`).
+    /// The one fact at its right (`fact`); none while `pr` is drawn there.
     pub fact: Option<String>,
+    /// Its checkout's open pull request (`Model::checkout_pr`): drawn at its right, in place of `fact`.
+    pub pr: Option<crate::prs::Summary>,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;

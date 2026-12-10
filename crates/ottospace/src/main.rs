@@ -7613,8 +7613,9 @@ impl Workspace {
         }
     }
 
-    /// Pull requests: asked for while the Repos section is open (`prs::due`), else the open chat's
-    /// repository's (its header's mark) or the open Changes section's, and what gh said, to the core. `"repos_prs": "off"`: none
+    /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
+    /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its
+    /// header's mark) or the open Changes section's, and what gh said, to the core. `"repos_prs": "off"`: none
     /// read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
@@ -7636,7 +7637,11 @@ impl Workspace {
         let chat = changes.map(String::from).or(chat);
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
-        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
+        // The Tasks section open: the repositories its tasks work in, for each row's mark.
+        let tasks = self.model.sidebar == Some(Section::Tasks);
+        let worked = if tasks { self.model.worked_checkouts() } else { Default::default() };
+        let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
+        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str()) || worked_in(repo);
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
         self.prs.ask(listed, chat.as_deref(), repos, now_ms());
@@ -8144,10 +8149,14 @@ impl Workspace {
     }
 
     /// A task's row: its badge with the state dot, title (`P1` before it when urgent) and one fact
-    /// at the right; while its agent works, a muted line of what it does. The rest is in its hover
+    /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = task.id;
+        // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
+        let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);
+        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, cx));
+        let room = pr.as_ref().map_or(6., |(_, width)| width + 14.);
         // Words, as on a session's row: the icons said too little.
         let button = |name: &'static str, label: &'static str, tip: &'static str| {
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
@@ -8157,14 +8166,13 @@ impl Workspace {
         };
         // Over the end of the title line, on the row's own colour: hidden, they take no room from it.
         // No Start or Show: a click on the row opens its conversation. Hold is `h` in list mode.
-        let actions =
-            words::words("task-row", selected).top(px(3.5)).children(row.group.row_actions().iter().map(|action| {
-                match action {
-                    RowAction::Snooze => button("task-snooze", "Snooze", "1 hour · S"),
-                    RowAction::Dismiss => button("task-dismiss", "Done", "Out of the inbox · X"),
-                    RowAction::Clear => button("task-clear", "Clear", "Off the list · X"),
-                }
-            }));
+        let actions = words::words("task-row", selected).top(px(3.5)).right(px(room)).children(
+            row.group.row_actions().iter().map(|action| match action {
+                RowAction::Snooze => button("task-snooze", "Snooze", "1 hour · S"),
+                RowAction::Dismiss => button("task-dismiss", "Done", "Out of the inbox · X"),
+                RowAction::Clear => button("task-clear", "Clear", "Off the list · X"),
+            }),
+        );
         // The task on show: a bar at the row's edge, and its title in bold.
         let bar = div().absolute().left(px(-1.)).top(px(5.)).bottom(px(5.)).w(px(3.)).rounded_full();
         let muted = || div().text_xs().text_color(rgb(theme::MUTED));
@@ -8190,7 +8198,8 @@ impl Workspace {
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
-                            .children(row.fact.clone().map(|fact| muted().flex_none().child(fact))),
+                            .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
+                            .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
                     .children(
                         self.task_live(row)
@@ -8560,7 +8569,8 @@ impl Workspace {
     /// and `#131`, green while open and muted for a draft, then a green tick (ready to merge), an
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
-    /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header.
+    /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
+    /// `task-pr:<id>` on a task's row.
     fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;

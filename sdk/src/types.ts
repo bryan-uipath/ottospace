@@ -1324,8 +1324,10 @@ export interface TaskRow {
   group: Group;
   /** Its tabs are the ones on show. */
   current: boolean;
-  /** The one fact at its right: how long it has run, waited or been done (`3h`). Null for needs you. */
+  /** The one fact at its right: how long it has run, waited or been done (`3h`). Null for needs you, and while `pr` is drawn there. */
   fact: string | null;
+  /** Its checkout's open pull request, drawn at its right in place of `fact`; null if none. */
+  pr: PullRequest | null;
   /** What its session does now (`shell · cargo test`), while it works. */
   live: string | null;
   /** Running, with no call running: its turn's start (ms since 1970), from which the verb drawn in place of `live` is picked. */

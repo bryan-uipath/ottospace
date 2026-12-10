@@ -11900,7 +11900,10 @@ impl Model {
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
-        let (fact, worktree) = (tasks::fact(task, group, now), self.worktree_label(task.id));
+        // Its pull request says more than an age: `#877 ✓` in place of `6h`.
+        let pr = self.task_worktree(task.id).and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
+        let worktree = self.worktree_label(task.id);
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
@@ -11920,6 +11923,7 @@ impl Model {
             group,
             current,
             fact,
+            pr,
             worktree,
             pending,
             more,
@@ -13261,9 +13265,13 @@ impl Model {
     /// True if a live task works in one of the checkouts of the repository at `path`.
     fn repo_worked_in(&self, path: &str) -> bool {
         let repo = self.repos.iter().find(|repo| repo.path == path);
-        let working =
-            |path: &str| self.tasks.list.iter().any(|t| !t.dismissed && self.task_worktree(t.id) == Some(path));
-        repo.is_some_and(|repo| repo.checkouts().iter().any(|c| working(&c.path)))
+        let worked = self.worked_checkouts();
+        repo.is_some_and(|repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str())))
+    }
+
+    /// The checkouts live tasks work in (`task_worktree`), each once.
+    pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
+        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_worktree(t.id)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -23065,6 +23073,42 @@ mod tests {
         // A read with nothing to match (gh off, or failed) leaves no marks, and nothing kept.
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: Vec::new() });
         assert!(m.prs.is_empty());
+    }
+
+    #[test]
+    fn a_task_rows_pull_request_takes_the_place_of_its_age() {
+        let mut m = Model::default();
+        let mut repos = listed();
+        repos[0].worktrees[0].branch = Some("fix/zoom".into());
+        m.update(Action::SetRepos { repos });
+        m.update(Action::TaskFromLine { line: "zoom >app-2".into(), known: Default::default(), open: false });
+        m.update(Action::TaskFromLine { line: "notes >app".into(), known: Default::default(), open: false });
+        (m.tasks.stamp(1, m.now), m.tasks.stamp(2, m.now));
+        let row = |m: &Model, id: TaskId| {
+            let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
+            rows.into_iter().find(|r| r.id == id).map(|r| (r.fact, r.pr.map(|pr| pr.number)))
+        };
+        // Unread: its age, as before.
+        assert_eq!(row(&m, 1), Some((Some("now".into()), None)));
+        assert!(m.worked_checkouts().contains("/code/app-2"));
+        let pr = crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("fix/zoom".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let branch = |path: &str, name: &str| crate::prs::Branch {
+            path: path.into(),
+            name: name.into(),
+            slug: Some("o/app".into()),
+            ..Default::default()
+        };
+        let branches = vec![branch("/code/app", "main"), branch("/code/app-2", "fix/zoom")];
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![pr], branches }.sent_by(Origin::System));
+        // Its worktree's pull request in place of the age; main's task has none, and keeps its age.
+        assert_eq!(row(&m, 1), Some((None, Some(7))));
+        assert_eq!(row(&m, 2), Some((Some("now".into()), None)));
     }
 
     #[test]

@@ -2908,11 +2908,27 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // pull request, and only the user's click opens it.
     otto.call(json!({"cmd": "task_new", "line": "review >app-ready"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    // The Tasks section open reads the repository its task works in: its row's mark in place of its age.
+    let row = |o: &Otto| {
+        let s = o.drawn();
+        Some(s["tasks_bar"]["sections"][0]["rows"][0].clone()).filter(|r| !r["pr"].is_null())
+    };
+    let task = otto.wait_for("the task row's pull request", row);
+    assert_eq!(
+        (&task["pr"]["number"], &task["pr"]["look"], &task["fact"]),
+        (&json!(12), &json!("ready"), &Value::Null)
+    );
+    // Under the pointer the row's words show left of the mark: the user's click opens the pull request.
+    let mark = format!("task-pr:1:{}", dir("app-ready"));
+    let frame = otto.wait_for("the task row's mark drawn", |o| o.control_opt(&mark));
+    let [x, y] = at(frame, 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let mark = format!("talk-pr:{}", dir("app-ready"));
     let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
-    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let marked = |o: &Otto| {
         let s = o.drawn();
@@ -2952,8 +2968,8 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // A client's click on the mark opens nothing; the user's opens its link.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
-    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
+    assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 2);
+    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 3);
     drop(otto);
     // Tabs in panes: the top row's header marks it, after the task's title; its pane says it no more.
     let tabs_home = user_folder("prs-tabs", &settings);
