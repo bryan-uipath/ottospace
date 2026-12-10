@@ -2305,14 +2305,19 @@ impl Workspace {
                         (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
                     let Ok((seq, draw)) = told else { return };
-                    // The drawer page's new frame drawn at once, as a native key's echo is: not a
-                    // display-link wait (~8 ms). The draw takes 1-3 ms.
+                    // The drawer page's new frame drawn and presented at this pass's commit (GPUI's
+                    // `displayLayer:`): at the next display-link tick, a mid-refresh paint shows a
+                    // refresh late. Without that hook, drawn now and presented at the tick.
                     if draw && seq != chat_seen {
+                        let Ok(view) = cx.update(|window, _| ns_view(window)) else { return };
+                        // SAFETY: GPUI's own view, on the main thread.
+                        let soon = view.is_some_and(|view| unsafe { ottospace_mac::window::display_soon(view) });
                         let t = Instant::now();
-                        if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                        if !soon && cx.update(|window, cx| window.draw(cx).clear()).is_err() {
                             return;
                         }
-                        chat_trace::mark("forced_draw", || serde_json::json!({"ms": t.elapsed().as_secs_f64() * 1e3}));
+                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                        chat_trace::mark("forced_draw", || serde_json::json!({ "ms": ms, "soon": soon }));
                     }
                     chat_seen = seq;
                 }

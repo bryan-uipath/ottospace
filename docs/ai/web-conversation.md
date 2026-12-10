@@ -170,8 +170,8 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   idle. A change's goes at once.
 - While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
   one when its text changes. At rest none: no paint, no frame.
-- A paint draws the window at once (`window.draw`, 1–3 ms), as a native key's echo is, not at the
-  next display-link frame.
+- A paint has the window drawn and presented at that run loop pass's commit (`display_soon`, GPUI's
+  `displayLayer:`), not at the next display-link tick (below).
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
 - The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
@@ -197,11 +197,13 @@ timed to the first frame the window server showed (`displayTime`) with a pixel c
 on main after #823, ms p50: page key 32.2–34.6 against native 25.2–28.0, page click 32.3–36.2
 against native 26.7–32.2. The page's frame is ready about 6.5 ms after a key (paint 5.3, then the
 draw), sooner than native's display-link frame (7.6–8.3), but `window.draw` presents only at the next
-display-link tick, so a mid-refresh paint shows a refresh later. Presenting it at once in a Core
-Animation transaction (a GPUI change: `presents_with_transaction` for that one draw) measured page
-key 23.7–26.5 and click 23.0–24.4: native or better. GPUI's own `displayLayer:` path does the same
-without a GPUI change but leaks a CVDisplayLink (about 4.5 KB) per call; a plain present (no
-transaction) queues behind the tick's and gains 1–2 ms.
+display-link tick, so a mid-refresh paint shows a refresh later. Now the drawer page's paint marks
+GPUI's layer for display (`ottospace_mac::window::display_soon`): GPUI's `displayLayer:` draws and
+presents it in that run loop pass's Core Animation commit. Before, it recreated the window's display
+link on each call and leaked the old one (about 4.5 KB; the gpui fork's `present-now` branch pauses
+and resumes it instead). Three runs each, interleaved, same machine, ms p50: page click 31.5–32.2 →
+19.5–23.0 (native 16.6–25.4), page key 27.7–29.7 → 24.7–26.0 (native 17.1–20.4). Presenting from a
+task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner.
 
 ### Beyond the drawer: a page per conversation pane
 
