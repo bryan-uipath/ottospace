@@ -43,9 +43,8 @@ Chosen: C.
     explicit none the plan honours, and the `Readout` names which option the plan resolved to.
   - A click is the user's `ComposePick` / `ComposeWorktree`. Tab and ⇧Tab step through the rows'
     lists as they step the pickers today (`ComposePickerStep`).
-  - No number keys: ⌥ digits type characters some layouts need (British: ⌥3 is `#`). The
-    conversation's ⌥1–3 is taken only while a brief's choices show (`suggestion_key`); the box's
-    rows show whenever it is open. Open question for the owner, below.
+  - No keys of their own (the owner, 2026-12-10): ⌥ digits type characters some layouts need
+    (British: ⌥3 is `#`), and the rows show whenever the box is open.
 - A tag typed in the line still wins; its row lights what it chose.
 - Then the tools row (+, ✎, ⌃G, mic, Start ↵) and the hint line (`compose_status`: what ↵ does now,
   the list's row while one is open).
@@ -65,32 +64,25 @@ Chosen: C.
 
 As the conversation page: one more `cef_pages` page (or the conversation page in a `new` state:
 one page warm, not two), windowless, the shell's ⌘ bindings first, keys never leave GPUI (the
-core's draft drawn by the page, as slice 2). A windowless page draws only inside its own surface:
+core's draft drawn by the page, as the conversation's slice 2). A windowless page draws only inside its own surface:
 its rect is the box's, grown by an open list's room (the shell knows it from the core's
-`Dropdown`: rows × row height, above or below where there is room). Until slice 4 the lists stay
+`Dropdown`: rows × row height, above or below where there is room). Until slice 3 the lists stay
 native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Behind the flag `web_conversation`, web build only; the lite
 build keeps the native box.
 
 ## Slices
 
+No native readout first (the owner, 2026-12-10): C is built in the page alone.
+
 1. Core: the `Readout` (each row's options, the lit one, `more ▾`), an explicit `no repository`
    pick the plan honours; unit tests and a property-test maker for any new action. No UI.
-2. Native: the readout rows in today's box, behind a new flag (`compose_readout`, named in
-   `Action::feature`), so C can be used before the page. Before and after with
-   `scripts/shot place-box new-task-centred`.
-3. Page: idle bar, field, readout, tools, Start, and what the box holds before Start (file chips,
+2. Page: idle bar, field, readout, tools, Start, and what the box holds before Start (file chips,
    pasted images, marked-up snapshots, each with its ×) in the page (`web_conversation`); the tag
-   dropdown and `more ▾` lists native over it. Tests: `compose_rects`, typing
+   dropdown and `more ▾` lists native over it. Before and after with
+   `scripts/shot place-box new-task-centred`. Tests: `compose_rects`, typing
    (`the_page_composer_*` as model).
-4. The tag dropdown and `more ▾`'s lists in the page, its rect grown for them.
-5. `^` references' chips and the tags sheet (⌘/).
-
-## Open
-
-- Keys for the rows' options, if any: ⌃1…9 (types nothing in the line, but macOS may use it for
-  Spaces), numbers only while the line is empty, or none (clicks and Tab).
-- Slice 2 is optional: it lets C be used before the page lands, at the cost of a second renderer
-  for one release.
+3. The tag dropdown and `more ▾`'s lists in the page, its rect grown for them.
+4. `^` references' chips and the tags sheet (⌘/).
 
 ## Not in this
 
