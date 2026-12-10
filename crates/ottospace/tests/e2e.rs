@@ -20,6 +20,7 @@ const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
+const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13718,7 +13719,7 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
         "options": [{"label": "SQLite", "description": "a file"}, {"label": "None", "description": "measure first"}]}]);
     let mut fixtures = ask_fixtures(questions);
     fixtures.push(("side.jsonl", side_fixture("**Redis**, shared by every worker")));
-    let (root, record, env) = native_setup("btw", &fixtures, &[]);
+    let (root, record, env) = native_setup("btw", &fixtures, &[SIDE_QUESTIONS]);
     let otto = launch_env("btw", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
@@ -13797,7 +13798,8 @@ fn a_codex_conversation_offers_no_btw() {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let env =
+        [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap()), SIDE_QUESTIONS];
     let otto = Otto::launch_with("btw-codex", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra >app"}));
@@ -13812,6 +13814,30 @@ fn a_codex_conversation_offers_no_btw() {
     assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
     let chat = &otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"];
     assert!(chat.is_null() || chat["btw"]["offered"] == false, "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `side_questions` off (the default): a Claude conversation's composer has no "btw", and the
+/// user's ⌘⇧K opens no column.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn without_side_questions_the_composer_offers_no_btw() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("btw-off", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("btw-off", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
+    assert!(otto.control_opt("talk:chat-btw").is_none(), "no btw");
+    otto.user_key("cmd-shift-k");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!((&chat["btw"]["offered"], &chat["btw"]["open"]), (&json!(false), &json!(false)), "{chat}");
+    assert!(otto.control_opt("talk:btw-close").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -14679,7 +14705,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
-    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation,side_questions", &extra);
     let stop = otto.wait_for("the drawer's page stopped", talk_stop);
     assert_eq!(stop["stop"], "webrtc", "{stop}");
     assert_eq!(stop["reload"], false, "{stop}");
