@@ -11904,6 +11904,12 @@ impl Model {
         let pr = self.task_worktree(task.id).and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
         let worktree = self.worktree_label(task.id);
+        let linked = |path: &str| self.repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path));
+        let glyph = match self.task_worktree(task.id) {
+            _ if pr.is_some() => tasks::Glyph::Pr,
+            Some(path) if linked(path) => tasks::Glyph::Branch,
+            _ => tasks::Glyph::Folder,
+        };
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
@@ -11924,6 +11930,7 @@ impl Model {
             current,
             fact,
             pr,
+            glyph,
             worktree,
             pending,
             more,
@@ -23088,6 +23095,11 @@ mod tests {
             let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
             rows.into_iter().find(|r| r.id == id).map(|r| (r.fact, r.pr.map(|pr| pr.number)))
         };
+        let glyph = |m: &Model, id: TaskId| {
+            m.task_sections(m.now).into_iter().flat_map(|s| s.rows).find(|r| r.id == id).map(|r| r.glyph)
+        };
+        // A worktree of its own: a branch; the repository's own checkout: a folder.
+        assert_eq!((glyph(&m, 1), glyph(&m, 2)), (Some(tasks::Glyph::Branch), Some(tasks::Glyph::Folder)));
         // Unread: its age, as before.
         assert_eq!(row(&m, 1), Some((Some("now".into()), None)));
         assert!(m.worked_checkouts().contains("/code/app-2"));

@@ -1328,6 +1328,8 @@ export interface TaskRow {
   fact: string | null;
   /** Its checkout's open pull request, drawn at its right in place of `fact`; null if none. */
   pr: PullRequest | null;
+  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `folder` (a repository's own checkout, or none). */
+  glyph: "pr" | "branch" | "folder";
   /** What its session does now (`shell · cargo test`), while it works. */
   live: string | null;
   /** Running, with no call running: its turn's start (ms since 1970), from which the verb drawn in place of `live` is picked. */

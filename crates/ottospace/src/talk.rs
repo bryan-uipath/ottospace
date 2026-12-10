@@ -9,14 +9,14 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Bounds, Context, CursorStyle, Div, EmptyView, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb,
+    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
-use ottospace_core::tasks::{Group, TaskId};
+use ottospace_core::tasks::{Glyph, Group, TaskId, TaskRow};
 use ottospace_core::{Action, Axis, Kind, Mode, Origin, theme};
 
 use crate::overlays::Kept;
@@ -688,6 +688,24 @@ impl Workspace {
         badges.iter().find(|(of, _)| of == subject).map(|(_, mono)| mono.clone())
     }
 
+    /// A task row's badge: its identity square and state's dot, with where it works in place of
+    /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
+    pub(crate) fn task_glyph(&self, id: TaskId, row: &TaskRow, size: f32) -> Option<Div> {
+        use ottospace_core::prs::Look;
+        let task = self.model.tasks.live(id)?;
+        let (path, colour) = match (row.glyph, row.pr.map(|pr| pr.look)) {
+            (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
+            (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
+            (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
+            (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
+            (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
+            (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
+        };
+        let icon = svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element();
+        let state = task.group().map(theme::task);
+        Some(badge_with(icon, rgb(theme::identity(task.colour)), state, size))
+    }
+
     fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {
         let task = self.model.tasks.live(id)?;
         let mono = self.mono(id)?;
@@ -703,6 +721,12 @@ pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> D
 
 /// `badge`, its border any colour: a working one's breathes.
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+    let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
+    badge_with(text.into_any_element(), border, state, size)
+}
+
+/// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -713,9 +737,7 @@ fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Di
         .border_2()
         .border_color(border)
         .bg(rgb(theme::SELECTED))
-        .text_size(px((size * 0.4).max(9.)))
-        .text_color(rgb(theme::TEXT))
-        .child(mono.to_string());
+        .child(content);
     // The dot is the square's sibling: a border is painted over its own children.
     div().relative().flex_none().size(px(size)).child(square).children(state.map(|state| {
         // Where it was inside the square: insets start inside a border, 2 points of it.

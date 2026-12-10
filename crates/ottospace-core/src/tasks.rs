@@ -145,6 +145,8 @@ pub struct TaskRow {
     pub fact: Option<String>,
     /// Its checkout's open pull request (`Model::checkout_pr`): drawn at its right, in place of `fact`.
     pub pr: Option<crate::prs::Summary>,
+    /// What its badge shows in place of letters: where it works.
+    pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
@@ -168,6 +170,17 @@ pub struct RunFold {
     pub more: usize,
     /// Unfolded: every run shows, and the row folds them again.
     pub open: bool,
+}
+
+/// A task row's badge, by where it works: `Pr` (its checkout's open pull request, coloured by
+/// its look), `Branch` (a linked worktree of its own, no pull request yet), else `Folder`
+/// (a repository's own checkout, or no checkout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glyph {
+    Pr,
+    Branch,
+    Folder,
 }
 
 /// The most lines a task's waiting cards take under it; the rest are `+N more`.
