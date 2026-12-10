@@ -19,7 +19,7 @@
   const rows = new Map();
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
-  let card = null;
+  let card = null, ask = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
@@ -334,7 +334,77 @@
     return n;
   }
 
-  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], withdrawn: ["skip", "Withdrawn"] };
+  // The question card waiting first: its tabs (several questions), the question, its options and
+  // Other…, the two buttons. The cursor starts on the agent's recommendation; nothing is picked.
+  function askEl(a) {
+    const d = ctl(el("div", "c8-card wait"), "talk:chat-ask");
+    d.dataset.ticket = a.ticket;
+    const press = (e, act, tab, row) => { e.dataset.ask = act; if (tab != null) e.dataset.tab = tab; if (row != null) e.dataset.row = row; return e; };
+    if (a.tabs.length) {
+      const tabs = el("div", "c8-tabs");
+      a.tabs.forEach(([name, done], n) => {
+        const t = press(ctl(el("span", "c8-tab" + (!a.review && n === a.tab ? " on" : "")), "talk:chat-ask-tab:" + n), "tab", n);
+        if (done) t.appendChild(el("span", "ck", "✓"));
+        else if (!a.review && n === a.tab) t.appendChild(icon("ask", "sic wait"));
+        t.appendChild(document.createTextNode(name));
+        tabs.appendChild(t);
+      });
+      tabs.appendChild(press(ctl(el("span", "c8-tab rev" + (a.review ? " on" : ""), "Review"), "talk:chat-ask-tab:" + a.tabs.length), "tab", a.tabs.length));
+      d.appendChild(tabs);
+      const prog = el("div", "c8-prog");
+      a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
+      d.appendChild(prog);
+    }
+    const q = el("div", "c8-q", a.title);
+    q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
+    d.appendChild(q);
+    const opts = el("div", "c8-opts");
+    a.rows.forEach((r, n) => {
+      const id = "talk:chat-ask-row:" + a.tab + ":" + n;
+      if (a.review) {
+        const rv = press(ctl(el("div", "c8-rv" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
+        rv.appendChild(el("span", "k", r.label));
+        const v = el("span", "v");
+        if (r.missing) v.appendChild(el("i", null, r.description)); else v.textContent = r.description;
+        rv.appendChild(v);
+        rv.appendChild(el("span", "go", n + 1 + " ›"));
+        opts.appendChild(rv);
+        return;
+      }
+      const o = press(ctl(el("div", "c8-opt" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
+      o.appendChild(el("span", "n", String(n + 1)));
+      o.appendChild(el("span", "c8-mk" + (a.multi ? " sq" : "") + (r.picked ? " on" : ""), a.multi && r.picked ? "✓" : null));
+      const body = el("span");
+      if (r.other) {
+        // On Other… the row is the field: the app's words, its caret our own.
+        const t = r.other, box = ctl(el("span", "c8-other"), "talk:ask-other");
+        box.appendChild(document.createTextNode(t.text.slice(0, t.caret)));
+        if (t.keys) box.appendChild(el("span", "caret"));
+        box.appendChild(document.createTextNode(t.text.slice(t.caret)));
+        body.appendChild(box);
+      } else {
+        const l = el("span", "l", r.label);
+        if (n === a.rows.length - 1) l.style.color = "var(--muted)";
+        if (r.rec) l.appendChild(el("span", "badge", "rec"));
+        body.appendChild(l);
+        if (r.description) body.appendChild(el("span", "d", r.description));
+      }
+      o.appendChild(body);
+      o.appendChild(el("span"));
+      opts.appendChild(o);
+    });
+    d.appendChild(opts);
+    const f = el("div", "c8-foot");
+    f.appendChild(el("span", "hint", a.hint));
+    f.appendChild(press(ctl(el("span", "c8-btn", "Decline all"), "talk:chat-ask-decline"), "decline"));
+    const go = press(ctl(el("span", "c8-btn prim", a.submit), "talk:chat-ask-submit"), "submit");
+    go.appendChild(el("kbd", null, "↵"));
+    f.appendChild(go);
+    d.appendChild(f);
+    return d;
+  }
+
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
     const d = el("div", "call answer");
@@ -348,7 +418,7 @@
     w.appendChild(document.createTextNode(r.words || r.what));
     desc.appendChild(w);
     if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
-    else if (r.verdict === "allowed") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
+    else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
     d.appendChild(desc);
     d.appendChild(el("span", "dur"));
@@ -589,6 +659,7 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
+    if (ask) foot.appendChild(askEl(ask));
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
@@ -950,7 +1021,7 @@
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -995,6 +1066,7 @@
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
+    if ("ask" in patch) ask = patch.ask;
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
@@ -1096,8 +1168,15 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    if (act || q || b || o || img || c) e.preventDefault();
+    const k = t.closest("[data-ask]");
+    if (act || q || b || o || img || c || k) e.preventDefault();
     if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
+    if (k) {
+      const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
+      if (k.dataset.tab != null) m.tab = +k.dataset.tab;
+      if (k.dataset.row != null) m.row = +k.dataset.row;
+      return post(m);
+    }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
     if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }

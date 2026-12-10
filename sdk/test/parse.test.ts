@@ -269,7 +269,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       page: {
         on: true,
         ready: true,
-        rows: { groups: 2, open: 1, calls: 1, says: 2, working: true, allowed: 1, denied: 1, quoted: 1, withdrawn: 0, stale: 1 },
+        rows: { groups: 2, open: 1, calls: 1, says: 2, working: true, allowed: 1, denied: 1, answered: 1, declined: 0, quoted: 1, withdrawn: 0, stale: 1 },
         foot: {
           draft: true,
           marked: null,
@@ -289,6 +289,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         frames: null,
         head: null,
         card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
+        ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
       },
       kept_pages: [],
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },

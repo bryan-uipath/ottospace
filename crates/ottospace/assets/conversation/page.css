@@ -166,6 +166,8 @@ body.calm .flip .it.enter { opacity: 1; }
 .c8-note .ph { color: var(--subtle); }
 .c8-note .send { font: 10px var(--mono); color: var(--subtle); cursor: pointer; }
 .c8-card [data-card] { cursor: pointer; }
+.c8-rv.cur { background: var(--overlay); border-left-color: var(--brand-hi); }
+.c8-other { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dm.gone { color: var(--subtle); }
 .call.answer { cursor: default; }
 .call.answer .desc .words { white-space: normal; }
