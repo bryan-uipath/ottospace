@@ -11010,8 +11010,7 @@ impl Model {
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
-        let pr_at = self.task_worktree(task.id).filter(|path| self.checkout_pr(path).is_some()).map(String::from);
-        let pr = pr_at.as_deref().and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        let pr = self.task_worktree(task.id).and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
         let worktree = self.worktree_label(task.id);
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
@@ -11024,7 +11023,7 @@ impl Model {
             None => tasks::Pending::Permission,
         });
         let pending = pending.collect();
-        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, pr, pr_at, worktree, pending, more }
+        TaskRow { live, thinking, shimmer, id: task.id, group, current, fact, pr, worktree, pending, more }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Later (captured and on hold),
@@ -12338,11 +12337,15 @@ impl Model {
     }
 
     /// True if a live task works in one of the checkouts of the repository at `path`.
-    pub fn repo_worked_in(&self, path: &str) -> bool {
+    fn repo_worked_in(&self, path: &str) -> bool {
         let repo = self.repos.iter().find(|repo| repo.path == path);
-        let working =
-            |path: &str| self.tasks.list.iter().any(|t| !t.dismissed && self.task_worktree(t.id) == Some(path));
-        repo.is_some_and(|repo| repo.checkouts().iter().any(|c| working(&c.path)))
+        let worked = self.worked_checkouts();
+        repo.is_some_and(|repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str())))
+    }
+
+    /// The checkouts live tasks work in (`task_worktree`), each once.
+    pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
+        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_worktree(t.id)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -21364,11 +21367,11 @@ mod tests {
         (m.tasks.stamp(1, m.now), m.tasks.stamp(2, m.now));
         let row = |m: &Model, id: TaskId| {
             let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
-            rows.into_iter().find(|r| r.id == id).map(|r| (r.fact, r.pr.map(|pr| pr.number), r.pr_at))
+            rows.into_iter().find(|r| r.id == id).map(|r| (r.fact, r.pr.map(|pr| pr.number)))
         };
         // Unread: its age, as before.
-        assert_eq!(row(&m, 1), Some((Some("now".into()), None, None)));
-        assert!(m.repo_worked_in("/code/app"));
+        assert_eq!(row(&m, 1), Some((Some("now".into()), None)));
+        assert!(m.worked_checkouts().contains("/code/app-2"));
         let pr = crate::prs::Pr {
             number: 7,
             head_ref_name: Some("fix/zoom".into()),
@@ -21385,8 +21388,8 @@ mod tests {
         let branches = vec![branch("/code/app", "main"), branch("/code/app-2", "fix/zoom")];
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![pr], branches }.sent_by(Origin::System));
         // Its worktree's pull request in place of the age; main's task has none, and keeps its age.
-        assert_eq!(row(&m, 1), Some((None, Some(7), Some("/code/app-2".into()))));
-        assert_eq!(row(&m, 2), Some((Some("now".into()), None, None)));
+        assert_eq!(row(&m, 1), Some((None, Some(7))));
+        assert_eq!(row(&m, 2), Some((Some("now".into()), None)));
     }
 
     #[test]

@@ -142,9 +142,6 @@ pub struct TaskRow {
     pub fact: Option<String>,
     /// Its checkout's open pull request (`Model::checkout_pr`): drawn at its right, in place of `fact`.
     pub pr: Option<crate::prs::Summary>,
-    /// That checkout's folder, for the mark's card and click. Never in the state.
-    #[serde(skip)]
-    pub pr_at: Option<String>,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
