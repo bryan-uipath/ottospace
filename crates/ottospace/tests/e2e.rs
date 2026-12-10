@@ -14503,6 +14503,37 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// ⌘/ over the native composer takes its keyboard; closing it, by ⌘/ or esc, gives it back: the
+/// next key types into the draft.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn closing_the_key_reference_gives_the_composer_its_keyboard_back() {
+    let (root, _record, env) = native_setup("keys-back", &[("turn1.jsonl", said("Planned."))], &[]);
+    let otto = launch_env("keys-back", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
+    otto.wait_for("the first reply", |o| answered(o).then_some(()));
+    let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.wait_for("the field's keys", keyed);
+    for (n, close) in ["cmd-/", "escape"].into_iter().enumerate() {
+        otto.user_key("cmd-/");
+        otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+        assert!(keyed(&otto).is_none(), "the key reference has the keys");
+        otto.user_key(close);
+        otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
+        otto.wait_for("the field's keys again", keyed);
+        otto.user_key("a");
+        otto.wait_for("typed", |o| (chat(o)["draft_chars"] == n + 1).then_some(()));
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A call's row the user opened stays open when the next call makes it a group: the group opens
 /// with it, by the user's act, not by itself.
 #[test]
@@ -14963,7 +14994,7 @@ fn the_page_composer_types_queues_and_sends_now() {
 
 /// The page composer's other keys, still GPUI's: the input method's marked text drawn in the page,
 /// its candidate window over the page's field and moving with the caret, then committed; a ⌘
-/// binding goes on to its binding (⌘/), the draft untouched; ⌃G hands the draft to the user's
+/// binding goes on to its binding (⌘/), the draft untouched, and closing it gives the field its keys back; ⌃G hands the draft to the user's
 /// editor and back, nothing sent; esc stops the running turn.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -15031,9 +15062,13 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     otto.user_key("cmd-/");
     otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
     assert_eq!(chat(&otto)["draft_chars"], 2, "the draft untouched");
-    // The key reference took the keyboard: the field's again by the user's click.
-    page_field(&otto);
+    // Closed, it gave the field its keyboard back; closed by esc alike.
     otto.wait_for("the field's keys again", keyed);
+    otto.user_key("cmd-/");
+    otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+    assert!(keyed(&otto).is_none(), "the key reference has the keys");
+    otto.user_key("escape");
+    otto.wait_for("the field's keys after esc", keyed);
 
     // ⌃G: the draft in the user's editor; the page's composer says so, with no field.
     otto.user_key("ctrl-g");
