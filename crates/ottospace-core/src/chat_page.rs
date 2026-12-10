@@ -31,6 +31,8 @@ pub struct View {
     pub ask: Option<AskView>,
     /// The permission card waiting first (mockup §8.1), docked over the composer.
     pub card: Option<CardView>,
+    /// The model chip's menu while open (mockup §8.4), over the transcript.
+    pub menu: Option<MenuView>,
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -289,7 +291,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None }
+    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
 fn row(item: &Item, look: &Look) -> Option<Row> {
@@ -509,6 +511,39 @@ pub struct AskRow {
     pub other: Option<Draft>,
     /// A Review row whose question has no answer.
     pub missing: bool,
+}
+
+/// The model chip's menu (mockup §8.4): the runner's models, the one it runs on, the one picked
+/// for the next turn, the keys' row, and when a pick takes effect.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MenuView {
+    pub rows: Vec<MenuRow>,
+    pub selected: Option<usize>,
+    pub foot: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MenuRow {
+    pub name: String,
+    pub on: bool,
+    pub next: bool,
+}
+
+/// `subject`'s model menu as the page draws it, while open.
+pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
+    let (menu, items) = m.row_menu()?;
+    if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
+        return None;
+    }
+    let chat = m.chat(subject)?;
+    let models = m.talk_models(subject);
+    let rows = models.iter().take(items.len()).map(|id| MenuRow {
+        name: crate::sessions::short_model(id).unwrap_or_else(|| id.clone()),
+        on: m.talk_on(subject, id),
+        next: chat.model_next.as_ref() == Some(id),
+    });
+    let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
+    Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
 }
 
 /// `chat`'s first card as the page draws it, if a question card; `draft` draws the "Other…"
@@ -1282,6 +1317,8 @@ pub enum Ask {
         ticket: u64,
         act: crate::ask::Act,
     },
+    /// A row of the open model menu, as its click: `RowMenuChoose`.
+    Menu(usize),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -1404,7 +1441,8 @@ impl Ask {
             | Ask::Unread
             | Ask::Head(_)
             | Ask::Card { .. }
-            | Ask::Question { .. } => Reach::Act,
+            | Ask::Question { .. }
+            | Ask::Menu(_) => Reach::Act,
         }
     }
 }
@@ -1548,6 +1586,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Ask::Keys,
             })
         }
+        Some("menu") => {
+            let menu = view.menu.as_ref().ok_or("no menu")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
             if value["ticket"].as_u64() != Some(ask.ticket) {
@@ -1688,6 +1731,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let carded = view.card.as_ref().is_some_and(|card| card_control(card, talk))
                         || view.ask.as_ref().is_some_and(|ask| ask_control(ask, talk));
                     return (footed || headed || carded).then_some(());
+                }
+                // The model menu's rows, as the native menu's (`row-menu:N`): a press there is its.
+                if let Some(n) = name.strip_prefix("row-menu:") {
+                    let n: usize = n.parse().ok()?;
+                    return view.menu.as_ref().filter(|menu| n < menu.rows.len()).map(|_| ());
                 }
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
@@ -2800,6 +2848,22 @@ mod tests {
         let two = asking(&[("Which?", &["Redis"], false), ("Checks?", &["Unit", "Smoke"], true)]);
         let card = ask_view(&two, &draft).expect("a question card");
         assert_eq!((card.cursor, card.tabs.len(), card.submit, card.of.as_str()), (0, 2, "Next", "1 of 2 · pick one"));
+    }
+
+    #[test]
+    fn the_page_picks_only_a_row_of_the_model_menu_on_show() {
+        let none = |_| false;
+        let mut shown = view(&Transcript::default(), &look(&none, &none));
+        let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
+        assert!(pick(&shown, 0).is_err(), "no menu");
+        let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false };
+        shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
+        assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
+        assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
+        assert!(pick(&shown, 2).is_err(), "no such row");
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("row-menu:1"), &shown, "1").is_ok());
+        assert!(ask(&rects("row-menu:2"), &shown, "1").is_err());
     }
 
     #[test]

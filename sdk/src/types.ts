@@ -1066,6 +1066,8 @@ export interface ChatPage {
   card: ChatPageCard | null;
   /** The question card over its composer (mockup §8.2); never its words. */
   ask: ChatPageAsk | null;
+  /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
+  menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
 }
 
 export interface ChatPageAsk {
