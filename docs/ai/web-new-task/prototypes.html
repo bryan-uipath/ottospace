@@ -92,6 +92,10 @@ html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 va
 .readout .opt { font: 12px var(--sans); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; cursor: pointer; }
 .readout .opt.on { color: var(--fg); border-color: rgba(34,211,238,.45); background: rgba(8,51,68,.55); box-shadow: 0 0 10px -4px rgba(34,211,238,.8); }
 .readout .opt .n { font: 10px var(--mono); color: var(--brand-hi); margin-right: 4px; }
+.readout .opt.more { color: var(--subtle); border-style: dashed; }
+.readout .opt.wt { margin-left: 6px; font: 11px var(--mono); }
+.spot.gone { text-align: center; font: 12px var(--mono); color: var(--subtle); }
+.hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collapsed { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .collapsed .text { flex: 1; color: var(--subtle); }
 .collapsed kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 3px; padding: 0 5px; }
@@ -102,7 +106,7 @@ html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 va
   <h1>New-task box as a page</h1>
   <label>Design <span class="seg2" data-pick="v"><span data-v="a">A · Composer twin</span><span data-v="b">B · Pre-flight</span><span data-v="c" class="on">C · Readout (chosen)</span></span></label>
   <label>Where <span class="seg2" data-pick="w"><span data-v="foot" class="on">Empty tab</span><span data-v="centre">⌘N over panes</span></span></label>
-  <label>State <span class="seg2" data-pick="s"><span data-v="empty">Empty</span><span data-v="typed" class="on">Typed</span><span data-v="tag">Tag dropdown</span><span data-v="picker">Picker</span><span data-v="aside">Put aside</span></span></label>
+  <label>State <span class="seg2" data-pick="s"><span data-v="idle">Idle</span><span data-v="empty">Empty</span><span data-v="typed" class="on">Typed</span><span data-v="tag">Tag dropdown</span><span data-v="picker">Picker</span><span data-v="aside">Put aside</span></span></label>
   <label>Opacity <input type="range" id="a" min="0" max="100" value="55"></label>
   <label>Blur <input type="range" id="blur" min="0" max="30" value="14"></label>
 </div>
@@ -123,10 +127,10 @@ let PHOTO = false;
 const NOTES = {
   a: "<b>A · Composer twin.</b> The conversation's composer, as is: same glow, caret, chips and hint line. Where and who become chips in its foot (a click opens the picker). The least to build: the page composer exists; the new-task state adds the chips, + ✎ ⌃G and Start. On ↵ the drawer opens on the same composer, so nothing changes shape.",
   b: "<b>B · Pre-flight.</b> The task header to be, over the composer: the agent's badge (dashed: not started), the title as typed, the place line (repository · new worktree), Start/Later where Stop and Done will be. On ↵ it flies into the drawer and becomes that task's header: the box and the task pane are one thing, before and after.",
-  c: "<b>C · Readout.</b> A one-line glass bar while idle (the empty tab's foot stays quiet); on focus WHERE and WHO open as the brief's mono rows, each choice one click or ⌥1…9, the default lit. Tags typed in the line still win. Closest to today's one-click picks, in the page's language.",
+  c: "<b>C · Readout (chosen).</b> Idle at the empty tab's foot (before ⌘N, or put aside): one quiet line. Open: WHERE, WHO and PROJECT as the brief's mono rows; a click picks (try it), what ↵ uses is lit, <code>more ▾</code> opens the full list. A tag typed in the line still wins. Over panes, Esc closes the box and its line is gone, as today.",
 };
 const ic = id => `<svg><use href="#i-${id}"/></svg>`;
-const typed = S => S.s === "empty" ? "" : S.s === "tag" ? `fix the notes import <span class="t-repo">&gt;no</span>` : `fix the notes import <span class="t-proj">#docs</span> <span class="t-ref">^session.rs</span>`;
+const typed = S => S.s === "empty" || S.s === "idle" ? "" : S.s === "tag" ? `fix the notes import <span class="t-repo">&gt;no</span>` : `fix the notes import <span class="t-proj">#docs</span> <span class="t-ref">^session.rs</span>`;
 function line(S) {
   const t = typed(S);
   if (!t) return `<span class="text empty"><span class="caret"></span>What needs doing?</span>`;
@@ -136,7 +140,7 @@ const tools = (S, start = true) => `<div class="tools">
   <span class="ib" title="Attach files · ⌘O">${ic("plus")}</span><span class="ib" title="Mark up a pane · ⌘⇧M">${ic("pen")}</span>
   <span class="ib" title="Write it in your editor · ⌃G">${ic("ed")}</span><span class="ib" title="Dictate · Right ⌥">${ic("mic")}</span>
   <span class="sp"></span>${start ? `<span class="start">Start <kbd>↵</kbd></span>` : ""}</div>`;
-const files = S => S.s === "empty" ? "" : `<div class="files"><span class="art">session.rs</span></div>`;
+const files = S => S.s === "empty" || S.s === "idle" ? "" : `<div class="files"><span class="art">session.rs</span></div>`;
 const hint = "↵ starts claude in a new worktree of notes · ⌘⇧↵ files it for later";
 const chips = `<span class="chip repo"><span class="k">&gt;</span><span class="v">notes</span> ▾</span><span class="chip proj"><span class="k">#</span><span class="v">docs</span> ▾</span><span class="chip agent"><span class="k">@</span><span class="v">claude · opus</span> ▾</span>`;
 
@@ -156,16 +160,24 @@ function B(S) {
     <div class="composer">${files(S)}<div class="field">${line(S)}</div>${tools(S, false)}
       <div class="cfoot">${chips}<span class="hint">⌘/ tags</span></div></div></div>`;
 }
+// C's picks: what ↵ uses, lit; a click changes it.
+const PICK = { where: "notes", who: "claude · opus", project: "docs", worktree: true };
 function C(S) {
-  if (S.s === "aside" || (S.s === "empty" && S.w === "foot"))
+  if (S.s === "aside" && S.w === "centre") return "";
+  if (S.s === "aside" || (S.s === "idle" && S.w === "foot"))
     return `<div class="composer glass" style="margin:0"><div class="collapsed"><span class="text">${S.s === "aside" ? "fix the notes import #docs" : "What needs doing?"}</span><kbd>⌘N</kbd></div></div>`;
-  const opt = (n, t, on) => `<span class="opt${on ? " on" : ""}"><span class="n">⌥${n}</span>${t}</span>`;
+  const opt = (row, t) => `<span class="opt${PICK[row] === t ? " on" : ""}" data-row="${row}" data-opt="${t}">${t}</span>`;
+  const more = `<span class="opt more">more ▾</span>`;
+  const wt = `<span class="opt wt${PICK.worktree ? " on" : ""}" data-row="worktree" title="⌥⌘N">${PICK.worktree ? "new worktree" : "this checkout"} ⇄</span>`;
+  const where = PICK.where === "no repository" ? "the home folder" : (PICK.worktree ? "a new worktree of " : "") + PICK.where;
+  const h = S.s === "tag" || S.s === "picker" ? "↵ takes the highlighted row · Esc closes the list" : `↵ starts ${PICK.who} in ${where} · ⌘⇧↵ files it for later`;
   return `<div class="composer glass" style="margin:0">
     ${files(S)}<div class="field">${line(S)}</div>
     <div class="readout">
-      <span class="k">Where</span><span class="v">${opt(1, "notes", true)}${opt(2, "app")}${opt(3, "no repository")}<span class="opt">new worktree ▾</span></span>
-      <span class="k">Who</span><span class="v">${opt(4, "claude · opus", true)}${opt(5, "claude · sonnet")}${opt(6, "codex")}</span>
-    </div>${tools(S)}<div class="cfoot"><span class="hint">${hint}</span></div></div>`;
+      <span class="k">Where</span><span class="v">${["notes", "app", "site", "infra"].map(t => opt("where", t)).join("")}${opt("where", "no repository")}${more}${PICK.where === "no repository" ? "" : wt}</span>
+      <span class="k">Who</span><span class="v">${["claude · opus", "claude · sonnet", "codex"].map(t => opt("who", t)).join("")}${more}</span>
+      <span class="k">Project</span><span class="v">${["docs", "auth", "no project"].map(t => opt("project", t)).join("")}${more}</span>
+    </div>${tools(S)}<div class="cfoot"><span class="hint">${h}</span></div></div>`;
 }
 function menu(S) {
   if (S.s === "tag") return `<div class="menu" style="left:140px;bottom:calc(100% + 6px)"><div class="h"><span>Repository</span><span>↵ ⇥</span></div>
@@ -196,7 +208,7 @@ function draw() {
   const stage = document.getElementById("stage");
   const body = { a: A, b: B, c: C }[S.v](S);
   stage.innerHTML = `<span class="cap">${S.w === "foot" ? "An empty tab · its city" : "⌘N over two panes"}</span>${backdrop(S)}
-    <div class="spot ${S.w}${S.s === "aside" ? " aside" : ""}">${menu(S)}${body}</div>`;
+    <div class="spot ${S.w}${S.s === "aside" ? " aside" : ""}">${menu(S)}${body}</div>${body ? "" : `<div class="spot centre gone">Esc over panes: the box closes, its line gone (as today)</div>`}`;
   document.getElementById("notes").innerHTML = NOTES[S.v];
   stage.style.setProperty("--a", document.getElementById("a").value / 100);
   stage.style.setProperty("--blur", document.getElementById("blur").value + "px");
@@ -206,6 +218,11 @@ document.querySelectorAll("[data-pick]").forEach(g => g.addEventListener("click"
   g.querySelectorAll("span").forEach(s => s.classList.toggle("on", s === t));
   S[g.dataset.pick] = t.dataset.v; draw();
 }));
+document.getElementById("stage").addEventListener("click", e => {
+  const o = e.target.closest("[data-row]"); if (!o) return;
+  if (o.dataset.row === "worktree") PICK.worktree = !PICK.worktree; else PICK[o.dataset.row] = o.dataset.opt;
+  draw();
+});
 ["a", "blur"].forEach(id => document.getElementById(id).addEventListener("input", draw));
 draw();
 </script>
