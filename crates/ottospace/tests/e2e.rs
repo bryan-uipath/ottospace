@@ -14752,8 +14752,9 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
         if mid == Some(true) {
             return heads.last().cloned();
         }
-        wheel(o, if heads.last().is_some_and(|(_, r)| r[1] <= body[1] + 60.) { -40. } else { 40. });
-        std::thread::sleep(Duration::from_millis(150));
+        // Under the middle: down to it; over the view's top, or not on show (above): up to it.
+        wheel(o, if heads.last().is_some_and(|(_, r)| r[1] >= body[1] + body[3] / 2.) { -40. } else { 40. });
+        std::thread::sleep(Duration::from_millis(300));
         None
     });
     let (id, before) = head;
