@@ -3723,6 +3723,13 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo => Some(Feature::DiffComments),
+            Action::BtwOpen
+            | Action::BtwKeys { .. }
+            | Action::BtwAsk
+            | Action::BtwAnswered { .. }
+            | Action::BtwFailed { .. }
+            | Action::BtwUse { .. }
+            | Action::BtwClose => Some(Feature::SideQuestions),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -4109,13 +4116,6 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
-            | Action::BtwOpen
-            | Action::BtwKeys { .. }
-            | Action::BtwAsk
-            | Action::BtwAnswered { .. }
-            | Action::BtwFailed { .. }
-            | Action::BtwUse { .. }
-            | Action::BtwClose
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter

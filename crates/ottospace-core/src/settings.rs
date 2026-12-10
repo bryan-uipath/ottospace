@@ -1560,7 +1560,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
@@ -1581,7 +1581,8 @@ mod tests {
             .with(crate::features::Feature::SuggestedReply, false)
             .with(crate::features::Feature::WebConversation, false)
             .with(crate::features::Feature::Changes, false)
-            .with(crate::features::Feature::DiffComments, false);
+            .with(crate::features::Feature::DiffComments, false)
+            .with(crate::features::Feature::SideQuestions, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),

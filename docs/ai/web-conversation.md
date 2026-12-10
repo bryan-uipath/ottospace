@@ -110,7 +110,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 2. **Slice 2:** the composer, queue, brief and suggested reply in the page; edit diffs and local image thumbnails in the transcript. The composer keeps the
    mockup's glowing block caret (a caret element of its own, not the system's) and its cyan glow
    ring. Then the acceptance criteria below, then the flag on by default.
-3. **Then:** the cards (allow/deny, questions), btw, the switcher; the lite build removed.
+3. **Then:** the cards (allow/deny, questions), the switcher; the lite build removed. btw is not
+   ported: it is behind `side_questions`, off (Bryan, 2026-12-10), native only.
 
 ## Slice 2 as built
 
@@ -122,9 +123,10 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   is no focus handoff, so no keystroke can be lost on one.
 - **The foot** (`chat_page::Foot`): the draft, placeholder, ghost suggestion, hint, chips, queue
   (Send now only with `queue_sends`), brief readout (`Brief`: ready, pending, stale with its age,
-  failed), image chips, model chip, mic, btw, Start/Resume, the done offer and unread count. Every
+  failed), image chips, model chip, mic, Start/Resume, the done offer and unread count. Every
   ask about it is checked against what it shows (`ask`).
-- A waiting card (permission, question) keeps the native composer under the page; btw stays native.
+- A waiting card (permission, question) keeps the native composer under the page. The page has no
+  btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
   (`Sent::shown`).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
@@ -283,7 +285,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
 | `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
-| `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
+| `btw`, `chat-btw`, `btw-*` | by the way | not ported: `side_questions` flag, off; native | `without_side_questions_the_composer_offers_no_btw` |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 
