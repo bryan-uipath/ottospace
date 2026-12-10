@@ -8182,7 +8182,7 @@ impl Workspace {
             .items_start()
             .py(px(3.))
             .children(row.current.then(|| bar.bg(rgb(theme::PRIMARY))))
-            .child(div().h(px(20.)).flex().items_center().children(self.task_glyph(id, row, 18.)))
+            .child(div().h(px(20.)).flex().items_center().child(self.task_glyph(task, row, 18.)))
             .child(
                 div()
                     .flex_1()

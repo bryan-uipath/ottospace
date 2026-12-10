@@ -16,7 +16,7 @@ use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
-use ottospace_core::tasks::{Glyph, Group, TaskId, TaskRow};
+use ottospace_core::tasks::{Glyph, Group, Task, TaskId, TaskRow};
 use ottospace_core::{Action, Axis, Kind, Mode, Origin, theme};
 
 use crate::overlays::Kept;
@@ -690,9 +690,8 @@ impl Workspace {
 
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
-    pub(crate) fn task_glyph(&self, id: TaskId, row: &TaskRow, size: f32) -> Option<Div> {
+    pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         use ottospace_core::prs::Look;
-        let task = self.model.tasks.live(id)?;
         let (path, colour) = match (row.glyph, row.pr.map(|pr| pr.look)) {
             (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
             (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
@@ -703,7 +702,7 @@ impl Workspace {
         };
         let icon = svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element();
         let state = task.group().map(theme::task);
-        Some(badge_with(icon, rgb(theme::identity(task.colour)), state, size))
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
     }
 
     fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {

@@ -294,6 +294,10 @@ mod tests {
             _ => None,
         });
         assert_eq!(started, Some((Some(path.into()), Some(format!("1-{WORD}")))));
+        // Its row's badge: a branch, the worktree made for it, though Repos lists no repository.
+        let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
+        let glyph = rows.into_iter().find(|r| r.id == 1).map(|r| r.glyph);
+        assert_eq!(glyph, Some(crate::tasks::Glyph::Branch));
     }
 
     #[test]

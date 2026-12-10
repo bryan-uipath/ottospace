@@ -11901,13 +11901,16 @@ impl Model {
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
-        let pr = self.task_worktree(task.id).and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        let checkout = self.task_worktree(task.id);
+        let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
         let worktree = self.worktree_label(task.id);
-        let linked = |path: &str| self.repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path));
-        let glyph = match self.task_worktree(task.id) {
+        // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
+        let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
+        let glyph = match checkout {
             _ if pr.is_some() => tasks::Glyph::Pr,
-            Some(path) if linked(path) => tasks::Glyph::Branch,
+            Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
+            _ if made => tasks::Glyph::Branch,
             _ => tasks::Glyph::Folder,
         };
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
