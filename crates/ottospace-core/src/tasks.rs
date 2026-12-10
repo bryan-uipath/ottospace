@@ -92,6 +92,8 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
+    /// Snoozed by the user: back under Needs you at its time, or at its agent's next news.
+    Snoozed,
     Later,
     /// Done since the local day began, under the active ones.
     DoneToday,
@@ -104,6 +106,7 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
+            Heading::Snoozed => "Snoozed",
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -148,6 +151,23 @@ pub struct TaskRow {
     /// `more` the rest. Kinds and counts: their words are the agent's, drawn only.
     pub pending: Vec<Pending>,
     pub more: usize,
+    /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
+    /// while it needs you and no card waits. Its words are drawn only.
+    pub needs: bool,
+    /// The fold row drawn under it: its routine's open runs past `routines::OPEN_CAP`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold: Option<RunFold>,
+}
+
+/// A routine's open runs past the cap, as the row after its last shown run says them: `and 3 more`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RunFold {
+    /// The routine's name, as its runs have it.
+    pub routine: String,
+    /// The runs past the cap.
+    pub more: usize,
+    /// Unfolded: every run shows, and the row folds them again.
+    pub open: bool,
 }
 
 /// The most lines a task's waiting cards take under it; the rest are `+N more`.
@@ -175,6 +195,14 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
+/// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
+/// its agent's next news (its turn ends, it asks, it exits).
+pub(crate) fn back(until: Option<u64>, now: u64) -> String {
+    let Some(until) = until else { return "on reply".into() };
+    // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
+    format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskSection {
@@ -186,23 +214,42 @@ pub struct TaskSection {
     pub cards: Vec<crate::sessions::Card>,
 }
 
-/// The listed tasks by project, as the Project view groups them: projects by name (whatever the
-/// case of the letters), then the tasks of no project. In each: needs you, running, later, done;
+/// The listed tasks by project, as the Project view groups them: by `project_of` (its `#project`,
+/// else its repository's name; whatever the case of the letters). Projects with an open task, then
+/// those with only done ones; in each, projects named as a repository in the Repos section's order
+/// (`repos`), the others by name. The tasks of none last. In each: needs you, running, later, done;
 /// within those, most urgent first, then oldest first. Every task of `inbox` once.
-pub fn by_project<'a>(inbox: Vec<(Group, &'a Task)>) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+pub fn by_project<'a>(
+    inbox: Vec<(Group, &'a Task)>,
+    project_of: impl Fn(&Task) -> Option<String>,
+    repos: &[&str],
+) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
     let mut groups: Vec<(Option<String>, Vec<(Group, &Task)>)> = Vec::new();
     for (group, task) in inbox {
-        match groups.iter_mut().find(|(project, _)| *project == task.project) {
+        let project = project_of(task);
+        // `ottospace` and `#Ottospace` are one group, named as its first task says.
+        let same = |p: &Option<String>| match (p, &project) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        };
+        match groups.iter_mut().find(|(p, _)| same(p)) {
             Some((_, tasks)) => tasks.push((group, task)),
-            None => groups.push((task.project.clone(), vec![(group, task)])),
+            None => groups.push((project, vec![(group, task)])),
         }
     }
     let state = |group: Group| Heading::from(group);
     for (_, tasks) in &mut groups {
         tasks.sort_by_key(|(group, task)| (state(*group), task.priority, task.id));
     }
-    let key = |project: &Option<String>| (project.is_none(), project.as_deref().map(str::to_lowercase));
-    groups.sort_by(|a, b| key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.cmp(&b.0)));
+    // Lowercased once: `Web` takes the place of a repository `web`.
+    let repos: Vec<String> = repos.iter().map(|r| r.to_lowercase()).collect();
+    let key = |(project, tasks): &(Option<String>, Vec<(Group, &Task)>)| {
+        let name = project.as_deref().map(str::to_lowercase);
+        let place = name.as_ref().map(|n| repos.iter().position(|r| r == n).unwrap_or(usize::MAX));
+        let idle = tasks.iter().all(|(group, _)| *group == Group::Done);
+        (project.is_none(), idle, place, name, project.clone())
+    };
+    groups.sort_by_cached_key(key);
     groups
 }
 
@@ -223,7 +270,7 @@ impl Segments {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
                 Heading::Done | Heading::DoneToday => s.done += 1,
-                Heading::Later | Heading::Sessions => s.later += 1,
+                Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
         s
@@ -254,10 +301,6 @@ pub enum Moved {
     Cleared,
     /// Not a task's: a mark was taken off. The Marks section offers it back.
     MarkRemoved,
-    /// Not a task's either: the Apps section offers a pin, an unpin or a hidden suggestion back.
-    AppPinned,
-    AppUnpinned,
-    AppHidden,
 }
 
 impl Moved {
@@ -268,15 +311,7 @@ impl Moved {
             Moved::Dismissed => "Dismissed",
             Moved::Cleared => "Cleared",
             Moved::MarkRemoved => "Mark removed",
-            Moved::AppPinned => "Pinned",
-            Moved::AppUnpinned => "Unpinned",
-            Moved::AppHidden => "Suggestion hidden",
         }
-    }
-
-    /// The Apps section's offer, not the Tasks section's.
-    pub fn of_apps(self) -> bool {
-        matches!(self, Moved::AppPinned | Moved::AppUnpinned | Moved::AppHidden)
     }
 }
 
@@ -394,6 +429,10 @@ pub struct Task {
     /// A reader of its brief is told so, and not that the user said it.
     #[serde(default)]
     pub title_generated: bool,
+    /// A few words for a title too long for its row (`task_names` flag), as the summarizer gave
+    /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// What was captured for it: each capture's file, as a path inside the materials folder,
     /// e.g. `7-k3f9a2c41b7d/1.json`. Its brief is `brief.md` beside them. The folder is named by
     /// the task's number and a word made up for it: numbers start again in another tasks folder,
@@ -412,6 +451,10 @@ pub struct Task {
     pub started_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
+    /// When its agent last ended: its session's writes up to then are that agent's, also after
+    /// a restart (`Model::ours_at`); a later one is another terminal's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
     /// What its agent's sessions did, one entry a session, the newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub work: Vec<crate::progress::Work>,
@@ -422,10 +465,49 @@ pub struct Task {
     /// The routine it is a run of, by name (`Model::routine_run`). None: no routine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routine_draft: bool,
+    /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::routines::Verdict>,
+    /// The report its run wrote, as found when its turn last ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<crate::routines::Report>,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
     pub extra: crate::marks::Extra,
+}
+
+/// Why a client's `TaskNamed` is refused.
+pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
+
+/// The longest title a row shows whole (`Task::needs_name`): a longer one is named.
+pub const NAME_FITS: usize = 26;
+
+/// The longest name kept: a longer answer is no name.
+pub const NAME_MOST: usize = 40;
+
+/// A needs line is cut here (`needs_from`), never refused: the row cuts it shorter.
+pub const NEEDS_MOST: usize = 300;
+
+/// The summarizer's answer as a name: its first line (`first_line`). `None`: empty, or longer
+/// than `most`.
+pub(crate) fn line_from(answer: &str, most: usize) -> Option<String> {
+    first_line(answer, most + 8).filter(|name| name.chars().count() <= most)
+}
+
+/// The summarizer's answer as a needs line: its first line, however long, cut at `NEEDS_MOST`.
+pub(crate) fn needs_from(answer: &str) -> Option<String> {
+    first_line(answer, NEEDS_MOST)
+}
+
+/// An answer's first line, plain, at most `max` characters, without quotes or a closing period.
+fn first_line(answer: &str, max: usize) -> Option<String> {
+    let line = crate::capture::plain(answer.lines().find(|l| !l.trim().is_empty())?, max);
+    let name = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '.') || c.is_whitespace());
+    Some(name.to_string()).filter(|name| !name.is_empty())
 }
 
 /// How many identity colours there are: hues apart from each other and from the state colours.
@@ -444,6 +526,16 @@ pub fn colour_for(tasks: &[Task]) -> u8 {
 }
 
 impl Task {
+    /// What its row says: its name, else its title.
+    pub fn row_title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.title)
+    }
+
+    /// Its title is too long for its row, and it has no name yet.
+    pub fn needs_name(&self) -> bool {
+        self.name.is_none() && self.title.chars().count() > NAME_FITS
+    }
+
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
     pub fn file_json(&self) -> serde_json::Value {
         let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
@@ -794,21 +886,51 @@ impl Tasks {
             materials: Vec::new(),
             note: None,
             title_generated: false,
+            name: None,
             started_at: None,
             finished_at: None,
+            ended_at: None,
             made: None,
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
             routine: None,
+            routine_draft: false,
+            verdict: None,
+            report: None,
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// Filed from the box's routine line: its agent writes a routine's file.
+    pub fn set_routine_draft(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.routine_draft = true;
+        }
     }
 
     /// Makes it a run of the routine `name`.
     pub fn set_routine(&mut self, id: TaskId, name: &str) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine = Some(name.to_string());
+        }
+    }
+
+    /// Its run's verdict: `critical` makes it P2, `immediate` P1.
+    pub fn set_verdict(&mut self, id: TaskId, verdict: crate::routines::Verdict) {
+        let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
+        match verdict.level {
+            crate::routines::Level::Critical => task.priority = 2,
+            crate::routines::Level::Immediate => task.priority = 1,
+            _ => {}
+        }
+        task.verdict = Some(verdict);
+    }
+
+    /// The report its run wrote (none: none found).
+    pub fn set_report(&mut self, id: TaskId, report: Option<crate::routines::Report>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.report = report;
         }
     }
 
@@ -948,6 +1070,13 @@ impl Tasks {
         }
     }
 
+    /// Task `id`'s agent ended at `at` (0: no clock yet, not known).
+    pub fn ended(&mut self, id: TaskId, at: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.ended_at = Some(at).filter(|at| *at > 0);
+        }
+    }
+
     /// A task that became done since `before` (each task's state then) was finished at `now`;
     /// one that is no longer done is not finished. `now` 0 (no clock yet): not known.
     pub fn finished(&mut self, before: &[(TaskId, State)], now: u64) {
@@ -992,6 +1121,20 @@ impl Tasks {
             if undone == Some(id) {
                 self.undo = None;
             }
+        }
+    }
+
+    /// Task `id` no longer snoozed or dismissed: a run's alert that came back higher. Not the
+    /// user's move: their undo of it goes.
+    pub fn show(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.snoozed_until, task.dismissed) = (None, false);
+        }
+        let undone = self.undo.as_ref().map(|u| match u {
+            Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id } => *id,
+        });
+        if undone == Some(id) {
+            self.undo = None;
         }
     }
 
@@ -1129,6 +1272,16 @@ mod tests {
             ]
         );
         assert_eq!((tasks.needs_you(), tasks.next().map(|t| t.title.as_str())), (4, Some("urgent question")));
+    }
+
+    #[test]
+    fn back_says_when_a_snoozed_task_returns() {
+        let at = |until| back(Some(until), 0);
+        assert_eq!(
+            [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
+            ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
+        );
+        assert_eq!(back(None, 0), "on reply");
     }
 
     #[test]
@@ -1276,12 +1429,17 @@ mod tests {
             materials: Vec::new(),
             note: None,
             title_generated: false,
+            name: None,
             started_at: None,
             finished_at: None,
+            ended_at: None,
             made: None,
             work: Vec::new(),
             colour: None,
             routine: None,
+            routine_draft: false,
+            verdict: None,
+            report: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

@@ -75,7 +75,7 @@ impl Workspace {
         let (since, at) = self.seals.card?;
         let t = since.elapsed().as_secs_f32() * 1000.;
         // Decisions closed or off show: it plays on no other workspace.
-        let shown = *self.model.shown_space() == ottospace_core::model::Owner::Decisions;
+        let shown = *self.model.space() == ottospace_core::model::Owner::Decisions;
         let Some(mut frame) = seal::frame(t, false).filter(|_| shown && t < seal::FOLD_MS) else {
             self.seals.card = None;
             return None;

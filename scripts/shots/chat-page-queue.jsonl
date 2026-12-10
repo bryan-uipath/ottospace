@@ -1,0 +1,26 @@
+# The composer as the page (`web_conversation`, mockup §3; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): a draft typed, then two messages queued while
+# a turn runs, docked in the composer, one hovered. The stand-in `claude` as chat-stop's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"cmd":"key","keys":"m a d e space u p space w o r d s alt-enter s e c o n d space l i n e","as":"user"}
+{"settle":500}
+{"shot":"composer"}
+{"cmd":"key","keys":"ctrl-u","as":"user"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.page.rows.working","is":true}
+{"cmd":"key","keys":"i space j u s t space r e p r o d u c e d space i t space a g a i n enter","as":"user"}
+{"cmd":"key","keys":"r e q u i r e s space m e space t o space c l i c k space a w a y enter","as":"user"}
+{"until":"drawer.page.foot.queued","is":2}
+{"settle":800}
+{"shot":"queued"}
+{"hover":"talk:queue-edit:2"}
+{"settle":400}
+{"shot":"queued-hover"}

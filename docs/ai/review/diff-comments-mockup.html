@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Changes: comments on a diff, sent to the agent (mockup)</title>
+<style>
+  /* ottospace theme (ottospace-core/src/theme.rs), matched to the shipped section (#806) */
+  :root {
+    --bg:#09090b; --raised:#18181b; --well:#101013; --sel:#27272a; --border:#27272a; --border2:#3f3f46;
+    --text:#fafafa; --muted:#9f9fa9; --primary:#00b8db; --pink:#e5488f;
+    --added:#22c55e; --modified:#2f6bff; --removed:#ef4444; --untracked:#9ae600;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  .page { max-width:1320px; margin:0 auto; padding:28px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:34px 0 8px; }
+  p, li { color:var(--muted); max-width:920px; }
+  b, strong { color:var(--text); }
+  code { font-family:var(--mono); font-size:12px; background:var(--sel); padding:1px 4px; border-radius:3px; color:var(--text); }
+
+  .scenarios { display:flex; gap:8px; margin:14px 0 6px; flex-wrap:wrap; }
+  .scenarios button { background:var(--raised); color:var(--muted); border:1px solid var(--border2); border-radius:6px; padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .scenarios button.on { color:var(--text); border-color:var(--primary); }
+
+  /* window */
+  .win { display:grid; grid-template-columns:48px 300px 1fr; grid-template-rows:36px 1fr 22px; height:600px;
+         border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); }
+  .top { grid-column:1/4; background:var(--raised); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; padding-left:12px; }
+  .dots i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; background:#3f3f46; }
+  .tab { color:var(--text); padding:0 10px; }
+  .status { grid-column:1/4; background:var(--raised); border-top:1px solid var(--border); font-size:11px; color:var(--muted); display:flex; align-items:center; padding:0 10px; gap:14px; }
+  .status .mode { background:var(--pink); color:#fff; padding:0 6px; border-radius:3px; font-weight:600; }
+  .rail { background:var(--raised); border-right:1px solid var(--border); }
+
+  .side { background:var(--raised); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; position:relative; }
+  .side .head { padding:8px 12px; font-size:11px; letter-spacing:.06em; color:var(--muted); border-bottom:1px solid var(--border); }
+  .list { overflow:auto; flex:1; padding:6px 4px; }
+  .repo { color:var(--muted); font-size:12px; padding:2px 8px 6px; }
+  .heading { font-size:12px; color:var(--text); padding:6px 8px 2px; display:flex; align-items:center; gap:4px; }
+  .heading .n { color:var(--muted); }
+  .row { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:5px; border:1px solid transparent; cursor:pointer; }
+  .row:hover { background:var(--sel); }
+  .row .l { width:10px; font-weight:700; font-size:11px; }
+  .row .d { color:var(--muted); font-size:11px; flex:1; }
+  .row .c { font-size:11px; }
+  .A { color:var(--added); } .M { color:var(--modified); } .D { color:var(--removed); } .U { color:var(--untracked); }
+
+  /* new: the base button in the branch heading */
+  .base { margin-left:auto; display:flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);
+          border:1px solid var(--border2); border-radius:5px; padding:0 6px; cursor:pointer; background:var(--well); }
+  .base:hover, .base.open { color:var(--text); border-color:var(--primary); }
+  .base kbd { font-family:var(--mono); font-size:10px; color:var(--muted); }
+
+  /* new: the stack strip, under the branch heading */
+  .strip { display:flex; align-items:center; gap:3px; padding:4px 8px 6px; flex-wrap:wrap; font-size:11px; }
+  .chip { border:1px solid var(--border2); border-radius:10px; padding:0 7px; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  .chip.root { border-style:dashed; }
+  .chip.in { color:var(--text); background:#0c3a44; border-color:#0e7490; }
+  .chip.me { color:var(--text); border-color:var(--primary); }
+  .chip.child { opacity:.45; cursor:default; }
+  .sep { color:var(--border2); }
+
+  /* the picker */
+  .menu { position:absolute; left:12px; right:12px; background:var(--well); border:1px solid var(--border2); border-radius:7px;
+          box-shadow:0 10px 30px #000a; padding:4px; display:none; z-index:2; }
+  .menu.open { display:block; }
+  .menu .sec { font-size:10px; letter-spacing:.06em; color:var(--muted); padding:6px 8px 2px; text-transform:uppercase; }
+  .menu .it { display:flex; gap:8px; align-items:baseline; padding:4px 8px; border-radius:4px; cursor:pointer; }
+  .menu .it:hover, .menu .it.sel { background:var(--sel); }
+  .menu .it .w { color:var(--muted); font-size:11px; margin-left:auto; }
+  .menu .it .k { width:12px; color:var(--primary); }
+  .menu input { width:100%; background:var(--bg); border:1px solid var(--border2); border-radius:4px; color:var(--text); font:12px var(--mono); padding:4px 6px; margin:2px 0 4px; }
+  .menu .err { color:var(--removed); font-size:11px; padding:0 8px 4px; }
+
+  .main { display:flex; }
+  .pane { flex:1; border-left:1px solid var(--border); display:flex; flex-direction:column; }
+  .pane .ph { font-size:12px; color:var(--muted); padding:6px 10px; border-bottom:1px solid var(--border); }
+  .pane .ph b { font-weight:500; }
+  .pane pre { margin:0; padding:8px 10px; font:12px/1.55 var(--mono); color:var(--text); }
+  .pane .ln { display:block; white-space:pre; } .pane .add { background:#0f2e1c; } .pane .del { background:#3a1414; } .pane .hk { color:var(--muted); }
+
+  .notes { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+  .card { background:var(--raised); border:1px solid var(--border); border-radius:8px; padding:10px 14px; }
+  .card h3 { margin:2px 0 6px; font-size:13px; }
+  .card p, .card li { font-size:12px; margin:4px 0; }
+  ol.q li { margin:8px 0; }
+  table { border-collapse:collapse; font-size:12px; margin-top:6px; }
+  td, th { border:1px solid var(--border); padding:4px 8px; text-align:left; color:var(--muted); vertical-align:top; }
+  th { color:var(--text); font-weight:500; }
+
+  /* new: diff comments */
+  .pane pre { position:relative; }
+  .ln .no { display:inline-block; width:28px; color:#52525b; text-align:right; margin-right:10px; user-select:none; }
+  .ln.pick { box-shadow:inset 3px 0 0 var(--primary); background:#0c3a44 !important; }
+  .ln .plus { visibility:hidden; color:var(--primary); margin-left:-14px; width:14px; display:inline-block; cursor:pointer; }
+  .ln:hover .plus { visibility:visible; }
+  .cbox { margin:4px 0 6px 38px; border:1px solid var(--primary); border-radius:6px; background:var(--well); font:12px -apple-system, system-ui, sans-serif; white-space:normal; }
+  .cbox textarea { width:100%; background:transparent; border:0; color:var(--text); font:inherit; padding:6px 8px; resize:none; outline:none; height:44px; }
+  .cbox .foot { display:flex; gap:10px; padding:2px 8px 6px; color:var(--muted); font-size:11px; }
+  .cnote { margin:4px 0 6px 38px; border:1px solid var(--border2); border-left:3px solid var(--primary); border-radius:6px; background:var(--raised); padding:5px 8px; font:12px -apple-system, system-ui, sans-serif; white-space:normal; color:var(--text); }
+  .cnote .who { color:var(--muted); font-size:11px; }
+  .tray { margin-top:auto; border-top:1px solid var(--border); background:var(--raised); display:flex; align-items:center; gap:10px; padding:6px 10px; font-size:12px; }
+  .tray .btn { margin-left:auto; background:var(--primary); color:#001; border-radius:5px; padding:2px 10px; font-weight:600; }
+  .tray .ghost { color:var(--muted); }
+  .badge { background:var(--primary); color:#001; border-radius:8px; padding:0 6px; font-size:10px; font-weight:700; margin-left:4px; }
+  .drawer { width:330px; border-left:1px solid var(--border); background:var(--raised); display:flex; flex-direction:column; }
+  .drawer .ph { font-size:12px; padding:6px 10px; border-bottom:1px solid var(--border); color:var(--text); }
+  .msg { margin:10px; padding:8px 10px; border-radius:8px; background:var(--sel); font-size:12px; color:var(--text); }
+  .msg blockquote { margin:6px 0; padding-left:8px; border-left:2px solid var(--border2); color:var(--muted); font-family:var(--mono); font-size:11px; white-space:pre; }
+  .working { margin:0 10px; color:var(--muted); font-size:12px; }
+  .ntb { position:absolute; left:50%; top:90px; transform:translateX(-50%); width:520px; background:var(--well); border:1px solid var(--border2); border-radius:10px; box-shadow:0 18px 40px #000c; padding:10px 12px; }
+  .pill { display:inline-block; border:1px solid var(--primary); color:var(--text); border-radius:10px; padding:0 8px; font-size:11px; margin-right:6px; }
+  .ntb .line { color:var(--text); font-size:13px; margin:6px 0 8px; }
+  .ntb .keys { color:var(--muted); font-size:11px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Changes: comments on a diff, sent to the workspace's agent</h1>
+  <p>Follow-up 3 of the Changes section. In a diff opened from Changes (or a review list), pick lines, write a comment,
+  and keep going. Comments pile up on the diffs they're about; one key sends them all to the workspace's agent as a
+  single message, each quoted with its file, lines and the diff's base. Nothing is written to the files or to GitHub.
+  Click the scenarios.</p>
+  <div class="scenarios" id="scen">
+    <button data-s="write" class="on">1 · Write a comment</button>
+    <button data-s="kept">2 · Comments kept</button>
+    <button data-s="sent">3 · Sent to the agent</button>
+    <button data-s="noagent">4 · No agent here</button>
+  </div>
+  <div class="win" style="position:relative">
+    <div class="top"><span class="dots"><i></i><i></i><i></i></span><span class="tab">notes · store take</span></div>
+    <div class="rail"></div>
+    <div class="side">
+      <div class="head">CHANGES</div>
+      <div class="list" id="list"></div>
+    </div>
+    <div class="main" id="main"></div>
+    <div class="status"><span class="mode" id="mode">NORMAL</span><span>~/code/notes · feature-store-take</span><span style="margin-left:auto" id="agents">● 1 working</span></div>
+    <div id="over"></div>
+  </div>
+
+  <div class="notes">
+    <div class="card">
+      <h3>What the user does</h3>
+      <ul>
+        <li><b>Pick lines:</b> <code>V</code> in the diff starts a selection, <code>j</code>/<code>k</code> extend it. Or hover a line and click
+          its <b>+</b>; ⇧-click another line to take the range. The same <b>+</b> sits in comment mode's 💬, so the
+          comment feature and the diff share one gesture: point, then write.</li>
+        <li><b>Write:</b> <code>c</code> (or the +) opens a field under the lines. ↵ keeps it, ⇧↵ a new line, Esc drops it.</li>
+        <li><b>Keep going:</b> the comment stays under its lines, in that diff, and the file's row in Changes gets a count.
+          <code>]f</code> to the next file, comment there too.</li>
+        <li><b>Send:</b> the tray at the diff's foot, <i>2 comments · Send to agent ⌘↵</i>. One message to the
+          workspace's task, queued if its agent is mid-turn, as the composer queues. Comments then show as sent and clear.</li>
+        <li><b>No agent in the workspace:</b> Send opens the new-task box with the comments as one pill, the ask typed
+          above it (the comment feature's filing path).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What the agent gets</h3>
+      <p>One message, each comment fenced as the capture brief fences quotes:</p>
+      <pre style="font:11px/1.5 var(--mono); color:var(--text); white-space:pre-wrap; margin:6px 0">Review comments on feature-store-take (vs #684), 2:
+
+1. src/store.rs:12-13 (diff vs #684)
+   &gt; +    pub fn take(&amp;mut self) -&gt; u32 {
+   &gt; +        self.next += 1;
+   take() should not wrap at u32::MAX: saturate.
+
+2. src/lib.rs:2 (diff vs #684)
+   &gt; +#[cfg(test)]
+   Move the test module next to store.rs.</pre>
+      <p>The quoted lines come from the diff as drawn (its base, the staged or unstaged side), so the agent sees what you saw.</p>
+    </div>
+  </div>
+
+  <h2>Decisions to make</h2>
+  <ol class="q">
+    <li><b>Send, or put in the composer?</b> <b>Recommend: Send.</b> ⌘↵ in the tray sends one message (queued while the
+      agent works). The alternative fills the drawer's composer and waits for you to press ↵ there: one more step, but
+      you can edit the whole message first.</li>
+    <li><b>Where do comments live?</b> <b>Recommend: in memory, per workspace, until sent or discarded.</b> Not on disk,
+      not on GitHub. A restart drops unsent ones (the tray says how many before quit asks, like a draft).</li>
+    <li><b>A comment whose lines changed?</b> <b>Recommend: keep it, by its quoted text.</b> If the file changes under it,
+      the comment stays attached to the nearest matching line, else at the top of its file marked <i>outdated</i>; it
+      is still sent with the lines it quoted.</li>
+    <li><b>Which diffs?</b> <b>Recommend: any diff viewer</b> (Changes, a review list, the explorer's Open diff), and plain
+      file views too: there a comment quotes the file's lines. One gesture everywhere.</li>
+    <li><b>Keys?</b> <b>Recommend: <code>V</code> select, <code>c</code> comment, ⌘↵ send</b> (in a viewer with comments), and
+      <code>dc</code> on a comment's line deletes it. The tray's × discards all, with Undo on a toast.</li>
+  </ol>
+
+  <h2>Not in this step</h2>
+  <p>Posting to GitHub, replies or threads, comments on the city or on terminals, and an agent answering a comment in
+  place. Comment mode over other apps' windows stays as it is.</p>
+</div>
+<script>
+const DIFF = [
+  ["hk", "@@ -8,6 +8,11 @@", "", ""],
+  ["", "         Store { next: 1 }", "9", ""],
+  ["", "     }", "10", ""],
+  ["add", "+", "", "11"],
+  ["add", "+    pub fn take(&mut self) -> u32 {", "", "12"],
+  ["add", "+        self.next += 1;", "", "13"],
+  ["add", "+        self.next - 1", "", "14"],
+  ["add", "+    }", "", "15"],
+  ["", " }", "11", "16"],
+];
+let s = "write";
+function esc(t) { return t.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+function list() {
+  const n = s === "kept" ? '<span class="badge">1</span>' : "";
+  const n2 = s === "kept" ? '<span class="badge">1</span>' : "";
+  return `<div class="repo">notes</div>
+    <div class="heading">Pull request #685 <span class="n">· 3</span><span class="base">vs #684 ▾</span></div>
+    <div class="row" style="border-color:var(--pink)"><span class="l M">M</span>store.rs <span class="d">src</span>${n}<span class="c A">+5</span></div>
+    <div class="row"><span class="l M">M</span>lib.rs <span class="d">src</span>${n2}<span class="c A">+2</span></div>
+    <div class="row"><span class="l M">M</span>Cargo.lock <span class="d"></span><span class="c"><span class="A">+1</span> <span class="D">−1</span></span></div>`;
+}
+function diff() {
+  let h = "";
+  DIFF.forEach(([k, t, a, b], i) => {
+    const pick = (s === "write" && i >= 4 && i <= 5) ? " pick" : "";
+    h += `<span class="ln ${k}${pick}"><span class="plus">+</span><span class="no">${b || a}</span>${esc(t) || " "}</span>`;
+    if (i === 5 && s === "write")
+      h += `<div class="cbox"><textarea>take() should not wrap at u32::MAX: saturate.</textarea><div class="foot"><span>↵ keep</span><span>⇧↵ new line</span><span>Esc drop</span><span style="margin-left:auto">src/store.rs:12–13</span></div></div>`;
+    if (i === 5 && s !== "write" && s !== "sent")
+      h += `<div class="cnote"><div class="who">You · src/store.rs:12–13 · vs #684</div>take() should not wrap at u32::MAX: saturate.</div>`;
+  });
+  return h;
+}
+function render() {
+  document.getElementById("list").innerHTML = list();
+  let tray = "";
+  if (s === "write") tray = `<div class="tray"><span class="ghost">V select · c comment</span><span style="margin-left:auto" class="ghost">1 comment on lib.rs</span></div>`;
+  if (s === "kept" || s === "noagent") tray = `<div class="tray"><b>2 comments</b><span class="ghost">store.rs · lib.rs</span><span class="btn">${s === "noagent" ? "New task with them" : "Send to agent"} ⌘↵</span><span class="ghost">×</span></div>`;
+  if (s === "sent") tray = `<div class="tray"><span class="ghost">2 comments sent to “store take” · 14:02</span></div>`;
+  let main = `<div class="pane"><div class="ph"><b>store.rs</b> · diff · vs #684</div><pre>${diff()}</pre>${tray}</div>`;
+  if (s === "sent") main += `<div class="drawer"><div class="ph">store take</div>
+    <div class="msg">Review comments on feature-store-take (vs #684), 2:
+      <blockquote>1. src/store.rs:12-13
+&gt; +    pub fn take(&amp;mut self) -&gt; u32 {
+&gt; +        self.next += 1;</blockquote>
+      take() should not wrap at u32::MAX: saturate.
+      <blockquote>2. src/lib.rs:2
+&gt; +#[cfg(test)]</blockquote>
+      Move the test module next to store.rs.</div>
+    <div class="working">Pondering… (0:04)</div></div>`;
+  document.getElementById("main").innerHTML = main;
+  document.getElementById("over").innerHTML = s === "noagent"
+    ? `<div class="ntb"><div class="keys">New task · notes</div><div class="line">Address these review comments</div><span class="pill">💬 2 comments · store.rs, lib.rs</span><div class="keys" style="margin-top:8px">↵ start · ⌘⇧↵ later · Esc</div></div>` : "";
+  document.getElementById("agents").textContent = s === "noagent" ? "No agents" : "● 1 working";
+}
+document.getElementById("scen").addEventListener("click", e => {
+  if (!e.target.dataset.s) return;
+  s = e.target.dataset.s;
+  document.querySelectorAll("#scen button").forEach(b => b.classList.toggle("on", b === e.target));
+  render();
+});
+const h = location.hash.slice(1);
+if (h) { s = h; document.querySelectorAll("#scen button").forEach(b => b.classList.toggle("on", b.dataset.s === h)); }
+render();
+</script>
+</body>
+</html>

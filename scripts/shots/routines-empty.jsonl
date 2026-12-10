@@ -1,0 +1,6 @@
+# Routines with none yet (`routines` flag): the section's one row, + New routine, and the header's +.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"settle":800}
+{"shot":"empty"}

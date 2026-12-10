@@ -1,0 +1,19 @@
+# chat-page-panes's two conversation panes (its folder), the user's pointer on the kept one's
+# matrix: its hover (after only: `drawer.kept_pages` is new).
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"tasks"}
+{"until":"sessions_bar.total","is":2}
+{"cmd":"task_group","heading":"sessions"}
+{"until":"sessions_bar.rows.1"}
+{"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac130009","at":[0.3,0.3]}
+{"until":"drawer.page.ready","is":true}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"tasks"}
+{"until":"sessions_bar.rows.1"}
+{"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac13000a","at":[0.3,0.3]}
+{"until":"drawer.kept_pages.0.ready","is":true}
+{"settle":1500}
+{"hover":{"rect":"drawer.kept_pages.0.head.rects.matrix"},"at":[0.2,0.5]}
+{"settle":800}
+{"shot":"kept-hover"}

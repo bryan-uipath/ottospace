@@ -238,10 +238,25 @@ fn text_of(value: &Value) -> String {
     value.as_str().map_or_else(|| texts.collect::<Vec<_>>().join("\n\n"), str::to_string)
 }
 
+/// A message item's pictures: each `input_image` a base64 `data:` URL, at most `MAX_IMAGES`.
+/// e.g. `{"type":"input_image","image_url":"data:image/png;base64,iVBOR..."}`.
+fn pictures_of(content: &Value) -> Vec<crate::Image> {
+    let items = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let image = |item: &Value| {
+        let url = item["image_url"].as_str().filter(|_| item["type"] == "input_image")?;
+        let (media, base64) = url.strip_prefix("data:")?.split_once(";base64,")?;
+        crate::Image::of(media, base64)
+    };
+    items.iter().filter_map(image).take(crate::MAX_IMAGES).collect()
+}
+
 fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
     let at = jsonl::time_of(record);
     let mut emit = |what| events.push(Event { at, what });
     let payload = &record["payload"];
+    // A message item's pictures go to the user event right after it, or to none: one ottospace
+    // never saw an event for (an injected message) gives the next prompt nothing.
+    let pictures = std::mem::take(&mut cursor.pictures);
     match (record["type"].as_str().unwrap_or(""), payload["type"].as_str().unwrap_or("")) {
         ("turn_context", _) => {
             if let Some(model) = name_of(&payload["model"])
@@ -253,7 +268,11 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
         }
         ("compacted", _) => emit(What::Compaction { tokens_after: None }),
         ("event_msg", "user_message") => {
-            emit(cursor.said(true, || text_of(&payload["message"])).unwrap_or(What::UserMessage))
+            emit(cursor.said_with(true, || text_of(&payload["message"]), || pictures).unwrap_or(What::UserMessage))
+        }
+        // The message item the user event follows: its pictures as `data:` URLs.
+        ("response_item", "message") if payload["role"] == "user" && cursor.words => {
+            cursor.pictures = pictures_of(&payload["content"]);
         }
         ("event_msg", "agent_message") => {
             if let Some(said) = cursor.said(false, || text_of(&payload["message"])) {
@@ -289,7 +308,7 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let item = &payload["item"];
             match item["type"].as_str() {
                 Some("UserMessage") => {
-                    emit(cursor.said(true, || text_of(&item["content"])).unwrap_or(What::UserMessage))
+                    emit(cursor.said_with(true, || text_of(&item["content"]), || pictures).unwrap_or(What::UserMessage))
                 }
                 // No call id here: the command is the open `exec` call's, if exactly one is open.
                 Some("CommandExecution") => {
@@ -510,10 +529,33 @@ mod tests {
         assert_eq!(read(Cursor::default()), [What::UserMessage]);
         let text = ottospace_core::transcript::Text::new;
         let words = [
-            What::Words { user: true, text: text("secret prompt") },
-            What::Words { user: false, text: text("secret reply") },
+            What::Words { user: true, text: text("secret prompt"), images: vec![] },
+            What::Words { user: false, text: text("secret reply"), images: vec![] },
         ];
         assert_eq!(read(Cursor::with_words()), words);
+        // A prompt's pictures, in the message item before its event: with its words.
+        let url = "data:image/png;base64,aGk=";
+        let content = json!([{"type": "input_text", "text": "made-up"}, {"type": "input_image", "image_url": url}]);
+        let pictured = [
+            record("response_item", json!({"type": "message", "role": "user", "content": content})),
+            record("event_msg", json!({"type": "user_message", "message": "secret prompt"})),
+            record("event_msg", json!({"type": "user_message", "message": "again"})),
+            // An injected message's pictures, then another record: the prompt after gets none.
+            record("response_item", json!({"type": "message", "role": "user", "content": content})),
+            record("event_msg", json!({"type": "token_count", "info": null})),
+            record("event_msg", json!({"type": "user_message", "message": "later"})),
+        ];
+        let (mut cursor, mut events) = (Cursor::with_words(), Vec::new());
+        pictured.iter().for_each(|r| record_events(r, &mut cursor, &mut events));
+        let png = crate::Image { media: "image/png".into(), base64: "aGk=".into() };
+        let images: Vec<Vec<crate::Image>> = events
+            .into_iter()
+            .filter_map(|e| match e.what {
+                What::Words { images, .. } => Some(images),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, [vec![png], vec![], vec![]], "once, the next record's alone");
         // The current format (0.166): the prompt in `item_completed`'s `UserMessage` content.
         let item = json!({"type": "UserMessage", "content": [{"type": "text", "text": "secret prompt"}]});
         let (mut cursor, mut events) = (Cursor::with_words(), Vec::new());

@@ -49,7 +49,7 @@ impl Model {
         why: &str,
         effects: &mut Vec<Effect>,
     ) -> Option<String> {
-        // The tab with the keyboard: a tab out's in its own window, not the main window's.
+        // The tab on show.
         let tab = self.tabs[self.active].id;
         let root = root.or_else(|| self.empty_folder(super::city::At::Tab(tab)).map(String::from));
         let root = root.filter(|root| crate::viewer::sound(root) && self.repo_listed(root));
@@ -95,7 +95,6 @@ impl Model {
     /// to its parent), `o` ↵ opens the file or turns the folder, `/` finds a name (`n` `N` again).
     pub(super) fn explorer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_explorer() else { return };
-        let review = self.features.on(crate::features::Feature::Review);
         let Some(explorer) = self.explorers.get_mut(&id) else { return };
         let rows = explorer.rows();
         let at = explorer.selected_at(&rows);
@@ -165,7 +164,7 @@ impl Model {
                 "/" => return explorer.find = Some((String::new(), explorer.selected.clone())),
                 "n" | "N" if !explorer.found.is_empty() => next(&rows, at, &explorer.found, key == "n").and_then(go),
                 // D on a changed file: its diff beside (`review`).
-                "D" if review && row.as_ref().is_some_and(crate::explorer::diffable) => {
+                "D" if row.as_ref().is_some_and(crate::explorer::diffable) => {
                     let (Some(row), Some(Kind::Explorer { root })) = (row, self.pane(id).map(|p| p.kind.clone()))
                     else {
                         return;
@@ -390,40 +389,8 @@ mod tests {
         other.update(Action::ExplorerOpen { root: Some("/etc".into()), axis: Axis::Right });
         assert!(other.panes.is_empty(), "a folder Repos does not list");
     }
-
-    /// In a tab out's window, ⌘⇧X (or its empty pane's row) opens that tab's checkout, not the
-    /// main window's.
-    #[test]
-    fn a_tab_outs_explorer_is_of_its_own_checkout() {
-        let mut m = Model::default();
-        let display = |uid: &str, x| crate::model::displays::Display {
-            uid: uid.into(),
-            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
-            scale: 2.,
-        };
-        let two = vec![display("left", 0.), display("right", 1728.)];
-        m.update(Action::SetDisplays { displays: two, main: Some("left".into()) }.sent_by(Origin::System));
-        let repo =
-            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: vec![repo("app"), repo("web")] });
-        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
-        let (out, empty) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
-        m.update(Action::TabOut { tab: None });
-        // The main window on another checkout.
-        let stand_in = m.tabs[m.main_at()].id;
-        m.update(Action::KeyWindow { tab: stand_in });
-        m.update(Action::RepoClick { path: "/code/web".into(), axis: Axis::Right });
-        assert_eq!(m.empty_folder(super::super::city::At::Tab(m.tabs[m.main_at()].id)), Some("/code/web"));
-        m.update(Action::KeyWindow { tab: out });
-        m.update(Action::Focus { pane: empty });
-        m.update(Action::ExplorerOpen { root: None, axis: Axis::Right });
-        let opened = m.pane(m.focused.unwrap_or_default()).map(|pane| pane.kind.clone());
-        assert_eq!(opened, Some(Kind::Explorer { root: "/code/app".into() }));
-    }
-
-    /// D on a changed file (`review`): its diff in the viewer beside, which takes the keyboard;
-    /// on an unchanged one it does nothing, as without the flag. The row's menu offers it.
+    /// D on a changed file: its diff in the viewer beside, which takes the keyboard;
+    /// on an unchanged one it does nothing. The row's menu offers it.
     #[test]
     fn d_on_a_changed_file_opens_its_diff_and_elsewhere_does_nothing() {
         let (mut m, id) = opened();
@@ -442,14 +409,6 @@ mod tests {
         let panes = m.panes.len();
         key(&mut m, "D");
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)));
-        // Off: nothing on a changed file too.
-        let (mut off, pane) = opened();
-        off.update(Action::SetFeatures { features: crate::features::Features::default() });
-        let marks = vec![("build.rs".to_string(), Mark::Modified)];
-        off.update(Action::ExplorerMarks { pane, marks, lines: vec![] }.sent_by(Origin::System));
-        key(&mut off, "down");
-        key(&mut off, "D");
-        assert_eq!(off.panes.len(), 2);
     }
 
     #[test]
@@ -586,29 +545,6 @@ mod tests {
         m.update(Action::Focus { pane: id });
         assert_eq!(m.explorer_pending(), None);
     }
-
-    /// A tab out's explorer: its row's menu opens there too (`multi_monitor`).
-    #[test]
-    fn a_rows_menu_opens_in_a_tab_out() {
-        let (mut m, id) = opened();
-        let display = |uid: &str, x| crate::model::displays::Display {
-            uid: uid.into(),
-            frame: crate::ax::Frame::new(x, 0., 1728., 1117.),
-            scale: 2.,
-        };
-        let displays = vec![display("left", 0.), display("right", 1728.)];
-        m.update(Action::SetDisplays { displays, main: Some("left".into()) }.sent_by(Origin::System));
-        m.update(Action::TabOut { tab: None });
-        assert!(m.out_tab_of(id).is_some(), "out");
-        // The keyboard back in the main window: the explorer is not the tab on show there.
-        let main = m.tabs[m.main_at()].id;
-        m.update(Action::KeyWindow { tab: main }.sent_by(Origin::User));
-        assert!(!m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(&id)), "not in the main layout");
-        let row = crate::row_menu::MenuOf::Explorer(id, "build.rs".into());
-        m.update(Action::RowMenu { row, dots: None, keys: false });
-        assert_eq!(m.row_menu().map(|(_, items)| items.last().copied()), Some(Some(Item::CopyPath)));
-    }
-
     #[test]
     fn a_rows_menu_reveals_copies_or_opens_a_terminal_and_a_link_is_never_followed() {
         let (mut m, id) = opened();
@@ -659,30 +595,14 @@ mod tests {
         assert!(!state.contains("README") && !state.contains("build.rs"), "{state}");
     }
 
-    /// A click on an explorer in the main window while the keyboard is in a tab out still lands;
-    /// one on a hidden tab does nothing (seed 2900).
+    /// A click on an explorer on show lands; one on a hidden tab does nothing (seed 2900).
     #[test]
-    fn a_click_lands_on_an_explorer_in_any_window_not_on_a_hidden_tab() {
-        use crate::{ax::Frame, model::displays::Display};
+    fn a_click_lands_on_an_explorer_on_show_not_on_a_hidden_tab() {
         let (mut m, id) = opened();
-        let displays = ["left", "right"].map(|uid| Display {
-            uid: uid.into(),
-            frame: Frame::new(if uid == "left" { 0. } else { 1728. }, 0., 1728., 1117.),
-            scale: 2.,
-        });
-        m.update(
-            Action::SetDisplays { displays: displays.to_vec(), main: Some("left".into()) }.sent_by(Origin::System),
-        );
         let tab = m.tabs[m.active].id;
-        m.update(Action::NewTab);
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        m.update(Action::TabOut { tab: None });
-        assert_eq!(m.tabs[m.main_at()].id, tab, "the explorer's tab is in the main window");
-        assert!(!m.layout.as_ref().is_some_and(|l| l.leaves().contains(&id)), "the keyboard is out");
         let src = Effect::ListDir { pane: id, root: ROOT.into(), dir: "src".into() };
         assert!(m.update(Action::ExplorerClick { pane: id, row: 0 }.sent_by(Origin::Socket)).contains(&src));
         // Its tab hidden: nothing.
-        m.update(Action::TabIn { tab: None });
         m.update(Action::NewTab);
         let effects = m.update(Action::ExplorerClick { pane: id, row: 1 }.sent_by(Origin::Socket));
         assert!(effects.is_empty() && m.tabs[m.active].id != tab, "{effects:?}");

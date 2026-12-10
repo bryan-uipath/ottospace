@@ -82,7 +82,7 @@ impl Model {
         let meeting = meeting.map(|e| NoteMeeting { title: e.title.clone(), start: e.start, end: e.end });
         let heard = self.listen.on.as_ref().zip(transcript);
         let heard = heard.map(|(on, file)| NoteTranscript { file, at_ms: on.elapsed(now) });
-        // What the user is in: a tab out's window's, else the main window's.
+        // What the user is in.
         let front = Some(self.space().clone()).filter(|of| *of != Owner::Home);
         let pills = meeting
             .map(Pill::Meeting)
@@ -290,7 +290,7 @@ mod tests {
         let effects = m.update(Action::ComposeSubmit { open: true });
         let id = m.tasks.list.last().map(|task| task.id).expect("filed");
         assert!(kept(&effects).is_some());
-        assert_eq!(*m.shown_space(), m.task_space(id));
+        assert_eq!(*m.space(), m.task_space(id));
         assert_eq!(m.talk.as_ref().and_then(|talk| talk.task.task()), Some(id));
     }
 

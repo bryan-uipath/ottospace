@@ -48,9 +48,27 @@ pub fn shown(w: u32, h: u32) -> (f32, f32) {
     (w * scale, h * scale)
 }
 
+/// The box a message's image is drawn in, under its words: small, a row of them.
+pub const THUMB: (f32, f32) = (160., 72.);
+
+/// The size a `w`×`h` image is drawn at under a message: within `THUMB`, aspect kept, never
+/// enlarged. e.g. 1600×900 → 128×72.
+pub fn thumb(w: u32, h: u32) -> (f32, f32) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let scale = (THUMB.0 / w).min(THUMB.1 / h).min(1.);
+    ((w * scale).round().max(1.), (h * scale).round().max(1.))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_messages_image_fits_its_box_and_is_never_enlarged() {
+        assert_eq!(thumb(1600, 900), (128., 72.));
+        assert_eq!(thumb(4000, 100), (160., 4.));
+        assert_eq!(thumb(64, 64), (64., 64.));
+    }
 
     #[test]
     fn the_fixtures_picture_is_read_and_drawn_larger() {

@@ -7,7 +7,6 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
-use ottospace_core::features::Feature;
 use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
@@ -95,8 +94,8 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
 /// How often the Mac's load is sampled.
 const USAGE_EVERY: Duration = Duration::from_secs(2);
 
-/// Samples the Mac's load on a thread of its own while `system_usage` is on, and wakes the loop
-/// only when what the bar draws changed. Dropped, the thread ends at its next sample.
+/// Samples the Mac's load on a thread of its own, and wakes the loop only when what the bar draws
+/// changed. Dropped, the thread ends at its next sample.
 pub struct UsageReader {
     reads: Receiver<Usage>,
     _alive: Sender<()>,
@@ -190,22 +189,18 @@ impl Workspace {
         }
     }
 
-    /// Starts or ends the sampler as `system_usage` says; takes its samples. A test run reads
-    /// its stand-in instead. Redraws when what is drawn changed.
+    /// Starts the sampler; takes its samples. A test run reads its stand-in instead. Redraws when
+    /// what is drawn changed.
     pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
-        let on = self.on(Feature::SystemUsage);
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let before = self.status_usage;
-        match (&self.usage_reader, on && !test) {
-            (None, true) => self.usage_reader = Some(UsageReader::new()),
-            (Some(_), false) => self.usage_reader = None,
-            _ => {}
+        if self.usage_reader.is_none() && !test {
+            self.usage_reader = Some(UsageReader::new());
         }
-        self.status_usage = match (on, test, &self.usage_reader) {
-            (false, ..) => Usage::default(),
-            (true, true, _) => test_usage(),
-            (true, false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
-            (true, false, None) => self.status_usage,
+        self.status_usage = match (test, &self.usage_reader) {
+            (true, _) => test_usage(),
+            (false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
+            (false, None) => self.status_usage,
         };
         if self.status_usage != before {
             cx.notify();
@@ -393,10 +388,15 @@ impl Workspace {
                         .relative()
                         .child(self.controls.mark("status:terminal"))
                         .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.click_status("terminal", window, cx)
-                        }))
+                        // On the press: its outside press closes Tasks, and the session's card is
+                        // gone at the next read, before a release would find it.
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.click_status("terminal", window, cx)
+                            }),
+                        )
                         .into_any_element()
                 }
                 _ => div.into_any_element(),
@@ -409,15 +409,15 @@ impl Workspace {
             dot.into_iter().chain([part])
         });
         let tip = format!("{} · ⌘J goes to the next that needs you", agents.text(false));
-        // Filed items waiting in triage (`decision_sources`): beside needs you, quiet, never a dot.
+        // Filed items waiting in triage: beside needs you, quiet, never a dot.
         let n = self.model.filed.to_sort(self.model.now());
-        let to_sort = (n > 0 && self.on(Feature::DecisionSources)).then(|| {
+        let to_sort = (n > 0).then(|| {
             let text = if short { format!("{n}") } else { format!("· {n} to sort") };
             div().flex_none().text_color(rgb(theme::MUTED)).child(text)
         });
         // Agents' proposals (the week's focus, a setting) waiting in Decisions: as quiet, ⌘J opens them.
         let p = self.model.proposals_waiting();
-        let proposed = (p > 0 && self.on(Feature::Decisions)).then(|| {
+        let proposed = (p > 0).then(|| {
             let text = if short { format!("{p}") } else { format!("· {p} proposed") };
             div().flex_none().text_color(rgb(theme::MUTED)).child(text)
         });
