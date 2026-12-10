@@ -2054,7 +2054,7 @@ pub enum Action {
         events: Vec<crate::transcript::Event>,
         at: u64,
     },
-    /// What a session followed for a code city said (`city_follows`), read from its file at
+    /// What a session followed by its file said (`session_follows`: a code city's, a kept pane's), read from its file at
     /// `at` (ms since 1970). Only the shell's reader sends it (`Origin::System`).
     SessionEvents {
         runner: String,
@@ -5241,8 +5241,8 @@ pub struct Model {
     /// Of the sessions last read (Tasks or Repos open), those at work: for the checkouts' dots.
     #[serde(skip)]
     at_work: Vec<Found>,
-    /// The sessions a code city on show follows (`city_follows`), each its file's transcript,
-    /// by runner and id: what they do, as a chat's, for the city.
+    /// The sessions followed by their files (`session_follows`), each its file's transcript,
+    /// by runner and id: what they do, as a chat's, for the city and kept Terminal-view panes.
     #[serde(skip)]
     follows: std::collections::BTreeMap<(String, String), crate::transcript::Transcript>,
     /// The agent CLIs our terminal panes run, as last read (`PaneAgents`).
@@ -20902,6 +20902,76 @@ mod tests {
         assert_eq!(m.talks_kept(), [(a, idle)]);
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         assert_eq!(m.talks_kept(), []);
+    }
+
+    /// Tabs in panes: a kept conversation in Terminal view is read from its session's file, to show
+    /// read-only; its view and its agent are left as they are. Focused, it is its terminal again.
+    #[test]
+    fn with_tabs_in_panes_a_kept_terminal_conversation_is_read_from_its_file() {
+        use crate::transcript::{Event, Text};
+        let mut m = conversations();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
+        let a = m.talk_pane(&idle).unwrap_or_default();
+        assert_eq!(m.talks_kept_read(), [], "the one shown is its terminal");
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::SessionOpen { runner: "claude".into(), id: ASTRAY.into() });
+        let b = m.talk_pane(&astray).unwrap_or_default();
+        let claude = RunnerId::named("claude").unwrap_or(RunnerId::Codex);
+        let kept = (idle.clone(), claude, IDLE.to_string(), "/code/app/crates/core".to_string());
+        assert_eq!(m.talks_kept_read(), [kept]);
+        assert!(m.session_follows().iter().any(|(_, id, _)| id == IDLE));
+        // Its file's words are its kept transcript; nothing reaches its agent.
+        assert!(m.kept_transcript(&idle).is_none(), "not read yet");
+        let said = Event::UserText { text: Text::new("made-up words"), images: Vec::new() };
+        let events = vec![Event::WatchFromStart, said, Event::CaughtUp];
+        let read = Action::SessionEvents { runner: "claude".into(), id: IDLE.into(), events, at: 9_000_000 };
+        assert_eq!(m.update(read.sent_by(Origin::System)), []);
+        assert_eq!(m.kept_transcript(&idle).map(|t| t.items().count()), Some(1));
+        // A sub-agent its file says runs: a face on its page's header, from that transcript alone.
+        let input = serde_json::json!({"subagent_type": "Explore", "description": "made-up search"});
+        let agent = Event::ToolStart {
+            id: "sub".into(),
+            parent: None,
+            tool: "Agent".into(),
+            station: crate::activity::Station::Agents,
+            label: "Explore".into(),
+            detail: Text::new("made-up search"),
+            diff: None,
+            gist: crate::gist::claude("Agent", &input),
+        };
+        let read =
+            Action::SessionEvents { runner: "claude".into(), id: IDLE.into(), events: vec![agent], at: 9_000_100 };
+        m.update(read.sent_by(Origin::System));
+        let faces = |m: &Model, s: &Subject| {
+            m.kept_transcript(s).and_then(|t| crate::chat_page::faces(t, false, false, 9_000_200))
+        };
+        assert_eq!(faces(&m, &idle).map(|f| f.shown.len()), Some(1));
+        assert_eq!(m.talk_view(&idle), View::Terminal, "its view stays");
+        // The user focuses it: shown, its terminal; the other kept, read.
+        m.update(Action::Focus { pane: a });
+        assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&idle));
+        assert_eq!(m.talk_view(&idle), View::Terminal);
+        assert_eq!(m.talks_kept(), [(b, astray.clone())]);
+        assert_eq!(m.talks_kept_read().into_iter().map(|(s, ..)| s).collect::<Vec<_>>(), [astray.clone()]);
+        // Its own file read, with no sub-agent: no face, never the other's.
+        let said = Event::UserText { text: Text::new("made-up words"), images: Vec::new() };
+        let events = vec![Event::WatchFromStart, said, Event::CaughtUp];
+        let read = Action::SessionEvents { runner: "claude".into(), id: ASTRAY.into(), events, at: 9_000_300 };
+        m.update(read.sent_by(Origin::System));
+        assert!(m.kept_transcript(&astray).is_some());
+        assert_eq!(faces(&m, &astray), None, "never another's");
+        // No page to draw it without `web_conversation`: nothing read.
+        let off = Features::all().with(Feature::PlaceBox, false).with(Feature::WebConversation, false);
+        m.update(Action::SetFeatures { features: off });
+        assert_eq!(m.talks_kept_read(), []);
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        // Native: its own transcript, none read from its file.
+        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
+        assert_eq!(m.talks_kept_read(), []);
     }
 
     /// Tabs in panes: an open session's conversation pane is the task's once adopted, never left

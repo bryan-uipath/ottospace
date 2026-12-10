@@ -233,6 +233,12 @@ two pages and their `Sent`s, so each page stays with its conversation, already d
 lands on the same page. No warm spare yet: a kept page's first open shows the pane's ground until it
 paints. State: `drawer.kept_pages`, each with its `pane`.
 
+A kept conversation in Terminal view (#846; Codex's always) gets a page too: its transcript read
+from its session's file (`Model::talks_kept_read`, `kept_transcript`), followed as a city's sessions
+are (`session_follows`), read-only. Its view and agent are left alone: focused, it is its terminal
+again, so no page swap. A session with no id known yet (Codex's, until found) or no folder says
+"Not shown". Its messages' images are not kept (a city's follow keeps none).
+
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
 the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits

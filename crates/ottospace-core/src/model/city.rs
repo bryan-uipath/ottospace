@@ -615,7 +615,7 @@ impl Model {
     }
 
     /// A followed session's file said `events` at `at`: into its transcript, its turn running
-    /// while the session is at work. One no city follows now is dropped.
+    /// while the session is at work. One followed no more (`session_follows`) is dropped.
     pub(super) fn follow_events(&mut self, runner: String, id: String, events: Vec<Event>, at: u64) {
         let key = (runner, id);
         if !self.follows_wanted().contains(&key) {
@@ -628,13 +628,26 @@ impl Model {
         self.follows_working();
     }
 
-    /// The sessions the cities on show follow, by runner and id.
+    /// The sessions followed by their files: the cities on show's, and the kept Terminal-view
+    /// conversations' (`talks_kept_read`). Runner, id and folder, once each.
+    pub fn session_follows(&self) -> Vec<(RunnerId, String, String)> {
+        let kept = self.talks_kept_read().into_iter().map(|(_, runner, id, cwd)| (runner, id, cwd));
+        let mut all = self.city_follows();
+        for follow in kept {
+            if !all.iter().any(|(r, id, _)| (r, id) == (&follow.0, &follow.1)) {
+                all.push(follow);
+            }
+        }
+        all
+    }
+
+    /// The sessions followed by their files, by runner and id.
     fn follows_wanted(&self) -> Vec<(String, String)> {
-        self.city_follows().into_iter().map(|(r, id, _)| (r.name().to_string(), id)).collect()
+        self.session_follows().into_iter().map(|(r, id, _)| (r.name().to_string(), id)).collect()
     }
 
     /// Each followed session's turn runs while it is at work (`Found::works`), as last read; one
-    /// no city follows now is forgotten (its city closed, or it stopped).
+    /// followed no more is forgotten (its city closed, its pane shown, or it stopped).
     pub(crate) fn follows_working(&mut self) {
         let wanted = self.follows_wanted();
         self.follows.retain(|key, _| wanted.contains(key));

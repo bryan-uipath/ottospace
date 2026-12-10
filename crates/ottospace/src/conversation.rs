@@ -866,11 +866,12 @@ impl Workspace {
         true
     }
 
-    /// Follows, by their files, the sessions the code cities on show follow (`city_follows`):
+    /// Follows, by their files, the sessions the code cities on show and the kept Terminal-view
+    /// conversations follow (`session_follows`):
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let wanted = self.model.city_follows();
+        let wanted = self.model.session_follows();
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
         self.drawer.follows.retain(|k, _| keys.contains(k));
@@ -1127,8 +1128,9 @@ impl Workspace {
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
-        let Some(chat) = self.model.chat(subject) else { return };
-        let all: Vec<&Item> = chat.transcript.items().collect();
+        // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
+        let Some(transcript) = self.model.kept_transcript(subject) else { return };
+        let all: Vec<&Item> = transcript.items().collect();
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
         let Some(group) = groups.iter().find(|group| all[group.items.clone()].iter().any(|item| item.id == id)) else {
