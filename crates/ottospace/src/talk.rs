@@ -506,6 +506,8 @@ impl Workspace {
                 }
             }
             ("talk", "chat-deny-note", _) => Action::TalkDenyNote,
+            // The page's ↵ in a Deny's words: the Deny, with them.
+            ("talk", "chat-deny-send", _) => Action::TalkSend,
             // The Decisions card's Skip and Later, as their clicks.
             ("decision", "skip" | "later", _) => {
                 let Some((task, ticket)) = self.model.decision_card() else {

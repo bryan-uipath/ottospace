@@ -42,8 +42,10 @@ pub struct Chat {
     pub transcript: Transcript,
     /// The composer's text, kept while another conversation shows.
     pub draft: Field,
-    /// The composer holds the user's words for a Deny: ↵ denies the card with them.
+    /// The user writes words for a Deny (`note`): ↵ denies the card with them.
     pub deny: bool,
+    /// The Deny's words, typed in the card: the composer's draft stays as it is.
+    pub note: Field,
     /// A message ↵ sent while its agent was not running: sent once the agent it started has.
     pub queued: Option<String>,
     /// Its btw column, while open (`btw`): side questions to its running agent.
@@ -124,7 +126,7 @@ impl Chat {
         }
     }
 
-    fn new(subject: Subject) -> Self {
+    pub(crate) fn new(subject: Subject) -> Self {
         let (transcript, draft) = (Transcript::default(), Field::lines(MAX_DRAFT));
         let (queued, btw, added, asked) = (None, None, None, None);
         let (held, images) = (false, Vec::new());
@@ -133,6 +135,7 @@ impl Chat {
             transcript,
             draft,
             deny: false,
+            note: Field::lines(MAX_DRAFT),
             queued,
             btw,
             untrusted: false,
@@ -320,6 +323,9 @@ impl Model {
     /// The composer's draft; while a question card's cursor is on "Other…", its words.
     pub(super) fn talk_draft(&self) -> Option<&Field> {
         let chat = self.shown_draft_chat()?;
+        if chat.deny {
+            return Some(&chat.note);
+        }
         match chat.form().filter(|form| form.on_other()) {
             Some(form) => form.other(form.cursor.0),
             None => Some(&chat.draft),
@@ -329,6 +335,9 @@ impl Model {
     /// An edit of `talk_draft`. Words typed on "Other…" pick it.
     pub(super) fn talk_edit(&mut self, edit: crate::edit::Edit) {
         let Some(chat) = self.shown_draft_chat_mut() else { return };
+        if chat.deny {
+            return drop(chat.note.apply(edit));
+        }
         let other = chat.answers_other();
         match chat.transcript.form_mut().filter(|_| other) {
             Some(form) => {
@@ -1194,14 +1203,11 @@ impl Model {
             Action::TalkAnswer { allow, ticket } => {
                 let now = self.now;
                 let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) else { return };
-                let words = chat.draft.text().trim().to_string();
+                let words = chat.note.text().trim().to_string();
                 let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
-                let Some(answered) = chat.transcript.answer(allow, now) else { return };
+                let Some(answered) = chat.transcript.answer_saying(allow, message.clone(), now) else { return };
                 debug_assert_eq!(answered, ticket);
-                if message.is_some() {
-                    chat.draft = Field::lines(MAX_DRAFT);
-                }
-                chat.deny = false;
+                (chat.deny, chat.note) = (false, Field::lines(MAX_DRAFT));
                 let subject = chat.subject.clone();
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
                 self.chat_state(&subject);
@@ -1220,7 +1226,7 @@ impl Model {
             Action::TalkDenyNote if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
             Action::TalkDenyNote => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
-                    chat.deny = true;
+                    (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
                 }
             }
             Action::TalkEscape => {
@@ -2751,6 +2757,7 @@ pub(in crate::model) mod tests {
         let allowed = Effect::AgentAnswer { task: one.clone(), ticket: 1, allow: true, message: None };
         assert_eq!(m.update(Action::TalkAnswer { allow: true, ticket: 1 }), [allowed]);
         assert_eq!(m.update(Action::TalkAnswer { allow: true, ticket: 1 }), [], "answered once");
+        typed(&mut m, "half a thought");
         events(&mut m, &one, vec![card(2, false)]);
         m.update(Action::TalkDenyNote);
         assert!(m.talk_typing());
@@ -2758,7 +2765,8 @@ pub(in crate::model) mod tests {
         let denied =
             Effect::AgentAnswer { task: one.clone(), ticket: 2, allow: false, message: Some("use git diff".into()) };
         assert_eq!(m.update(Action::TalkAnswer { allow: false, ticket: 2 }), [denied]);
-        assert_eq!(m.chat(&one).map(|chat| (chat.draft.text(), chat.deny)), Some(("", false)));
+        // The Deny's words were the card's: the composer's draft is as it was.
+        assert_eq!(m.chat(&one).map(|chat| (chat.draft.text(), chat.deny)), Some(("half a thought", false)));
     }
 
     /// A card the CLI withdrew takes its answer and its Deny's message with it: the next card gets neither.

@@ -315,14 +315,30 @@ pub enum Notice {
         retrying: bool,
     },
     Compacted,
-    /// A permission answered: by the user, as shown.
+    /// A permission answered: by the user, as shown. `said`: what it asked, drawn only.
     Allowed {
         tool: String,
         label: String,
+        #[serde(skip)]
+        said: Said,
     },
+    /// `message`: the user's words to the agent with the Deny, drawn only.
     Denied {
         tool: String,
         label: String,
+        #[serde(skip)]
+        said: Said,
+        #[serde(skip)]
+        message: Option<String>,
+    },
+    /// A card the CLI took back before the user answered (it stopped waiting): `question`, a
+    /// question card's.
+    Withdrawn {
+        tool: String,
+        label: String,
+        question: bool,
+        #[serde(skip)]
+        said: Said,
     },
     /// A question card declined by the user.
     Declined,
@@ -720,6 +736,28 @@ pub fn dots(n: usize) -> String {
 /// A running call's glyph, one a frame.
 pub const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+/// What an answered or withdrawn card asked, for its row: its request's first line (cleaned), and
+/// how long after it asked the user answered (ms), if known. Never in the state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub request: String,
+    pub after: Option<u64>,
+    /// Its whole request, if the card held it uncut: what "the same" compares.
+    pub whole: Option<String>,
+}
+
+impl Said {
+    fn of(card: &Card, at: Option<u64>) -> Self {
+        let request = match &card.ask {
+            Some(form) => form.questions.first().map(|q| clean(q.question.text())).unwrap_or_default(),
+            None => card.request(),
+        };
+        let after = at.zip(card.asked).map(|(at, asked)| at.saturating_sub(asked));
+        let whole = (!card.cut && card.ask.is_none()).then(|| card.detail.text().to_string());
+        Said { request, after, whole }
+    }
+}
+
 /// A permission request waiting for the user. Allow is refused on a `cut` card until it was
 /// `expanded`: what cannot be shown in full is not approvable in one step. A question card
 /// (`ask`) is never allowed as it came: only answered (`Transcript::reply`) or declined.
@@ -734,9 +772,23 @@ pub struct Card {
     pub claim: Text,
     pub expanded: bool,
     pub ask: Option<Form>,
+    /// When it was asked (ms since 1970), if known.
+    pub asked: Option<u64>,
 }
 
 impl Card {
+    /// What it asks, as its first line says it without its field's name: `git push origin main`
+    /// for `command: git push origin main`; a tool's whole input, the file or page it names
+    /// (`input: {"file_path": "src/a.rs", …}` is `src/a.rs`). Cleaned.
+    pub fn request(&self) -> String {
+        let first = self.detail.text().lines().next().unwrap_or("");
+        let value = first.split_once(": ").map_or(first, |(_, value)| value);
+        let input: Option<serde_json::Value> = serde_json::from_str(value).ok();
+        let keys = ["file_path", "notebook_path", "path", "url"];
+        let named = input.as_ref().and_then(|input| keys.iter().find_map(|key| input[key].as_str()));
+        clean(named.unwrap_or(value))
+    }
+
     /// True if Allow may be given now.
     pub fn allowable(&self) -> bool {
         (!self.cut || self.expanded) && self.ask.is_none()
@@ -1218,14 +1270,21 @@ impl Transcript {
     /// The user's answer to the first card, at `at` (0: unknown): its ticket, or `None` (no card;
     /// Allow on a cut card not yet expanded). A card is answered once: it is gone after.
     pub fn answer(&mut self, allow: bool, at: u64) -> Option<u64> {
+        self.answer_saying(allow, None, at)
+    }
+
+    /// `answer`, a Deny carrying the user's `message` to the agent (its row quotes it).
+    pub fn answer_saying(&mut self, allow: bool, message: Option<String>, at: u64) -> Option<u64> {
         let card = self.cards.front().filter(|card| !allow || card.allowable())?.clone();
         self.cards.pop_front();
-        self.prompts_answered((at > 0).then_some(at));
+        let at = (at > 0).then_some(at);
+        self.prompts_answered(at);
+        let said = Said::of(&card, at);
         let (tool, label) = (card.tool, card.label);
         let notice = match (allow, card.ask.is_some()) {
             (_, true) => Notice::Declined,
-            (true, false) => Notice::Allowed { tool, label },
-            (false, false) => Notice::Denied { tool, label },
+            (true, false) => Notice::Allowed { tool, label, said },
+            (false, false) => Notice::Denied { tool, label, said, message },
         };
         self.push(Entry::Notice(notice));
         Some(card.ticket)
@@ -1446,12 +1505,21 @@ impl Transcript {
                 if !self.cards.iter().any(|card| card.ticket == ticket) && self.cards.len() < MAX_CARDS {
                     self.settle();
                     let ask = Form::new(questions);
-                    self.cards.push_back(Card { ticket, tool, label, detail, len, cut, claim, expanded: false, ask });
-                    self.spent.ask(self.time(at));
+                    let asked = self.time(at);
+                    let card = Card { ticket, tool, label, detail, len, cut, claim, expanded: false, ask, asked };
+                    self.cards.push_back(card);
+                    self.spent.ask(asked);
                 }
             }
             Event::PermissionClosed { ticket } => {
-                self.cards.retain(|card| card.ticket != ticket);
+                // Taken back unanswered: a row says so (the page draws it stale until the turn ends).
+                if let Some(at_card) = self.cards.iter().position(|card| card.ticket == ticket)
+                    && let Some(card) = self.cards.remove(at_card)
+                {
+                    let said = Said::of(&card, None);
+                    let question = card.ask.is_some();
+                    self.push(Entry::Notice(Notice::Withdrawn { tool: card.tool, label: card.label, question, said }));
+                }
                 self.prompts_answered(self.time(at));
             }
             Event::AutoDenied { tool, label, reason, detail } => {
@@ -2432,7 +2500,18 @@ mod tests {
         t.fold(Event::PermissionClosed { ticket: 9 }, 5);
         assert!(t.cards.is_empty());
         let notices: Vec<String> = texts(&t);
-        assert_eq!(notices, [r#"Allowed { tool: "Bash", label: "git" }"#, r#"Denied { tool: "Bash", label: "git" }"#]);
+        // A cut request keeps no whole one to compare.
+        let cut = r#"said: Said { request: "git", after: None, whole: None }"#;
+        let said = r#"said: Said { request: "git", after: None, whole: Some("command: git") }"#;
+        assert_eq!(
+            notices,
+            [
+                format!(r#"Allowed {{ tool: "Bash", label: "git", {cut} }}"#),
+                format!(r#"Denied {{ tool: "Bash", label: "git", {said}, message: None }}"#),
+                format!(r#"Withdrawn {{ tool: "Bash", label: "git", question: false, {said} }}"#),
+            ],
+            "a withdrawn card leaves a row"
+        );
     }
 
     #[test]

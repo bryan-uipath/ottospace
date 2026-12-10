@@ -18,6 +18,8 @@
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  // The permission card waiting first (`card`), drawn over the composer.
+  let card = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
@@ -226,8 +228,146 @@
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
       case "denied": return el("div", "denied", r.line);
+      case "answer": return r.stale ? staleCard(r) : answered(r);
     }
     return el("div");
+  }
+
+  // ---- Cards (mockup §8) ----
+
+  // The request as lines: a command after a glowing `$`, any other field after its dim name.
+  function request(lines, cls) {
+    const q = el("div", "c8-req" + (cls ? " " + cls : ""));
+    lines.forEach(([k, v], n) => {
+      if (n) q.appendChild(document.createTextNode("\n"));
+      if (k === "command") q.appendChild(el("span", "p", "$"));
+      else if (k) q.appendChild(el("span", "k", k));
+      q.appendChild(document.createTextNode((k ? " " : "") + v));
+    });
+    return q;
+  }
+
+  // An edit's request is its change: the path on top, its lines red and green.
+  function changeReq(d) {
+    const q = el("div", "c8-req");
+    d.files.forEach((f, n) => {
+      if (n) q.appendChild(document.createTextNode("\n"));
+      q.appendChild(el("span", "k", f.path + (f.to ? " → " + f.to : "")));
+      for (const [sign, text] of f.lines) {
+        if (sign === "@") continue;
+        q.appendChild(document.createTextNode("\n"));
+        if (sign === "+") q.appendChild(el("span", "a", "+ " + text));
+        else if (sign === "−") q.appendChild(el("span", "r", "- " + text));
+        else { q.appendChild(el("span", "k", " ")); q.appendChild(document.createTextNode(" " + text)); }
+      }
+      if (f.more) { q.appendChild(document.createTextNode("\n")); q.appendChild(el("span", "k", "… " + f.more + " more lines")); }
+    });
+    return q;
+  }
+
+  const cardHead = (icn, what, tool, more, waiting) => {
+    const h = el("div", "c8-head");
+    h.appendChild(icon(icn, "sic " + (waiting ? "wait" : "idle")));
+    h.appendChild(el("span", "c8-what", what));
+    h.appendChild(el("span", "c8-tool", tool));
+    const m = el("span", "c8-more", more || null);
+    m.appendChild(el("span", "led " + (waiting ? "warn" : "idle")));
+    h.appendChild(m);
+    return h;
+  };
+  const cardBtn = (cls, text, k, id, act) => {
+    const b = el("span", "c8-btn" + (cls ? " " + cls : ""), text);
+    b.appendChild(el("kbd", null, k));
+    if (act) { ctl(b, "talk:" + id); b.dataset.card = act; }
+    return b;
+  };
+
+  // The permission card waiting first: what it will do, the request, the agent's words and why it
+  // asks, then the choice. ↵ is inert: an Allow is never a reflex.
+  function cardEl(c) {
+    const d = ctl(el("div", "c8-card wait"), "talk:chat-card");
+    d.dataset.ticket = c.ticket;
+    d.appendChild(cardHead(c.icon, c.what, c.tool, c.more ? c.more + " more waiting" : "", true));
+    const req = c.diff ? changeReq(c.diff) : request(c.lines, c.cut != null ? "cut" : c.expanded ? "all" : "");
+    d.appendChild(ctl(req, "talk:chat-card-payload"));
+    if (c.cut != null) {
+      const bar = el("div", "c8-cutbar");
+      bar.appendChild(el("span", null, "Cut · " + c.cut.toLocaleString("en-US") + " bytes in all"));
+      bar.appendChild(cardBtn("", "Show all", "s", "chat-show-all", "all"));
+      d.appendChild(bar);
+    }
+    if (c.claim || c.why) {
+      const says = el("div", "c8-says");
+      if (c.claim) { says.appendChild(el("span", "k", "The agent says")); says.appendChild(el("span", "v", c.claim)); }
+      if (c.why) { says.appendChild(el("span", "k", "Why it asks")); says.appendChild(el("span", "v dim", c.why)); }
+      d.appendChild(says);
+    }
+    const acts = el("div", "c8-acts");
+    const allow = cardBtn("allow" + (c.allowable ? "" : " off"), "Allow", "a", "chat-allow", c.allowable ? "allow" : null);
+    if (!c.allowable) { ctl(allow, "talk:chat-allow"); allow.title = "Opens once you have seen all of it"; }
+    acts.appendChild(allow);
+    acts.appendChild(cardBtn("deny", "Deny", "d", "chat-deny", "deny"));
+    if (!c.note) {
+      acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
+      acts.appendChild(el("span", "hint", "↵ does nothing here"));
+    }
+    d.appendChild(acts);
+    if (c.note) d.appendChild(noteEl(c.note));
+    return d;
+  }
+
+  // The Deny's words, typed in the card: the app's field, its caret our own; ↵ denies with them.
+  function noteEl(t) {
+    const n = el("div", "c8-note");
+    n.appendChild(el("span", "k", "Deny ·"));
+    const box = ctl(el("span", "words" + (t.keys ? " keys" : "")), "talk:deny-note");
+    box.appendChild(document.createTextNode(t.text.slice(0, t.caret)));
+    box.appendChild(el("span", "caret"));
+    box.appendChild(document.createTextNode(t.text.slice(t.caret)));
+    if (!t.text) box.appendChild(el("span", "ph", "Why deny it?"));
+    n.appendChild(box);
+    const send = ctl(el("kbd", "send", "↵"), "talk:chat-deny-send");
+    send.dataset.card = "send"; send.title = "Deny with this message · esc back";
+    n.appendChild(send);
+    return n;
+  }
+
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], withdrawn: ["skip", "Withdrawn"] };
+  // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
+  function answered(r) {
+    const d = el("div", "call answer");
+    const [cls, word] = VERDICT[r.verdict];
+    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), "⠿");
+    d.appendChild(mark);
+    const ic = icon(r.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = r.tool; d.appendChild(ic);
+    const desc = el("span", "desc");
+    const w = el("span", "words");
+    w.appendChild(el("span", "c8-v " + cls, word));
+    w.appendChild(document.createTextNode(r.words || r.what));
+    desc.appendChild(w);
+    if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
+    else if (r.verdict === "allowed") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
+    else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
+    d.appendChild(desc);
+    d.appendChild(el("span", "dur"));
+    return d;
+  }
+
+  // A card the agent took back while its turn runs: dashed and dimmed, one line saying why.
+  function staleCard(r) {
+    const d = el("div", "c8-card stale");
+    d.appendChild(cardHead(r.icon, r.what, r.tool, "", false));
+    d.appendChild(request([[r.icon === "shell" ? "command" : "", r.words]]));
+    const acts = el("div", "c8-acts");
+    acts.appendChild(cardBtn("allow off", "Allow", "a"));
+    acts.appendChild(cardBtn("off", "Deny", "d"));
+    acts.appendChild(cardBtn("off", "Deny with a message", "m"));
+    d.appendChild(acts);
+    const gone = el("div", "c8-gone");
+    gone.appendChild(el("span", "dm gone", "⠿"));
+    gone.appendChild(document.createTextNode("Withdrawn: the agent stopped waiting. Nothing to answer."));
+    d.appendChild(gone);
+    return d;
   }
 
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
@@ -439,11 +579,14 @@
   function drawFoot(f) {
     composer = f;
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
+    const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
     if (o) foot.appendChild(o);
     if (f.brief) foot.appendChild(brief(f.brief));
+    // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
+    if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
@@ -805,7 +948,7 @@
     const follow = atFoot() && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -849,7 +992,9 @@
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
+    if ("card" in patch) card = patch.card;
     if ("foot" in patch) drawFoot(patch.foot);
+    else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
     if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -948,8 +1093,9 @@
     if (e.button !== 0) return;
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
-    const o = t.closest("[data-offer]"), img = t.closest("[data-image]");
-    if (act || q || b || o || img) e.preventDefault();
+    const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
+    if (act || q || b || o || img || c) e.preventDefault();
+    if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
     if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }
