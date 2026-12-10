@@ -500,6 +500,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     group: group(o.group, `${at}.group`),
     current: bool(o.current, `${at}.current`),
     fact: orNull(str)(o.fact, `${at}.fact`),
+    pr: orNull(pullRequest)(o.pr, `${at}.pr`),
     live: orNull(str)(o.live, `${at}.live`),
     thinking: orNull(num)(o.thinking, `${at}.thinking`),
     shimmer: bool(o.shimmer, `${at}.shimmer`),

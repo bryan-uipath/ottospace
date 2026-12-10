@@ -2514,6 +2514,19 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
     assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 0);
     assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
+    // Its row in the Tasks section: the pull request's mark in place of its age.
+    let row = |o: &Otto| {
+        let s = o.drawn();
+        Some(s["tasks_bar"]["sections"][0]["rows"][0].clone()).filter(|r| !r["pr"].is_null())
+    };
+    let task = otto.wait_for("the task row's pull request", row);
+    assert_eq!(
+        (&task["pr"]["number"], &task["pr"]["look"], &task["fact"]),
+        (&json!(12), &json!("ready"), &Value::Null)
+    );
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let mark = format!("task-pr:1:{}", dir("app-ready"));
+    otto.wait_for("the task row's mark drawn", |o| o.control_opt(&mark));
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let marked = |o: &Otto| {
         let s = o.drawn();

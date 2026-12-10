@@ -7481,8 +7481,8 @@ impl Workspace {
         }
     }
 
-    /// Pull requests: asked for while the Repos section is open (`prs::due`), else the open chat's
-    /// repository's (its header's mark), and what gh said, to the core. `"repos_prs": "off"`: none
+    /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
+    /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its header's mark), and what gh said, to the core. `"repos_prs": "off"`: none
     /// read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
@@ -7500,10 +7500,14 @@ impl Workspace {
         let chat = talk.and_then(|subject| self.chat_checkout(&subject));
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
-        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str());
+        // The Tasks section open: the repositories its tasks work in, for each row's mark.
+        let tasks = self.model.sidebar == Some(Section::Tasks);
+        let wanted = |repo: &&Repo| {
+            listed || chat == Some(repo.path.as_str()) || (tasks && self.model.repo_worked_in(&repo.path))
+        };
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
-        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
+        self.prs.ask(listed || tasks, chat.as_deref(), repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
@@ -7958,7 +7962,7 @@ impl Workspace {
     }
 
     /// A task's row: its badge with the state dot, title (`P1` before it when urgent) and one fact
-    /// at the right; while its agent works, a muted line of what it does. The rest is in its hover
+    /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = task.id;
@@ -8004,7 +8008,10 @@ impl Workspace {
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .children(task_title_cells(task))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
-                            .children(row.fact.clone().map(|fact| muted().flex_none().child(fact))),
+                            .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
+                            .children(row.pr_at.as_deref().and_then(|path| {
+                                Some(self.pr_marker(&format!("task-pr:{id}"), path, cx)?.0.flex_none())
+                            })),
                     )
                     .children(
                         self.task_live(row)

@@ -16,3 +16,11 @@
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"settle":800}
 {"shot":"chat"}
+# The Tasks section: the worktree task's row says its pull request (`#N` and its sign) in place of
+# its age; a task on main has none, and keeps its age.
+{"cmd":"task_new","line":"Release notes >canvas-app"}
+{"cmd":"section","section":"tasks"}
+{"until":"tasks_bar.sections.0.rows.1"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"tasks"}
