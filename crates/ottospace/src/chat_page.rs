@@ -1621,6 +1621,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
+            "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),

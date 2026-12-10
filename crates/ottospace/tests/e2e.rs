@@ -15188,7 +15188,7 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     });
     assert_eq!(drawn["rows"]["dividers"], 0, "{drawn}");
     assert!(drawn["foot"]["unread"].as_u64() >= Some(1), "{drawn}");
-    otto.user_click(at(otto.control("talk:chat-unread"), 0.5, 0.5));
+    otto.user_click(at(otto.wait_for("the unread lines", |o| o.control_opt("talk:chat-unread")), 0.5, 0.5));
     otto.wait_for("their kinds", |o| (page(o)["foot"]["unread_open"] == true).then_some(()));
 
     // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
@@ -15197,16 +15197,21 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     let composer = otto.control("talk:composer");
     let body = rect(&otto.drawn()["drawer"]["body"]);
     let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
-    let latest = otto.wait_for("Jump to latest", |o| {
-        o.call(
-            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 200, "precise": true, "as": "user"}),
-        );
-        std::thread::sleep(Duration::from_millis(150));
-        o.control_opt("talk:chat-latest")
-    });
+    let away = |otto: &Otto| {
+        otto.wait_for("Jump to latest", |o| {
+            o.call(json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 200, "precise": true, "as": "user"}));
+            std::thread::sleep(Duration::from_millis(150));
+            o.control_opt("talk:chat-latest")
+        })
+    };
+    let latest = away(&otto);
     assert_eq!(otto.control("talk:composer"), composer, "the composer stayed put");
     assert!(latest[1] + latest[3] <= composer[1], "over the stream: {latest:?} {composer:?}");
     otto.user_click(at(latest, 0.5, 0.5));
+    otto.wait_for("back at the newest", |o| o.control_opt("talk:chat-latest").is_none().then_some(()));
+    // Its sneak label, as its press.
+    away(&otto);
+    sneak_to(&otto, "talk:chat-latest");
     otto.wait_for("back at the newest", |o| o.control_opt("talk:chat-latest").is_none().then_some(()));
 
     // The page's Stop: the turn stops, its agent runs on.
@@ -15223,10 +15228,10 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     stop_the_agent(&otto);
     otto.wait_for("the end", |o| (chat(o)["transcript"]["live"] == false).then_some(()));
     otto.wait_for("a divider", |o| (page(o)["rows"]["dividers"] == 1).then_some(()));
-    otto.user_start();
+    otto.user_click(at(otto.wait_for("Resume", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
     otto.wait_for("it runs again", |o| (chat(o)["transcript"]["live"] == true).then_some(()));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(page(&otto)["rows"]["dividers"], 1, "one divider: stopped · resumed");
+    let rows = otto.wait_for("the resume's divider", |o| Some(page(o)["rows"].clone()).filter(|r| r["resumed"] == 1));
+    assert_eq!(rows["dividers"], 1, "one divider, stopped · resumed: {rows}");
     let said = page(&otto).to_string();
     for word in ["Find the redirect", "Fast mode", "made_up_kind", "Made-up step"] {
         assert!(!said.contains(word), "{word}: {said}");

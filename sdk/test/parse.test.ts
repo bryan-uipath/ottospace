@@ -269,7 +269,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       page: {
         on: true,
         ready: true,
-        rows: { groups: 2, open: 1, calls: 1, says: 2, notes: 0, dividers: 0, working: true, allowed: 1, denied: 1, answered: 1, declined: 0, quoted: 1, withdrawn: 0, stale: 1 },
+        rows: { groups: 2, open: 1, calls: 1, says: 2, notes: 0, dividers: 0, resumed: 0, working: true, allowed: 1, denied: 1, answered: 1, declined: 0, quoted: 1, withdrawn: 0, stale: 1 },
         foot: {
           draft: true,
           marked: null,

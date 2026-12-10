@@ -1045,6 +1045,8 @@ export interface ChatPage {
     /** Notes (a subtask's, the CLI's) and notices drawn on a rule (stopped, resumed). */
     notes: number;
     dividers: number;
+    /** Of them, a resume's. */
+    resumed: number;
     working: boolean;
     allowed: number;
     denied: number;

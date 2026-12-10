@@ -1049,12 +1049,20 @@
   latestEl.title = "Back to the newest message";
   latestEl.hidden = true;
   foot.parentElement.appendChild(latestEl);
+  // Shown with a composer (the app knows the control then), never under an open menu or list.
   function latest() {
-    const away = !atFoot() && rows.size > 0;
+    const away = !atFoot() && rows.size > 0 && !!composer && !menu && !document.querySelector(".fswitch");
     latestEl.hidden = !away;
     if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
   }
-  latestEl.addEventListener("mousedown", e => { e.preventDefault(); scroll.scrollTop = scroll.scrollHeight; latest(); });
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
+  // Its sneak label, as its press.
+  window.chatLatest = toLatest;
+  latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
+  // A wheel over it scrolls the transcript under it.
+  latestEl.addEventListener("wheel", e => { e.preventDefault(); scroll.scrollTop += e.deltaY; }, { passive: false });
+  // A resize, or the foot growing, may leave the newest out of view without a scroll.
+  new ResizeObserver(() => latest()).observe(scroll);
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
@@ -1165,7 +1173,7 @@
     });
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
-  addEventListener("resize", report);
+  addEventListener("resize", () => { latest(); report(); });
 
   // ---- The user's hand ----
 
