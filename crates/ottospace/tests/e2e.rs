@@ -20,6 +20,7 @@ const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
+const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13718,7 +13719,7 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
         "options": [{"label": "SQLite", "description": "a file"}, {"label": "None", "description": "measure first"}]}]);
     let mut fixtures = ask_fixtures(questions);
     fixtures.push(("side.jsonl", side_fixture("**Redis**, shared by every worker")));
-    let (root, record, env) = native_setup("btw", &fixtures, &[]);
+    let (root, record, env) = native_setup("btw", &fixtures, &[SIDE_QUESTIONS]);
     let otto = launch_env("btw", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
@@ -13797,7 +13798,8 @@ fn a_codex_conversation_offers_no_btw() {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let env =
+        [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap()), SIDE_QUESTIONS];
     let otto = Otto::launch_with("btw-codex", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra >app"}));
@@ -13812,6 +13814,30 @@ fn a_codex_conversation_offers_no_btw() {
     assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
     let chat = &otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"];
     assert!(chat.is_null() || chat["btw"]["offered"] == false, "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `side_questions` off (the default): a Claude conversation's composer has no "btw", and the
+/// user's ⌘⇧K opens no column.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn without_side_questions_the_composer_offers_no_btw() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("btw-off", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("btw-off", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
+    assert!(otto.control_opt("talk:chat-btw").is_none(), "no btw");
+    otto.user_key("cmd-shift-k");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!((&chat["btw"]["offered"], &chat["btw"]["open"]), (&json!(false), &json!(false)), "{chat}");
+    assert!(otto.control_opt("talk:btw-close").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -14477,6 +14503,37 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// ⌘/ over the native composer takes its keyboard; closing it, by ⌘/ or esc, gives it back: the
+/// next key types into the draft.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn closing_the_key_reference_gives_the_composer_its_keyboard_back() {
+    let (root, _record, env) = native_setup("keys-back", &[("turn1.jsonl", said("Planned."))], &[]);
+    let otto = launch_env("keys-back", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
+    otto.wait_for("the first reply", |o| answered(o).then_some(()));
+    let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.wait_for("the field's keys", keyed);
+    for (n, close) in ["cmd-/", "escape"].into_iter().enumerate() {
+        otto.user_key("cmd-/");
+        otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+        assert!(keyed(&otto).is_none(), "the key reference has the keys");
+        otto.user_key(close);
+        otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
+        otto.wait_for("the field's keys again", keyed);
+        otto.user_key("a");
+        otto.wait_for("typed", |o| (chat(o)["draft_chars"] == n + 1).then_some(()));
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A call's row the user opened stays open when the next call makes it a group: the group opens
 /// with it, by the user's act, not by itself.
 #[test]
@@ -14590,6 +14647,126 @@ fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Made-up stream-json for the page's scroll: two groups of three calls, each after a long reply,
+/// then `steps` lone calls, each after a reply and a pause of `pause` seconds, the turn running.
+fn streamed_turn(steps: usize, pause: f64) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let call = |id: String| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "Bash", "input": {"command": format!("ls {id}")}});
+        let result =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        [
+            format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#),
+            format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#),
+        ]
+    };
+    let reply = |n: usize, lines: usize| {
+        let text: Vec<String> = (0..lines).map(|l| format!("Made-up line {l} of reply {n}.")).collect();
+        let block = json!({"type": "text", "text": text.join("\n\n")});
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let mut turn = vec![init.to_string()];
+    for g in 0..2 {
+        turn.push(reply(g, 12));
+        (0..3).for_each(|c| turn.extend(call(format!("g{g}c{c}"))));
+    }
+    for n in 0..steps {
+        turn.push(format!(r#"{{"_sleep":{pause}}}"#));
+        turn.push(reply(10 + n, 2));
+        turn.extend(call(format!("s{n}")));
+    }
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.into());
+    turn.join("\n")
+}
+
+/// The page sticks to the bottom while a turn streams and it is there: each new call's row is drawn
+/// whole over the composer. Scrolled up by the user's wheel, what shows stays put as rows come; back
+/// at the bottom, it sticks again. After, a group or a row the user opens stays where it was: its
+/// head's rect before and after, what is under it pushed down.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put() {
+    let Some(bin) = web_bin() else { return };
+    const STEPS: u64 = 20;
+    let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
+    let (otto, root, _) = web_started("page-stick", &bin, &fixtures, "web_conversation", &[]);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let lone = |o: &Otto| page(o)["rows"]["calls"].as_u64().unwrap_or(0);
+    let num = |id: &str| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    let newest = |o: &Otto| drawn_by_id(o, "chat-row:1:").last().map(|(id, r)| (num(id), *r));
+    // A row newer than `after` drawn last, its foot over the composer: the newest, on show.
+    let sticks = |o: &Otto, after: u64| {
+        let (id, row) = o.wait_for("a newer row drawn last", |o| newest(o).filter(|(id, _)| *id > after));
+        let composer = o.control("talk:composer");
+        let gap = composer[1] - (row[1] + row[3]);
+        assert!((0. ..=120.).contains(&gap), "row {row:?} over the composer {composer:?}: {gap}");
+        (id, row)
+    };
+    otto.wait_for("the page's two groups", |o| {
+        (page(o)["ready"] == true && page(o)["rows"]["groups"] == 2).then_some(())
+    });
+    let (first, whole) = sticks(&otto, 0);
+    let (second, row) = sticks(&otto, first);
+    assert!(row[3] >= whole[3] - 0.5, "drawn whole: {row:?} {whole:?}");
+    // The user's wheel up: what shows stays put while two more come under it.
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
+    let wheel = |o: &Otto, dy: f64| {
+        o.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
+        );
+    };
+    (0..6).for_each(|_| wheel(&otto, 40.));
+    std::thread::sleep(Duration::from_millis(400));
+    // A row or a group's head on show, older than the newest.
+    let (mark, was) = drawn_by_id(&otto, "chat-").into_iter().next().expect("a row on show");
+    assert!(num(&mark) < second, "scrolled up: {mark}");
+    let at_wheel = lone(&otto);
+    otto.wait_for("two more rows", |o| (lone(o) >= at_wheel + 2).then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(otto.control_opt(&mark), Some(was), "{mark} moved while scrolled up");
+    // Back at the bottom: the next row to come is followed.
+    (0..30).for_each(|_| wheel(&otto, -200.));
+    std::thread::sleep(Duration::from_millis(300));
+    let (shown, _) = newest(&otto).expect("a row on show");
+    assert!(lone(&otto) < STEPS, "the fixture ran ahead of the test");
+    sticks(&otto, shown);
+    otto.wait_for("the turn's end", |o| (page(o)["rows"]["working"] == false).then_some(()));
+    // Its working line gone, the rows settled: two reads alike.
+    let rows = otto.wait_for("the rows at rest", |o| {
+        let rows = drawn_by_id(o, "chat-row:1:");
+        std::thread::sleep(Duration::from_millis(150));
+        (drawn_by_id(o, "chat-row:1:") == rows).then_some(rows)
+    });
+    // A row the user opens: it stays, the row under it pushed down, still on show.
+    let [(row, before), (under, under_before)] = [rows[rows.len() - 3].clone(), rows[rows.len() - 2].clone()];
+    otto.user_click(at(before, 0.3, 0.5));
+    let under_after = otto.wait_for("the row under moved", |o| o.control_opt(&under).filter(|r| *r != under_before));
+    assert!(under_after[1] > under_before[1], "the row under went up: {under_after:?} {under_before:?}");
+    assert_eq!(otto.control_opt(&row), Some(before), "the opened row moved");
+    // The second group's head brought mid-view by the wheel, then opened: it stays.
+    let head = otto.wait_for("the second group mid-view", |o| {
+        let heads = drawn_by_id(o, "chat-group:1:");
+        let mid = heads.last().map(|(_, r)| r[1] > body[1] + 60. && r[1] < body[1] + body[3] / 2.);
+        if mid == Some(true) {
+            return heads.last().cloned();
+        }
+        wheel(o, if heads.last().is_some_and(|(_, r)| r[1] <= body[1] + 60.) { -40. } else { 40. });
+        std::thread::sleep(Duration::from_millis(150));
+        None
+    });
+    let (id, before) = head;
+    let closed = drawn_by_id(&otto, "chat-row:1:").len();
+    otto.user_click(at(before, 0.3, 0.5));
+    otto.wait_for("its rows", |o| {
+        (page(o)["rows"]["open"] == 1 && drawn_by_id(o, "chat-row:1:").len() >= closed + 1).then_some(())
+    });
+    assert_eq!(otto.control_opt(&id), Some(before), "the opened group's head moved");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);
@@ -14608,6 +14785,22 @@ fn web_chat(
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
+    let (otto, root, record) = web_started(name, bin, fixtures, features, extra);
+    otto.wait_for("the first reply", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
+    });
+    (otto, root, record)
+}
+
+/// As `web_chat`, its agent started: not waiting for its turn's end.
+fn web_started(
+    name: &str,
+    bin: &Path,
+    fixtures: &[(&str, String)],
+    features: &str,
+    extra: &[(String, String)],
+) -> (Otto, PathBuf, PathBuf) {
     let (root, record, mut env) = native_setup(name, fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     env.push(("OTTOSPACE_FEATURES".into(), features.into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
@@ -14618,10 +14811,6 @@ fn web_chat(
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
-    otto.wait_for("the first reply", |o| {
-        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
-    });
     (otto, root, record)
 }
 
@@ -14679,7 +14868,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
-    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation,side_questions", &extra);
     let stop = otto.wait_for("the drawer's page stopped", talk_stop);
     assert_eq!(stop["stop"], "webrtc", "{stop}");
     assert_eq!(stop["reload"], false, "{stop}");
@@ -14805,7 +14994,7 @@ fn the_page_composer_types_queues_and_sends_now() {
 
 /// The page composer's other keys, still GPUI's: the input method's marked text drawn in the page,
 /// its candidate window over the page's field and moving with the caret, then committed; a ⌘
-/// binding goes on to its binding (⌘/), the draft untouched; ⌃G hands the draft to the user's
+/// binding goes on to its binding (⌘/), the draft untouched, and closing it gives the field its keys back; ⌃G hands the draft to the user's
 /// editor and back, nothing sent; esc stops the running turn.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -14873,9 +15062,13 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     otto.user_key("cmd-/");
     otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
     assert_eq!(chat(&otto)["draft_chars"], 2, "the draft untouched");
-    // The key reference took the keyboard: the field's again by the user's click.
-    page_field(&otto);
+    // Closed, it gave the field its keyboard back; closed by esc alike.
     otto.wait_for("the field's keys again", keyed);
+    otto.user_key("cmd-/");
+    otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+    assert!(keyed(&otto).is_none(), "the key reference has the keys");
+    otto.user_key("escape");
+    otto.wait_for("the field's keys after esc", keyed);
 
     // ⌃G: the draft in the user's editor; the page's composer says so, with no field.
     otto.user_key("ctrl-g");

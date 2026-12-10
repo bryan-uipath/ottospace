@@ -23,7 +23,7 @@ pub struct View {
     pub working: Option<Working>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
-    /// The composer and what docks on it; `None`: drawn natively (a card waits, btw is open).
+    /// The composer and what docks on it; `None`: drawn natively (a card waits).
     pub foot: Option<Foot>,
     /// The task header (mockup §7); `None`: drawn natively (a sub-agent's, the editor's, a watched one's).
     pub head: Option<Head>,
@@ -393,7 +393,6 @@ pub struct Foot {
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
-    pub btw: bool,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
@@ -860,7 +859,6 @@ pub enum Ask {
     Mic,
     /// The model's chip: its picker.
     Model,
-    Btw,
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -983,7 +981,6 @@ impl Ask {
             | Ask::Brief(_)
             | Ask::Mic
             | Ask::Model
-            | Ask::Btw
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
@@ -1113,12 +1110,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "model" | "btw" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "model" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "model" => foot.switch,
-                "btw" => foot.btw,
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
@@ -1129,7 +1125,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             Ok(match kind {
                 "mic" => Ask::Mic,
                 "model" => Ask::Model,
-                "btw" => Ask::Btw,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
@@ -1317,7 +1312,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
-        "chat-btw" => foot.btw,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {

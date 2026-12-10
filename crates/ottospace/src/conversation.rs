@@ -930,6 +930,11 @@ impl Workspace {
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         let what = self.model.suggestion_key(key, mods).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
+        // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
+        let what = match what {
+            Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            what => what,
+        };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         crate::chat_trace::mark("key", || serde_json::json!({}));

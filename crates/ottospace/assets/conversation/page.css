@@ -110,8 +110,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .cfoot .chip.switch { cursor: pointer; }
 .cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
 .cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }
-.cfoot .btw { cursor: pointer; color: var(--muted); }
-.cfoot .btw:hover { color: var(--brand-hi); }
 .cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .kbdtip { cursor: pointer; }
 /* An edit's change under its call, as the native card: each file's path, its lines −/+. */
