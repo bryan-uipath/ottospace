@@ -18,6 +18,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Effect, Origin, PaneId, theme};
 use serde::Deserialize;
 
+use crate::ear::Ear;
 use crate::listen_live::{self, Live};
 use crate::listen_meter::{Hearing, Meter};
 use crate::overlays::Kept;
@@ -391,7 +392,16 @@ impl Workspace {
             let began = match plan {
                 Ok(Plan::Fixture(lines)) => Ok((lines, None, None)),
                 Ok(Plan::App(pid)) => {
-                    let ready = cx.background_executor().spawn(async { listen_live::ready() }).await;
+                    let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
+                    let ear = match ear {
+                        Ok(Ok(ear)) => ear,
+                        Ok(Err(why)) => {
+                            let _ = this.update_in(cx, |this, window, cx| this.listen_begin(&id, Err(why), window, cx));
+                            return;
+                        }
+                        Err(_) => return,
+                    };
+                    let ready = cx.background_executor().spawn(async move { listen_live::ready(ear) }).await;
                     let ready = match ready {
                         Ok(true) => Ok(()),
                         // The user's Start asks the system for its model: "Downloading speech model…".
@@ -406,7 +416,7 @@ impl Workspace {
                                 on
                             });
                             if still.unwrap_or(false) {
-                                cx.background_executor().spawn(async { listen_live::install() }).await
+                                cx.background_executor().spawn(async move { listen_live::install(ear) }).await
                             } else {
                                 Err("stopped".into())
                             }
@@ -417,7 +427,7 @@ impl Workspace {
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),
-                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid) }).await,
+                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
                         Err(why) => Err(why),
                     };
                     live.map(|live| (VecDeque::new(), Some(live), Some(pid)))
@@ -521,7 +531,13 @@ impl Workspace {
             if !this.update(cx, |this, _| wanted(this)).unwrap_or(false) {
                 return;
             }
-            let live = cx.background_executor().spawn(async move { Live::start(pid) }).await;
+            // The recogniser chosen now: a resume's streams are new.
+            let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
+            let live = match ear {
+                Ok(Ok(ear)) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
+                Ok(Err(why)) => Err(why),
+                Err(_) => return,
+            };
             let _ = this.update_in(cx, |this, window, cx| match (wanted(this), live) {
                 (true, Ok(live)) => {
                     if let Some(feed) = this.listen_feed.as_mut() {

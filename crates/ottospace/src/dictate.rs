@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::dictate_live::{self, Closing, LiveMic};
+use crate::ear::Ear;
 use crate::listen_meter::{self, Meter};
 use crate::{Mark, Workspace, mark, ui};
 
@@ -234,11 +235,15 @@ impl Workspace {
     fn dictate_open(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let stop = Arc::new(AtomicBool::new(false));
         self.dictate_sound = Some(Sound::Starting(id.clone(), stop.clone()));
+        let ear = Ear::chosen(&self.model.features);
         // At once, also over a terminal: the first words are said as the key goes down. A chord
         // (Meta's ⌥B) cancels it, keeping nothing heard.
         cx.spawn_in(window, async move |this, cx| {
             let opening = id.clone();
-            let opened = cx.background_executor().spawn(async move { LiveMic::open(opening, stop) }).await;
+            let opened = match ear {
+                Ok(ear) => cx.background_executor().spawn(async move { LiveMic::open(opening, stop, ear) }).await,
+                Err(why) => Err(why),
+            };
             let _ = this.update_in(cx, |this, window, cx| this.dictate_opened(id, opened, window, cx));
         })
         .detach();

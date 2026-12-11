@@ -99,6 +99,7 @@ mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
+mod ear;
 mod editor;
 mod event_log;
 mod explorer_pane;
@@ -167,6 +168,7 @@ mod viewer;
 mod viewer_picture;
 mod web;
 mod week_focus;
+mod whisper;
 mod words;
 mod workbook;
 mod worktree;
@@ -1700,6 +1702,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                whisper::quit();
                 async {}
             }),
         ];

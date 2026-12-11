@@ -200,7 +200,8 @@ export type Feature =
   | "web_panes"
   | "dictation"
   | "routines"
-  | "place_box";
+  | "place_box"
+  | "whisper";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */

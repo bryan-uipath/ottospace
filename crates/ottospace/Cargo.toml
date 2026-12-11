@@ -80,6 +80,10 @@ rustybuzz = "=0.20.1"
 # makes. MIT OR Apache-2.0. 156.7: the newest outside the 7-day cooldown.
 cef = { version = "=156.7.0", default-features = false, optional = true }
 base64 = "0.22"
+# Whisper speech to text (`whisper.rs`, `whisper` flag): whisper.cpp built by CMake, on Metal.
+# Unlicense; the models MIT. A download's checksum (`whisper_model.rs`). In the lock already.
+whisper-rs = { version = "=0.16.0", features = ["metal"] }
+sha2 = "0.10"
 
 [features]
 web = ["dep:cef"]
