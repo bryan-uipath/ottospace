@@ -94,10 +94,9 @@ mod tests {
         assert_eq!(m.remote_status_topic(), idle, "idle: the same each look");
         // A card answered: one fewer waiting.
         let grants = Grants { read: true, answer: true, start: true, control: false };
-        m.update(
-            Action::RemoteAnswer { task: 1, ticket: 7, answers: vec![vec![0], vec![1]] }
-                .sent_by(Origin::Remote(grants)),
-        );
+        let run = m.remote_cards()[0].run;
+        let answers = vec![vec![0], vec![1]];
+        m.update(Action::RemoteAnswer { task: 1, ticket: 7, run, answers }.sent_by(Origin::Remote(grants)));
         assert_ne!(m.remote_status_topic(), idle);
     }
 }
