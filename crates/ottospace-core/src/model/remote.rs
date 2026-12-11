@@ -94,6 +94,8 @@ pub struct TaskRow {
     pub doing: Option<String>,
     /// The ticket of the question card it waits on, if one.
     pub card: Option<u64>,
+    /// A needs line shows: `GET tasks/<id>/brief` gives its words.
+    pub needs: bool,
 }
 
 /// A question card, with its questions: what a device answers.
@@ -272,6 +274,7 @@ impl Model {
             runner: self.runner_of(&Subject::Task(task.id)).map(|runner| runner.name().to_string()),
             doing: self.remote_doing(task.id),
             card: self.remote_card(task.id),
+            needs: self.needs_line(task.id).is_some(),
         };
         self.task_inbox().into_iter().map(row).collect()
     }
@@ -417,6 +420,7 @@ impl Model {
             topics.push((format!("conversation/{}", task.id), hasher.finish()));
             topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));
         }
+        topics.extend(self.remote_brief_topics());
         topics
     }
 
@@ -635,13 +639,13 @@ mod tests {
         let before = m.remote_digest();
         assert_eq!(
             before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
-            ["tasks", "cards", "conversation/1", "workspace/1"]
+            ["tasks", "cards", "conversation/1", "workspace/1", "brief/1"]
         );
         assert_eq!(m.remote_digest(), before);
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));
         let after = m.remote_digest();
         let moved: Vec<&str> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|(a, _)| a.0.as_str()).collect();
-        assert_eq!(moved, ["tasks", "cards", "conversation/1"]);
+        assert_eq!(moved, ["tasks", "cards", "conversation/1", "brief/1"]);
     }
 
     #[test]

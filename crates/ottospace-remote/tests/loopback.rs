@@ -35,6 +35,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Brief(1) => Reply::Json(200, json!({ "task": 1, "needs": "Choose: merge or wait", "summary": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -228,4 +229,14 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+#[test]
+fn a_tasks_brief_is_read_as_the_shell_holds_it() {
+    let (_server, client, shell) = start();
+    let (status, body) = client.get("tasks/1/brief").unwrap();
+    assert_eq!((status, &body["needs"], &body["epoch"]), (200, &json!("Choose: merge or wait"), &json!("e1")));
+    assert_eq!(client.get("tasks/9/brief").unwrap().0, 404);
+    assert_eq!(client.post("tasks/1/brief", &json!({})).unwrap().0, 405);
+    assert!(shell.lock().unwrap().sent.contains(&Ask::Brief(1)));
 }
