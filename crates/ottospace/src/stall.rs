@@ -91,7 +91,9 @@ impl Stall {
             // would hold the tick at each frame (`watching`) until the window shows.
             (self.waiting, self.ticks, self.kicks, self.next) = (None, 0, 0, None);
             self.planned.retain(|at| *at > now);
-            let (since, said) = *self.hidden.get_or_insert((now, false));
+            let Some((since, said)) = wants.then(|| *self.hidden.get_or_insert((now, false))) else {
+                return Verdict::Nothing;
+            };
             if !said && now - since >= STALL {
                 self.hidden = Some((since, true));
                 return Verdict::HiddenWait;
@@ -210,9 +212,12 @@ mod tests {
         assert_eq!(stall.check(start + ms(5000), 0, false, true), Verdict::Nothing);
         assert_eq!(stall.check(start + ms(5050), 0, true, false), Verdict::Nothing);
         assert_eq!(stall.check(start + ms(5800), 0, true, false), Verdict::HiddenWait);
-        // Nothing to draw while hidden is no wait.
+        // Nothing to draw while hidden is no wait, and idle time before something is not counted.
         let mut idle = Stall::new();
         assert!((0..100u64).all(|n| idle.check(start + ms(n * 50), 0, false, false) == Verdict::Nothing));
+        assert_eq!(idle.check(start + ms(5000), 0, true, false), Verdict::Nothing);
+        assert_eq!(idle.check(start + ms(5700), 0, true, false), Verdict::Nothing);
+        assert_eq!(idle.check(start + ms(5750), 0, true, false), Verdict::HiddenWait);
     }
 
     /// Hidden past the last planned kick: none is left to watch for.

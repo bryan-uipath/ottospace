@@ -3290,17 +3290,18 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
         // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
+        // 1 or 0: a bug report keeps a line's numbers only.
         let key = window.is_window_active();
         if self.window_seen != Some((shown, key)) {
             self.window_seen = Some((shown, key));
-            event_log::event("window_state", serde_json::json!({ "visible": shown, "key": key }));
+            let (visible, key) = (u8::from(shown), u8::from(key));
+            event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
         }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
             stall::Verdict::HiddenWait => {
-                trace::record("hidden_wait", serde_json::json!({ "key": key }));
                 if let Some(n) = self.hidden_log.stall(now) {
-                    event_log::event("hidden_wait", serde_json::json!({ "key": key, "n": n }));
+                    event_log::event("hidden_wait", serde_json::json!({ "key": u8::from(key), "n": n }));
                 }
             }
             stall::Verdict::Kick { stalled, first } => {
