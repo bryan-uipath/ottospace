@@ -1,0 +1,23 @@
+# place-box with the box as a page (`web_conversation`, the web bundle). place-box-page/ is a link to code-city/.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd": "task_new", "line": "tidy the notes"}
+{"tree": "repos/notes", "files": 400}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.1"}
+{"cmd": "section", "section": "repos"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"until": "city.picture", "timeout_ms": 60000}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\", \"{ROOT}/repos/notes\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"place_box\": true, \"web_conversation\": true}}\n"}
+{"sleep_ms": 3000}
+{"settle": 800}
+{"shot": "empty"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space n o t e s", "as": "user"}
+{"settle": 800}
+{"shot": "typing"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 800}
+{"shot": "esc"}

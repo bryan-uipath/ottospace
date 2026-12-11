@@ -15703,6 +15703,50 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The new-task box as a page (`web_conversation`, design C, `docs/ai/web-new-task.md`): ⌘N's box
+/// over a pane is the page once it painted, the user's keys typing into its field; WHERE's options
+/// are its readout's, one click each (no repository, then the repository); Start starts it. A
+/// client's click picks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_page_types_picks_and_starts() {
+    let Some(bin) = web_bin() else { return };
+    let (root, _record, mut env) = native_setup("task-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "task-box-page", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
+    otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
+    let typed = otto.user_key("f i x space i t");
+    assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
+    assert_eq!(page(&otto)["foot"]["draft"], true);
+    // WHERE: app, then no repository. A client's click picks nothing.
+    let rects = otto.wait_for("the readout drawn", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["compose_rects"].get("read:>:1").map(|_| state["compose_rects"].clone())
+    });
+    let dir = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_plan"]["dir"].clone();
+    let app = |o: &Otto| dir(o).as_str().is_some_and(|d| d.contains("app"));
+    otto.user_click(at(rect(&rects["read:>:0"]), 0.5, 0.5));
+    otto.wait_for("app", |o| app(o).then_some(()));
+    let none = at(rect(&rects["read:>:1"]), 0.5, 0.5);
+    otto.click(none, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app(&otto), "a client's click: {}", dir(&otto));
+    otto.user_click(none);
+    otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
+    // Start: the task begins, the box gone.
+    let start = otto
+        .wait_for("Start drawn", |o| o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-start").cloned());
+    otto.user_click(at(rect(&start), 0.5, 0.5));
+    otto.wait_for("the box closed", |o| (o.call(json!({"cmd": "state"}))["mode"] != "compose").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page's composer (`web_conversation`, mockup §3): the user's keys type into it; mid-turn ↵
 /// queues, docked in it; ↑ on an empty composer edits the last queued, ✎ any, × removes one and
 /// Send now sends the rest into the turn. A client's click does none of it; the state counts, never words.
