@@ -32,6 +32,9 @@ Source (Bryan, 2026-12-11):
 > maybe we could have an option for, when rate-limit is hit, to auto-execute afterwards? (like the
 > CLI has an option to auto run)
 
+> Keep timed snooze returning early on questions, yes to resume-after-limit as a second exception,
+> and pause spare-usage runs at the window reset.
+
 Why this answers Later's removal: `done.md` dropped Later on 2026-11-29 because "it did not say how
 long, or whether it comes back". A Later with a When says both.
 
@@ -43,7 +46,7 @@ A Later task is off your plate until its **When**. What happens then depends on 
 |---|---|---|---|
 | Not started | a time, or spare usage | its agent starts (unattended) | new |
 | An agent ran | when it needs you | back in its group (Needs you only if it needs you) | header Snooze (`Finishing::snoozed`) |
-| An agent ran | a time | back in its group then; questions wait (proposed, Open 1) | row Snooze `s`, Decisions' Later (`Task::snoozed_until`) |
+| An agent ran | a time | back in its group then, or sooner if it needs you (as today) | row Snooze `s`, Decisions' Later (`Task::snoozed_until`) |
 | Not started | someday | never by itself; you pick it | Captured |
 | An agent ran, parked | someday | never by itself; Now reopens its conversation | On hold (`Tasks::hold` parks a started task too) |
 | Stopped by a usage limit | when the limit resets | its turn goes on (Resume) | new |
@@ -82,9 +85,8 @@ new-task box, `Later ▾` in a task's header (where Snooze is), and the clock on
   only under an option whose meaning is not in its name. On a running task:
 
   ```
-  It keeps working. Anything it asks waits until then.
+  It keeps working. Back sooner if it needs you.
   When it needs you
-    back when it finishes or asks
   In 1 hour                              4:12 PM
   Tonight 10:00 PM
   Tomorrow 9:00 AM
@@ -107,14 +109,11 @@ new-task box, `Later ▾` in a task's header (where Snooze is), and the clock on
     stays in Later until you start it
   ```
 
-  ("When it needs you" is the exception to the first line on a running task: questions do not
-  wait. Its second line says so.)
-- **After picking, it is said again where the task is**: the notice (`Later · back at 4:12 PM ·
-  it keeps working; anything it asks waits · Undo`), the header in place of `Later ▾`
-  (`🕒 back 4:12 PM`), the row's fact, and its hover card. Never a bare time: always `starts` or
-  `back` before it.
-- A question that waits shows on the row (`asked 2:40 AM · waits until 9:00 AM`), so the choice is
-  visible while it holds, and Now on the clock brings it back at once.
+  A time is "at the latest", as today's timed snooze (`snoozed_until`, the owner, 2026-12-11): it
+  comes back at its time, or sooner when it needs you (a question, or its turn over).
+- **After picking, it is said again where the task is**: the notice (`Later · back at 4:12 PM, or
+  sooner if it needs you · Undo`), the header in place of `Later ▾` (`🕒 back 4:12 PM`), the row's
+  fact, and its hover card. Never a bare time: always `starts`, `back` or `resumes` before it.
 - In the new-task box a When turns Start into `Later ↵` and the hint into `↵ starts tonight 10 PM`.
   ⌘⇧↵ (today "file for later") is Later with Someday.
 - Picking Now on a Later task starts it, or brings it back, as the person's own act.
@@ -126,8 +125,7 @@ outside, as today). The headings Snoozed, Captured and On hold go: today's Later
 shows Captured and On hold (`tasks.rs`). Later is sorted
 by When (soonest first, then when it needs you, spare usage, someday), each row's fact its When:
 `10:00 PM`, `when it needs you`, `spare usage`, `someday`. A row whose agent runs keeps its
-running dot. A row with a time whose agent asked something meanwhile says so (`asked 2:40 AM`) and
-still waits: that is what a time means.
+running dot.
 
 **Routines**: the section keeps its name and gets two headings (the owner, 2026-12-11).
 
@@ -206,8 +204,9 @@ Once chosen (or with Always on):
   `resumes 1:30 PM`; the notice says `Resumes at 1:30 PM · Undo`; Schedule lists it.
 - At the reset (plus a minute's margin), the core sends `continue` to its session. This is an
   exception to "message text comes only from `Origin::User`" (`agent-runners.md`), the second
-  after an armed routine's fire, and it needs the owner's yes (Open 6): the person's click, or
-  Always, is recorded as the arm; the send itself is `Origin::System` and sends only `continue`.
+  after an armed routine's fire (the owner, 2026-12-11): the person's click, or Always, is recorded
+  as the arm; the send itself is `Origin::System` and sends only `continue`. `agent-runners.md`'s
+  rule names both exceptions when this is built.
 - Before sending, the core checks that ottospace is still the session's one writer (not reopened
   in a terminal, `agent-runners.md`), that its agent is live (a restart since: resume the session
   first), and that the account is the one that was limited. Otherwise it sends nothing and the log
@@ -252,8 +251,13 @@ not a second one.
 
 Spend what would expire: shortly before the agent's short window resets, with room left in it and
 in the long window, start Later tasks waiting on spare usage. Not "a fresh window starts" (the
-first quote): that usage is the person's own. A task started in the zone may run on past the
-reset into the new window (Open 7).
+first quote): that usage is the person's own.
+
+**Paused at the reset** (the owner, 2026-12-11): a task started on spare usage that is still at
+work when the window resets is stopped there (its turn interrupted, as Esc Esc stops one; its
+session kept). It goes back to Later with `When::SpareUsage` and `Then::Resume`: at the next spare
+zone it is sent `continue`, ahead of tasks not started yet. The log says `paused_at_reset`. It
+never spends the new window.
 
 Per runner, a field of its `RunnerSpec` (never a `match` on its name):
 
@@ -302,7 +306,7 @@ Every Later task and every routine keeps its checks: why it did or did not start
   `reading_unknown`, `not_armed`, `changed` (its arm no longer matches), `paused` (routines' Pause
   all), `run_at_work` (a routine's run still at work: skipped), `other_writer`, `missed`,
   `started`, `returned`, `resumed`, `start_failed`, `resume_failed`, and the person's own (`filed`,
-  `retimed`, `run_now`).
+  `retimed`, `run_now`), and `paused_at_reset`.
 - The event log (`<home>/log`) gets `later_check` with the verdict, reason and numbers, never the
   title.
 
@@ -333,29 +337,20 @@ then e2e with made-up readings and times (`usage_fixture` under `OTTOSPACE_E2E`,
 
 | Slice | What | Proves |
 |---|---|---|
-| 1. The model | `Task::later`, kept on disk, and the arms; header Snooze is `NeedsYou`, `snoozed_until` is `At` with `Return` (its early return on news kept until Open 1 is decided), Captured and On hold are `Someday` (a parked session kept); Tasks' headings | Nothing behaves differently; the words change |
+| 1. The model | `Task::later`, kept on disk, and the arms; header Snooze is `NeedsYou`, `snoozed_until` is `At` with `Return` (back at its time or sooner when it needs you, as today), Captured and On hold are `Someday` (a parked session kept); Tasks' headings | Nothing behaves differently; the words change |
 | 2. The clock, times | The picker in the box, header and row; `At(time)` starts or returns; missed; the check log | The whole path, no usage reading |
 | 3. Routines: two headings | Schedule (past and upcoming), All routines (global and per workspace) | One view of what starts by itself |
 | 4. Usage readings | `UsageReading` per runner, shown in the status bar's popover | The readings are right before anything spends them |
 | 5. After a usage limit | The card's Resume, Always, `LimitResets`, resumes in order | Work goes on past a limit, asked once |
-| 6. Spare usage | The zone, thresholds, reasons | The condition |
+| 6. Spare usage | The zone, thresholds, reasons, paused at the reset and resumed at the next zone | The condition |
 | 7. Digest | One Needs-you row for Later tasks that ended while away | Batching |
 
 ## Open
 
-1. A Later task with a time whose agent asks something meanwhile: wait for the time (proposed: a
-   time means "not before", and the menu says `questions wait`), or come back at once as today's
-   timed snooze does (`snoozed_until` ends at the agent's news)? Whichever is chosen, the option's
-   second line says it.
-2. An agent left running under a long When (days): stop it and resume at the When?
-3. `at_once` per runner (proposed) or across runners?
-4. Where a workspace's routines live: `<repository>/.ottospace/routines` (proposed), or a folder
+1. An agent left running under a long When (days): stop it and resume at the When?
+2. `at_once` per runner (proposed) or across runners?
+3. Where a workspace's routines live: `<repository>/.ottospace/routines` (proposed), or a folder
    per workspace under `~/.ottospace`? A repository's are shared with its other users; a home
    folder's are the person's alone.
-5. Should spare usage also wait for the person to be idle? Proposed: no at first; the ceiling
+4. Should spare usage also wait for the person to be idle? Proposed: no at first; the ceiling
    protects their usage, and the log will show if it gets in the way.
-6. Resume sends `continue` with `Origin::System`: the second exception to "message text comes only
-   from `Origin::User`". Accept it (the click or Always as its arm), or make Resume restart the
-   turn some other way?
-7. A spare-usage task still running at the reset: let it run into the new window (proposed, it
-   was started with room left), or pause it at the reset?
