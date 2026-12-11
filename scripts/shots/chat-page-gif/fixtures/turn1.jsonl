@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "model": "claude-opus-5-5", "permissionMode": "default"}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "The recording:\n\n![A bar sweeping across](sweep.gif)"}]}}
+{"type": "result", "subtype": "success", "is_error": false}

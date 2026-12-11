@@ -246,6 +246,11 @@ impl Activity {
         self.running.last().map(|call| call.station)
     }
 
+    /// The station of the last call or message: what an idle header's icon shows.
+    pub(crate) fn last_station(&self) -> Option<Station> {
+        self.last.as_ref().map(|last| last.station)
+    }
+
     /// The label of the newest call that still runs.
     pub(crate) fn running_label(&self) -> Option<&str> {
         self.running.last().map(|call| call.label.as_str())
@@ -460,7 +465,7 @@ fn decayed(weight: f64, then: u64, now: u64) -> f64 {
 }
 
 /// A running time: `0:14`, `12:05`, from an hour `1h02` (it fits inside the ring).
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..3600 => format!("{}:{:02}", s / 60, s % 60),

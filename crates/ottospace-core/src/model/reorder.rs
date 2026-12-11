@@ -1,5 +1,5 @@
-//! The user's drag that reorders: a row of the Workspaces section, any space on the top row but
-//! Home, or a repository's name in the Repos section (kept in the settings). The workspaces have
+//! The user's drag that reorders: any space on the top row but Home, or a repository's name in
+//! the Repos section (kept in the settings). The workspaces have
 //! one order, the workbooks' (kept in their files): their spaces take their places on the row in it. A space of no workspace (a task's, a session's) keeps its own
 //! place on the row, and the workspaces' go around it (`settle_space_order`). The shell says where
 //! the pointer is (`ReorderOver`); the core says what moves.
@@ -17,8 +17,6 @@ pub const REORDER_USERS: &str = "only the user drags a row or a tab to another p
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReorderItem {
-    /// A row of the Workspaces section.
-    Workbook { id: WorkbookId },
     /// A space on the top row: a workspace's (its task's, while bound to one) or another. Never Home's.
     Space { of: Owner },
     /// A repository's name in the Repos section, by its path: one the settings name as itself.
@@ -31,8 +29,7 @@ pub enum ReorderItem {
     },
 }
 
-/// A drag in flight: `item`, and the place it takes if dropped now, among the rows listed (the
-/// section's), the spaces shown (the top row's, Home at 0) or the Repos entries drawn.
+/// A drag in flight: `item`, and the place it takes if dropped now, among the spaces shown (the top row's) or the Repos entries drawn.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reorder {
     pub item: ReorderItem,
@@ -65,18 +62,12 @@ impl Model {
         self.reorder.as_ref()
     }
 
-    /// The least and most place `item` may take (Home stays first; a pinned repository among
-    /// the pinned). None: it is not there to move.
+    /// The least and most place `item` may take (a pinned repository among the pinned). None: it is not there to move.
     fn reorder_places(&self, item: &ReorderItem) -> Option<(usize, usize)> {
         match item {
-            ReorderItem::Workbook { id } => {
-                let listed: Vec<WorkbookId> = self.workbooks.listed().map(|book| book.id).collect();
-                listed.contains(id).then(|| (0, listed.len() - 1))
-            }
-            // Anywhere after Home.
             ReorderItem::Space { of } => {
                 let shown = self.shown_spaces();
-                (*of != Owner::Home && shown.iter().any(|space| space.of == *of)).then(|| (1, shown.len() - 1))
+                shown.iter().any(|space| space.of == *of).then(|| (0, shown.len() - 1))
             }
             ReorderItem::Repo { path } => {
                 let entries = self.repo_entries();
@@ -104,19 +95,16 @@ impl Model {
         self.reorder = self.reorder_places(&item).map(|(least, most)| Reorder { item, to: to.clamp(least, most) });
     }
 
-    /// The drop: the item carried takes its place. A workbook's makes the section's order the
-    /// user's from then on, kept in each file (`Workbook::order`); a repository's, in the settings.
+    /// The drop: the item carried takes its place. A workspace's space makes the workspaces' order
+    /// the user's from then on (`Workbook::order`); a repository's, in the settings.
     pub(crate) fn reorder_drop(&mut self, effects: &mut Vec<Effect>) {
         let Some(Reorder { item, to }) = self.reorder.take() else { return };
         match item {
-            ReorderItem::Workbook { id } => {
-                let listed: Vec<bool> = self.workbooks.list.iter().map(|book| book.closing.is_none()).collect();
-                self.workbooks_move(id, to, &listed);
-            }
             // Moved on the row; a workspace's moves the same in the one order, among the
             // workspaces shown: past another space, or a hidden one, the list does not change.
             ReorderItem::Space { of } => {
-                let shown: Vec<bool> = self.spaces.iter().map(|space| !space.hidden).collect();
+                let shown: Vec<bool> =
+                    self.spaces.iter().map(|space| !space.hidden && space.of != Owner::Home).collect();
                 let Some(from) = self.spaces.iter().position(|space| space.of == of) else { return };
                 if !move_among(&mut self.spaces, from, to, &shown) {
                     return;
@@ -206,8 +194,8 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout_file::Layout;
     use crate::model::{Action, Origin};
-    use crate::workbook::Workbook;
 
     #[test]
     fn move_among_skips_what_is_not_shown() {
@@ -228,17 +216,14 @@ mod tests {
 
     const UIDS: [&str; 4] = ["000000000000000a", "000000000000000b", "000000000000000c", "000000000000000d"];
 
-    /// A model with kept workbooks named `names`, read from files as at start.
+    /// A model with workbooks named `names`, each open on the top row.
     fn books(names: &[&str]) -> Model {
         let mut m = Model::default();
-        let workbooks = names.iter().zip(UIDS).map(|(name, uid)| file(uid, name, None)).collect();
-        m.update(Action::RestoreWorkbooks { workbooks }.sent_by(Origin::System));
+        for (name, uid) in names.iter().zip(UIDS) {
+            m.update(Action::WorkbookNew { uid: uid.into() });
+            m.workbook_rename(m.workbooks.list.iter().map(|book| book.id).max().unwrap_or_default(), name);
+        }
         m
-    }
-
-    fn file(uid: &str, name: &str, order: Option<u32>) -> Workbook {
-        let text = serde_json::json!({ "version": 2, "id": uid, "name": name, "tabs": [], "order": order });
-        crate::workbook::parse(&text.to_string(), uid).expect("reads")
     }
 
     fn names(m: &Model) -> Vec<String> {
@@ -249,25 +234,11 @@ mod tests {
         m.workbooks.list.iter().find(|book| book.name == name).map(|book| book.id).unwrap_or_default()
     }
 
+    /// Workbook `name`'s space carried to place `to` among the workspaces.
     fn drag(m: &mut Model, name: &str, to: usize) {
-        let item = ReorderItem::Workbook { id: id(m, name) };
+        let item = ReorderItem::Space { of: Owner::Workbook { id: id(m, name) } };
         m.update(Action::ReorderOver { item, to });
         m.update(Action::ReorderDrop);
-    }
-
-    #[test]
-    fn a_row_dragged_first_to_last_last_to_first_or_onto_itself() {
-        let mut m = books(&["Arima", "Slack", "Zoom"]);
-        drag(&mut m, "Arima", 2);
-        assert_eq!(names(&m), ["Slack", "Zoom", "Arima"]);
-        drag(&mut m, "Arima", 0);
-        assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
-        drag(&mut m, "Slack", 1);
-        assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
-        // Past the end: the last place.
-        drag(&mut m, "Arima", 9);
-        assert_eq!(names(&m), ["Slack", "Zoom", "Arima"]);
-        assert!(m.reorder().is_none());
     }
 
     #[test]
@@ -277,66 +248,66 @@ mod tests {
         drag(&mut m, "Zoom", 0);
         assert_eq!(names(&m), ["Zoom", "Arima", "Slack"]);
         // A rename no longer sorts, and + puts the new one at the end.
-        m.workbook_rename(id(&m, "Zoom"), None, "Zed");
+        m.workbook_rename(id(&m, "Zoom"), "Zed");
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         assert_eq!(names(&m), ["Zed", "Arima", "Slack", "Workspace 2"]);
     }
 
+    /// A dragged order that happens to be by name stays the user's after a restart (#787).
     #[test]
-    fn a_cancelled_drag_moves_nothing_and_a_folded_or_closing_one_is_skipped() {
+    fn a_dragged_order_by_name_stays_the_users_after_a_restart() {
         let mut m = books(&["Arima", "Slack", "Zoom"]);
-        let item = ReorderItem::Workbook { id: id(&m, "Zoom") };
-        m.update(Action::ReorderOver { item: item.clone(), to: 0 });
-        assert_eq!(m.reorder(), Some(&Reorder { item, to: 0 }));
+        drag(&mut m, "Zoom", 0);
+        drag(&mut m, "Zoom", 2);
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom"]);
+        let file = m.layout_file(&[], &[], 0);
+        let restarted = |file: &Layout| {
+            let layout = Box::new(file.clone());
+            let mut r = Model::default();
+            r.update(
+                Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+            );
+            r
+        };
+        let mut r = restarted(&file);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Yak", "Slack", "Zoom"]);
+        // An older build's file keeps no places: by name, it stays by name.
+        let mut old = file.clone();
+        old.spaces.iter_mut().for_each(|space| space.order = None);
+        let mut r = restarted(&old);
+        r.workbook_rename(id(&r, "Arima"), "Yak");
+        assert_eq!(names(&r), ["Slack", "Yak", "Zoom"]);
+        // The list's order, not the row's: a hidden one keeps its place on the row.
+        let index = row(&m).iter().position(|of| *of == Owner::Workbook { id: id(&m, "Zoom") });
+        m.update(Action::SpaceHide { index }.sent_by(Origin::System));
+        m.update(Action::WorkbookNew { uid: UIDS[3].into() });
+        assert_eq!(names(&m), ["Arima", "Slack", "Zoom", "Workspace 2"]);
+        assert_eq!(names(&restarted(&m.layout_file(&[], &[], 0))), names(&m));
+    }
+
+    #[test]
+    fn a_cancelled_drag_moves_nothing_and_a_closing_one_is_skipped() {
+        let mut m = books(&["Arima", "Slack", "Zoom"]);
+        let item = ReorderItem::Space { of: Owner::Workbook { id: id(&m, "Zoom") } };
+        m.update(Action::ReorderOver { item: item.clone(), to: 1 });
+        assert_eq!(m.reorder(), Some(&Reorder { item, to: 1 }));
         m.update(Action::ReorderCancel);
         assert_eq!((names(&m), m.reorder()), (vec!["Arima".into(), "Slack".into(), "Zoom".into()], None));
-        // A closing temporary one is not listed: places count the listed rows only.
+        // A closing one is not on the row: places count the spaces shown only.
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         let temp = id(&m, "Workspace 2");
         let index = row(&m).iter().position(|of| *of == Owner::Workbook { id: temp });
         m.update(Action::SpaceHide { index });
-        m.update(Action::WorkbookFold { workbook: id(&m, "Slack") });
         drag(&mut m, "Arima", 2);
         assert_eq!(names(&m), ["Slack", "Zoom", "Arima"]);
         assert!(m.workbooks.closing(temp));
     }
 
     #[test]
-    fn the_order_comes_back_from_the_files_after_a_restart() {
-        let mut m = books(&["Arima", "Slack", "Zoom"]);
-        drag(&mut m, "Zoom", 0);
-        let files: Vec<(String, String)> =
-            m.workbooks.stored().map(|book| (book.uid.clone(), crate::workbook::write(book))).collect();
-        // Read back in any order, as a folder lists them; one an older build wrote, with none, goes last.
-        let mut read: Vec<Workbook> =
-            files.iter().rev().map(|(uid, text)| crate::workbook::parse(text, uid).expect("reads")).collect();
-        read.insert(0, file(UIDS[3], "Alpha", None));
-        let mut again = Model::default();
-        again.update(Action::RestoreWorkbooks { workbooks: read }.sent_by(Origin::System));
-        assert_eq!(names(&again), ["Zoom", "Arima", "Slack", "Alpha"]);
-    }
-
-    #[test]
-    fn an_older_files_workspace_read_between_placed_ones_takes_none_of_their_places() {
-        let read = vec![file(UIDS[0], "A", Some(0)), file(UIDS[1], "Legacy", None), file(UIDS[2], "B", Some(1))];
-        let mut m = Model::default();
-        m.update(Action::RestoreWorkbooks { workbooks: read }.sent_by(Origin::System));
-        assert_eq!(names(&m), ["A", "B", "Legacy"]);
-    }
-
-    #[test]
-    fn a_drag_ends_when_its_row_goes() {
-        let mut m = books(&["Arima", "Slack"]);
-        let item = ReorderItem::Workbook { id: id(&m, "Slack") };
-        m.update(Action::ReorderOver { item, to: 0 });
-        m.update(Action::WorkbookRemove { workbook: id(&m, "Slack"), tab: None });
-        assert_eq!(m.reorder(), None);
-    }
-
-    #[test]
     fn only_the_user_reorders() {
         let m = books(&["Arima", "Slack"]);
-        let item = ReorderItem::Workbook { id: id(&m, "Slack") };
+        let item = ReorderItem::Space { of: Owner::Workbook { id: id(&m, "Slack") } };
         for origin in [Origin::Socket, Origin::System] {
             for action in
                 [Action::ReorderOver { item: item.clone(), to: 0 }, Action::ReorderDrop, Action::ReorderCancel]
@@ -347,32 +318,30 @@ mod tests {
         assert_eq!(m.refusal(&Action::ReorderOver { item, to: 0 }, Origin::User), None);
     }
 
-    /// The top row's owners, Home first.
+    /// The top row's owners.
     fn row(m: &Model) -> Vec<Owner> {
         m.shown_spaces().into_iter().map(|space| space.of.clone()).collect()
     }
 
     #[test]
-    fn a_space_moves_along_the_top_row_never_before_home() {
+    fn a_space_moves_along_the_top_row() {
         let mut m = Model::default();
         for uid in ["00000000000000e1", "00000000000000e2", "00000000000000e3"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
         }
-        let [home, a, b, c] = <[Owner; 4]>::try_from(row(&m)).expect("Home and three");
+        let [a, b, c] = <[Owner; 3]>::try_from(row(&m)).expect("three");
         let over = |of: &Owner, to| Action::ReorderOver { item: ReorderItem::Space { of: of.clone() }, to };
-        m.update(over(&a, 3));
+        m.update(over(&a, 2));
         m.update(Action::ReorderDrop);
-        assert_eq!(row(&m), [home.clone(), b.clone(), c.clone(), a.clone()]);
-        // Before Home: just after it.
+        assert_eq!(row(&m), [b.clone(), c.clone(), a.clone()]);
         m.update(over(&c, 0));
-        assert_eq!(m.reorder().map(|r| r.to), Some(1));
         m.update(Action::ReorderDrop);
-        assert_eq!(row(&m), [home.clone(), c.clone(), b.clone(), a.clone()]);
-        // Home itself is not carried.
-        m.update(over(&home, 2));
+        assert_eq!(row(&m), [c.clone(), b.clone(), a.clone()]);
+        // Home, off the row, is not carried.
+        m.update(over(&Owner::Home, 1));
         assert_eq!(m.reorder(), None);
         // Hidden mid-drag: the drag ends.
-        m.update(over(&b, 1));
+        m.update(over(&b, 0));
         let index = row(&m).iter().position(|of| *of == b);
         m.update(Action::SpaceHide { index });
         assert_eq!(m.reorder(), None);
@@ -388,35 +357,30 @@ mod tests {
         let (state, assign) = (crate::tasks::State::Running, Default::default());
         m.update(Action::TaskAdd { title: "fix".into(), priority: 1, state, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
-        m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::WorkbookNew { uid: "00000000000000e4".into() });
-        let row_with = |m: &Model| [vec![Owner::Home], listed(m), vec![Owner::Task { id: 1 }]].concat();
-        assert_eq!(row(&m), row_with(&m));
-        // A row dragged in the list: the top row follows.
-        drag(&mut m, "Workspace 4", 0);
-        assert_eq!(names(&m)[0], "Workspace 4");
+        let row_with = |m: &Model| [listed(m), vec![Owner::Task { id: 1 }]].concat();
         assert_eq!(row(&m), row_with(&m));
         // A space dragged on the row to its end, past the task's: the list follows.
-        let first = row(&m)[1].clone();
-        m.update(Action::ReorderOver { item: ReorderItem::Space { of: first.clone() }, to: 9 });
-        assert_eq!(m.reorder().map(|r| r.to), Some(5));
+        let first = row(&m)[0].clone();
+        m.update(Action::ReorderOver { item: ReorderItem::Space { of: first.clone() }, to: 8 });
+        assert_eq!(m.reorder().map(|r| r.to), Some(4));
         m.update(Action::ReorderDrop);
         let mut after = row_with(&m);
-        after.swap(4, 5);
+        after.swap(3, 4);
         assert_eq!((listed(&m).last(), row(&m)), (Some(&first), after));
     }
 
-    /// Home, three kept workspaces a, b, c (listed so), and task 1's space at the row's end.
+    /// Three workspaces a, b, c (listed so), and task 1's space at the row's end.
     fn three_and_a_task() -> (Model, [Owner; 4]) {
         let mut m = Model::default();
         for uid in ["00000000000000e1", "00000000000000e2", "00000000000000e3"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
-            m.update(Action::WorkbookKeep { workbook: m.workbooks.list.last().map_or(0, |book| book.id) });
         }
         let (state, assign) = (crate::tasks::State::Running, Default::default());
         m.update(Action::TaskAdd { title: "fix".into(), priority: 1, state, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
-        let [_, a, b, c, t] = <[Owner; 5]>::try_from(row(&m)).expect("Home, three and a task");
+        let [a, b, c, t] = <[Owner; 4]>::try_from(row(&m)).expect("three and a task");
         assert_eq!(t, Owner::Task { id: 1 });
         (m, [a, b, c, t])
     }
@@ -431,59 +395,52 @@ mod tests {
     }
 
     #[test]
-    fn a_tasks_tab_goes_anywhere_after_home_and_the_list_stays() {
+    fn a_tasks_tab_goes_anywhere_and_the_list_stays() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
         let list = listed(&m);
-        carry(&mut m, &t, 2);
-        assert_eq!(row(&m), [Owner::Home, a.clone(), t.clone(), b.clone(), c.clone()]);
-        // Before Home: just after it.
+        carry(&mut m, &t, 1);
+        assert_eq!(row(&m), [a.clone(), t.clone(), b.clone(), c.clone()]);
+        // First.
         m.update(Action::ReorderOver { item: ReorderItem::Space { of: t.clone() }, to: 0 });
-        assert_eq!(m.reorder().map(|r| r.to), Some(1));
+        assert_eq!(m.reorder().map(|r| r.to), Some(0));
         m.update(Action::ReorderDrop);
-        assert_eq!(row(&m), [Owner::Home, t, a, b, c]);
+        assert_eq!(row(&m), [t, a, b, c]);
         assert_eq!(listed(&m), list);
     }
 
     #[test]
     fn a_workspace_dragged_past_a_tasks_tab_moves_in_the_list_only_among_the_workspaces() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 2);
+        carry(&mut m, &t, 1);
         // a past the task's tab alone: the list is as it was.
-        carry(&mut m, &a, 2);
-        assert_eq!(row(&m), [Owner::Home, t.clone(), a.clone(), b.clone(), c.clone()]);
+        carry(&mut m, &a, 1);
+        assert_eq!(row(&m), [t.clone(), a.clone(), b.clone(), c.clone()]);
         assert_eq!(listed(&m), [a.clone(), b.clone(), c.clone()]);
         // a past b: the list too.
-        carry(&mut m, &a, 3);
-        assert_eq!(row(&m), [Owner::Home, t, b.clone(), a.clone(), c.clone()]);
+        carry(&mut m, &a, 2);
+        assert_eq!(row(&m), [t, b.clone(), a.clone(), c.clone()]);
         assert_eq!(listed(&m), [b, a, c]);
     }
 
     #[test]
     fn a_tasks_tab_keeps_its_place_as_the_workspaces_around_it_close_come_back_and_move() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 2);
-        let hide = |m: &mut Model, of: &Owner| {
-            let index = row(m).iter().position(|shown| shown == of);
-            m.update(Action::SpaceHide { index });
-        };
-        // a closed: the task's tab is second; a back: where it was, before it.
+        carry(&mut m, &t, 1);
+        // a hidden: the task's tab is second; a back: where it was, before it.
         hide(&mut m, &a);
-        assert_eq!(row(&m), [Owner::Home, t.clone(), b.clone(), c.clone()]);
+        assert_eq!(row(&m), [t.clone(), b.clone(), c.clone()]);
         m.update(Action::SpaceOpen { space: a.clone() });
-        assert_eq!(row(&m), [Owner::Home, a.clone(), t.clone(), b.clone(), c.clone()]);
-        // c dragged first in the list: the workspaces' places take the list's order, the task's stays.
-        let Owner::Workbook { id } = c else { panic!("a workspace's space") };
-        m.update(Action::ReorderOver { item: ReorderItem::Workbook { id }, to: 0 });
-        m.update(Action::ReorderDrop);
-        assert_eq!(row(&m), [Owner::Home, c.clone(), t.clone(), a.clone(), b.clone()]);
-        // c removed: the ones after it move up one.
-        m.update(Action::WorkbookRemove { workbook: id, tab: None });
-        assert_eq!(row(&m), [Owner::Home, t, a, b]);
+        assert_eq!(row(&m), [a.clone(), t.clone(), b.clone(), c.clone()]);
+        // a closed: the ones after it move up one.
+        let index = row(&m).iter().position(|shown| *shown == a);
+        m.update(Action::SpaceHide { index });
+        assert_eq!(row(&m), [t, b, c]);
     }
 
+    /// A client's ×: hidden, still listed (the user's closes it).
     fn hide(m: &mut Model, of: &Owner) {
         let index = row(m).iter().position(|shown| shown == of);
-        m.update(Action::SpaceHide { index });
+        m.update(Action::SpaceHide { index }.sent_by(Origin::Socket));
     }
 
     /// The whole row, hidden spaces too.
@@ -495,77 +452,74 @@ mod tests {
     fn a_hidden_workspace_moves_nothing_shown_and_is_not_moved_past() {
         // a past the task's tab alone, b hidden after it: the list as it was.
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 2);
+        carry(&mut m, &t, 1);
         hide(&mut m, &b);
-        carry(&mut m, &a, 2);
-        assert_eq!(row(&m), [Owner::Home, t.clone(), a.clone(), c.clone()]);
+        carry(&mut m, &a, 1);
+        assert_eq!(row(&m), [t.clone(), a.clone(), c.clone()]);
         assert_eq!(listed(&m), [a.clone(), b.clone(), c.clone()]);
-        // a hidden, c dragged first in the list: the task's tab stays second.
+        // a hidden, c carried before b: the task's tab stays second, a keeps its place.
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 2);
+        carry(&mut m, &t, 1);
         hide(&mut m, &a);
-        let Owner::Workbook { id } = c else { panic!("a workspace's space") };
-        m.update(Action::ReorderOver { item: ReorderItem::Workbook { id }, to: 0 });
-        m.update(Action::ReorderDrop);
-        assert_eq!(row(&m), [Owner::Home, t.clone(), c.clone(), b.clone()]);
+        carry(&mut m, &c, 1);
+        assert_eq!(row(&m), [t.clone(), c.clone(), b.clone()]);
         assert_eq!(all(&m), [Owner::Home, a.clone(), t.clone(), c.clone(), b.clone()]);
-        // a back, listed c, a, b: the shown workspaces' places in that order, the task's tab stays.
+        // a back, listed a, c, b: the shown workspaces' places in that order, the task's tab stays.
         m.update(Action::SpaceOpen { space: a.clone() });
-        assert_eq!(row(&m), [Owner::Home, c, t, a, b]);
+        assert_eq!(row(&m), [a, t, c, b]);
     }
 
     #[test]
     fn a_new_workspace_goes_after_the_one_before_it_shown_not_a_hidden_one() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 1);
+        carry(&mut m, &t, 0);
         for of in [&a, &b, &c] {
             hide(&mut m, of);
         }
         m.update(Action::WorkbookNew { uid: "00000000000000e4".into() });
-        let d = row(&m)[1].clone();
-        assert_eq!((listed(&m).last(), row(&m)), (Some(&d), vec![Owner::Home, d.clone(), t]));
+        let d = row(&m)[0].clone();
+        assert_eq!((listed(&m).last(), row(&m)), (Some(&d), vec![d.clone(), t]));
     }
 
     #[test]
     fn a_new_workspace_goes_after_the_one_before_it_in_the_list_and_a_new_tasks_tab_last() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 1);
+        carry(&mut m, &t, 0);
         // Listed last: after c, the task's tab where it was; a new task's tab at the end.
         m.update(Action::WorkbookNew { uid: "00000000000000e4".into() });
-        let d = row(&m)[5].clone();
+        let d = row(&m)[4].clone();
         assert_eq!(listed(&m).last(), Some(&d));
-        assert_eq!(row(&m), [Owner::Home, t.clone(), a.clone(), b.clone(), c.clone(), d.clone()]);
+        assert_eq!(row(&m), [t.clone(), a.clone(), b.clone(), c.clone(), d.clone()]);
         let (state, assign) = (crate::tasks::State::Running, Default::default());
         m.update(Action::TaskAdd { title: "two".into(), priority: 1, state, tab: None, assign });
-        m.update(Action::SpaceSelect { index: 2 });
+        m.update(Action::SpaceSelect { index: 1 });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 2 } });
-        assert_eq!(row(&m), [Owner::Home, t, a, b, c, d, Owner::Task { id: 2 }]);
+        assert_eq!(row(&m), [t, a, b, c, d, Owner::Task { id: 2 }]);
     }
 
     #[test]
     fn a_carried_tasks_tab_that_closes_ends_the_drag() {
         let (mut m, [.., t]) = three_and_a_task();
-        m.update(Action::ReorderOver { item: ReorderItem::Space { of: t.clone() }, to: 1 });
-        assert_eq!(m.reorder().map(|r| r.to), Some(1));
-        m.update(Action::SpaceHide { index: Some(4) });
+        m.update(Action::ReorderOver { item: ReorderItem::Space { of: t.clone() }, to: 0 });
+        assert_eq!(m.reorder().map(|r| r.to), Some(0));
+        m.update(Action::SpaceHide { index: Some(3) });
         assert_eq!(m.reorder(), None);
         // Not dropped: the row is as it was, the task's off it.
-        assert_eq!(row(&m).len(), 4);
+        assert_eq!(row(&m).len(), 3);
     }
 
     #[test]
     fn a_tasks_tabs_place_comes_back_from_the_layout_file() {
         let (mut m, [a, b, c, t]) = three_and_a_task();
-        carry(&mut m, &t, 2);
+        carry(&mut m, &t, 1);
         let file = m.layout_file(&[], &[], 0);
         let mut again = Model::default();
         again.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        again.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let layout = Box::new(file);
         again.update(
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: true }.sent_by(Origin::System),
         );
-        assert_eq!(row(&again), [Owner::Home, a, t, b, c]);
+        assert_eq!(row(&again), [a, t, b, c]);
     }
 
     #[test]
@@ -573,16 +527,14 @@ mod tests {
         let mut m = Model::default();
         for uid in ["00000000000000e1", "00000000000000e2"] {
             m.update(Action::WorkbookNew { uid: uid.into() });
-            m.update(Action::WorkbookKeep { workbook: m.workbooks.list.last().map_or(0, |book| book.id) });
         }
-        let last = row(&m)[2].clone();
-        m.update(Action::ReorderOver { item: ReorderItem::Space { of: last }, to: 1 });
+        let last = row(&m)[1].clone();
+        m.update(Action::ReorderOver { item: ReorderItem::Space { of: last }, to: 0 });
         m.update(Action::ReorderDrop);
         let names = |m: &Model| row(m).iter().map(|of| m.space_title(of)).collect::<Vec<_>>();
         let before = names(&m);
         let file = m.layout_file(&[], &[], 0);
         let mut again = Model::default();
-        again.update(Action::RestoreWorkbooks { workbooks: m.workbooks.list.clone() }.sent_by(Origin::System));
         let layout = Box::new(file);
         again.update(
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: true }.sent_by(Origin::System),

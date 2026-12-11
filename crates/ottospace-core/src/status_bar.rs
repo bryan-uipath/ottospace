@@ -41,7 +41,13 @@ pub fn place(pane: Option<&Pane>, cwd: Option<&str>) -> Option<Place> {
         }
         Kind::Explorer { root } | Kind::Review { root } => Some(Place::Folder(root.clone())),
         Kind::App { name, .. } | Kind::Slot { name, .. } => Some(Place::App(name.clone())),
-        Kind::Empty | Kind::Decision | Kind::Web { .. } => None,
+        Kind::Empty
+        | Kind::Decision
+        | Kind::Web { .. }
+        | Kind::WebTools { .. }
+        | Kind::Page { .. }
+        | Kind::Conversation { .. }
+        | Kind::Inspector { .. } => None,
     }
 }
 
@@ -147,28 +153,20 @@ impl Model {
 
     pub fn agents(&self) -> Agents {
         let Segments { needs_you, running, .. } = Segments::of(&self.tasks.inbox());
-        if self.features.on(crate::features::Feature::TerminalTasks) {
-            // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
-            let cards = self.session_cards();
-            let count = |state| cards.iter().filter(|c| c.state == state).count();
-            let (waiting, in_terminal) =
-                (count(crate::sessions::CardState::NeedsYou), count(crate::sessions::CardState::Running));
-            return Agents { working: running + in_terminal, in_terminal, needs_you: needs_you + waiting };
-        }
-        let in_terminal = self.in_terminal().len();
-        // A session in a terminal that waits on you counts as a task that needs you.
-        Agents { working: running + in_terminal, in_terminal, needs_you: needs_you + self.waits_unadopted().count() }
+        let needs_you = needs_you - self.snoozed_needing();
+        // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
+        let cards = self.session_cards();
+        let count = |state| cards.iter().filter(|c| c.state == state).count();
+        let (waiting, in_terminal) =
+            (count(crate::sessions::CardState::NeedsYou), count(crate::sessions::CardState::Running));
+        Agents { working: running + in_terminal, in_terminal, needs_you: needs_you + waiting }
     }
 
     /// The agents in a terminal, as their hover lists them: `Fix the form · claude`, else the
     /// repository's name for the title.
     pub fn in_terminal_names(&self) -> Vec<String> {
-        if self.features.on(crate::features::Feature::TerminalTasks) {
-            let running = self.session_cards().into_iter().filter(|c| c.state == crate::sessions::CardState::Running);
-            return running.map(|c| format!("{} · {}", c.row.title(), c.row.runner)).collect();
-        }
-        let name = |s: &crate::sessions::Found| s.title.clone().unwrap_or_else(|| self.session_name(s));
-        self.in_terminal().into_iter().map(|s| format!("{} · {}", name(s), s.runner)).collect()
+        let running = self.session_cards().into_iter().filter(|c| c.state == crate::sessions::CardState::Running);
+        running.map(|c| format!("{} · {}", c.row.title(), c.row.runner)).collect()
     }
 }
 
@@ -365,7 +363,7 @@ mod tests {
     fn changes_are_read_only_in_a_checkout_listed_in_repos() {
         use crate::repos::{Repo, Worktree};
         let mut m = Model::default();
-        let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None };
+        let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
         let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] };
         m.update(Action::SetRepos { repos: vec![repo] });
         let roots = m.checkout_roots();

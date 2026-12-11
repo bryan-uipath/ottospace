@@ -1,7 +1,6 @@
 # A task started in another task's workspace joins its space (the user's ⌘N there) and floats on
 # that space's city beside the space's own task: both read one made-up file, fanned (`joined`).
 # Before the fix only the space's own task floated.
-{"env": {"OTTOSPACE_FEATURES": "code_city"}}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}

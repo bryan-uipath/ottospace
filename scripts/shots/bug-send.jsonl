@@ -1,0 +1,17 @@
+# A bug report sent with tabs in panes and `place_box`: the report's task opens in its own workspace,
+# its conversation in its pane, and no new-task box over it (the place is not empty: its
+# conversation fills it in the same step). The checkout is made up, made a git repository first.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs,place_box"}}
+{"commit":"repos/canvas"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/canvas\"], \"restore_layout\": false, \"conversation_view\": \"native\", \"developer\": {\"ottospace_repo\": \"{ROOT}/repos/canvas\"}}\n"}
+{"until":"bug.icon","is":true}
+{"cmd":"split"}
+{"cmd":"bug_start"}
+{"until":"bug.report"}
+{"settle":300}
+{"drag":{"rect":"bounds.1"},"at":[0.3,0.3],"by":[200,100]}
+{"cmd":"key","keys":"t h e space b o x space s t a y s","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"click":{"rect":"bug.controls.bug:send"}}
+{"settle":800}
+{"shot":"sent"}

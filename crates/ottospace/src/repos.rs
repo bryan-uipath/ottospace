@@ -57,7 +57,9 @@ fn read(dir: &Path) -> Option<Repo> {
         // was deleted and git has not pruned it yet.
         let backlink = entry.path().join(text(&entry.path().join("gitdir"))?.trim()).canonicalize().ok()?;
         let path = worktree_path(&backlink.to_string_lossy())?;
-        Some(Worktree { name: name_of(&path), branch: branch(&entry.path()), path })
+        // `git worktree lock` leaves a `locked` file: git then refuses to remove it.
+        let locked = entry.path().join("locked").exists();
+        Some(Worktree { name: name_of(&path), branch: branch(&entry.path()), path, locked })
     });
     let path = dir.to_string_lossy().into_owned();
     Some(Repo { name: name_of(&path), branch: branch(&git_dir), worktrees: linked.collect(), path })
@@ -78,6 +80,13 @@ pub fn head_log(checkout: &Path) -> Option<u64> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(0),
         Err(_) => None,
     }
+}
+
+/// A checkout's index as last written (its time and size, mixed): staging moves it, the file not.
+pub fn index_stamp(checkout: &Path) -> Option<u64> {
+    let meta = fs::metadata(git_dir(checkout)?.join("index")).ok()?;
+    let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((at.as_nanos() as u64) ^ meta.len().rotate_left(48))
 }
 
 /// A checkout's git folder: its `.git`, or where its `.git` file points (a linked worktree's).

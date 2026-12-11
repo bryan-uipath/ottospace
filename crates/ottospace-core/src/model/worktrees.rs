@@ -109,7 +109,25 @@ impl Model {
     /// else the listed checkout of its folder. `None`: none (the home folder, or a folder outside
     /// the list).
     pub fn task_worktree(&self, id: TaskId) -> Option<&str> {
-        self.task_moved(id).or_else(|| self.checkout_at(self.tasks.get(id)?.dir()?))
+        self.task_checkout(self.tasks.get(id)?)
+    }
+
+    /// `task_worktree` of a task in hand: no lookup by id.
+    fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
+        let moved = task.worktree.as_deref().filter(|path| self.repo_listed(path));
+        moved.or_else(|| self.checkout_at(task.dir()?))
+    }
+
+    /// The Project view's group of a task: its `#project`, else the name of the listed repository
+    /// it works in (a task in a worktree of `ottospace` is in `ottospace`). `None`: neither.
+    pub(crate) fn task_project(&self, task: &crate::tasks::Task) -> Option<String> {
+        if task.project.is_some() {
+            return task.project.clone();
+        }
+        // Its checkout's repository, else the one its worktree was made of (Done removed it).
+        let holding = |at: &str| self.repos.iter().find(|repo| paths(repo).any(|path| path == at));
+        let made = || task.made.as_ref().and_then(|made| holding(&made.repo));
+        self.task_checkout(task).and_then(holding).or_else(made).map(|repo| repo.name.clone())
     }
 
     /// The listed worktree a task's agent moved into, if it did: where it works and starts now.
@@ -213,7 +231,8 @@ impl Model {
     /// the workspace's), not in a folder of its own, and there is a folder for worktrees.
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone()?;
-        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() {
+        // A routine's line is written in the routines folder: no worktree (`routine_draft`).
+        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() || self.compose_routine {
             return None;
         }
         let draft = self.compose_draft()?;
@@ -221,7 +240,7 @@ impl Model {
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {
             Some(path) => path,
-            None => match self.shared_place() {
+            None => match self.box_shared_place() {
                 (Some(repo), None) => repo,
                 _ => return None,
             },
@@ -278,7 +297,7 @@ impl Model {
         Some(WorktreeChoice { new: self.compose_worktree, repo, branch })
     }
 
-    /// The user's ↵ with a new worktree chosen: the task gets a new kept workspace, named for
+    /// The user's ↵ with a new worktree chosen: the task gets a new workspace, named for
     /// its branch, selected, its conversation in front; the workspace
     /// it was asked from stays as it was. Git makes the worktree (`Effect::AddWorktree`), the
     /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
@@ -353,7 +372,7 @@ impl Model {
         }
     }
 
-    /// The kept workspace of a space: its own, or the one bound to its task.
+    /// The workspace of a space: its own, or the one bound to its task.
     pub(crate) fn space_book(&self, of: &Owner) -> Option<&Workbook> {
         let id = match of {
             Owner::Workbook { id } => Some(*id),
@@ -399,7 +418,7 @@ impl Model {
 
     /// The space a Repos row's click selects, and the task it puts in front: a workspace whose
     /// default it is, else one that holds a live task working there (the one started last). Of
-    /// several, the one selected last, then the first on the row. `closed`: a kept workspace
+    /// several, the one selected last, then the first on the row. `closed`: a workspace
     /// not on the row counts too (opening it is the user's).
     pub(crate) fn repo_space(&self, path: &str, closed: bool) -> Option<(Owner, Option<TaskId>)> {
         let on_row = |of: &Owner| self.spaces.iter().any(|space| space.of == *of);
@@ -420,14 +439,19 @@ impl Model {
     }
 
     /// A Repos row's click: the workspace of that checkout (`repo_space`), else, the user's, a
-    /// new kept workspace for it (named by `checkout_title`, the checkout its default) with a
+    /// new workspace for it (named by `checkout_title`, the checkout its default) with a
     /// terminal there, selected. A client's opens a terminal as `OpenRepo` does.
     pub(crate) fn repo_click(&mut self, path: String, axis: Axis, user: bool, effects: &mut Vec<Effect>) {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
         match self.repo_space(&path, user) {
             Some((Owner::Workbook { id }, _)) if !self.spaces.iter().any(|s| s.of == Owner::Workbook { id }) => {
-                self.workbook_open(id, None, self.home.clone(), effects)
+                // One closing whose space went with its last tab: the user's own click brings it back (#785).
+                if front && self.workbooks.closing(id) {
+                    self.workbook_reopen(id, effects)
+                } else {
+                    self.workbook_open(id, effects)
+                }
             }
             Some((of, task)) => {
                 self.open_space(of, effects);
@@ -440,7 +464,7 @@ impl Model {
         }
     }
 
-    /// A new kept workspace for a listed checkout, after the selected space, selected, with a
+    /// A new workspace for a listed checkout, after the selected space, selected, with a
     /// terminal there: the checkout is its default.
     fn repo_workspace(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
         let Some(name) = self.checkout_title(&path) else { return };
@@ -449,7 +473,7 @@ impl Model {
             self.workbooks.set_worktree(id, Some(path.clone()));
         }
         // After the selected workspace; from Home, at the row's end, as what Home makes goes.
-        let after = self.spaces.iter().position(|space| space.of == *self.shown_space() && space.of != Owner::Home);
+        let after = self.spaces.iter().position(|space| space.of == *self.space() && space.of != Owner::Home);
         self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), Space::new(of.clone()));
         self.list = None;
         self.open_space(of, effects);
@@ -519,6 +543,10 @@ impl Model {
     /// (not done, or its agent runs), as Done keeps one (`KEPT_TASK`): an adopted session's agent
     /// may run with no pane of ottospace's.
     pub fn worktree_busy(&self, path: &str) -> Option<&'static str> {
+        // Locked (e.g. by another tool's agent): git refuses to remove it, so never asked.
+        if self.linked_worktree(path).is_some_and(|(_, w)| w.locked) {
+            return Some(crate::repos::LOCKED);
+        }
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }
@@ -575,6 +603,14 @@ impl Model {
         // The question is ottospace's own UI: a live window would cover it.
         self.leave(effects);
         self.confirm = Some(super::Confirm { delete: Some(path), ..super::Confirm::default() });
+    }
+
+    /// Lock worktree or Unlock worktree: git locks or unlocks a listed linked one, if not so already.
+    pub(crate) fn worktree_lock(&mut self, path: String, lock: bool, effects: &mut Vec<Effect>) {
+        let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
+        if worktree.locked != lock {
+            effects.push(Effect::LockWorktree { repo: repo.path.clone(), path, lock });
+        }
     }
 
     /// Yes to "Delete this worktree?": git removes it, without `--force`; its branch stays.

@@ -1,0 +1,387 @@
+//! Comment anywhere: the user points at any window on screen, the block of its accessibility tree
+//! under the pointer is outlined (`crate::block`), ↑/↓ size it, a click takes it into the new-task
+//! box as a pill. The shell finds the window under the pointer and reads its tree; what is picked
+//! is decided here. See `docs/ai/comment-anywhere.md`. Who may send each action: `Model::refusal`.
+
+use serde::{Deserialize, Serialize};
+
+use std::collections::BTreeMap;
+
+use super::{Action, Effect, Model};
+use crate::ax::{Frame, Node};
+use crate::ax_mode::Family;
+use crate::block::Pick;
+use crate::capture::{MAX_MATERIALS, Source};
+use crate::features::Feature;
+
+/// Why a client's comment action is refused: it would see or take what is on the user's screen.
+pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
+/// Why a client's tree is refused: only ottospace reads a window's tree.
+pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
+
+/// The frontmost window under the pointer, as the shell found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScreenWindow {
+    /// Its `CGWindowID`.
+    pub id: u32,
+    pub pid: i32,
+    /// Global points.
+    pub frame: Frame,
+    pub source: Source,
+    /// The window rules say to leave it alone: never read or picked.
+    pub ignored: bool,
+    /// What its app is built with: an Electron or Chromium one shows its full tree only once asked
+    /// (`crate::ax_mode`).
+    #[serde(default)]
+    pub family: Family,
+}
+
+/// The block outlined, for the state and the overlay: where and what, never its text.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Outline {
+    pub window: u32,
+    /// Global points.
+    pub frame: Frame,
+    pub role: String,
+}
+
+/// Comment mode, while it is on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Comment {
+    /// The block a click would take.
+    pub outline: Option<Outline>,
+    /// The window under the pointer has no tree yet: it is being read.
+    pub reading: bool,
+    /// The window under the pointer is of an app building its full accessibility tree, asked by
+    /// ottospace (`crate::ax_mode`): it is read again once built.
+    pub building: bool,
+    /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
+    #[serde(skip)]
+    pub(crate) under: Option<ScreenWindow>,
+    #[serde(skip)]
+    pub(crate) tree: Option<(Node, bool)>,
+    #[serde(skip)]
+    point: Option<[f64; 2]>,
+    #[serde(skip)]
+    pick: Option<Pick>,
+    /// The read asked last: only its answer is taken (an older one may come after it).
+    #[serde(skip)]
+    pub(crate) read: u64,
+    /// The draft's name and word, made by the shell, for a box that has no draft yet.
+    #[serde(skip)]
+    pub(crate) draft: String,
+    #[serde(skip)]
+    pub(crate) word: String,
+    #[serde(skip)]
+    pub(crate) images: bool,
+    /// Each app whose window the pointer went over (not one the rules ignore), by process: its
+    /// name, bundle and family. Each is a reason for its accessibility mode while the mode lasts.
+    #[serde(skip)]
+    pub(crate) apps: BTreeMap<i32, (String, Option<String>, Family)>,
+}
+
+impl Comment {
+    /// Pick again at the last point in the tree held; the outline follows.
+    fn repick(&mut self) {
+        let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored);
+        self.pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
+        self.outline_again();
+    }
+
+    fn outline_again(&mut self) {
+        let window = self.under.as_ref().map(|under| under.id);
+        let block = self.pick.as_ref().map(Pick::block);
+        self.outline = window.zip(block).map(|(window, b)| Outline { window, frame: b.frame, role: b.role.clone() });
+    }
+}
+
+impl Model {
+    pub(super) fn comment_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+        // The tree is the shell's news, never the user's hand; the rest is the user's alone.
+        if matches!(action, Action::CommentTree { .. }) == self.by_user {
+            return;
+        }
+        match action {
+            Action::CommentStart { draft, word, images } => {
+                // One draft at a time: the bar's is the capture key's; a ✎ round marks the box's;
+                // a full one takes no more.
+                let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
+                if self.comment.is_some() || self.bar_draft().is_some() || self.pen_marking() || full {
+                    return;
+                }
+                self.comment = Some(Comment { draft, word, images, ..Comment::default() });
+                effects.push(Effect::CommentOverlay { on: true });
+            }
+            Action::CommentPoint { at, window } => {
+                let Some(comment) = &mut self.comment else { return };
+                comment.point = Some(at);
+                // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
+                let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
+                if comment.under.as_ref().map(key) != window.as_ref().map(key) {
+                    comment.tree = None;
+                    comment.reading = window.as_ref().is_some_and(|w| !w.ignored);
+                    if let Some(w) = window.as_ref().filter(|w| !w.ignored) {
+                        comment.read += 1;
+                        effects.push(Effect::CommentRead { window: w.id, pid: w.pid, read: comment.read });
+                        if let Source::App { name, bundle, .. } = &w.source {
+                            comment.apps.insert(w.pid, (name.clone(), bundle.clone(), w.family));
+                        }
+                    }
+                }
+                comment.under = window;
+                comment.repick();
+            }
+            Action::CommentTree { window, read, root, truncated } => {
+                let Some(comment) = &mut self.comment else { return };
+                let asked = comment.reading && comment.read == read;
+                if asked && comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored) {
+                    (comment.tree, comment.reading) = (Some((root, truncated)), false);
+                    comment.repick();
+                }
+            }
+            Action::CommentWiden | Action::CommentNarrow => {
+                let Some(comment) = &mut self.comment else { return };
+                if let Some(pick) = &mut comment.pick {
+                    let _ = if action == Action::CommentWiden { pick.widen() } else { pick.narrow() };
+                }
+                comment.outline_again();
+            }
+            Action::CommentTake => self.comment_take(effects),
+            Action::CommentEnd if self.comment.take().is_some() => effects.push(Effect::CommentOverlay { on: false }),
+            _ => {}
+        }
+    }
+
+    /// The click: the block outlined goes into the new-task box as a pill, and the mode ends.
+    fn comment_take(&mut self, effects: &mut Vec<Effect>) {
+        let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else { return };
+        effects.push(Effect::CommentOverlay { on: false });
+        // The box comes forward: what lies over the workspace gives way, as for the capture key.
+        self.clear_overlays();
+        let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
+        else {
+            return;
+        };
+        let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
+        self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
+    }
+
+    /// `pid`'s accessibility mode filled its tree: the window under the pointer, if its, is read
+    /// again (Slack's conversation, where before the write was one web area).
+    pub(super) fn comment_filled(&mut self, pid: i32, effects: &mut Vec<Effect>) {
+        let Some(comment) = &mut self.comment else { return };
+        let Some(under) = comment.under.as_ref().filter(|under| under.pid == pid && !under.ignored) else { return };
+        let window = under.id;
+        comment.read += 1;
+        (comment.tree, comment.reading) = (None, true);
+        comment.repick();
+        effects.push(Effect::CommentRead { window, pid, read: comment.read });
+    }
+
+    /// With the flag off, or a draft in the bar, there is no comment mode.
+    pub(super) fn settle_comment(&mut self, effects: &mut Vec<Effect>) {
+        let off = !self.features.on(Feature::CommentAnywhere) || self.bar_draft().is_some();
+        if off && self.comment.take().is_some() {
+            effects.push(Effect::CommentOverlay { on: false });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::Shape;
+    use crate::model::Origin;
+
+    fn node(role: &str, f: [f64; 4], children: Vec<Node>) -> Node {
+        let frame = Some(Frame::new(f[0], f[1], f[2], f[3]));
+        Node { role: role.into(), title: Some("secret words".into()), frame, children, ..Node::default() }
+    }
+
+    /// A chat window at (100, 100): a list of two messages.
+    fn tree() -> Node {
+        let message =
+            |y: f64| node("AXGroup", [110., y, 400., 40.], vec![node("AXStaticText", [110., y, 200., 14.], vec![])]);
+        let list = node("AXList", [100., 100., 600., 200.], vec![message(110.), message(150.)]);
+        node("AXWindow", [100., 100., 800., 600.], vec![list])
+    }
+
+    fn window(id: u32, ignored: bool) -> ScreenWindow {
+        let source = Source::App { name: "Chat".into(), bundle: None, title: "#general".into() };
+        ScreenWindow {
+            id,
+            pid: 501,
+            frame: Frame::new(100., 100., 800., 600.),
+            source,
+            ignored,
+            family: Family::AppKit,
+        }
+    }
+
+    fn start() -> Model {
+        let mut m = Model::default();
+        let effects = m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        assert_eq!(effects, [Effect::CommentOverlay { on: true }]);
+        m
+    }
+
+    fn point(m: &mut Model, at: [f64; 2], window: Option<ScreenWindow>) -> Vec<Effect> {
+        m.update(Action::CommentPoint { at, window })
+    }
+
+    /// The answer to the read asked last.
+    fn tree_of(m: &mut Model, window: u32) {
+        let read = m.comment.as_ref().map_or(0, |c| c.read);
+        m.update(Action::CommentTree { window, read, root: tree(), truncated: false }.sent_by(Origin::System));
+    }
+
+    fn outlined(m: &Model) -> Option<(u32, String, Frame)> {
+        let outline = m.comment.as_ref()?.outline.as_ref()?;
+        Some((outline.window, outline.role.clone(), outline.frame))
+    }
+
+    #[test]
+    fn a_point_reads_the_window_once_and_outlines_the_message_under_it() {
+        let mut m = start();
+        assert_eq!(
+            point(&mut m, [150., 120.], Some(window(7, false))),
+            [Effect::CommentRead { window: 7, pid: 501, read: 1 }]
+        );
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.outline.is_none()));
+        tree_of(&mut m, 7);
+        assert_eq!(outlined(&m), Some((7, "AXGroup".into(), Frame::new(110., 110., 400., 40.))));
+        // Over the same window: no read again; the outline follows the pointer.
+        assert!(point(&mut m, [150., 160.], Some(window(7, false))).is_empty());
+        assert_eq!(outlined(&m).map(|o| o.2.y), Some(150.));
+        m.update(Action::CommentWiden);
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXList".into()));
+        m.update(Action::CommentNarrow);
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()));
+    }
+
+    #[test]
+    fn a_click_puts_the_block_in_the_box_as_a_pill_and_ends_the_mode() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        let effects = m.update(Action::CommentTake);
+        assert!(effects.contains(&Effect::CommentOverlay { on: false }));
+        let shot = Effect::CommentShot { draft: "d1".into(), material: 1, window: 7, size: [800., 600.] };
+        assert!(effects.contains(&shot), "{effects:?}");
+        assert!(m.comment.is_none() && m.compose_modal() && m.compose_keys());
+        let bar = m.capture.as_ref().unwrap();
+        assert!(bar.boxed && bar.typing && bar.annotating.is_none());
+        let material = &bar.materials[0];
+        assert_eq!(material.pane, None);
+        // The message's box in 0..1 of the window's picture.
+        let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
+        let want = [10. / 800., 10. / 600., 0.5, 40. / 600.];
+        assert!(rect.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
+        assert_eq!(material.text_exposed(), Some(true));
+    }
+
+    #[test]
+    fn a_click_with_nothing_outlined_takes_nothing_and_stays() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        assert!(m.update(Action::CommentTake).is_empty());
+        assert!(m.comment.is_some() && m.capture.is_none());
+        assert_eq!(m.update(Action::CommentEnd), [Effect::CommentOverlay { on: false }]);
+        assert!(m.comment.is_none() && m.compose.is_none());
+    }
+
+    #[test]
+    fn an_ignored_window_is_never_read_or_outlined() {
+        let mut m = start();
+        assert!(point(&mut m, [150., 120.], Some(window(7, true))).is_empty());
+        tree_of(&mut m, 7);
+        assert_eq!(outlined(&m), None);
+    }
+
+    #[test]
+    fn a_tree_of_a_window_no_longer_under_the_pointer_is_dropped() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        point(&mut m, [150., 120.], Some(window(8, false)));
+        tree_of(&mut m, 7);
+        assert_eq!(outlined(&m), None);
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading));
+    }
+
+    #[test]
+    fn only_the_user_comments_and_only_ottospace_reads_the_tree() {
+        let mut m = Model::default();
+        let start = Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true };
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(m.refusal(&start, origin), Some(USERS_ALONE));
+            assert!(m.update(start.clone().sent_by(origin)).is_empty());
+            assert!(m.comment.is_none());
+        }
+        let mut m = self::start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        let tree = Action::CommentTree { window: 7, read: 1, root: tree(), truncated: false };
+        assert_eq!(m.refusal(&tree, Origin::Socket), Some(SHELLS_ALONE));
+        m.update(tree.clone().sent_by(Origin::Socket));
+        // Nor the user's hand: a tree is the shell's news.
+        m.update(tree);
+        assert_eq!(outlined(&m), None);
+        tree_of(&mut m, 7);
+        for action in [Action::CommentTake, Action::CommentEnd, Action::CommentWiden] {
+            assert_eq!(m.refusal(&action, Origin::Socket), Some(USERS_ALONE));
+            m.update(action.sent_by(Origin::Socket));
+        }
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()));
+    }
+
+    #[test]
+    fn the_state_has_where_and_what_never_the_words_or_title() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        let state = serde_json::to_string(&m).unwrap();
+        assert!(state.contains("AXGroup"), "{state}");
+        assert!(!state.contains("secret") && !state.contains("general"));
+        // Taken: the pill's source names the app, not its window.
+        m.update(Action::CommentTake);
+        let state = serde_json::to_string(&m).unwrap();
+        assert!(state.contains("Chat"));
+        assert!(!state.contains("secret") && !state.contains("general"));
+    }
+
+    #[test]
+    fn a_moved_window_is_read_again_and_a_late_read_is_dropped() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        let mut moved = window(7, false);
+        moved.frame.x += 500.;
+        assert_eq!(point(&mut m, [650., 120.], Some(moved)), [Effect::CommentRead { window: 7, pid: 501, read: 2 }]);
+        // The first read's answer comes last: not taken.
+        m.update(Action::CommentTree { window: 7, read: 1, root: tree(), truncated: false }.sent_by(Origin::System));
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none()));
+    }
+
+    #[test]
+    fn a_take_over_a_clients_line_starts_the_box_empty_and_closes_the_picker() {
+        for picker in [false, true] {
+            let mut m = Model::default();
+            m.update(Action::OpenCompose { text: "review payroll".into() }.sent_by(Origin::Socket));
+            m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+            point(&mut m, [150., 120.], Some(window(7, false)));
+            tree_of(&mut m, 7);
+            if picker {
+                m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items: Vec::new() });
+            }
+            m.update(Action::CommentTake);
+            assert_eq!(m.compose.as_ref().map(|line| line.text()), Some(""));
+            assert!(m.picker.is_none() && m.compose_keys(), "picker: {picker}");
+            assert_eq!(m.capture.as_ref().map(|bar| bar.materials.len()), Some(1));
+        }
+    }
+
+    #[test]
+    fn the_flag_off_ends_the_mode() {
+        let mut m = start();
+        let effects = m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        assert!(effects.contains(&Effect::CommentOverlay { on: false }) && m.comment.is_none());
+    }
+}

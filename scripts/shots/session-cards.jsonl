@@ -1,6 +1,6 @@
-# terminal_tasks: a Claude Code asking permission and a Codex idle a minute (not yet quiet), each a stand-in (`sleep`
+# A Claude Code asking permission and a Codex idle a minute (not yet quiet), each a stand-in (`sleep`
 # under the CLI's name) in a terminal pane, listed with the tasks as cards: under Needs you and
-# Running, after a task of each. Then the Codex ends: its card stays, dim. Before: the flag is unknown.
+# Running, after a task of each. Then the Codex ends: its card stays, dim.
 {"cmd": "task_new", "line": "made-up task that needs you"}
 {"cmd": "task_set_state", "id": 1, "state": "needs_you"}
 {"cmd": "split"}

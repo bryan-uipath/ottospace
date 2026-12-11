@@ -61,11 +61,29 @@ pub struct Drawn {
     shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, u32)>, Pixels)>,
     line_height: Pixels,
     pointer_y: Pixels,
+    /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
+    /// places (UTF-16) on the rows above and below the caret, for ↑ and ↓.
+    page: Option<(Bounds<Pixels>, Option<usize>, Option<usize>)>,
 }
 
 impl Drawn {
     pub fn set_panel(&mut self, bounds: Bounds<Pixels>) {
         self.panel = bounds;
+    }
+
+    /// The conversation's page drew the field at `bounds` and its caret at `caret` (window points).
+    pub fn set_page(&mut self, bounds: Bounds<Pixels>, caret: Option<Bounds<Pixels>>) {
+        self.bounds = bounds;
+        let moves = self.page.and_then(|(_, up, down)| Some((up, down))).unwrap_or_default();
+        self.page = caret.map(|caret| (caret, moves.0, moves.1));
+        (self.line, self.rows, self.lines, self.shaped) = (None, Vec::new(), Vec::new(), None);
+    }
+
+    /// The page's places on the rows above and below its caret.
+    pub fn set_page_moves(&mut self, up: Option<usize>, down: Option<usize>) {
+        if let Some(page) = self.page.as_mut() {
+            (page.1, page.2) = (up, down);
+        }
     }
 
     /// True if `position` is over the new-task box's content, or the padding around it.
@@ -110,6 +128,10 @@ impl Workspace {
         let (_, field) = self.model.field()?;
         let drawn = self.drawn();
         let drawn = drawn.borrow();
+        // The page drew it: the places it measured.
+        if let Some((_, above, below)) = drawn.page {
+            return if down { below } else { above }.map(|at| field.byte(at));
+        }
         let on = drawn.row_of(field.cursor())?;
         let to = if down { on + 1 } else { on.checked_sub(1)? };
         let x = drawn.row_x(&drawn.rows[on], field.cursor());
@@ -163,8 +185,7 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "apps" => self.apps_field.clone(),
-            "mark" | "workbook" | "tab" | "worktree" | "address" => self.mark_field.clone(),
+            "mark" | "workbook" | "tab" | "worktree" | "address" | "comment" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -197,9 +218,19 @@ impl Workspace {
 
     /// A field opened, closed or lost the keyboard: a drag begun before is over.
     pub fn field_changed_hands(&mut self) {
-        for of in
-            ["compose", "note", "picker", "apps", "mark", "workbook", "tab", "worktree", "address", "inspector", "slot"]
-        {
+        for of in [
+            "compose",
+            "note",
+            "picker",
+            "mark",
+            "workbook",
+            "tab",
+            "worktree",
+            "address",
+            "comment",
+            "inspector",
+            "slot",
+        ] {
             self.drawn_of(of).borrow_mut().selecting = false;
         }
         // The new-task box closed: its panel is nowhere, and nothing is pointed at.
@@ -214,7 +245,7 @@ impl Workspace {
         let renaming = self
             .model
             .field()
-            .is_some_and(|(of, _)| matches!(of, "mark" | "workbook" | "tab" | "worktree" | "address"));
+            .is_some_and(|(of, _)| matches!(of, "mark" | "workbook" | "tab" | "worktree" | "address" | "comment"));
         renaming && self.drawn_of("mark").borrow().bounds.contains(&position)
     }
 
@@ -273,6 +304,7 @@ impl Workspace {
         let drawn = drawn.borrow();
         let (b, selection) = (drawn.bounds, field.selection());
         let x = match (&drawn.line, drawn.place(field.cursor())) {
+            _ if let Some((caret, ..)) = drawn.page => caret.left() - b.left() + drawn.scroll,
             _ if field.text().is_empty() => px(0.),
             (_, Some((x, _))) => x,
             (Some(line), None) => line.x_for_index(field.cursor()),
@@ -301,6 +333,16 @@ impl Workspace {
         &self,
         of: &'static str,
         placeholder: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        self.render_field_with(of, placeholder.into(), cx)
+    }
+
+    /// `render_field_of` with a placeholder made at the time: a suggested reply's ghost text.
+    pub fn render_field_with(
+        &self,
+        of: &'static str,
+        placeholder: SharedString,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
@@ -338,7 +380,7 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder: placeholder.into(),
+                placeholder,
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
@@ -347,6 +389,29 @@ impl Workspace {
                     _ => 1,
                 },
             })
+    }
+}
+
+impl Workspace {
+    /// Where the input method's candidate window goes for UTF-16 `range` of the field drawn in
+    /// `bounds` (none: where it was last drawn): at the page's caret, else under the range.
+    pub(crate) fn candidate(&self, range: Range<usize>, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+        let (_, field) = self.model.field()?;
+        let drawn = self.drawn();
+        let drawn = drawn.borrow();
+        let bounds = bounds.unwrap_or(drawn.bounds);
+        // The page drew it: at its caret.
+        if let Some((caret, ..)) = drawn.page {
+            return Some(caret);
+        }
+        // Several rows: under the row the range starts on.
+        if let Some((x, top)) = drawn.place(field.byte(range.start)).filter(|_| !field.text().is_empty()) {
+            let (left, height) = (drawn.bounds.left() + x, drawn.line_height);
+            return Some(Bounds::new(point(left, top), size(px(1.), height)));
+        }
+        let line = drawn.line.as_ref().filter(|_| !field.text().is_empty())?;
+        let x = |utf16| bounds.left() + line.x_for_index(field.byte(utf16)) - drawn.scroll;
+        Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
     }
 }
 
@@ -413,17 +478,7 @@ impl EntityInputHandler for Workspace {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (_, field) = self.model.field()?;
-        let drawn = self.drawn();
-        let drawn = drawn.borrow();
-        // Several rows: under the row the range starts on.
-        if let Some((x, top)) = drawn.place(field.byte(range.start)).filter(|_| !field.text().is_empty()) {
-            let (left, height) = (drawn.bounds.left() + x, drawn.line_height);
-            return Some(Bounds::new(point(left, top), size(px(1.), height)));
-        }
-        let line = drawn.line.as_ref().filter(|_| !field.text().is_empty())?;
-        let x = |utf16| bounds.left() + line.x_for_index(field.byte(utf16)) - drawn.scroll;
-        Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
+        self.candidate(range, Some(bounds))
     }
 
     fn character_index_for_point(
@@ -565,7 +620,8 @@ impl Element for FieldElement {
         // Only its first `rows` lines are shaped: each is a row at least.
         let text_style = window.text_style();
         let (font, font_size) = (text_style.font(), text_style.font_size.to_pixels(window.rem_size()));
-        let text = if self.text.is_empty() { &self.placeholder } else { &self.text };
+        let empty = self.text.is_empty();
+        let text = if empty { &self.placeholder } else { &self.text };
         let cap = self.rows;
         let head: SharedString = text.split_inclusive('\n').take(cap).collect::<String>().into();
         let measure = move |known: gpui::Size<Option<Pixels>>,
@@ -584,6 +640,8 @@ impl Element for FieldElement {
                 underline: None,
                 strikethrough: None,
             };
+            // A placeholder is painted right of the caret (`paint_rows`): measured at that width.
+            let width = width.map(|width| width - px(if empty { PLACEHOLDER_GAP } else { 0. }));
             let lines = wrapped(&head, font_size, &[run], width, window);
             let rows = lines.iter().map(|(_, line)| line.wrap_boundaries.len() + 1).sum::<usize>();
             size(width.unwrap_or(px(0.)), line_height * rows.clamp(1, cap) as f32)
@@ -633,6 +691,7 @@ impl Element for FieldElement {
         let x = |index: usize| if empty { px(0.) } else { line.x_for_index(index) };
 
         let mut drawn = self.drawn.borrow_mut();
+        drawn.page = None;
         // Keep the cursor in view; never scroll past the text's end.
         let (cursor_x, width) = (x(self.cursor), bounds.size.width - px(2.));
         let furthest = if empty { px(0.) } else { (line.width - width).max(px(0.)) };
@@ -733,6 +792,7 @@ impl FieldElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut drawn = self.drawn.borrow_mut();
+        drawn.page = None;
         // Shaped again only when the text, its composition or the width changed: not to blink.
         let marked = self.marked.clone().filter(|_| !empty);
         // A placeholder wraps in the width it is drawn in, right of the caret.

@@ -109,6 +109,12 @@ pub fn manages(user: &[Rule], window: &Facts) -> bool {
     }
 }
 
+/// True if a rule says to leave this window alone (`ignore`): comment mode never reads or picks
+/// it. Any other window may be commented on, a dialog or a panel too.
+pub fn ignores(user: &[Rule], window: &Facts) -> bool {
+    matches!(first(user, window), Some(Action::Ignore))
+}
+
 /// Whether a slot may hold the window: one the picker lists and a new window's judgement would
 /// offer or split, so a dialog or panel too (Zoom's meeting chat, an `AXSystemDialog`). Never a
 /// sheet, a tiny window (a `split` rule's either), another kind, or one a rule ignores or floats.
@@ -490,6 +496,14 @@ mod tests {
         // A sheet stays on its window; a helper under 100×100 is no window to show.
         assert!(!pickable(&[], &main, &Shape { sheet: true, ..shape }));
         assert!(!pickable(&[], &main, &Shape { size: Some([66.0, 20.0]), ..shape }));
+    }
+
+    #[test]
+    fn only_an_ignore_rule_keeps_a_window_from_comments() {
+        let dialog = Facts { app: "Mail", bundle: None, title: "Send", subrole: "AXDialog", identifier: None };
+        assert!(!ignores(&[], &dialog) && !manages(&[], &dialog));
+        let rule: Rule = serde_json::from_str(r#"{"app": "Mail", "do": "ignore"}"#).unwrap();
+        assert!(ignores(&[rule], &dialog));
     }
 
     #[test]

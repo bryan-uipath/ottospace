@@ -1,7 +1,7 @@
 # The drawer's rail, always shown: one task on top and the transcript idle at the foot; the
 # transcript recording; several tasks by urgency, the one selected lifted, the transcript
 # below the divider. Made-up tasks; the fixture's lines stand in for the sound.
-{"env":{"OTTOSPACE_FEATURES":"transcripts","OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}

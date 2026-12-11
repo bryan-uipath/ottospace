@@ -14,7 +14,7 @@ pub const MAX_WIDTH: f32 = 1600.;
 
 /// Whose a conversation is: a task's, or a session's that no task owns, by runner and id.
 /// Drawn as the task's id, or as `{"runner": "claude", "id": "<uuid>"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Subject {
     Task(TaskId),
@@ -43,17 +43,24 @@ pub struct Talk {
 }
 
 /// The agent chip at the tab row's end: the selected space's conversation while it is closed.
-/// A click on it opens the conversation (`Action::SpaceClick` on its space).
+/// A click on it opens the conversation (`Action::SpaceClick` on its space; on Home, `TalkToggle`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
     pub task: Subject,
-    /// Its space's place on the top row.
-    pub space: usize,
+    /// Its space's place on the top row. None: Home's, off the row.
+    pub space: Option<usize>,
     /// As its dial's centre; `needs_you` also while it waits and its task is under Needs you.
     pub state: Pulse,
     /// `Working · cargo test`, `Needs you · git push`, `Idle`, `Ended`, `Failed`. The part
     /// after the dot is the agent's: an untrusted label.
     pub line: String,
+}
+
+impl Chip {
+    /// What a click on it sends: on Home, off the row, the drawer's own key.
+    pub fn click(&self) -> crate::Action {
+        self.space.map_or(crate::Action::TalkToggle, |index| crate::Action::SpaceClick { index })
+    }
 }
 
 /// The most characters of a call's label in the chip's line.
@@ -146,7 +153,7 @@ pub fn monograms(titles: &[&str]) -> Vec<String> {
 
 /// A width asked for (a drag of the drawer's edge), as one it may have.
 pub fn width(asked: f32) -> f32 {
-    if asked.is_finite() { asked.clamp(MIN_WIDTH, MAX_WIDTH) } else { WIDTH }
+    crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)
 }
 
 /// What the drawer says of its agent apart from the title: the line at its foot, the folder in
@@ -254,12 +261,18 @@ pub fn where_of(dir: &str, home: Option<&str>, repo: Option<Checkout>, worktree:
     Where { repo, worktree, path, full: full.join("\n") }
 }
 
+/// The word for a mode that lets the agent act unasked (`auto`, `accept edits`, `bypass`); `None`
+/// for one that asks or refuses.
+pub fn unasked(mode: &str) -> Option<&'static str> {
+    UNASKED.iter().find(|(name, _)| *name == mode).map(|(_, word)| *word)
+}
+
 /// The drawer's agent line. `model`: the one the CLI reported, else the one it was started
 /// with (an id or a runner's name); `mode` as the CLI reported it; `secs` how long it has run,
 /// while it runs; `place` where it runs (or would).
 pub fn agent_line(model: Option<&str>, mode: Option<&str>, secs: Option<u64>, place: Place) -> AgentLine {
     let model = model.and_then(crate::sessions::short_model);
-    let unasked = mode.and_then(|mode| UNASKED.iter().find(|(name, _)| *name == mode)).map(|(_, word)| *word);
+    let unasked = mode.and_then(unasked);
     let short = place.dir.map(|dir| short_dir(dir, place.home, place.worktree));
     let foot = [model.as_deref(), unasked, short.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let elapsed = secs.map(|s| if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}h", s / 3600) });

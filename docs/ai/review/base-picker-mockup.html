@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Changes: base picker and stack strip (mockup)</title>
+<style>
+  /* ottospace theme (ottospace-core/src/theme.rs), matched to the shipped section (#806) */
+  :root {
+    --bg:#09090b; --raised:#18181b; --well:#101013; --sel:#27272a; --border:#27272a; --border2:#3f3f46;
+    --text:#fafafa; --muted:#9f9fa9; --primary:#00b8db; --pink:#e5488f;
+    --added:#22c55e; --modified:#2f6bff; --removed:#ef4444; --untracked:#9ae600;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  .page { max-width:1320px; margin:0 auto; padding:28px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:34px 0 8px; }
+  p, li { color:var(--muted); max-width:920px; }
+  b, strong { color:var(--text); }
+  code { font-family:var(--mono); font-size:12px; background:var(--sel); padding:1px 4px; border-radius:3px; color:var(--text); }
+
+  .scenarios { display:flex; gap:8px; margin:14px 0 6px; flex-wrap:wrap; }
+  .scenarios button { background:var(--raised); color:var(--muted); border:1px solid var(--border2); border-radius:6px; padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .scenarios button.on { color:var(--text); border-color:var(--primary); }
+
+  /* window */
+  .win { display:grid; grid-template-columns:48px 300px 1fr; grid-template-rows:36px 1fr 22px; height:600px;
+         border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); }
+  .top { grid-column:1/4; background:var(--raised); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; padding-left:12px; }
+  .dots i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; background:#3f3f46; }
+  .tab { color:var(--text); padding:0 10px; }
+  .status { grid-column:1/4; background:var(--raised); border-top:1px solid var(--border); font-size:11px; color:var(--muted); display:flex; align-items:center; padding:0 10px; gap:14px; }
+  .status .mode { background:var(--pink); color:#fff; padding:0 6px; border-radius:3px; font-weight:600; }
+  .rail { background:var(--raised); border-right:1px solid var(--border); }
+
+  .side { background:var(--raised); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; position:relative; }
+  .side .head { padding:8px 12px; font-size:11px; letter-spacing:.06em; color:var(--muted); border-bottom:1px solid var(--border); }
+  .list { overflow:auto; flex:1; padding:6px 4px; }
+  .repo { color:var(--muted); font-size:12px; padding:2px 8px 6px; }
+  .heading { font-size:12px; color:var(--text); padding:6px 8px 2px; display:flex; align-items:center; gap:4px; }
+  .heading .n { color:var(--muted); }
+  .row { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:5px; border:1px solid transparent; cursor:pointer; }
+  .row:hover { background:var(--sel); }
+  .row .l { width:10px; font-weight:700; font-size:11px; }
+  .row .d { color:var(--muted); font-size:11px; flex:1; }
+  .row .c { font-size:11px; }
+  .A { color:var(--added); } .M { color:var(--modified); } .D { color:var(--removed); } .U { color:var(--untracked); }
+
+  /* new: the base button in the branch heading */
+  .base { margin-left:auto; display:flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);
+          border:1px solid var(--border2); border-radius:5px; padding:0 6px; cursor:pointer; background:var(--well); }
+  .base:hover, .base.open { color:var(--text); border-color:var(--primary); }
+  .base kbd { font-family:var(--mono); font-size:10px; color:var(--muted); }
+
+  /* new: the stack strip, under the branch heading */
+  .strip { display:flex; align-items:center; gap:3px; padding:4px 8px 6px; flex-wrap:wrap; font-size:11px; }
+  .chip { border:1px solid var(--border2); border-radius:10px; padding:0 7px; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  .chip.root { border-style:dashed; }
+  .chip.in { color:var(--text); background:#0c3a44; border-color:#0e7490; }
+  .chip.me { color:var(--text); border-color:var(--primary); }
+  .chip.child { opacity:.45; cursor:default; }
+  .sep { color:var(--border2); }
+
+  /* the picker */
+  .menu { position:absolute; left:12px; right:12px; background:var(--well); border:1px solid var(--border2); border-radius:7px;
+          box-shadow:0 10px 30px #000a; padding:4px; display:none; z-index:2; }
+  .menu.open { display:block; }
+  .menu .sec { font-size:10px; letter-spacing:.06em; color:var(--muted); padding:6px 8px 2px; text-transform:uppercase; }
+  .menu .it { display:flex; gap:8px; align-items:baseline; padding:4px 8px; border-radius:4px; cursor:pointer; }
+  .menu .it:hover, .menu .it.sel { background:var(--sel); }
+  .menu .it .w { color:var(--muted); font-size:11px; margin-left:auto; }
+  .menu .it .k { width:12px; color:var(--primary); }
+  .menu input { width:100%; background:var(--bg); border:1px solid var(--border2); border-radius:4px; color:var(--text); font:12px var(--mono); padding:4px 6px; margin:2px 0 4px; }
+  .menu .err { color:var(--removed); font-size:11px; padding:0 8px 4px; }
+
+  .main { display:flex; }
+  .pane { flex:1; border-left:1px solid var(--border); display:flex; flex-direction:column; }
+  .pane .ph { font-size:12px; color:var(--muted); padding:6px 10px; border-bottom:1px solid var(--border); }
+  .pane .ph b { font-weight:500; }
+  .pane pre { margin:0; padding:8px 10px; font:12px/1.55 var(--mono); color:var(--text); }
+  .pane .ln { display:block; white-space:pre; } .pane .add { background:#0f2e1c; } .pane .del { background:#3a1414; } .pane .hk { color:var(--muted); }
+
+  .notes { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+  .card { background:var(--raised); border:1px solid var(--border); border-radius:8px; padding:10px 14px; }
+  .card h3 { margin:2px 0 6px; font-size:13px; }
+  .card p, .card li { font-size:12px; margin:4px 0; }
+  ol.q li { margin:8px 0; }
+  table { border-collapse:collapse; font-size:12px; margin-top:6px; }
+  td, th { border:1px solid var(--border); padding:4px 8px; text-align:left; color:var(--muted); vertical-align:top; }
+  th { color:var(--text); font-weight:500; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Changes: the base picker and the stack strip</h1>
+  <p>Second follow-up of #806 (after #822, exact staged and unstaged diffs). The branch group compares with one base
+  today: the pull request's base, else the default branch. This lets you choose it: the stack's parent, the whole
+  stack, the last commit, or any ref. Local groups don't change. The section, rows and viewer are as shipped; what is
+  new is the base button in the branch heading and the stack strip under it. Click the scenarios, the strip's chips
+  and the button.</p>
+
+  <div class="scenarios" id="scen">
+    <button data-s="stack" class="on">Stacked PR (default)</button>
+    <button data-s="whole">Whole stack chosen</button>
+    <button data-s="picker">Picker open</button>
+    <button data-s="nopr">No pull request</button>
+    <button data-s="bad">Other ref… (not found)</button>
+  </div>
+
+  <div class="win">
+    <div class="top"><span class="dots"><i></i><i></i><i></i></span><span class="tab">● notes</span></div>
+    <div class="rail"></div>
+    <div class="side">
+      <div class="head">CHANGES</div>
+      <div class="list" id="list"></div>
+      <div class="menu" id="menu"></div>
+    </div>
+    <div class="main"><div class="pane"><div class="ph" id="ph"></div><pre id="diff"></pre></div></div>
+    <div class="status"><span class="mode">LIST</span><span>~/code/notes · feature-store-take</span><span style="margin-left:auto">No agents</span></div>
+  </div>
+
+  <div class="notes">
+    <div class="card">
+      <h3>What the user sees</h3>
+      <ul>
+        <li><b>Heading:</b> <i>Pull request #685 · 4</i>, and on its right the base, as a button: <code>vs #684 ▾</code>.
+          With no pull request: <i>Branch · 7</i> and <code>vs main ▾</code>.</li>
+        <li><b>Strip</b>, only for a stacked pull request: <code>main › #683 › #684 › #685</code>. Chips from the chosen
+          base up to this one are lit: those are the changes listed. A click on a chip makes it the base.
+          Pull requests stacked on this one show dimmed after it, for orientation, not clickable.</li>
+        <li><b>Picker</b> (the button, or <code>b</code> in list mode): this pull request alone, the whole stack,
+          each parent, the last commit (<code>HEAD~1</code>), the default branch, Other ref… (typed, checked).</li>
+        <li><b>Rows</b> are read again from the new base; their <code>+n −m</code>, the rail's count and the viewer's
+          diffs follow. A chosen base that isn't the default shows the button in the accent colour.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Where it comes from (no new reads)</h3>
+      <ul>
+        <li><b>The stack</b> is the open pull requests already read for Repos (<code>prs.rs</code>): a pull request
+          whose <code>baseRefName</code> is another open one's <code>headRefName</code> is its child. Walked up from
+          this checkout's pull request to the one whose base is no open pull request's head (the root's base,
+          e.g. <code>main</code>).</li>
+        <li><b>The base</b> is a ref name, checked with <code>review::ref_name</code>, read as today: <code>git diff
+          --merge-base &lt;base&gt; HEAD</code>, hardened. A parent is read by its branch (<code>origin/&lt;head&gt;</code>
+          first, then <code>&lt;head&gt;</code>), as a PR base is today.</li>
+        <li><b>Core</b> decides: the stack, the options, the chosen base, its reset. The shell draws and runs git.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Decisions to make</h2>
+  <ol class="q">
+    <li><b>Whose base is it?</b> <b>Recommend: the Changes section's own.</b> The base you pick applies to the Changes
+      section only; Review lists and the city's changes layer keep the pull request's base. Picking a base never moves
+      another view. The alternative is one base per checkout, shared by all three: consistent, but a pick in one place
+      changes what the others show.</li>
+    <li><b>How long does a pick last?</b> <b>Recommend: until the branch changes</b> (a checkout of another branch, or its
+      pull request's base changing), not saved to disk. A restart goes back to the default.</li>
+    <li><b>Default for a stacked pull request?</b> <b>Recommend: this pull request alone</b> (vs its parent's branch),
+      as GitHub shows it. Today's behaviour already does this (the PR's base is its parent's branch), so nothing changes
+      until you pick.</li>
+    <li><b>Key?</b> <b>Recommend: <code>b</code></b> in list mode, on any row of the section: opens the picker; ↑↓ ↵ pick,
+      Esc closes. No global key.</li>
+    <li><b>A merged parent?</b> When #683 merges, #684's base becomes <code>main</code> on GitHub; the strip reads again with
+      the pull requests and drops it. A pick of a parent that is gone falls back to the default, and says so once in the
+      section (no toast).</li>
+  </ol>
+
+  <h2>Not in this step</h2>
+  <p>Diff comments (the next follow-up). Ranges that don't end at <code>HEAD</code> (#683 → #684 while on #685): every
+  base here diffs to the checkout's <code>HEAD</code>, so the viewer's diffs stay true to the files on disk.</p>
+</div>
+
+<script>
+const STACK = [
+  { n: 683, head: "store-new", title: "store: a made-up store" },
+  { n: 684, head: "store-pub", title: "store: next is pub" },
+  { n: 685, head: "feature-store-take", title: "store: take", me: true },
+  { n: 686, head: "store-docs", title: "docs: the store", child: true },
+];
+// Files per base: what HEAD changes from it.
+const FILES = {
+  "#684": [["M","store.rs","src","+5"],["A","store_test.rs","src","+6"],["M","lib.rs","src","+2"],["M","Cargo.lock","","+1 −1"]],
+  "#683": [["M","store.rs","src","+6 −1"],["A","store_test.rs","src","+6"],["M","lib.rs","src","+2"],["M","README.md","","+2"],["M","Cargo.lock","","+1 −1"]],
+  "main": [["A","store.rs","src","+16"],["A","store_test.rs","src","+6"],["M","lib.rs","src","+3"],["M","README.md","","+2"],["A","notes.md","docs","+4"],["M","Cargo.lock","","+2 −1"],["A","Cargo.toml","","+7"]],
+  "HEAD~1": [["M","store.rs","src","+5"]],
+};
+const DIFF = {
+  "#684": ["@@ -8,6 +8,11 @@", "         Store { next: 1 }", "     }", "+", "+    pub fn take(&mut self) -> u32 {", "+        self.next += 1;", "+        self.next - 1", "+    }", " }"],
+  "#683": ["@@ -1,6 +1,6 @@", "-    next: u32,", "+    pub next: u32,", "@@ -8,6 +8,11 @@", "+    pub fn take(&mut self) -> u32 {", "+        self.next += 1;", "+        self.next - 1", "+    }"],
+  "main": ["@@ -0,0 +1,16 @@", "+//! A made-up store of notes.", "+", "+pub struct Store {", "+    pub next: u32,", "+}", "+", "+impl Store {", "+    pub fn new() -> Self { Store { next: 1 } }", "+    pub fn take(&mut self) -> u32 {", "+        self.next += 1;", "+        self.next - 1", "+    }", "+}"],
+  "HEAD~1": ["@@ -8,6 +8,11 @@", "+    pub fn take(&mut self) -> u32 {", "+        self.next += 1;", "+        self.next - 1", "+    }"],
+};
+let state = { scen: "stack", base: "#684", open: false, typed: "" };
+
+function label(base) {
+  return { "#684": "vs #684", "#683": "vs #683", "main": state.scen === "nopr" ? "vs main" : "vs main · whole stack", "HEAD~1": "vs last commit" }[base] || "vs " + base;
+}
+function esc(s) { return s.replace(/[&<>]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c])); }
+
+function strip() {
+  if (state.scen === "nopr") return "";
+  const from = state.base === "main" ? -1 : STACK.findIndex(p => "#" + p.n === state.base);
+  const lit = i => (from === -1 ? true : i > from);
+  let h = `<span class="chip root ${state.base === "main" ? "me" : ""}" data-b="main">main</span>`;
+  STACK.forEach((p, i) => {
+    const cls = p.child ? "child" : (p.me ? "me in" : (lit(i) ? "in" : ""));
+    h += `<span class="sep">›</span><span class="chip ${cls}" data-b="#${p.n}" title="${esc(p.title)}">#${p.n}</span>`;
+  });
+  return `<div class="strip">${h}</div>`;
+}
+
+function render() {
+  const nopr = state.scen === "nopr";
+  const files = FILES[state.base] || [];
+  const def = nopr ? "main" : "#684";
+  const accent = state.base !== def ? ' style="color:var(--primary);border-color:var(--primary)"' : "";
+  let h = `<div class="repo">notes</div>`;
+  h += `<div class="heading">Staged <span class="n">· 1</span></div>`;
+  h += `<div class="row"><span class="l M">M</span>store.rs <span class="d">src</span></div>`;
+  h += `<div class="heading">Untracked <span class="n">· 1</span></div>`;
+  h += `<div class="row"><span class="l U">U</span>plan.md <span class="d">docs</span></div>`;
+  h += `<div class="heading">${nopr ? "Branch" : "Pull request #685"} <span class="n">· ${files.length}</span>
+        <span class="base ${state.open ? "open" : ""}" id="basebtn"${accent}>${label(state.base)} ▾ <kbd>b</kbd></span></div>`;
+  h += strip();
+  files.forEach(([l, f, d, c], i) => {
+    const sel = i === 0 ? ' style="border-color:var(--pink)"' : "";
+    h += `<div class="row"${sel}><span class="l ${l}">${l}</span>${f} <span class="d">${d}</span><span class="c">${colour(c)}</span></div>`;
+  });
+  document.getElementById("list").innerHTML = h;
+  document.getElementById("ph").innerHTML = `<b>${files[0] ? files[0][1] : ""}</b> · diff · ${label(state.base)}`;
+  const kind = line => line.startsWith("@@") ? "hk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+  document.getElementById("diff").innerHTML = (DIFF[state.base] || [])
+    .map(line => `<span class="ln ${kind(line)}">${esc(line) || " "}</span>`).join("");
+  menu();
+}
+function colour(c) {
+  return c.split(" ").map(p => `<span class="${p.startsWith("+") ? "A" : "D"}">${p}</span>`).join(" ");
+}
+function menu() {
+  const m = document.getElementById("menu");
+  m.classList.toggle("open", state.open);
+  if (!state.open) return;
+  const btn = document.getElementById("basebtn");
+  m.style.top = (btn.offsetTop + btn.offsetHeight + 36) + "px";
+  const it = (b, name, why) =>
+    `<div class="it ${state.base === b ? "sel" : ""}" data-b="${b}"><span class="k">${state.base === b ? "✓" : ""}</span>${name}<span class="w">${why}</span></div>`;
+  let h = "";
+  if (state.scen !== "nopr") {
+    h += `<div class="sec">Stack</div>`;
+    h += it("#684", "This pull request", "vs #684 · default");
+    h += it("#683", "With #684", "vs #683");
+    h += it("main", "The whole stack", "#683–#685 vs main");
+  }
+  h += `<div class="sec">Branch</div>`;
+  h += it("HEAD~1", "The last commit", "HEAD~1");
+  if (state.scen === "nopr") h += it("main", "The default branch", "main · default");
+  h += `<div class="sec">Other ref…</div><input id="ref" placeholder="origin/release/1" value="${esc(state.typed)}">`;
+  if (state.scen === "bad") h += `<div class="err">No ref <code>${esc(state.typed)}</code> in this checkout</div>`;
+  m.innerHTML = h;
+}
+
+document.getElementById("scen").addEventListener("click", e => {
+  const s = e.target.dataset.s; if (!s) return;
+  document.querySelectorAll("#scen button").forEach(b => b.classList.toggle("on", b === e.target));
+  state = { scen: s, base: s === "nopr" ? "main" : (s === "whole" ? "main" : "#684"), open: s === "picker" || s === "bad", typed: s === "bad" ? "relase/1" : "" };
+  render();
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-b]");
+  if (b && !b.classList.contains("child")) { state.base = b.dataset.b; state.open = false; render(); return; }
+  if (e.target.closest("#basebtn")) { state.open = !state.open; render(); return; }
+  if (!e.target.closest("#menu") && !e.target.closest("#scen")) { if (state.open) { state.open = false; render(); } }
+});
+render();
+// `#picker` etc. opens on that scenario (for a picture).
+const first = document.querySelector(`#scen [data-s="${location.hash.slice(1)}"]`);
+if (first) first.click();
+</script>
+</body>
+</html>

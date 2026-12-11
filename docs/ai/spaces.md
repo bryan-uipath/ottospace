@@ -97,11 +97,13 @@ need to persist by default. maybe we need a way to differentiate persisted vs no
 
 ## Home (built)
 
-The owner: Home is the first item of the top row, a house with no word and no ×. It never holds a
-pane: what you open there gets its own workspace.
+The owner: Home is the welcome screen, off the top row (it was its first item, a house, until the
+owner asked for it in the palette alone). It never holds a pane: what you open there gets its own
+workspace.
 
-- **Home** (`Owner::Home`) is always first and never hidden, in no file and not in the section.
-  ⌘⌃1, "Go to Home" in the palette and the View menu select it. It holds one fixed empty tab of
+- **Home** (`Owner::Home`) is first in `spaces` and never hidden, but not on the row
+  (`shown_spaces`, `space_rows`), in no file and not in the section. "Go to Welcome" in the
+  palette and the View menu shows it, as does closing the last space. It holds one fixed empty tab of
   its own (`HOME_TAB`), its screen: the home screen (tasks that need you, the nodes, the key
   caps). The state leaves that tab out of `tabs` and says `active: null` there.
 - **The user's act on Home makes a workspace.** A pane put there, ⌘T, a Repos click: a NEW
@@ -126,7 +128,7 @@ pane: what you open there gets its own workspace.
 
 The owner, on the design canvas:
 
-- **Home's heading** is the house beside the word "Home"; no tagline.
+- **Home's heading** is the house beside the word "Welcome" (was "Home"); no tagline.
 - **An empty tab** (a workspace's, a task's, a session's) is the lattice and three key caps
   only: ⌘E Open an app, ⌘D Terminal, ⌘N New task. Home draws the same list (`fill_list`). A
   row's click does what its key does, as the user: in a workspace ⌘N's ↵ starts the task there.
@@ -431,7 +433,7 @@ shows, a column at its right edge, replacing the strip.
   waveform: grey while idle, in the accent while one is on, a red dot while it records. The
   selected item is lifted with an accent edge (none while collapsed); the one list mode's keys
   are on is ringed. Always shown (the owner, 2026-11-17: "we should always have the right rail
-  visible now"): beside the transcript, a conversation, the new-task box, a brief, a capture's
+  visible now"): beside the transcript, a conversation, the new-task box, a capture's
   draft or the inspector, and alone while the drawer is collapsed; on Home and in an empty
   workspace too, with only +. A click on an item beside the inspector closes it, beside the
   new-task box puts its line aside (`compose_kept`); beside a capture's draft the draft stays
@@ -463,7 +465,7 @@ icon"; "for both the left pane and right pane we should have a <- and -> slide i
 should have shortcut keys visible there"; "we should always have the right rail visible now".
 
 - **Collapsed is closed.** The drawer is collapsed (`Model::drawer_collapsed`) when nothing is in
-  its place: no transcript shown, no open conversation, no new-task box, brief, capture's draft
+  its place: no transcript shown, no open conversation, no new-task box, capture's draft
   or inspector. There is no other closed state: the rail stays. The transcript records on, the
   agents work on, each rail item keeps its dot. Panes widen by the drawer's width less the rail's.
 - **The arrows**, one button for both sides (`slide.rs`), its key in its tooltip only (the owner:
