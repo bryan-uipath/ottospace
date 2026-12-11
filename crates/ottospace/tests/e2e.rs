@@ -20,6 +20,7 @@ const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
+const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13899,7 +13900,7 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
         "options": [{"label": "SQLite", "description": "a file"}, {"label": "None", "description": "measure first"}]}]);
     let mut fixtures = ask_fixtures(questions);
     fixtures.push(("side.jsonl", side_fixture("**Redis**, shared by every worker")));
-    let (root, record, env) = native_setup("btw", &fixtures, &[]);
+    let (root, record, env) = native_setup("btw", &fixtures, &[SIDE_QUESTIONS]);
     let otto = launch_env("btw", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
@@ -13978,7 +13979,8 @@ fn a_codex_conversation_offers_no_btw() {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let env =
+        [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap()), SIDE_QUESTIONS];
     let otto = Otto::launch_with("btw-codex", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra >app"}));
@@ -13993,6 +13995,30 @@ fn a_codex_conversation_offers_no_btw() {
     assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
     let chat = &otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"];
     assert!(chat.is_null() || chat["btw"]["offered"] == false, "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `side_questions` off (the default): a Claude conversation's composer has no "btw", and the
+/// user's ⌘⇧K opens no column.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn without_side_questions_the_composer_offers_no_btw() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, _, env) = native_setup("btw-off", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("btw-off", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
+    assert!(otto.control_opt("talk:chat-btw").is_none(), "no btw");
+    otto.user_key("cmd-shift-k");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!((&chat["btw"]["offered"], &chat["btw"]["open"]), (&json!(false), &json!(false)), "{chat}");
+    assert!(otto.control_opt("talk:btw-close").is_none());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -14658,6 +14684,37 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// ⌘/ over the native composer takes its keyboard; closing it, by ⌘/ or esc, gives it back: the
+/// next key types into the draft.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn closing_the_key_reference_gives_the_composer_its_keyboard_back() {
+    let (root, _record, env) = native_setup("keys-back", &[("turn1.jsonl", said("Planned."))], &[]);
+    let otto = launch_env("keys-back", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
+    otto.wait_for("the first reply", |o| answered(o).then_some(()));
+    let keyed = |o: &Otto| (state(o)["field"]["of"] == "talk").then_some(());
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.wait_for("the field's keys", keyed);
+    for (n, close) in ["cmd-/", "escape"].into_iter().enumerate() {
+        otto.user_key("cmd-/");
+        otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+        assert!(keyed(&otto).is_none(), "the key reference has the keys");
+        otto.user_key(close);
+        otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
+        otto.wait_for("the field's keys again", keyed);
+        otto.user_key("a");
+        otto.wait_for("typed", |o| (chat(o)["draft_chars"] == n + 1).then_some(()));
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A call's row the user opened stays open when the next call makes it a group: the group opens
 /// with it, by the user's act, not by itself.
 #[test]
@@ -14771,6 +14828,136 @@ fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Made-up stream-json for the page's scroll: two groups of three calls, each after a long reply,
+/// then `steps` lone calls, each after a reply and a pause of `pause` seconds, the turn running.
+fn streamed_turn(steps: usize, pause: f64) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let call = |id: String| {
+        let block = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "Bash", "input": {"command": format!("ls {id}")}});
+        let result =
+            json!({"type": "tool_result", "tool_use_id": format!("toolu_{id}"), "content": "ok", "is_error": false});
+        [
+            format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#),
+            format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#),
+        ]
+    };
+    let reply = |n: usize, lines: usize| {
+        let text: Vec<String> = (0..lines).map(|l| format!("Made-up line {l} of reply {n}.")).collect();
+        let block = json!({"type": "text", "text": text.join("\n\n")});
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#)
+    };
+    let init = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#;
+    let mut turn = vec![init.to_string()];
+    for g in 0..2 {
+        turn.push(reply(g, 12));
+        (0..3).for_each(|c| turn.extend(call(format!("g{g}c{c}"))));
+    }
+    for n in 0..steps {
+        turn.push(format!(r#"{{"_sleep":{pause}}}"#));
+        turn.push(reply(10 + n, 2));
+        turn.extend(call(format!("s{n}")));
+    }
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.into());
+    turn.join("\n")
+}
+
+/// The page sticks to the bottom while a turn streams and it is there: each new call's row is drawn
+/// whole over the composer. Scrolled up by the user's wheel, what shows stays put as rows come; back
+/// at the bottom, it sticks again. After, a group or a row the user opens stays where it was: its
+/// head's rect before and after, what is under it pushed down.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put() {
+    let Some(bin) = web_bin() else { return };
+    const STEPS: u64 = 20;
+    let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
+    let (otto, root, _) = web_started("page-stick", &bin, &fixtures, "web_conversation", &[]);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let lone = |o: &Otto| page(o)["rows"]["calls"].as_u64().unwrap_or(0);
+    let num = |id: &str| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    let newest = |o: &Otto| drawn_by_id(o, "chat-row:1:").last().map(|(id, r)| (num(id), *r));
+    // A row newer than `after` drawn last, its foot over the composer: the newest, on show.
+    let sticks = |o: &Otto, after: u64| {
+        // Row and composer from one read, the page's: the native drawer under it before its first
+        // paint draws rows too, but no `talk:composer`.
+        let (id, row, composer) = o.wait_for("a newer row drawn last", |o| {
+            let drawn = o.controls();
+            let composer = drawn.iter().find(|(id, _)| id == "talk:composer")?.1;
+            let rows = drawn.iter().filter(|(id, _)| id.starts_with("chat-row:1:"));
+            let (id, row) = rows.map(|(id, r)| (num(id), *r)).max_by_key(|(id, _)| *id)?;
+            (id > after).then_some((id, row, composer))
+        });
+        let gap = composer[1] - (row[1] + row[3]);
+        assert!((0. ..=120.).contains(&gap), "row {row:?} over the composer {composer:?}: {gap}");
+        (id, row)
+    };
+    otto.wait_for("the page's two groups", |o| {
+        (page(o)["ready"] == true && page(o)["rows"]["groups"] == 2).then_some(())
+    });
+    let (first, whole) = sticks(&otto, 0);
+    let (second, row) = sticks(&otto, first);
+    assert!(row[3] >= whole[3] - 0.5, "drawn whole: {row:?} {whole:?}");
+    // The user's wheel up: what shows stays put while two more come under it.
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
+    let wheel = |o: &Otto, dy: f64| {
+        o.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
+        );
+    };
+    (0..6).for_each(|_| wheel(&otto, 40.));
+    std::thread::sleep(Duration::from_millis(400));
+    // A row or a group's head on show, older than the newest.
+    let (mark, was) = drawn_by_id(&otto, "chat-").into_iter().next().expect("a row on show");
+    assert!(num(&mark) < second, "scrolled up: {mark}");
+    let at_wheel = lone(&otto);
+    otto.wait_for("two more rows", |o| (lone(o) >= at_wheel + 2).then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(otto.control_opt(&mark), Some(was), "{mark} moved while scrolled up");
+    // Back at the bottom: the next row to come is followed.
+    (0..30).for_each(|_| wheel(&otto, -200.));
+    std::thread::sleep(Duration::from_millis(300));
+    let (shown, _) = newest(&otto).expect("a row on show");
+    assert!(lone(&otto) < STEPS, "the fixture ran ahead of the test");
+    sticks(&otto, shown);
+    otto.wait_for("the turn's end", |o| (page(o)["rows"]["working"] == false).then_some(()));
+    // Its working line gone, the rows settled: two reads alike.
+    let rows = otto.wait_for("the rows at rest", |o| {
+        let rows = drawn_by_id(o, "chat-row:1:");
+        std::thread::sleep(Duration::from_millis(150));
+        (drawn_by_id(o, "chat-row:1:") == rows).then_some(rows)
+    });
+    // A row the user opens: it stays, the row under it pushed down, still on show.
+    let [(row, before), (under, under_before)] = [rows[rows.len() - 3].clone(), rows[rows.len() - 2].clone()];
+    otto.user_click(at(before, 0.3, 0.5));
+    let under_after = otto.wait_for("the row under moved", |o| o.control_opt(&under).filter(|r| *r != under_before));
+    assert!(under_after[1] > under_before[1], "the row under went up: {under_after:?} {under_before:?}");
+    assert_eq!(otto.control_opt(&row), Some(before), "the opened row moved");
+    // The second group's head brought mid-view by the wheel, then opened: it stays.
+    let head = otto.wait_for("the second group mid-view", |o| {
+        let heads = drawn_by_id(o, "chat-group:1:");
+        let mid = heads.last().map(|(_, r)| r[1] > body[1] + 60. && r[1] < body[1] + body[3] / 2.);
+        if mid == Some(true) {
+            return heads.last().cloned();
+        }
+        // On show: toward the band's middle; not on show (above): up a screenful's part. A slow page
+        // gets few wheels in the wait, so each goes far.
+        let to = body[1] + (60. + body[3] / 2.) / 2.;
+        wheel(o, heads.last().map_or(200., |(_, r)| (to - r[1]).clamp(-200., 200.)));
+        std::thread::sleep(Duration::from_millis(300));
+        None
+    });
+    let (id, before) = head;
+    let closed = drawn_by_id(&otto, "chat-row:1:").len();
+    otto.user_click(at(before, 0.3, 0.5));
+    otto.wait_for("its rows", |o| {
+        (page(o)["rows"]["open"] == 1 && drawn_by_id(o, "chat-row:1:").len() >= closed + 1).then_some(())
+    });
+    assert_eq!(otto.control_opt(&id), Some(before), "the opened group's head moved");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);
@@ -14789,6 +14976,22 @@ fn web_chat(
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
+    let (otto, root, record) = web_started(name, bin, fixtures, features, extra);
+    otto.wait_for("the first reply", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
+    });
+    (otto, root, record)
+}
+
+/// As `web_chat`, its agent started: not waiting for its turn's end.
+fn web_started(
+    name: &str,
+    bin: &Path,
+    fixtures: &[(&str, String)],
+    features: &str,
+    extra: &[(String, String)],
+) -> (Otto, PathBuf, PathBuf) {
     let (root, record, mut env) = native_setup(name, fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     env.push(("OTTOSPACE_FEATURES".into(), features.into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
@@ -14799,11 +15002,439 @@ fn web_chat(
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
-    otto.wait_for("the first reply", |o| {
-        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-        (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
-    });
     (otto, root, record)
+}
+
+/// The permission card in the page (mockup §8.1), docked over the page's composer, which stays
+/// the page's while it waits. A client's click and ↵ answer nothing; `m` opens the Deny's words in
+/// the card (the composer's draft untouched), Esc closes them, ↵ denies with them, and the answer
+/// folds into a row quoting them. A cut request's Allow waits for Show all, then the page's Allow
+/// allows it. A card the agent takes back mid-turn is drawn stale, a Withdrawn row at the turn's end.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let long = "x".repeat(6000);
+    let ask = |id: &str, command: &str| {
+        let input = json!({"command": command, "description": "Push the branch"});
+        json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool",
+            "tool_name": "Bash", "input": input, "tool_use_id": format!("toolu_{id}")}})
+        .to_string()
+    };
+    let tool = |id: &str, command: &str| {
+        let block =
+            json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "Bash", "input": {"command": command}});
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#)
+    };
+    let text = |words: &str| {
+        let block = json!({"type": "text", "text": words});
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#)
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#.to_string();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let cancel = r#"{"type":"control_cancel_request","request_id":"6"}"#.to_string();
+    let interrupted = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#.to_string();
+    let fixtures = vec![
+        (
+            "turn1.jsonl",
+            [init, text("Tests pass. Pushing the branch next."), tool("1", "git push"), ask("1", "git push")]
+                .join("\n"),
+        ),
+        ("turn1-denied.jsonl", [text("Reading the vendored copy instead."), done.clone()].join("\n")),
+        ("turn2.jsonl", [tool("2", &long), ask("2", &long)].join("\n")),
+        ("turn2-allowed.jsonl", [text("Done."), done.clone()].join("\n")),
+        ("turn3.jsonl", [tool("3", "git push"), ask("3", "git push")].join("\n")),
+        ("turn3-denied.jsonl", done.clone()),
+        ("turn4.jsonl", [tool("4", "git push"), ask("4", "git push")].join("\n")),
+        ("turn4-denied.jsonl", done.clone()),
+        ("turn5.jsonl", [tool("5", "git push"), ask("5", "git push")].join("\n")),
+        ("turn5-allowed.jsonl", done),
+        ("turn6.jsonl", [tool("6", "git push"), ask("6", "git push"), cancel].join("\n")),
+        ("turn2-interrupted.jsonl", interrupted),
+    ];
+    let (root, record, mut env) = native_setup("page-card", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "page-card", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let card = |o: &Otto| Some(page(o)["card"].clone()).filter(Value::is_object);
+
+    // Waiting at the first open: the page draws the card and keeps its composer.
+    // The page's, shown (its composer): the native drawer under it before its first paint has a card too.
+    let first = otto.wait_for("the page's card", |o| {
+        let drawn: Vec<String> = o.controls().into_iter().map(|(id, _)| id).collect();
+        let shown = ["talk:chat-allow", "talk:composer"].iter().all(|id| drawn.iter().any(|d| d == id));
+        card(o).filter(|c| shown && c["rect"].is_array())
+    });
+    assert_eq!((&first["icon"], &first["allowable"], &first["cut"]), (&json!("shell"), &json!(true), &json!(false)));
+    assert_eq!((&first["claim"], &first["more"], &first["note"]), (&json!(true), &json!(0), &Value::Null), "{first}");
+    assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
+    assert!(first["rect"].is_array(), "{first}");
+
+    // A client's click and the user's ↵ answer nothing.
+    otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
+    otto.user_key("enter");
+    assert!(!stdin().contains("behavior"), "{}", stdin());
+
+    // m: the Deny's words in the card; Esc closes them, the composer's draft untouched.
+    otto.user_click(at(otto.control("talk:chat-deny-note"), 0.5, 0.5));
+    let open = otto.wait_for("the Deny's words", |o| card(o).filter(|c| c["note"].is_object()));
+    assert_eq!(open["note"]["keys"], true, "{open}");
+    otto.user_key("n o p e");
+    otto.wait_for("the words typed", |o| card(o).filter(|c| c["note"]["chars"] == 4));
+    otto.user_key("escape");
+    otto.wait_for("the words closed", |o| card(o).filter(|c| c["note"].is_null()));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["draft_chars"], 0);
+    otto.user_key("m u s e space z e d enter");
+    otto.wait_for("the denied turn to end", |o| {
+        let rows = page(o)["rows"].clone();
+        (rows["denied"] == 1 && rows["quoted"] == 1 && card(o).is_none()).then_some(())
+    });
+    assert!(stdin().contains(r#""behavior":"deny""#) && stdin().contains("use zed"), "{}", stdin());
+
+    // A cut request: Allow waits for Show all; then the page's Allow allows it.
+    otto.wait_for("the page's field", |o| o.control_opt("talk:field"));
+    otto.user_key("g o enter");
+    let cut = otto.wait_for("a cut card", |o| card(o).filter(|c| c["cut"] == true));
+    assert_eq!(cut["allowable"], false);
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.user_key("a");
+    assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
+    otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
+    otto.wait_for("shown whole", |o| card(o).filter(|c| c["expanded"] == true && c["allowable"] == true));
+    otto.user_key("a");
+    otto.wait_for("allowed", |o| (page(o)["rows"]["allowed"] == 1 && card(o).is_none()).then_some(()));
+    assert!(stdin().contains(r#""behavior":"allow""#), "{}", stdin());
+
+    // The page's Deny, d, and the page's Allow, each a card of its own.
+    let ask_next = |o: &Otto, line: &str| {
+        o.wait_for("the page's field", |o| o.control_opt("talk:field"));
+        o.user_key(line);
+        o.wait_for("a card", |o| card(o).filter(|_| o.control_opt("talk:chat-deny").is_some()));
+    };
+    ask_next(&otto, "t h r e e enter");
+    otto.user_click(at(otto.control("talk:chat-deny"), 0.5, 0.5));
+    otto.wait_for("denied by click", |o| (page(o)["rows"]["denied"] == 2 && card(o).is_none()).then_some(()));
+    ask_next(&otto, "f o u r enter");
+    otto.user_key("d");
+    otto.wait_for("denied by d", |o| (page(o)["rows"]["denied"] == 3 && card(o).is_none()).then_some(()));
+    ask_next(&otto, "f i v e enter");
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.wait_for("allowed by click", |o| (page(o)["rows"]["allowed"] == 2 && card(o).is_none()).then_some(()));
+    assert_eq!(page(&otto)["rows"]["quoted"], 1, "only the first Deny had words");
+
+    // Taken back mid-turn: stale while the turn runs, a Withdrawn row once it ends.
+    otto.user_key("a g a i n enter");
+    otto.wait_for("a stale card", |o| (page(o)["rows"]["stale"] == 1 && card(o).is_none()).then_some(()));
+    otto.user_key("escape");
+    otto.wait_for("a Withdrawn row", |o| {
+        let rows = page(o)["rows"].clone();
+        (rows["stale"] == 0 && rows["withdrawn"] == 1).then_some(())
+    });
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!said.contains("use zed"), "no Deny's words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The question card in the page (mockup §8.2), docked over the page's composer. The cursor starts
+/// on the agent's recommendation, nothing picked; a client's clicks pick and send nothing. Several
+/// questions: tabs, Next, Review, Submit; one: none of them, ↵ alone on the recommendation sends
+/// nothing, and Decline all and Esc decline. Each answer folds into a row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let db = json!({"question": "Which database?", "header": "Cache", "multiSelect": false, "options": [
+        {"label": "Redis", "description": "In memory"}, {"label": "SQLite (Recommended)", "description": "A file"},
+        {"label": "None", "description": "Measure first"}]});
+    let checks = json!({"question": "Which checks?", "header": "Checks", "multiSelect": true, "options": [
+        {"label": "Unit tests", "description": ""}, {"label": "Smoke e2e", "description": ""},
+        {"label": "Full e2e", "description": ""}]});
+    let asks = |id: &str, questions: Value| {
+        let input = json!({ "questions": questions });
+        let call = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": "AskUserQuestion", "input": input});
+        let call = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{call}]}}}}"#);
+        let request = json!({"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input,
+            "tool_use_id": format!("toolu_{id}"), "requires_user_interaction": true});
+        let request = json!({"type": "control_request", "request_id": id, "request": request}).to_string();
+        [call, request].join("\n")
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#.to_string();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let fixtures = vec![
+        ("turn1.jsonl", [init, asks("1", json!([db, checks]))].join("\n")),
+        ("turn1-allowed.jsonl", done.clone()),
+        ("turn2.jsonl", asks("2", json!([db]))),
+        ("turn2-denied.jsonl", done.clone()),
+        ("turn3.jsonl", asks("3", json!([db]))),
+        ("turn3-allowed.jsonl", done.clone()),
+        ("turn4.jsonl", asks("4", json!([db]))),
+        ("turn4-denied.jsonl", done),
+    ];
+    let (root, record, mut env) = native_setup("page-ask", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "page-ask", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let ask = |o: &Otto| Some(page(o)["ask"].clone()).filter(Value::is_object);
+    let replies = || {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        let lines = stdin.lines().filter(|line| line.contains(r#""control_response""#));
+        lines
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["response"]["response"].clone())
+            .collect::<Vec<_>>()
+    };
+    let row = |o: &Otto, tab: u64, n: u64| at(o.control(&format!("talk:chat-ask:{tab}:{n}")), 0.5, 0.5);
+
+    // Two questions: tabs, the cursor on the recommendation, nothing picked; the composer stays.
+    let first = otto.wait_for("the page's question card", |o| {
+        ask(o).filter(|a| a["rect"].is_array() && o.control_opt("talk:chat-ask-send").is_some())
+    });
+    let shape = json!({"tabs": 2, "answered": 0, "tab": 0, "review": false, "multi": false, "rows": 4,
+        "cursor": 1, "picked": [], "rec": 1, "missing": 0, "other": null, "submit": "Next", "more": 0});
+    let mut drawn = first.clone();
+    assert!(drawn.as_object_mut().unwrap().remove("rect").is_some_and(|r| r.is_array()), "{first}");
+    drawn.as_object_mut().unwrap().remove("ticket");
+    assert_eq!(drawn, shape);
+    assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(["Which database", "SQLite", "In memory"].iter().all(|w| !said.contains(w)), "no words in the state");
+
+    // A client's click on a row and on Next pick and send nothing.
+    otto.click(row(&otto, 0, 0), 1);
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
+    otto.call(json!({"cmd": "key", "keys": "1 enter"}));
+    assert_eq!((ask(&otto).unwrap()["picked"].clone(), replies().len()), (json!([]), 0));
+
+    // The user's click on Redis picks it; 2 picks SQLite instead; Next shows the second question.
+    otto.user_click(row(&otto, 0, 0));
+    otto.wait_for("Redis picked", |o| ask(o).filter(|a| a["picked"] == json!([0]) && a["cursor"] == 0));
+    otto.user_key("2");
+    otto.wait_for("SQLite picked", |o| ask(o).filter(|a| a["picked"] == json!([1])));
+    otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
+    let second = otto.wait_for("the second question", |o| ask(o).filter(|a| a["tab"] == 1));
+    assert_eq!((&second["multi"], &second["answered"], &second["picked"]), (&json!(true), &json!(1), &json!([])));
+
+    // Several picked: 1, space on Full e2e, 4 then words for Other…
+    otto.user_key("1 down down space");
+    otto.wait_for("two checks", |o| ask(o).filter(|a| a["picked"] == json!([0, 2])));
+    otto.user_key("4 b e n c h");
+    otto.wait_for("Other… typed", |o| ask(o).filter(|a| a["picked"] == json!([0, 2, 3]) && a["other"]["chars"] == 5));
+    assert_eq!(page(&otto)["foot"]["draft"], true, "the composer keeps its place");
+
+    // ⇧⇥ back to the first, its tab clicked forward, ↵ to Review, a client's Submit sending nothing.
+    otto.user_key("shift-tab");
+    otto.wait_for("back on the first", |o| ask(o).filter(|a| a["tab"] == 0 && a["picked"] == json!([1])));
+    // Clicked again until shown: the tab's rect may be the frame's before the page moved it (CI's slow page).
+    otto.wait_for("the second again", |o| {
+        let shown = ask(o).filter(|a| a["tab"] == 1);
+        if shown.is_none() {
+            o.user_click(at(o.control("talk:chat-ask-tab:1"), 0.5, 0.5));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        shown
+    });
+    otto.user_key("enter");
+    let review = otto.wait_for("Review", |o| ask(o).filter(|a| a["review"] == true));
+    assert_eq!((&review["submit"], &review["rows"], &review["missing"]), (&json!("Submit"), &json!(2), &json!(0)));
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
+    assert_eq!(replies().len(), 0);
+    otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
+    let answers = otto.wait_for("the answers", |_| replies().first().cloned());
+    let sent = json!({"Which database?": "SQLite (Recommended)", "Which checks?": "Unit tests, Full e2e, bench"});
+    assert_eq!(answers["updatedInput"]["answers"], sent, "{answers}");
+    otto.wait_for("an Answered row", |o| (page(o)["rows"]["answered"] == 1 && ask(o).is_none()).then_some(()));
+
+    // One question: no tabs, Submit; Decline all declines it.
+    let next = |o: &Otto, line: &str| {
+        o.wait_for("the page's field", |o| o.control_opt("talk:field"));
+        o.user_key(line);
+        o.wait_for("a question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-decline").is_some()))
+    };
+    let one = next(&otto, "t w o enter");
+    assert_eq!((&one["tabs"], &one["submit"], &one["cursor"]), (&json!(0), &json!("Submit"), &json!(1)), "{one}");
+    otto.user_click(at(otto.control("talk:chat-ask-decline"), 0.5, 0.5));
+    otto.wait_for("declined", |o| (page(o)["rows"]["declined"] == 1 && ask(o).is_none()).then_some(()));
+    assert_eq!(replies()[1]["behavior"], "deny", "{:?}", replies());
+
+    // ↵ alone on the recommendation sends nothing; k ↵ sends Redis.
+    next(&otto, "t h r e e enter");
+    otto.user_key("enter");
+    assert_eq!(replies().len(), 2, "↵ alone answers nothing");
+    otto.user_key("k enter");
+    let redis = otto.wait_for("Redis sent", |_| replies().get(2).cloned());
+    assert_eq!(redis["updatedInput"]["answers"], json!({"Which database?": "Redis"}), "{redis}");
+    otto.wait_for("a second Answered row", |o| (page(o)["rows"]["answered"] == 2 && ask(o).is_none()).then_some(()));
+
+    // Esc declines.
+    next(&otto, "f o u r enter");
+    otto.user_key("escape");
+    otto.wait_for("declined by Esc", |o| (page(o)["rows"]["declined"] == 2 && ask(o).is_none()).then_some(()));
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!said.contains("bench"), "no Other… words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The model chip's menu in the page (mockup §8.4): the user's click opens it over the transcript,
+/// the one it runs on checked; a client's click opens nothing. Picked while idle, the CLI is asked
+/// at once; while a turn runs, the menu says "From the next turn", and the CLI is asked once the
+/// turn ends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_model_menu_switches_from_the_next_turn() {
+    let Some(bin) = web_bin() else { return };
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let fixtures = vec![
+        ("turn1.jsonl", format!("{init}\n{}", said("Planned."))),
+        ("turn2.jsonl", format!("{{\"_sleep\":4}}\n{}", said("Done."))),
+    ];
+    let (otto, root, record) = web_chat("page-model", &bin, &fixtures, "web_conversation", &[]);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let menu = |o: &Otto| Some(page(o)["menu"].clone()).filter(Value::is_object);
+    let sets = || {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        let lines = stdin.lines().filter(|line| line.contains(r#""subtype":"set_model""#));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    let chip = otto.wait_for("the page's model chip", |o| o.control_opt("talk:talk-model"));
+    // A client's click opens nothing.
+    otto.click(at(chip, 0.5, 0.5), 1);
+    assert!(menu(&otto).is_none());
+    otto.user_click(at(chip, 0.5, 0.5));
+    let open = otto.wait_for("the page's menu", |o| menu(o).filter(|_| o.control_opt("row-menu:3").is_some()));
+    assert_eq!(
+        (&open["rows"], &open["on"], &open["next"], &open["turn"]),
+        (&json!(4), &json!(1), &Value::Null, &json!(false))
+    );
+
+    // The user's pick: haiku, at once.
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    otto.wait_for("haiku asked", |_| sets().first().filter(|line| line.contains("claude-haiku-5-5")).map(|_| ()));
+    otto.wait_for("the menu closed", |o| menu(o).is_none().then_some(()));
+
+    // Mid-turn: the menu says so, and the pick waits for the turn's end.
+    page_field(&otto);
+    otto.user_key("g o enter");
+    otto.wait_for("a turn", |o| (page(o)["rows"]["working"] == true).then_some(()));
+    otto.user_click(at(otto.control("talk:talk-model"), 0.5, 0.5));
+    let mid = otto.wait_for("the menu mid-turn", |o| menu(o).filter(|_| o.control_opt("row-menu:0").is_some()));
+    assert_eq!(mid["turn"], true, "{mid}");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("the menu closed", |o| menu(o).is_none().then_some(()));
+    assert_eq!(sets().len(), 1, "not while the turn runs");
+    otto.wait_for("fable asked at the turn's end", |_| {
+        sets().get(1).filter(|l| l.contains("claude-fable")).map(|_| ())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
+/// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
+/// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
+/// The page's Stop stops the turn alone. The state counts them, never a word.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work() {
+    let Some(bin) = web_bin() else { return };
+    let rows = row_fixtures(Path::new("/made/up/repos/app")).remove(0).1;
+    let mut lines: Vec<String> = rows.lines().map(str::to_string).collect();
+    lines.pop();
+    lines.push(
+        r#"{"type":"system","subtype":"made_up_kind","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#.into(),
+    );
+    lines.push(long_turn(12));
+    let resume = r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart:resume","session_id":"s"}"#;
+    let finish = finish_fixtures();
+    let fixtures = vec![
+        ("turn1.jsonl", lines.join("\n")),
+        ("turn2.jsonl", finish[1].1.clone()),
+        ("turn2-interrupted.jsonl", finish[2].1.clone()),
+        ("resume.jsonl", resume.to_string()),
+    ];
+    let root = support::temp(&format!("ottospace-e2e-page-parts-{}", std::process::id()));
+    let sessions = root.join("sessions/claude");
+    let extra = [("FAKE_SESSIONS".to_string(), sessions.to_str().unwrap().to_string())];
+    let (otto, home, record) = web_chat("page-parts", &bin, &fixtures, "web_conversation", &extra);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+
+    // Notes and the unread lines; the user's click lists their kinds.
+    let drawn = otto.wait_for("the page's notes", |o| {
+        let p = page(o);
+        (p["ready"] == true && p["rows"]["notes"].as_u64() >= Some(3)).then_some(p)
+    });
+    assert_eq!(drawn["rows"]["dividers"], 0, "{drawn}");
+    assert!(drawn["foot"]["unread"].as_u64() >= Some(1), "{drawn}");
+    otto.user_click(at(otto.wait_for("the unread lines", |o| o.control_opt("talk:chat-unread")), 0.5, 0.5));
+    otto.wait_for("their kinds", |o| (page(o)["foot"]["unread_open"] == true).then_some(()));
+
+    // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(otto.control_opt("talk:chat-latest").is_none(), "at the newest");
+    let composer = otto.control("talk:composer");
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let p = [body[0] + body[2] / 2., body[1] + body[3] / 3.];
+    let away = |otto: &Otto| {
+        otto.wait_for("Jump to latest", |o| {
+            o.call(json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": 200, "precise": true, "as": "user"}));
+            std::thread::sleep(Duration::from_millis(150));
+            o.control_opt("talk:chat-latest")
+        })
+    };
+    let latest = away(&otto);
+    assert_eq!(otto.control("talk:composer"), composer, "the composer stayed put");
+    assert!(latest[1] + latest[3] <= composer[1], "over the stream: {latest:?} {composer:?}");
+    otto.user_click(at(latest, 0.5, 0.5));
+    otto.wait_for("back at the newest", |o| o.control_opt("talk:chat-latest").is_none().then_some(()));
+    // Its sneak label, as its press.
+    away(&otto);
+    sneak_to(&otto, "talk:chat-latest");
+    otto.wait_for("back at the newest", |o| o.control_opt("talk:chat-latest").is_none().then_some(()));
+
+    // The page's Stop: the turn stops, its agent runs on.
+    page_field(&otto);
+    otto.user_key("g o enter");
+    otto.wait_for("a turn", |o| (page(o)["rows"]["working"] == true).then_some(()));
+    otto.user_click(at(otto.wait_for("the page's Stop", |o| o.control_opt("talk:chat-stop")), 0.5, 0.5));
+    otto.wait_for("the turn's end", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(stdin.contains(r#""subtype":"interrupt""#), "{stdin}");
+    assert_eq!(chat(&otto)["transcript"]["live"], true);
+
+    // The agent stopped, then resumed: one divider.
+    stop_the_agent(&otto);
+    otto.wait_for("the end", |o| (chat(o)["transcript"]["live"] == false).then_some(()));
+    otto.wait_for("a divider", |o| (page(o)["rows"]["dividers"] == 1).then_some(()));
+    otto.user_click(at(otto.wait_for("Resume", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    otto.wait_for("it runs again", |o| (chat(o)["transcript"]["live"] == true).then_some(()));
+    let rows = otto.wait_for("the resume's divider", |o| Some(page(o)["rows"].clone()).filter(|r| r["resumed"] == 1));
+    assert_eq!(rows["dividers"], 1, "one divider, stopped · resumed: {rows}");
+    let said = page(&otto).to_string();
+    for word in ["Find the redirect", "Fast mode", "made_up_kind", "Made-up step"] {
+        assert!(!said.contains(word), "{word}: {said}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// What the page's composer shows (`drawer.page.foot`), counted.
@@ -14860,7 +15491,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
-    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation,side_questions", &extra);
     let stop = otto.wait_for("the drawer's page stopped", talk_stop);
     assert_eq!(stop["stop"], "webrtc", "{stop}");
     assert_eq!(stop["reload"], false, "{stop}");
@@ -14986,7 +15617,7 @@ fn the_page_composer_types_queues_and_sends_now() {
 
 /// The page composer's other keys, still GPUI's: the input method's marked text drawn in the page,
 /// its candidate window over the page's field and moving with the caret, then committed; a ⌘
-/// binding goes on to its binding (⌘/), the draft untouched; ⌃G hands the draft to the user's
+/// binding goes on to its binding (⌘/), the draft untouched, and closing it gives the field its keys back; ⌃G hands the draft to the user's
 /// editor and back, nothing sent; esc stops the running turn.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -15054,9 +15685,13 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     otto.user_key("cmd-/");
     otto.wait_for("the key reference closed", |o| state(o)["key_reference"].is_null().then_some(()));
     assert_eq!(chat(&otto)["draft_chars"], 2, "the draft untouched");
-    // The key reference took the keyboard: the field's again by the user's click.
-    page_field(&otto);
+    // Closed, it gave the field its keyboard back; closed by esc alike.
     otto.wait_for("the field's keys again", keyed);
+    otto.user_key("cmd-/");
+    otto.wait_for("the key reference", |o| (!state(o)["key_reference"].is_null()).then_some(()));
+    assert!(keyed(&otto).is_none(), "the key reference has the keys");
+    otto.user_key("escape");
+    otto.wait_for("the field's keys after esc", keyed);
 
     // ⌃G: the draft in the user's editor; the page's composer says so, with no field.
     otto.user_key("ctrl-g");
@@ -15204,6 +15839,74 @@ fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
     let _ = std::fs::remove_file(&words);
 }
 
+/// The page's Copy controls, the native ids, each the user's click: a reply as written and as
+/// plain text, its code block, an opened call's input and output. The stand-in clipboard has each
+/// (never the user's); a client's click copies nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let block = json!({"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": "ls made-up"}});
+    let result =
+        json!({"type": "tool_result", "tool_use_id": "toolu_a", "content": "made-up printed", "is_error": false});
+    let reply = "Made-up **words**.\n\n```sh\necho made-up\n```";
+    // A reply that opens with code: its Copy and the message's apart.
+    let first = "```sh\necho first\n```\n\nMade-up after.";
+    let opening = json!({"type": "text", "text": first});
+    let turn = [
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#),
+        format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#),
+        format!(r#"{{"type":"assistant",{S},"message":{{"content":[{opening}]}}}}"#),
+        said(reply),
+    ];
+    let (otto, root, _) = web_chat("page-copy", &bin, &[("turn1.jsonl", turn.join("\n"))], "web_conversation", &[]);
+    let copied = |o: &Otto| o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string);
+    // The replies' ids, by their code blocks: the one that opens with code, then the last.
+    let reply_of = |id: &str| id.split(':').nth(2).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    // The page's (`<id>:<n>`), not the native drawer's under it before the page's first paint (`<id>.<n>`).
+    let mut codes = otto.wait_for("the codes' Copy", |o| {
+        let codes = drawn_by_id(o, "chat-code-copy:1:");
+        (codes.len() == 2 && codes.iter().all(|(id, _)| id.split(':').count() == 4)).then_some(codes)
+    });
+    codes.sort_by_key(|(id, _)| reply_of(id));
+    let (opens, code) = (codes[0].clone(), codes[1].clone());
+    let say = reply_of(&code.0).to_string();
+    // Where a control rests: two reads alike (a slow page may still be moving it).
+    let rest = |o: &Otto, id: &str| {
+        o.wait_for(id, |o| {
+            let was = o.control_opt(id)?;
+            std::thread::sleep(Duration::from_millis(200));
+            o.control_opt(id).filter(|now| *now == was)
+        })
+    };
+    let click = |id: &str, want: &str| {
+        otto.user_click(at(rest(&otto, id), 0.5, 0.5));
+        otto.wait_for(id, |o| copied(o).filter(|c| c == want));
+    };
+    // A client's click reaches no page.
+    otto.click(at(otto.control(&format!("chat-copy-md:1:{say}")), 0.5, 0.5), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(copied(&otto), None, "a client's click copied");
+    click(&format!("chat-copy-md:1:{say}"), reply);
+    click(&format!("chat-copy:1:{say}"), "Made-up words.\n\necho made-up");
+    click(&code.0, "echo made-up");
+    // Opening with code: the message's MD clear of the code's Copy.
+    let md = otto.control(&format!("chat-copy-md:1:{}", reply_of(&opens.0)));
+    assert!(opens.1[1] >= md[1] + md[3], "the code's Copy {:?} under MD {md:?}", opens.1);
+    click(&format!("chat-copy-md:1:{}", reply_of(&opens.0)), first);
+    click(&opens.0, "echo first");
+    // The call opened by the user's click: its input's and output's Copy.
+    let (row, r) = otto.wait_for("the call's row", |o| drawn_by_id(o, "chat-row:1:").into_iter().next());
+    let id = row.rsplit(':').next().expect("its id").to_string();
+    otto.user_click(at(r, 0.3, 0.5));
+    otto.wait_for("its Copy", |o| o.control_opt(&format!("chat-io-copy:1:{id}:in")));
+    click(&format!("chat-io-copy:1:{id}:in"), "ls made-up");
+    click(&format!("chat-io-copy:1:{id}:out"), "made-up printed");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The user drags across two replies in the page and ⌘C copies both; a client's ⌘C copies nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -15224,6 +15927,7 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
     otto.user_key("cmd-c");
     let copied = otto.wait_for("copied", |o| o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string));
     assert!(copied.contains("first paragraph") && copied.contains("second paragraph"), "{copied}");
+    assert!(!copied.contains("MD"), "a Copy's label in the selection: {copied}");
     assert!(!page(&otto).to_string().contains("paragraph"), "the words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

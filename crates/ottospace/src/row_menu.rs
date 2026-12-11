@@ -186,6 +186,24 @@ impl Workspace {
         let row = row.filter(|_| self.row_menu_at.is_none() || event.button == MouseButton::Right);
         let own = (0..items.len()).map(item_control).chain(row);
         let inside = |control: String| self.controls.bounds(&control).is_some_and(|b| b.contains(&event.position));
+        // The page's model menu: its rows are where the page drew them, the drawer's body their origin.
+        let paged = |control: String| {
+            let at = self.drawer.body.get().origin;
+            let [x, y, w, h] = self.drawer.page.borrow().rect(&control)?;
+            let (px, py) =
+                (f32::from(event.position.x) - f32::from(at.x), f32::from(event.position.y) - f32::from(at.y));
+            Some(px >= x && px < x + w && py >= y && py < y + h)
+        };
+        // A left press on a row the page drew: picked here, as the native row's click, before anything
+        // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
+        let drawn = matches!(&menu.row, MenuOf::Model(subject) if self.chat_page_footed(subject));
+        if drawn
+            && event.button == MouseButton::Left
+            && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
+        {
+            self.row_menu_choose(Some(index), window, cx);
+            return true;
+        }
         if own.into_iter().any(inside) {
             return false;
         }
@@ -197,6 +215,12 @@ impl Workspace {
     /// under.
     pub(crate) fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (menu, items) = self.model.row_menu()?;
+        // The model menu of a conversation whose page holds its composer: the page draws it.
+        if let MenuOf::Model(subject) = &menu.row
+            && self.chat_page_footed(subject)
+        {
+            return None;
+        }
         let dots = menu.dots?;
         // A right click's: at the pointer, on the row it opened on.
         let dots = match self.row_menu_at {

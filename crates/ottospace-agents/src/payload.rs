@@ -18,7 +18,7 @@ impl Payload {
         }
         self.0.push_str(label);
         self.0.push_str(": ");
-        self.0.push_str(&escaped(value));
+        self.0.push_str(&ottospace_core::escape::escaped(value));
     }
 
     pub fn text(&self) -> &str {
@@ -31,25 +31,6 @@ impl Payload {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-}
-
-/// `value` escaped as `field` writes it: one line, nothing hidden.
-pub fn escaped(value: &str) -> String {
-    value.chars().flat_map(escape).collect()
-}
-
-/// A character as shown: `\` `\n` `\r` `\t` written out, other control characters, marks that
-/// hide or reorder text (`capture::shows`) and line separators as `\u{…}`, the rest as is.
-fn escape(c: char) -> Vec<char> {
-    let hidden = !ottospace_core::capture::shows(c) || matches!(c, '\u{2028}' | '\u{2029}');
-    match c {
-        '\\' => vec!['\\', '\\'],
-        '\n' => vec!['\\', 'n'],
-        '\r' => vec!['\\', 'r'],
-        '\t' => vec!['\\', 't'],
-        _ if hidden => c.escape_unicode().collect(),
-        _ => vec![c],
     }
 }
 
