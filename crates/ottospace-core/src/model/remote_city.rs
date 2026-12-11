@@ -27,7 +27,7 @@ pub struct CityView {
     /// Its files are read: false while the Mac reads them (`city/<task>` moves when they come).
     pub ready: bool,
     /// The ground, `[width, depth]` in plan units: x across, z into it, y up.
-    pub size: [f32; 2],
+    pub size: [f64; 2],
     /// Folders before what is in them.
     pub boxes: Vec<CityBox>,
 }
@@ -43,10 +43,10 @@ pub struct CityBox {
     pub path: String,
     pub folder: bool,
     /// Its footprint, `[x0, z0, x1, z1]`.
-    pub rect: [f32; 4],
+    pub rect: [f64; 4],
     /// Where it stands, and how tall it is.
-    pub base: f32,
-    pub height: f32,
+    pub base: f64,
+    pub height: f64,
     /// A file's kind (`city_kinds`): `code`, `test`, `docs`, `config`, `data`; none matched: absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'static str>,
@@ -56,9 +56,9 @@ pub struct CityBox {
     pub change: Option<Status>,
 }
 
-/// To five places: a plan unit is the ground's depth, far below a pixel's share there.
-fn round(v: f32) -> f32 {
-    (v * 1e5).round() / 1e5
+/// To five places, as `f64`: JSON says `0.18974`, not `f32`'s `0.18974000215530396`; `-0.0` is `0`.
+fn round(v: f32) -> f64 {
+    (f64::from(v) * 1e5).round() / 1e5 + 0.
 }
 
 impl Model {
