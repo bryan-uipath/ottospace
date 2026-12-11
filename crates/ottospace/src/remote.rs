@@ -451,7 +451,6 @@ impl Workspace {
             }
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
-            Ask::Observe => Reply::Digest(self.remote_digest()),
             Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => said(500, "changes are read by `remote_changes`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
             Ask::Brief(task) => {
