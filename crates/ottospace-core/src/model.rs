@@ -11931,6 +11931,22 @@ impl Model {
         self.found.iter().find(|s| (&s.runner, &s.id) == (&link.runner, &link.id))
     }
 
+    /// Where a task works, as its badge says it (the rail's row, the top row): its checkout's
+    /// open pull request, and the badge's glyph.
+    pub fn task_where(&self, task: &Task) -> (Option<crate::prs::Summary>, tasks::Glyph) {
+        let checkout = self.task_checkout(task);
+        let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
+        let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
+        let glyph = match checkout {
+            _ if pr.is_some() => tasks::Glyph::Pr,
+            Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
+            _ if made => tasks::Glyph::Branch,
+            _ => tasks::Glyph::Folder,
+        };
+        (pr, glyph)
+    }
+
     /// A task's row as drawn, at `now`.
     fn task_row(&self, task: &Task, group: tasks::Group, now: u64) -> TaskRow {
         let current = self.tab_task() == Some(task.id);
@@ -11947,18 +11963,9 @@ impl Model {
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
-        let checkout = self.task_worktree(task.id);
-        let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
         let worktree = self.worktree_label(task.id);
-        // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
-        let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
-        let glyph = match checkout {
-            _ if pr.is_some() => tasks::Glyph::Pr,
-            Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
-            _ if made => tasks::Glyph::Branch,
-            _ => tasks::Glyph::Folder,
-        };
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
