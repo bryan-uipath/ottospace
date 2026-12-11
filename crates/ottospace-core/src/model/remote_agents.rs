@@ -79,9 +79,11 @@ impl Model {
             .filter(|s| (Self::found_runs(s) || s.works()) && !self.is_hidden(&s.runner, &s.id))
             .map(|s| (self.tasks.adopter(&s.runner, &s.id).map(|task| task.id), s))
             .filter(|(task, _)| !task.is_some_and(chatted));
-        let (mut adopted, free): (Vec<_>, Vec<_>) = live.partition(|(task, _)| task.is_some());
-        adopted.sort_by_key(|(task, _)| *task);
-        rows.extend(adopted.into_iter().chain(free).map(|(task, s)| self.session_row(task, s)));
+        let sessions: Vec<AgentRow> = live.map(|(task, s)| self.session_row(task, s)).collect();
+        // One row a session: a conversation that ended gives way to its session running in a terminal.
+        let runs = |row: &AgentRow| sessions.iter().any(|s| s.session == row.session && s.runner == row.runner);
+        rows.retain(|row| row.state != Presence::Ended || !runs(row));
+        rows.extend(sessions);
         rows.sort_by_key(|row| (row.task.is_none(), row.task));
         rows
     }
@@ -94,6 +96,8 @@ impl Model {
                 (Presence::Waiting, Some(if asking { WaitsFor::Question } else { WaitsFor::Permission }))
             }
             Pulse::Idle => (Presence::Waiting, Some(WaitsFor::Turn)),
+            // A turn that failed: its process runs on, the next turn the user's.
+            Pulse::Error if t.live => (Presence::Waiting, Some(WaitsFor::Turn)),
             Pulse::Ended | Pulse::Error => (Presence::Ended, None),
         };
         let subs = t.sub_agents();
@@ -143,7 +147,8 @@ impl Model {
             state,
             waits_for,
             station,
-            file: file.map(str::to_string),
+            // Only while a call at it runs, as a task's: a followed session holds a file a while after.
+            file: file.filter(|_| station == Some(Station::Files)).map(str::to_string),
             mood: agent.mood,
             subagents: Subagents {
                 count: agent.subagents,
@@ -286,5 +291,24 @@ mod tests {
         assert_eq!(topic(&m), before, "a minute passed, nothing else");
         events(&mut m, vec![Event::ToolEnd { id: "r".into(), failed: false, output: None }]);
         assert_ne!(topic(&m), before);
+    }
+
+    #[test]
+    fn a_failed_turn_waits_and_an_ended_conversation_gives_way_to_its_session_in_a_terminal() {
+        let mut m = task_in_app();
+        let failed = crate::transcript::Outcome::Failed { kind: "made-up".into() };
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: failed }]);
+        let row = &m.remote_agents()[0];
+        assert_eq!((row.state, row.waits_for), (Presence::Waiting, Some(WaitsFor::Turn)));
+        // Its process ended, its session known; the same session then runs in a terminal: one row.
+        let t = &mut m.chats[0].transcript;
+        (t.live, t.session) = (false, Some("s1".into()));
+        assert_eq!(m.remote_agents()[0].state, Presence::Ended);
+        m.update(Action::SetSessions { found: vec![found("s1", true, "shell", "src/a.rs")], day: 0 });
+        let rows: Vec<AgentRow> =
+            m.remote_agents().into_iter().filter(|row| row.session.as_deref() == Some("s1")).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        // At the shell: no file, whatever its label.
+        assert_eq!((rows[0].state, rows[0].station, &rows[0].file), (Presence::Working, Some(Station::Shell), &None));
     }
 }

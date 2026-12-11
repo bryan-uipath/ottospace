@@ -119,7 +119,16 @@ on show in Decisions leaves it on show until the person's next step.
 `GET agents` → `agents`: each live agent session the Mac knows, what it does now (the code city's
 icon, in words). Topic: `agents`. First the tasks' (by task), then those no task has. A task's
 conversation is listed while its process runs, or ended while its task is open; a session read
-from its file while it runs. A hidden session is not listed.
+from its file while it runs. One row a session: an ended conversation gives way to its session
+running in a terminal. A hidden session is not listed.
+
+What it does not say (the city's limits, kept):
+- A session read from its file is one the app's lists read: in a listed repository. Another
+  folder's is not listed.
+- A session no task has says `mood` and `context` only while a code city on the Mac follows it.
+- `file` is the running call's label as the city reads it: with calls side by side, the last one
+  touched; a call with no path (a search), its tool's name.
+- A session's file read just before its process ended says `working` until the file ages.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -127,7 +136,7 @@ from its file while it runs. A hidden session is not listed.
 | `session` | string or null | Its runner's id for the session, once known |
 | `runner` | string or null | `claude`, `codex` |
 | `model` | string or null | As its runner names it |
-| `state` | string | `working`, `waiting`, `ended` |
+| `state` | string | `working`, `waiting` (a failed turn too: the next is the user's), `ended` |
 | `waits_for` | string | Only while `waiting`: `permission`, `question`, `input`, `turn` (its turn ended: the next prompt is the user's) |
 | `station` | string or null | Where its running call goes: `you`, `model`, `memory`, `files`, `shell`, `network`, `mcp`, `apps`, `agents`, `skills`, `hooks`, `other` |
 | `file` | string or null | The file its running call is at: its path's last two parts (`src/main.rs`) |
