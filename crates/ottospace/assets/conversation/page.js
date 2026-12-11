@@ -68,7 +68,23 @@
     }
   }
 
-  // `pics` counts a reply's pictures in the order the app lists them: a click names one by number.
+  // A Copy, as the brief's: what the app copies is its own (`Ask::Copy`), never the page's text.
+  function copyBtn(id, of, title, cls) {
+    const b = el("span", "ib " + (cls || "copy"));
+    b.title = title; b.dataset.copy = of; b.dataset.id = id;
+    if (!cls) b.appendChild(icon("copy", "ic"));
+    return b;
+  }
+  // A message's Copy and Copy as Markdown, over its top right while hovered.
+  function copies(d, id) {
+    const w = el("span", "copies");
+    w.appendChild(ctl(copyBtn(id, "plain", "Copy as plain text (or select part of it and ⌘C)"), "chat-copy:" + key + ":" + id));
+    w.appendChild(ctl(copyBtn(id, "md", "Copy as Markdown, as its author wrote it", "md"), "chat-copy-md:" + key + ":" + id));
+    d.prepend(w);
+  }
+
+  // `pics` counts a reply's pictures in the order the app lists them: a click names one by number;
+  // `codes` its code blocks, alike.
   function blocks(parent, list, pics) {
     for (const b of list) {
       switch (b.k) {
@@ -79,7 +95,11 @@
           if (b.label) pre.appendChild(el("span", "label", b.label));
           pre.appendChild(el("code", null, b.text));
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
-          parent.appendChild(pre); break;
+          const c = pics.codes++;
+          const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
+          copy.dataset.n = c;
+          const w = el("div", "codebox"); w.appendChild(pre); w.appendChild(copy);
+          parent.appendChild(w); break;
         }
         case "quote": { const q = el("blockquote"); blocks(q, b.b, pics); parent.appendChild(q); break; }
         case "list": {
@@ -166,8 +186,14 @@
     if (!c.open) return r;
     const box = el("div");
     box.appendChild(r);
-    if (c.input) box.appendChild(el("div", "out in", c.input));
-    if (c.output) box.appendChild(el("div", "out", c.output));
+    // Each with its Copy over its top right while hovered, as the native one's.
+    const io = (part, text, title) => {
+      const w = el("div", "io"); w.appendChild(el("div", "out" + (part === "in" ? " in" : ""), text));
+      w.appendChild(ctl(copyBtn(c.id, part, title), "chat-io-copy:" + key + ":" + c.id + ":" + part));
+      return w;
+    };
+    if (c.input) box.appendChild(io("in", c.input, "Copy the call's input (or select part of it and ⌘C)"));
+    if (c.output) box.appendChild(io("out", c.output, "Copy what it printed (or select part of it and ⌘C)"));
     if (c.diff) box.appendChild(diff(c));
     return box;
   }
@@ -221,8 +247,8 @@
 
   function row(r) {
     switch (r.kind) {
-      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); return d; }
-      case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0 }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); return d; }
+      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
+      case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
@@ -1043,6 +1069,16 @@
   const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+  // At the foot, it stays there as the view or its rows change size outside a push (the dock or
+  // window shrinks, a narrower page rewraps): only a scroll moves it off. `stuckAt`: where it was
+  // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
+  let stuck = true, stuckAt = 0;
+  const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
+  const unmoved = () => stuck && scroll.scrollTop === stuckAt;
+  scroll.addEventListener("scroll", () => { if (scroll.scrollTop !== stuckAt) stick(atFoot()); }, { passive: true });
+  const restick = new ResizeObserver(() => { if (unmoved() && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } });
+  restick.observe(scroll);
+  restick.observe(stream);
 
   // ↓ Jump to latest: over the stream's foot while scrolled away from the newest; nothing moves.
   const latestEl = ctl(el("span", "act latest", "↓ Jump to latest"), "talk:chat-latest");
@@ -1071,7 +1107,8 @@
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
-    const follow = atFoot() && !anchor;
+    // The view shrunk since (no scroll): still following.
+    const follow = (atFoot() || unmoved()) && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
@@ -1124,9 +1161,12 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
+    const anchored = kept && rows.get(anchor.id);
+    if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
+    // A row the user opened stays put: stuck only if it left the view at its very foot.
+    stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
     latest();
     report();
     const serial = patch.serial;
@@ -1181,6 +1221,12 @@
   // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
     trace("p_click", {});
+    const copy = e.target.closest("[data-copy]");
+    if (copy) {
+      const n = copy.dataset.n;
+      post(n == null ? { t: "copy", id: +copy.dataset.id, of: copy.dataset.copy } : { t: "copy", id: +copy.dataset.id, of: "code", n: +n });
+      return;
+    }
     const link = e.target.closest("a[data-link]");
     if (link) {
       e.preventDefault();
