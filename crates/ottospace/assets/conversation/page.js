@@ -1075,7 +1075,18 @@
   let stuck = true, stuckAt = 0;
   const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
   const unmoved = () => stuck && scroll.scrollTop === stuckAt;
-  scroll.addEventListener("scroll", () => { if (scroll.scrollTop !== stuckAt) stick(atFoot()); }, { passive: true });
+  // Only the user's hand (a wheel, a press in the transcript or its bar, a key that scrolls) leaves
+  // the foot; a scroll of the browser's own (a clamp, a reflow) while following goes back to it.
+  let hand = false;
+  const byHand = () => { hand = true; };
+  addEventListener("wheel", byHand, { capture: true, passive: true });
+  scroll.addEventListener("pointerdown", byHand, { capture: true, passive: true });
+  const scrolls = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
+  addEventListener("keydown", e => { if (scrolls.has(e.key)) byHand(); }, { capture: true, passive: true });
+  scroll.addEventListener("scroll", () => {
+    if (scroll.scrollTop === stuckAt) return;
+    if (stuck && !hand && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } else stick(atFoot());
+  }, { passive: true });
   const restick = new ResizeObserver(() => { if (unmoved() && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } });
   restick.observe(scroll);
   restick.observe(stream);
@@ -1091,7 +1102,7 @@
     latestEl.hidden = !away;
     if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
   }
-  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; hand = false; latest(); report(); };
   // Its sneak label, as its press.
   window.chatLatest = toLatest;
   latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
@@ -1163,7 +1174,7 @@
     if ("head" in patch) drawHead(patch.head);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
-    else if (follow) scroll.scrollTop = scroll.scrollHeight;
+    else if (follow) { scroll.scrollTop = scroll.scrollHeight; hand = false; }
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
