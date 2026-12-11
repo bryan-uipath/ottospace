@@ -19092,7 +19092,7 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
 /// box with the model's chip).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_watched_sessions_page_draws_no_empty_composer() {
+fn the_page_draws_no_empty_composer_for_a_watched_session() {
     let Some(bin) = web_bin() else { return };
     let root = support::temp(&format!("ottospace-e2e-watch-page-{}", std::process::id()));
     let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
@@ -19122,13 +19122,13 @@ fn a_watched_sessions_page_draws_no_empty_composer() {
     let row = format!("session:claude:{id}");
     otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
     otto.user_click(at(otto.control(&row), 0.3, 0.3));
-    // The page drew the transcript: its controls are in.
-    otto.wait_for("the page's transcript", |o| {
-        let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
-        (page["ready"] == true && page["controls"].as_u64() > Some(0)).then_some(())
+    // The page on show: the prompt's Copy is the page's own, and from the same read, no composer.
+    let drawn = otto.wait_for("the page's transcript", |o| {
+        let drawn = o.controls();
+        drawn.iter().any(|(id, _)| id.starts_with("chat-copy:")).then_some(drawn)
     });
-    otto.control("talk:talk-watching");
-    assert!(!otto.controls().iter().any(|(id, _)| id == "talk:composer"), "no composer drawn");
+    assert!(drawn.iter().any(|(id, _)| id == "talk:talk-watching"), "the watched banner");
+    assert!(!drawn.iter().any(|(id, _)| id == "talk:composer"), "no composer drawn");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
