@@ -701,7 +701,7 @@ mod tests {
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));
         let after = m.remote_digest();
         let moved: Vec<&str> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|(a, _)| a.0.as_str()).collect();
-        assert_eq!(moved, ["tasks", "cards", "status", "conversation/1", "brief/1"]);
+        assert_eq!(moved, ["tasks", "cards", "status", "agents", "conversation/1", "brief/1"]);
     }
 
     #[test]

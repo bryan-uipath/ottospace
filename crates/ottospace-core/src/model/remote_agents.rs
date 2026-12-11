@@ -2,7 +2,6 @@
 //! transport"): each live agent session the app knows, what it does now, as the code city's icons
 //! say it. Pure: the shell serves it.
 
-
 use serde::Serialize;
 
 use super::Model;
