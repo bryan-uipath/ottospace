@@ -194,7 +194,7 @@ impl Feature {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
             Feature::WebConversation => {
-                "In the web build, a native conversation is drawn by a page of ottospace's own (bundled, no network): its transcript, header, composer and cards. The lite build draws it natively"
+                "In the web build, a native conversation is drawn by a page of ottospace's own (bundled, no network): its transcript, header, composer and cards; and the new-task box, its where and who as one-click rows. The lite build draws it natively"
             }
             Feature::Changes => {
                 "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"

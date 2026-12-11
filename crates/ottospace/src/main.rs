@@ -2304,6 +2304,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.chat_page_heard(window, cx);
+                        this.box_page_heard(window, cx);
                         cx.notify();
                         (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
@@ -2396,6 +2397,7 @@ impl Workspace {
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
         self.chat_page_soon(cx);
+        self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -5276,7 +5278,10 @@ impl Workspace {
                     "picker:>",
                     "picker:@",
                 ];
-                let mut drawn = ids.iter().filter_map(|id| Some((id.to_string(), rect(self.controls.bounds(id)?)))).collect::<BTreeMap<_, _>>();
+                // The page's readout (`chat_page::task_box`): each option drawn, and the worktree toggle.
+                let read = ['#', '>', '@'].into_iter().flat_map(|mark| (0..=ottospace_core::model::pickers::READ_SHOWN + 1).map(move |n| format!("read:{mark}:{n}")));
+                let ids = ids.into_iter().map(str::to_string).chain(read).chain(["pick:worktree".to_string()]);
+                let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
                     drawn.insert("picker-list".into(), rect(self.field.borrow().menu));
@@ -11080,6 +11085,8 @@ impl Render for Workspace {
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();
+        // The new-task box's page (`chat_page::task_box`).
+        self.box_page_sync(cx);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();

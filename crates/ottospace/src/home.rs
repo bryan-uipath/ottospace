@@ -402,7 +402,7 @@ impl Workspace {
                 Some(line) => (line.lines().next().unwrap_or_default().to_string(), theme::TEXT),
                 None => ("What needs doing?".to_string(), theme::MUTED),
             };
-            crate::dialog::panel(theme::BORDER_STRONG)
+            let line = crate::dialog::panel(theme::BORDER_STRONG)
                 .id("place-box")
                 .relative()
                 .p_3()
@@ -414,8 +414,9 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().truncate().text_color(rgb(colour)).child(text))
                 .children(stroke.map(|stroke| crate::keycaps::key_caps(&stroke, held, false)))
                 .child(self.controls.mark("place-box"))
-                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
-                .into_any_element()
+                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
+            // Its page's closed line once that painted (`chat_page::task_box`).
+            self.box_page_or(line, cx)
         } else {
             return None;
         };

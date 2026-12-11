@@ -1757,6 +1757,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
     }))(o.kept_pages, `${at}.kept_pages`),
+    task_box_page: {
+      ...chatPage(o.task_box_page, `${at}.task_box_page`),
+      shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+    },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),

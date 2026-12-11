@@ -31,6 +31,8 @@ use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
+mod task_box;
+
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 // Opened by Chromium's side, a build with `--features web`, alone; and the tests.
@@ -491,6 +493,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => Some(self.drawer.page.borrow_mut()),
             ChatHost::Pane(pane) => RefMut::filter_map(self.drawer.kept.borrow_mut(), |kept| kept.get_mut(&pane)).ok(),
+            ChatHost::Compose => Some(self.drawer.task_box.borrow_mut()),
         }
     }
 
@@ -627,6 +630,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => self.talk_clear(subject),
             ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
+            ChatHost::Compose => true,
         }
     }
 
@@ -636,6 +640,7 @@ impl Workspace {
         let drawn = match host {
             ChatHost::Talk => self.chat_page_heads(subject) && self.chat_page_shown(),
             ChatHost::Pane(_) => self.page_shown(host),
+            ChatHost::Compose => false,
         };
         if !drawn {
             return None;
@@ -804,6 +809,7 @@ impl Workspace {
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
             unread_open,
+            task: None,
         })
     }
 
@@ -1421,6 +1427,24 @@ impl Workspace {
         self.dispatch(Action::FieldEdit { edit }, Origin::User, window, cx);
     }
 
+    /// The page at `host` drew push `serial`: a paint after this shows it.
+    fn page_drew(&self, host: ChatHost, serial: u64) {
+        let Some(mut sent) = self.sent_at(host) else { return };
+        sent.drawn = sent.drawn.max(serial);
+        let said = sent.said.unwrap_or_else(std::time::Instant::now);
+        sent.heard = Some((sent.drawn, said));
+        if sent.echo == Some(serial) {
+            sent.drew = Some(std::time::Instant::now());
+        }
+        // Under the native drawer still: its paint may have come before this, and an idle
+        // page paints no other. One more, so it shows.
+        let covered = serial >= sent.began && sent.painted < sent.began;
+        drop(sent);
+        if covered {
+            self.web.chat_repaint(host);
+        }
+    }
+
     /// One ask of the page's, as the native control's click or key does it.
     fn chat_page_asked(
         &mut self,
@@ -1576,22 +1600,7 @@ impl Workspace {
                     self.copy_untrusted(whole, cx);
                 }
             }
-            Ask::Drew(serial) => {
-                let Some(mut sent) = self.sent_at(host) else { return };
-                sent.drawn = sent.drawn.max(serial);
-                let said = sent.said.unwrap_or_else(std::time::Instant::now);
-                sent.heard = Some((sent.drawn, said));
-                if sent.echo == Some(serial) {
-                    sent.drew = Some(std::time::Instant::now());
-                }
-                // Under the native drawer still: its paint may have come before this, and an idle
-                // page paints no other. One more, so it shows.
-                let covered = serial >= sent.began && sent.painted < sent.began;
-                drop(sent);
-                if covered {
-                    self.web.chat_repaint(host);
-                }
-            }
+            Ask::Drew(serial) => self.page_drew(host, serial),
             Ask::Frames { n, p50, p95, max } => {
                 if let Some(mut sent) = self.sent_at(host) {
                     sent.frames = Some((n, p50, p95, max));
@@ -1621,6 +1630,8 @@ impl Workspace {
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
+            // The new-task box's (`task_box`): a conversation's view has none.
+            Ask::Open | Ask::Pick { .. } | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),

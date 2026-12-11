@@ -829,7 +829,44 @@ pub struct Foot {
     pub unread: Option<(usize, String)>,
     /// Their kinds shown under it: the user's click opened them.
     pub unread_open: bool,
+    /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
+    pub task: Option<TaskBox>,
 }
+
+/// The new-task box as its page draws it: the readout under the field, its tools and chips.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct TaskBox {
+    /// Closed: one line, a click opens it.
+    pub idle: bool,
+    /// Its words over the field: "NEW TASK", a routine's line.
+    pub lines: Vec<String>,
+    pub readout: Option<crate::model::pickers::Readout>,
+    /// This checkout (false) or a new worktree (true), where there is a choice.
+    pub worktree: Option<bool>,
+    /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
+    pub chips: Vec<BoxChip>,
+    /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
+    pub tools: Vec<Tool>,
+    /// What it could not do (a name with no room), in the error colour.
+    pub note: Option<String>,
+    /// The tags the line understands, UTF-16 `[from, to)` and their mark: drawn in its colour.
+    pub tags: Vec<(usize, usize, char)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BoxChip {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tool {
+    pub id: &'static str,
+    pub tip: &'static str,
+}
+
+/// The box's tools a page may draw, by the native button's id.
+pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-editor", "compose-sheet"];
 
 /// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1319,6 +1356,21 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// The new-task box (`TaskBox`): its closed line's click opens it.
+    Open,
+    /// Option `n` of the readout's row `mark`, as drawn: `ComposePick`.
+    Pick {
+        mark: char,
+        n: usize,
+    },
+    /// Row `mark`'s `more ▾`: its picker's list.
+    More(char),
+    /// This checkout or a new worktree, the other.
+    Worktree,
+    /// A tool's click, by its id (`BOX_TOOLS`).
+    Tool(&'static str),
+    /// A chip's ×, by its id.
+    Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -1442,7 +1494,13 @@ impl Ask {
             | Ask::Head(_)
             | Ask::Card { .. }
             | Ask::Question { .. }
-            | Ask::Menu(_) => Reach::Act,
+            | Ask::Menu(_)
+            | Ask::Open
+            | Ask::Pick { .. }
+            | Ask::More(_)
+            | Ask::Worktree
+            | Ask::Tool(_)
+            | Ask::Chip(_) => Reach::Act,
         }
     }
 }
@@ -1585,6 +1643,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
+        }
+        Some(kind @ ("open" | "pick" | "more" | "worktree" | "tool" | "chip")) => {
+            let task = view.foot.as_ref().and_then(|foot| foot.task.as_ref()).ok_or("no new-task box")?;
+            box_ask(kind, &value, task)
         }
         Some("menu") => {
             let menu = view.menu.as_ref().ok_or("no menu")?;
@@ -1740,6 +1802,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
                 }
+                if let Some((foot, task)) = foot.and_then(|foot| Some((foot, foot.task.as_ref()?))) {
+                    return box_control(foot, task, name).then_some(());
+                }
                 // An image chip's ×, by its place, as the native one's (`image_chips`).
                 if let Some(n) = name.strip_prefix("talk-image:") {
                     let n: usize = n.parse().ok()?;
@@ -1825,6 +1890,58 @@ fn card_control(card: &CardView, name: &str) -> bool {
         "chat-deny-note" => card.note.is_none(),
         "deny-note" | "chat-deny-send" => card.note.is_some(),
         _ => false,
+    }
+}
+
+/// An ask of the new-task box's (`kind`), about what `task` shows.
+fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
+    let rows = task.readout.as_ref().map(|r| &r.rows[..]).unwrap_or_default();
+    let row = || -> Result<&crate::model::pickers::ReadRow, String> {
+        let mark = value["mark"].as_str().and_then(|m| m.chars().next()).ok_or("no mark")?;
+        rows.iter().find(|row| row.mark == mark).ok_or_else(|| "no such row".to_string())
+    };
+    match kind {
+        "open" if task.idle => Ok(Ask::Open),
+        "pick" => {
+            let row = row()?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < row.options.len());
+            Ok(Ask::Pick { mark: row.mark, n: n.ok_or("not an option on show")? })
+        }
+        "more" => row().and_then(|row| row.more.then_some(Ask::More(row.mark)).ok_or_else(|| "no list".into())),
+        "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
+        "tool" => {
+            let id = value["id"].as_str().ok_or("no tool")?;
+            let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
+            Ok(Ask::Tool(tool.id))
+        }
+        "chip" => {
+            let id = value["id"].as_str().ok_or("no chip")?;
+            let on = task.chips.iter().any(|chip| chip.id == id);
+            on.then(|| Ask::Chip(id.to_string())).ok_or_else(|| "no such chip".into())
+        }
+        _ => Err(format!("no {kind} on show")),
+    }
+}
+
+/// A control of the new-task box's on show, by its native id (`compose_rects`): the field's,
+/// its tools, the readout's options (`read:<mark>:<n>`) and lists, the chips' ×.
+fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
+    let rows = task.readout.as_ref().map(|r| &r.rows[..]).unwrap_or_default();
+    let row = |mark: &str| rows.iter().find(|row| Some(row.mark) == mark.chars().next() && mark.chars().count() == 1);
+    if let Some(rest) = name.strip_prefix("read:") {
+        let Some((mark, n)) = rest.split_once(':') else { return false };
+        return row(mark).zip(n.parse::<usize>().ok()).is_some_and(|(row, n)| n < row.options.len());
+    }
+    if let Some(mark) = name.strip_prefix("picker:") {
+        return row(mark).is_some_and(|row| row.more);
+    }
+    match name {
+        "new-task-box" | "compose-edge" => true,
+        "place-box" => task.idle,
+        "compose-start" => foot.start.is_some(),
+        "compose-tags" => !rows.is_empty(),
+        "pick:worktree" => task.worktree.is_some(),
+        _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }
 }
 
@@ -2166,6 +2283,61 @@ mod tests {
             ..Default::default()
         });
         view
+    }
+
+    /// The new-task box's asks: only an option, list, tool or chip it drew; none in a conversation.
+    #[test]
+    fn the_new_task_boxs_asks_are_about_what_it_shows() {
+        use crate::model::pickers::{ReadOption, ReadRow, Readout};
+        let option = |name: &str, lit| ReadOption { name: Some(name.into()), lit };
+        let rows = vec![
+            ReadRow {
+                mark: '>',
+                options: vec![option("app", true), ReadOption { name: None, lit: false }],
+                more: true,
+            },
+            ReadRow { mark: '@', options: vec![option("claude", true)], more: false },
+        ];
+        let task = TaskBox {
+            readout: Some(Readout { rows }),
+            worktree: Some(false),
+            chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
+            tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
+            ..Default::default()
+        };
+        let mut view = View::default();
+        view.foot = Some(Foot { start: Some("Start".into()), task: Some(task), ..Default::default() });
+        let asked = |m: Value, view: &View| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.insert("key".into(), json!("box")));
+            ask(&m.to_string(), view, "box")
+        };
+        let asked = |m: Value| asked(m, &view);
+        assert_eq!(asked(json!({"t": "pick", "mark": ">", "n": 1})), Ok(Ask::Pick { mark: '>', n: 1 }));
+        assert!(asked(json!({"t": "pick", "mark": ">", "n": 2})).is_err(), "not drawn");
+        assert!(asked(json!({"t": "pick", "mark": "#", "n": 0})).is_err(), "no project row");
+        assert_eq!(asked(json!({"t": "more", "mark": ">"})), Ok(Ask::More('>')));
+        assert!(asked(json!({"t": "more", "mark": "@"})).is_err(), "all on show");
+        assert_eq!(asked(json!({"t": "worktree"})), Ok(Ask::Worktree));
+        assert_eq!(asked(json!({"t": "tool", "id": "compose-attach"})), Ok(Ask::Tool("compose-attach")));
+        assert!(asked(json!({"t": "tool", "id": "compose-pen"})).is_err(), "not drawn");
+        let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
+        assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
+        assert!(asked(json!({"t": "open"})).is_err(), "open already");
+        assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
+        // Its controls by their native ids; another's refused.
+        let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        for name in ["read:>:1", "picker:>", "pick:worktree", "compose-attach", "compose-start", "compose-folder-clear"]
+        {
+            assert!(rects(name).is_ok(), "{name}");
+        }
+        for name in ["read:>:2", "picker:@", "compose-pen", "place-box", "talk-done"] {
+            assert!(rects(name).is_err(), "{name}");
+        }
+        // A conversation's composer has none of them.
+        view.foot.as_mut().map(|foot| foot.task = None);
+        let m = json!({"t": "pick", "mark": ">", "n": 0, "key": "box"});
+        assert!(ask(&m.to_string(), &view, "box").is_err());
     }
 
     /// The composer's asks: each about what it shows, the draft's places inside its text (UTF-16).
