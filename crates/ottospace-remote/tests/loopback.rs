@@ -35,6 +35,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -228,4 +229,11 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+#[test]
+fn status_is_a_read_stamped_like_the_rest() {
+    let (_server, client, _) = start();
+    assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
+    assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
 }

@@ -11,6 +11,8 @@ use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
 use crate::transcript::{self, Call, Entry, Notice};
 
+mod status;
+
 /// What a device may do. `read`: the views below; `answer`: a question card, or a message to a
 /// task's agent; `start`: a new task, its agent started; `control`: type into a terminal (as
 /// strong as a shell as the user).
@@ -522,7 +524,7 @@ mod tests {
 
     /// A model with task 1, its native agent asking a card of one single-select question (3
     /// options) and one multi-select (2), ticket 7.
-    fn asking() -> Model {
+    pub(super) fn asking() -> Model {
         let mut m = Model::default();
         let id = m.tasks.add("Rebase it".into(), 1, State::Running);
         assert_eq!(id, 1);

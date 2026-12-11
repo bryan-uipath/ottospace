@@ -327,6 +327,7 @@ impl Workspace {
             // The names a new task's `repo` takes, as the box's `>` picker lists them.
             Ask::Tasks => ok(json!({ "tasks": model.remote_tasks(), "repos": model.remote_repos() })),
             Ask::Cards => ok(json!({ "cards": model.remote_cards() })),
+            Ask::Status => ok(json!(model.remote_status(&self.status_usage))),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
@@ -399,6 +400,7 @@ impl Workspace {
     /// The model's topics and each watched terminal's: its output and size.
     fn remote_digest(&self) -> Vec<(String, u64)> {
         let mut digest = self.model.remote_digest();
+        digest.push(self.model.remote_status_topic());
         for pane in self.model.remote_terminals() {
             let Some(terminal) = self.terminals.get(&pane) else { continue };
             let mut hasher = DefaultHasher::new();

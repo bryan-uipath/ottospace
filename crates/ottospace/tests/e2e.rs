@@ -3243,6 +3243,52 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A remote device reads the status roll-up: the bar's counts, the cards waiting and the Mac's
+/// load (made up: a test run samples none). The `status` topic moves with the counts, not by itself.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
+    use ottospace_remote::client::Client;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"restore_layout": false, "features": {"remote": true}, "remote": {"port": port}});
+    let home = user_folder("remote-status", &settings.to_string());
+    let usage = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
+    let otto = Otto::launch_with(
+        "remote-status",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SYSTEM_USAGE", usage)],
+    );
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let get = |path: &str| device.get(path).unwrap();
+
+    let (status, idle) = get("status");
+    assert_eq!(status, 200, "{idle}");
+    assert_eq!(
+        (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),
+        (&json!(0), &json!(0), &json!(0), &json!(0)),
+        "{idle}"
+    );
+    let load = json!({"cpu": 23, "gpu": 8, "memory": 61, "disk": {"free": 412000000000u64, "total": 994000000000u64}});
+    assert_eq!(idle["usage"], load, "{idle}");
+    assert_eq!(device.post("status", &json!({})).unwrap().0, 405);
+
+    // Idle: the topic does not fire by itself.
+    let seq = get("changes?since=0").1["seq"].as_u64().unwrap();
+    let (_, quiet) = get(&format!("changes?since={seq}&wait=3000"));
+    assert!(!quiet["changed"].as_array().unwrap().contains(&json!("status")), "{quiet}");
+
+    // A task that needs the user: the topic moves, the count with it.
+    otto.call(json!({"cmd": "task_add", "title": "fix the login", "state": "needs_you"}));
+    let (_, moved) = get(&format!("changes?since={seq}&wait=10000"));
+    assert!(moved["changed"].as_array().unwrap().contains(&json!("status")), "{moved}");
+    let (_, after) = get("status");
+    assert_eq!(after["needs_you"], 1, "{after}");
+    assert!(!after.to_string().contains("fix the login"), "counts only: {after}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
 /// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
 /// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or
