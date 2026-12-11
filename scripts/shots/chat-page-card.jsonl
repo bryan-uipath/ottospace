@@ -1,0 +1,30 @@
+# The permission card in the page (`web_conversation`, the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.1: an edit asked (`edit`, its
+# change in the card), allowed with a; a push asked, its Deny's words typed in the card (`note`),
+# denied with them, both folded into rows (`answered`); a read outside the session's folders asked, why it asks said (`why`).
+# The stand-in `claude` replays chat-page-card/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login token check >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"settle":1500}
+{"shot":"edit"}
+{"cmd":"key","keys":"a","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"cmd":"key","keys":"p u s h space i t enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"cmd":"key","keys":"m","as":"user"}
+{"cmd":"key","keys":"n o t space y e t space c i space i s space r e d space o n space m a i n","as":"user"}
+{"settle":800}
+{"shot":"note"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":800}
+{"shot":"answered"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"settle":800}
+{"shot":"why"}

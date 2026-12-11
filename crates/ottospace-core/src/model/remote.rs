@@ -555,6 +555,7 @@ mod tests {
             claim: transcript::Text::default(),
             expanded: false,
             ask: form,
+            asked: None,
         });
         m.chats.push(chat);
         m

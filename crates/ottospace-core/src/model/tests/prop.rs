@@ -7077,6 +7077,15 @@ impl Run {
                         "{origin:?} stops the agent of {task:?}, or none runs"
                     );
                 }
+                // A model the user picked mid-turn, switched at its turn's end.
+                Effect::AgentSetModel { task, model } if !user => {
+                    let waited =
+                        chats_before.iter().any(|c| c.subject == *task && c.model_next.as_ref() == Some(model));
+                    ensure!(
+                        waited && matches!(action, Action::AgentEvents { .. }) && m.agent_runs(task),
+                        "{origin:?}'s {action:?} switched {task:?} to {model}: no pick waited"
+                    );
+                }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
                 | Effect::AgentSendWith { task, .. }

@@ -89,9 +89,12 @@ pub fn is_key(key: &str, mods: crate::keys::Mods) -> bool {
 }
 
 impl Model {
-    /// True if the conversation offers a btw: its agent runs here, natively, and its runner takes
-    /// side questions. Never for a watched one, nor a runner whose spec says no (Codex).
+    /// True if the conversation offers a btw: `side_questions` on, its agent runs here, natively,
+    /// and its runner takes side questions. Never for a watched one, nor a runner whose spec says no (Codex).
     pub fn btw_offered(&self, subject: &Subject) -> bool {
+        if !self.features.on(crate::features::Feature::SideQuestions) {
+            return false;
+        }
         let runs = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
         runs && self.runner_of(subject).is_some_and(|runner| runner.spec().structured.side_question)
     }
@@ -455,6 +458,20 @@ mod tests {
     fn nothing_is_offered_for_a_codex_task() {
         let (mut m, one) = live(Some("codex"));
         assert!(!m.btw_offered(&one));
+        m.update(Action::BtwOpen);
+        assert!(m.shown_btw().is_none());
+    }
+
+    /// `side_questions` off: no btw offered, ⌘⇧K opens none, and an open column closes.
+    #[test]
+    fn side_questions_off_offers_no_btw_and_closes_an_open_one() {
+        let (mut m, one) = live(None);
+        m.update(Action::BtwOpen);
+        assert!(m.shown_btw().is_some());
+        let off = crate::features::Features::all().with(crate::features::Feature::SideQuestions, false);
+        m.update(Action::SetFeatures { features: off });
+        assert!(!m.btw_offered(&one) && m.shown_btw().is_none() && !m.btw_typing());
+        assert_eq!(m.disabled(&Action::BtwOpen), Some(crate::features::Feature::SideQuestions));
         m.update(Action::BtwOpen);
         assert!(m.shown_btw().is_none());
     }

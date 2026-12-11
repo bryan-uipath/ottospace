@@ -110,7 +110,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
 2. **Slice 2:** the composer, queue, brief and suggested reply in the page; edit diffs and local image thumbnails in the transcript. The composer keeps the
    mockup's glowing block caret (a caret element of its own, not the system's) and its cyan glow
    ring. Then the acceptance criteria below, then the flag on by default.
-3. **Then:** the cards (allow/deny, questions), btw, the switcher; the lite build removed.
+3. **Then:** the cards (allow/deny, questions), the switcher; the lite build removed. btw is not
+   ported: it is behind `side_questions`, off (Bryan, 2026-12-10), native only.
 
 ## Slice 2 as built
 
@@ -122,9 +123,30 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   is no focus handoff, so no keystroke can be lost on one.
 - **The foot** (`chat_page::Foot`): the draft, placeholder, ghost suggestion, hint, chips, queue
   (Send now only with `queue_sends`), brief readout (`Brief`: ready, pending, stale with its age,
-  failed), image chips, model chip, mic, btw, Start/Resume, the done offer and unread count. Every
+  failed), image chips, model chip, mic, Start/Resume, the done offer and unread count. Every
   ask about it is checked against what it shows (`ask`).
-- A waiting card (permission, question) keeps the native composer under the page; btw stays native.
+- **The permission card** (`chat_page::CardView`, mockup §8.1) docks over the page's composer,
+  which stays the page's while it waits. ↵ does
+  nothing on it (an Allow is never a reflex); `a`, `d`, `s`, `m` stay; Esc never denies. Deny with
+  a message is typed in the card (`Chat::note`), the composer's draft untouched. "Why it asks"
+  shows only what ottospace knows: a path outside the session's folders, or the same request
+  allowed earlier in the task; else no line. No "Allow always". A click is `Ask::Card`, checked
+  against the card on show (its ticket, a button it shows) and dispatched as the user's.
+- **The question card** (`chat_page::AskView`, mockup §8.2) docks there too. One question: no
+  tabs, no Review, Submit in place of Next. The recommended option is drawn without its
+  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone on it
+  sends nothing until the user moves (never one ↵ from a reflex). The answer still goes back with
+  the label as the agent wrote it. A click is `Ask::Question`: a row of the tab on show, a tab,
+  Next/Submit or Decline all, checked against the card on show and dispatched as `TalkAsk`, the
+  user's. On Other… the row is the field: letters type.
+- **An edit's change** is drawn from the card's own request (the payload Allow approves), and only
+  when it says all of it (Edit, MultiEdit, Write; no other field; plain text; nothing cut);
+  else the whole request is. The request scrolls in a bounded box: the buttons stay in view.
+- **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words),
+  Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent
+  took back while its turn runs is drawn stale (dashed, dim, one line),
+  a Withdrawn row at the turn's end.
+- The page has no btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
   (`Sent::shown`).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
@@ -252,7 +274,7 @@ Each with a test that fails when it does not hold.
 |---|---|
 | Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
-| Stick to the bottom while streaming; no jump when a group opens | e2e: a row's rect before and after |
+| Stick to the bottom while streaming; no jump when a group opens | `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`: the newest row drawn over the composer; scrolled up, a row's rect unchanged as rows come; an opened row's and group's head's before and after. Done |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
@@ -270,20 +292,20 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | Native | What | Slice | Test |
 |---|---|---|---|
 | `chat-group:<k>:<id>` | open a tool group | 1 | `the_conversation_page_draws_its_groups_and_the_users_click_opens_one` |
-| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; e2e to add |
-| `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy) | e2e to add |
-| `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | e2e to add |
-| `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
-| `chat-stop` | stop the turn | 2 | e2e |
-| `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-details`, `chat-card-payload` | permission card | 3 | e2e |
-| `chat-ask*` (rows, tabs, send, decline, show all) | question card | 3 | e2e |
+| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`, `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output` |
+| `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy: a message's Copy and Copy as Markdown, a code block's Copy, `chat-code-copy:<k>:<id>:<n>` by its place, lit while hovered; `Ask::Copy`, the shell copying its own text) | `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; `chat_page` unit tests |
+| `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | `chat-io-copy:` (an open call's input and output): `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; a diff has no Copy, natively neither |
+| `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | done: notes, dividers and unread drawn (`rows.notes`, `rows.dividers`, `foot.unread`; a click lists unread kinds), `chat-latest` over the stream while scrolled away (nothing moves) | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |
+| `chat-stop` | stop the turn | done | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |
+| `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-card-payload`, `deny-note`, `chat-deny-send` | permission card | 3, done (`chat-details` to add) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
+| `chat-ask*` (rows, tabs, send, decline), `ask-other` | question card | 3, done | `the_page_draws_the_question_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |
 | `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:` with thumbnails, `talk-start` done; attach, editor to add (no folder: the header shows it) | `the_page_composer_types_queues_and_sends_now`, `an_image_pasted_into_the_page_composer_shows_its_thumbnail` |
-| `talk-model`, mode and effort pickers | model, mode, effort | 2: model chip done (its picker native); mode, effort to add | `chat_page::ask` unit tests; e2e to add |
+| `talk-model`, `row-menu:N`; mode and effort pickers | model, mode, effort | 3: model menu in the page done (a pick mid-turn waits for the turn's end, the menu says so); mode, effort not built (no switch the app makes yet) | `the_page_model_menu_switches_from_the_next_turn`; `chat_page` and `model::chat` unit tests |
 | `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
 | `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
-| `btw`, `chat-btw`, `btw-*` | by the way | 3 | e2e |
+| `btw`, `chat-btw`, `btw-*` | by the way | not ported: `side_questions` flag, off; native | `without_side_questions_the_composer_offers_no_btw` |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 
@@ -298,8 +320,8 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | esc | leave, or stop the turn while one runs | 2, native key | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌃G | draft in the editor (`EditorOpen`) | 2, native key; the page's composer says the editor has it | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
-| a, d, s, m on a card | allow, deny, show all, deny with a message | 3 | e2e |
-| ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
+| a, d, s, m on a card | allow, deny, show all, deny with a message | 3, done (permission card) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does` |
+| ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3, done, native keys | `the_page_draws_the_question_card_and_answers_it_as_the_user_does` |
 | Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | ⌘ anything else | goes on to its binding | 2, native key | ⌘/: `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 
