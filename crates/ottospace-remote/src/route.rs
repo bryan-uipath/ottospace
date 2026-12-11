@@ -12,6 +12,10 @@ pub enum Route {
     Tasks,
     /// `GET cards`: the question cards waiting, in ⌘J's order.
     Cards,
+    /// `GET prs`: each listed repository's pull requests, as the app last read them.
+    Prs,
+    /// `GET agents`: each live agent session, what it does now.
+    Agents,
     /// `GET tasks/<id>/conversation`.
     Conversation(u32),
     /// `GET tasks/<id>/workspace`: its panes and their tabs, a terminal's screen in each.
@@ -20,6 +24,10 @@ pub enum Route {
     City(u32),
     /// `GET terminals/<pane>`: one terminal's screen.
     Terminal(u32),
+    /// `GET tasks/<id>/changes`: the files its checkout changed from its base.
+    TaskChanges(u32),
+    /// `GET tasks/<id>/changes/file?path=<percent-encoded>`: one changed file's diff.
+    TaskChangesFile { task: u32, path: String },
     /// `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`: the topics changed after `since`, once
     /// one has (or `wait` passed).
     Changes { since: u64, wait_ms: u64, epoch: Option<String> },
@@ -34,6 +42,10 @@ pub enum Route {
     Message { task: u32 },
     /// `POST tasks` `{"text": "fix the login", "repo": "app"}`: a new task, as the new-task box files it.
     NewTask,
+    /// `GET status`: the status bar's counts, the cards waiting and the Mac's load.
+    Status,
+    /// `GET tasks/<id>/brief`: its summarized name, needs line and brief.
+    Brief(u32),
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
     /// without one a new task. A `task` that is not one id is 400: never a new task by mistake.
     Voice { task: Option<u32> },
@@ -58,16 +70,26 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["tasks"] if method == "POST" => (Route::NewTask, true),
         ["tasks"] => (Route::Tasks, false),
         ["cards"] => (Route::Cards, false),
+        ["prs"] => (Route::Prs, false),
+        ["agents"] => (Route::Agents, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["tasks", task, "city"] => (Route::City(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
+        ["tasks", task, "brief"] => (Route::Brief(id(task)?), false),
+        ["tasks", task, "changes"] => (Route::TaskChanges(id(task)?), false),
+        ["tasks", task, "changes", "file"] => {
+            let task = id(task)?;
+            let path = decode(param("path").ok_or(400u16)?).ok_or(400u16)?;
+            (Route::TaskChangesFile { task, path }, false)
+        }
         ["changes"] => {
             let (since, wait) = (number("since")?.unwrap_or(0), number("wait")?.unwrap_or(0));
             let epoch = param("epoch").map(String::from);
             (Route::Changes { since, wait_ms: wait.min(MAX_WAIT_MS), epoch }, false)
         }
         ["events"] => (Route::Events { since: number("since")?, epoch: param("epoch").map(String::from) }, false),
+        ["status"] => (Route::Status, false),
         ["cards", task, "answer"] => (Route::Answer { task: id(task)? }, true),
         ["terminals", pane, "input"] => (Route::Input { pane: id(pane)? }, true),
         ["tasks", task, "message"] => (Route::Message { task: id(task)? }, true),
@@ -90,6 +112,24 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
     }
 }
 
+/// `%xx` decoded, as UTF-8; `+` a space, as a form encoder writes one (a `+` is `%2B`). `None`: a
+/// broken escape, or not UTF-8.
+fn decode(text: &str) -> Option<String> {
+    let (raw, mut bytes, mut at) = (text.as_bytes(), Vec::new(), 0);
+    while at < raw.len() {
+        if raw[at] == b'%' {
+            // Two hex digits: `from_str_radix` alone would take `%+A`.
+            let hex = raw.get(at + 1..at + 3).filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))?;
+            bytes.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            at += 3;
+        } else {
+            bytes.push(if raw[at] == b'+' { b' ' } else { raw[at] });
+            at += 1;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// Equal, in a time that does not depend on where they differ.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
@@ -105,6 +145,8 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/machine"), Ok(Route::Machine));
         assert_eq!(r("GET", "/v1/tok/tasks"), Ok(Route::Tasks));
         assert_eq!(r("GET", "/v1/tok/cards"), Ok(Route::Cards));
+        assert_eq!(r("GET", "/v1/tok/prs"), Ok(Route::Prs));
+        assert_eq!(r("GET", "/v1/tok/agents"), Ok(Route::Agents));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
         assert_eq!(r("GET", "/v1/tok/terminals/5"), Ok(Route::Terminal(5)));
@@ -119,12 +161,25 @@ mod tests {
             r("GET", "/v1/tok/events?since=4&epoch=e1"),
             Ok(Route::Events { since: Some(4), epoch: Some("e1".into()) })
         );
+        assert_eq!(r("GET", "/v1/tok/status"), Ok(Route::Status));
+        assert_eq!(r("POST", "/v1/tok/status"), Err(405));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/changes"), Ok(Route::TaskChanges(3)));
+        assert_eq!(
+            r("GET", "/v1/tok/tasks/3/changes/file?path=src%2Fa%20b+c%2B%C3%A9.rs"),
+            Ok(Route::TaskChangesFile { task: 3, path: "src/a b c+\u{e9}.rs".into() })
+        );
+        // Decoded as given: the shell finds only a listed path (`../x` there is 404).
+        assert_eq!(
+            r("GET", "/v1/tok/tasks/3/changes/file?path=..%2Fx"),
+            Ok(Route::TaskChangesFile { task: 3, path: "../x".into() })
+        );
         assert_eq!(r("POST", "/v1/tok/cards/3/answer"), Ok(Route::Answer { task: 3 }));
         assert_eq!(r("POST", "/v1/tok/terminals/5/input"), Ok(Route::Input { pane: 5 }));
         assert_eq!(r("POST", "/v1/tok/tasks/3/message"), Ok(Route::Message { task: 3 }));
         assert_eq!(r("POST", "/v1/tok/tasks"), Ok(Route::NewTask));
         assert_eq!(r("POST", "/v1/tok/voice"), Ok(Route::Voice { task: None }));
         assert_eq!(r("POST", "/v1/tok/voice?task=4"), Ok(Route::Voice { task: Some(4) }));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/brief"), Ok(Route::Brief(3)));
     }
 
     #[test]
@@ -148,5 +203,17 @@ mod tests {
         assert_eq!(route("GET", "/v1/tok/events?since=x", "tok"), Err(400));
         assert_eq!(route("GET", "/v1/tok/cards/3/answer", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));
+        assert_eq!(route("POST", "/v1/tok/prs", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/nope/prs", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/tasks/3/brief", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/tasks/x/brief", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/agents", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/agents/1", "tok"), Err(404));
+        // A file's path: given, its escapes whole, UTF-8.
+        for bad in ["", "?path=a%2", "?path=a%zz", "?path=a%+A", "?path=%ff", "?other=a"] {
+            assert_eq!(route("GET", &format!("/v1/tok/tasks/3/changes/file{bad}"), "tok"), Err(400), "{bad}");
+        }
+        assert_eq!(route("GET", "/v1/tok/tasks/x/changes/file?path=a", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/tasks/3/changes", "tok"), Err(405));
     }
 }

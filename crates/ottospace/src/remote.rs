@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
+mod changes;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
@@ -36,6 +37,8 @@ pub(crate) struct Listener {
     read: Option<(Instant, Vec<SocketAddr>)>,
     /// New tasks waiting on the tags reader (`Ask::NewTask`): its call number, and the device's call.
     filing: Vec<(u64, Call)>,
+    /// The tasks whose changes a device read (`changes`).
+    changes: changes::Watch,
 }
 
 struct Running {
@@ -174,6 +177,7 @@ impl Listener {
         let Some(remote) = wanted else {
             (self.running, self.failed, self.read) = (None, None, None);
             self.filing.clear();
+            self.changes = Default::default();
             return;
         };
         let stale = self.read.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY);
@@ -320,6 +324,7 @@ impl Workspace {
         for call in calls.into_iter().filter(|call| !call.expired()) {
             match call.ask {
                 Ask::NewTask { .. } => self.remote_file(call),
+                Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => self.remote_changes(call),
                 ask => {
                     let reply = self.remote_reply(ask, window, cx);
                     self.remote.answer(&call.reply, reply);
@@ -388,6 +393,10 @@ impl Workspace {
             // The names a new task's `repo` takes, as the box's `>` picker lists them.
             Ask::Tasks => ok(json!({ "tasks": model.remote_tasks(), "repos": model.remote_repos() })),
             Ask::Cards => ok(json!({ "cards": model.remote_cards() })),
+            Ask::Status => ok(json!(model.remote_status(&self.status_usage))),
+            // As read for the Repos section: the device's read runs no gh.
+            Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
+            Ask::Agents => ok(json!({ "agents": model.remote_agents() })),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
@@ -443,6 +452,11 @@ impl Workspace {
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
+            Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => said(500, "changes are read by `remote_changes`"),
+            Ask::Observe => Reply::Digest(self.remote_digest()),
+            Ask::Brief(task) => {
+                model.remote_brief(task, crate::now_ms()).map_or(refused(Refused::NotFound), |b| ok(json!(b)))
+            }
         }
     }
 
@@ -471,6 +485,7 @@ impl Workspace {
     /// The model's topics and each watched terminal's: its output and size.
     fn remote_digest(&self) -> Vec<(String, u64)> {
         let mut digest = self.model.remote_digest();
+        digest.extend(self.remote_changes_digest());
         for pane in self.model.remote_terminals() {
             let Some(terminal) = self.terminals.get(&pane) else { continue };
             let mut hasher = DefaultHasher::new();

@@ -27,6 +27,8 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Machine => Reply::Json(200, json!({ "grants": { "read": true, "answer": true, "control": true } })),
         Ask::Tasks => Reply::Json(200, json!({ "tasks": [{ "id": 1, "version": shell.tasks }] })),
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
+        Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
+        Ask::Agents => Reply::Json(200, json!({ "agents": [{ "task": 1, "state": "working" }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
         Ask::City(1) => Reply::Json(200, json!({ "task": 1, "ready": true, "boxes": [] })),
@@ -37,6 +39,8 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
+        Ask::Brief(1) => Reply::Json(200, json!({ "task": 1, "needs": "Choose: merge or wait", "summary": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -84,6 +88,8 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
     for (path, key) in [
         ("tasks", "tasks"),
         ("cards", "cards"),
+        ("prs", "repos"),
+        ("agents", "agents"),
         ("tasks/1/conversation", "entries"),
         ("tasks/1/workspace", "panes"),
         ("tasks/1/city", "boxes"),
@@ -129,6 +135,17 @@ fn a_message_and_a_new_task_reach_the_shell() {
     let sent = shell.lock().unwrap().sent.clone();
     assert!(sent.contains(&Ask::Message { task: 1, text: "go on".into() }));
     assert!(sent.contains(&Ask::NewTask { text: "fix it".into(), repo: Some("app".into()) }));
+}
+
+#[test]
+fn a_tasks_changes_and_a_files_diff_reach_the_shell_its_path_decoded() {
+    let (_server, client, shell) = start();
+    assert_eq!(client.get("tasks/1/changes").unwrap().0, 404, "the made-up shell has none");
+    assert_eq!(client.get("tasks/1/changes/file?path=src%2Fa%20b.rs").unwrap().0, 404);
+    assert_eq!(client.get("tasks/1/changes/file").unwrap().0, 400);
+    let sent = shell.lock().unwrap().sent.clone();
+    assert!(sent.contains(&Ask::TaskChanges(1)));
+    assert!(sent.contains(&Ask::TaskChangesFile { task: 1, path: "src/a b.rs".into() }));
 }
 
 #[test]
@@ -245,6 +262,23 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+#[test]
+fn status_is_a_read_stamped_like_the_rest() {
+    let (_server, client, _) = start();
+    assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
+    assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
+}
+
+#[test]
+fn a_tasks_brief_is_read_as_the_shell_holds_it() {
+    let (_server, client, shell) = start();
+    let (status, body) = client.get("tasks/1/brief").unwrap();
+    assert_eq!((status, &body["needs"], &body["epoch"]), (200, &json!("Choose: merge or wait"), &json!("e1")));
+    assert_eq!(client.get("tasks/9/brief").unwrap().0, 404);
+    assert_eq!(client.post("tasks/1/brief", &json!({})).unwrap().0, 405);
+    assert!(shell.lock().unwrap().sent.contains(&Ask::Brief(1)));
 }
 
 /// `request` as it is written, and the reply's status line.

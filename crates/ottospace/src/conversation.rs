@@ -1166,7 +1166,7 @@ impl Workspace {
             let rows = self.page_stop_body(None, stop, cx);
             return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
         }
-        // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
+        // The page draws the transcript and its working line (the web build); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);
             // The page draws the composer too (slice 2): what docks on it, the offer line, the

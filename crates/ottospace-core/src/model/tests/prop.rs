@@ -11063,7 +11063,8 @@ fn seed_1254_the_users_talk_toggle_shows_the_transcripts_tab() {
             images: true,
         }
         .into(),
-        Action::Fill { pane: 5, kind: Kind::File { path: "/w/app/README.md".into() } }.into(),
+        Action::Fill { pane: 5, kind: Kind::Terminal }.into(),
+        by(Origin::System, Action::ListenFixture),
         Action::ListenToggle { id: "\"@".into(), at: 200000000 }.into(),
         by(Origin::System, Action::Focus { pane: 2 }),
         Action::TalkToggle.into(),
@@ -11217,9 +11218,10 @@ fn seed_4049_no_pane_is_dropped_out_of_a_closing_workspace() {
 /// 23315). Time ends one, as a slot's (seed 3520).
 #[test]
 fn seed_54461_a_closed_workspace_ending_ends_its_panes_transcript() {
-    let readme = Kind::File { path: "/w/app/README.md".into() };
+    let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
     replay(&[
-        by(Origin::System, Action::Open { kind: readme, axis: Axis::Right, beside: Some(7) }),
+        by(Origin::System, Action::Open { kind: app, axis: Axis::Right, beside: Some(7) }),
+        by(Origin::System, Action::ListenFixture),
         Action::ListenToggle { id: "t1".into(), at: 6000 }.into(),
         Action::SpaceHide { index: None }.into(),
         by(Origin::Socket, Action::Tick { now: u64::MAX }),
@@ -12212,7 +12214,8 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
 #[test]
 fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript() {
     replay(&[
-        Action::Open { kind: Kind::File { path: "/w/app/README.md".into() }, axis: Axis::Down, beside: None }.sent_by(Origin::Socket),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Down, beside: None }.sent_by(Origin::Socket),
+        by(Origin::System, Action::ListenFixture),
         Action::TaskFromLine { line: "deploy\t>Ottospace\t#x/pİ/".into(), known: Known { names: Names { agents: vec![], skills: vec!["code-review".into(), "$s\u{202e}abc\u{1b}[31m\u{1b}[31m".into()] }, paths: vec![], entries: vec!["qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(), "".into(), "/src/".into()] }, open: true }.sent_by(Origin::User),
         Action::ListenToggle { id: "t2".into(), at: 60000 }.sent_by(Origin::User),
         Action::LeaveList.sent_by(Origin::User),
@@ -12678,8 +12681,8 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
 #[test]
 fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
     replay(&[
-        set_features(&["ax_mode", "task_names", "pane_tabs", "skills", "web_conversation"]).sent_by(Origin::System),
-        set_features(&["place_box", "task_names", "suggested_reply", "web_conversation"]).sent_by(Origin::System),
+        set_features(&["ax_mode", "task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
+        set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }

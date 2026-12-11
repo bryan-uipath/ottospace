@@ -12,11 +12,12 @@ impl Model {
     pub fn listen_refusal(&self, pane: Option<PaneId>) -> Option<&'static str> {
         let kind = pane.and_then(|pane| self.pane(pane)).map(|pane| &pane.kind);
         let (fixture, available) = (self.listen.fixture, self.listen.available);
+        // Only a hosted app's window plays sound: a conversation, page or file pane never offers.
         match kind {
-            None | Some(Kind::Empty | Kind::Decision) => Some(listen::FOCUS_APP),
-            Some(Kind::Terminal) if !fixture => Some(listen::FOCUS_APP),
             Some(Kind::App { .. }) if !fixture && !available => Some(listen::NO_SOURCE),
-            Some(_) => None,
+            Some(Kind::App { .. }) => None,
+            Some(Kind::Terminal) if fixture => None,
+            _ => Some(listen::FOCUS_APP),
         }
     }
 
@@ -491,6 +492,18 @@ mod tests {
         m.update(Action::ListenAvailable { on: false }.sent_by(Origin::System));
         m.update(Action::ListenFixture.sent_by(Origin::System));
         assert!(m.listen_offered(1) && m.listen_offered(2));
+    }
+
+    #[test]
+    fn only_an_app_pane_offers_transcribe() {
+        let mut m = Model::default();
+        m.update(Action::ListenAvailable { on: true }.sent_by(Origin::System));
+        let file = Kind::File { path: "/tmp/a.md".into() };
+        m.update(Action::Open { kind: file, axis: Axis::Right, beside: None });
+        let app = Kind::App { window: 7, title: "Call".into(), bundle: None, name: "Zoom".into() };
+        m.update(Action::Open { kind: app, axis: Axis::Right, beside: None });
+        assert!(!m.listen_offered(1) && m.listen_offered(2));
+        assert_eq!(m.update(start(1)), [Effect::Notice { text: listen::FOCUS_APP.into() }]);
     }
 
     #[test]
