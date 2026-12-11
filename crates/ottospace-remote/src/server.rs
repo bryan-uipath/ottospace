@@ -54,6 +54,8 @@ pub enum Ask {
         text: String,
         repo: Option<String>,
     },
+    /// A task's summarized name, needs line and brief.
+    Brief(u32),
     /// The digest now (`Feed::observe`).
     Observe,
 }
@@ -424,6 +426,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Events { .. } => http::error(426),
         // Served by `voice`, its body not JSON.
         Route::Voice { .. } => http::error(400),
+        Route::Brief(task) => read(Ask::Brief(task)),
     }
 }
 

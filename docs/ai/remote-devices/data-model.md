@@ -10,6 +10,7 @@ that adds an entity adds its section here, in the same pull request.
 Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
+      ├─ Brief           (1: its summarized name, needs line and brief; fields null until summarized)
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
 Status                   (counts only: the status bar's agents, the cards, the Mac's load)
@@ -52,6 +53,7 @@ Repository ── PullRequest ── worktree, Task   (where the app links them)
 | `runner` | string or null | `claude`, `codex`: who runs or would run it |
 | `doing` | string or null | What its agent does now: the call it waits on, `Working`, or null while no turn runs |
 | `card` | number or null | The ticket of the card it waits on |
+| `needs` | bool | A needs line shows: its words are in its Brief |
 
 Writes:
 
@@ -137,6 +139,24 @@ An entry, by `kind`:
 | `note` | `text` |
 | `notice` | `notice` |
 
+## Brief
+
+`GET tasks/<id>/brief`. Topic: `brief/<task>` (not its `age_ms`), for a task in the inbox: any other
+task's brief (a snoozed one's) is read, with no topic. What the summarizer said, as the
+app holds it: the read never asks it. Unknown task: `404`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task`, `title` | | The task and its title as typed |
+| `name` | string or null | A few words for a long title (`task_names` flag). Null: not named |
+| `needs` | string or null | What its agent's last reply needs from the user, one line, while it needs you |
+| `summary` | object or null | Its brief's row (`task_summaries` flag), while it needs you for a reply |
+| `summary.state` | string | `pending` (asked, or about to be), `ready`, `failed` (none will come) |
+| `summary.brief` | object or null | `status`, `next`, `needs_you` (string or null), `artifacts[]`, `reply` (string or null), `choices[]`, `recommended` (number or null). While `pending`, the previous reply's, if any |
+| `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, or a stale brief: shown as text) |
+| `summary.stale` | bool | `brief` is the previous reply's; the next is on its way |
+| `summary.age_ms` | number or null | How long ago `brief` was read, at this reply |
+
 ## Workspace, pane, tab
 
 `GET tasks/<id>/workspace`. Topic: `workspace/<task>`.
@@ -195,7 +215,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.

@@ -605,6 +605,9 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
 - Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
   line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
+- A task's summarized name, needs line and brief, which the state gives only as whether they
+  show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
+  summarizer.
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
@@ -627,6 +630,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
+| `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
 | `GET events?since=<seq>&epoch=<epoch>` | The WebSocket (`Upgrade: websocket`): after `hello`, the topics changed after `since` |
 | `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
@@ -638,7 +642,7 @@ says its `text` beside the error, so the device keeps the words.
 ```
 GET tasks
 {"tasks":[{"id":1,"title":"fix the login","group":"needs_you","state":"needs_you","priority":3,
-  "project":null,"repo":null,"agent":null,"runner":"claude","doing":"Bash","card":7}],
+  "project":null,"repo":null,"agent":null,"runner":"claude","doing":"Bash","card":7,"needs":false}],
  "repos":["app","web"],"seq":4,"epoch":"cbc020ff5f5a90d7"}
 
 GET cards
@@ -684,6 +688,13 @@ POST voice          (no task: a new one)
 POST voice?task=9   (heard, then refused)
 {"error":"not found","text":"check the logs"}
 
+GET tasks/1/brief   (a field null: the summarizer has not run, or its flag is off)
+{"task":1,"title":"fix the login","name":"Login","needs":"Choose: merge #12 or wait",
+ "summary":{"state":"ready","stale":false,"age_ms":4200,"brief":{"status":"Fix done",
+   "next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{"kind":"pr",
+   "label":"#12","url":"https://github.com/o/r/pull/12"}],"reply":null,"choices":[],
+   "recommended":null}},"seq":4,"epoch":"..."}
+
 GET tasks/1/workspace
 {"task":1,"name":"fix the login","focused":3,"panes":[
   {"shown":2,"tabs":[{"id":2,"kind":"conversation","title":"fix the login","task":1}]},
@@ -709,7 +720,7 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle

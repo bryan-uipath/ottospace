@@ -3496,6 +3496,86 @@ fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Remote devices read a task's brief: its summarized name, then its brief on its way, then read,
+/// its needs line with it, the feed saying `brief/<task>`. Reading never asks the summarizer.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130009""#;
+    const PR: &str = "https://github.com/made-up/app/pull/12";
+    let reply = format!("Done with the made-up fix in {PR}. Shall I merge it, or wait for review?");
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("remote-brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    settings["remote"] = json!({"port": port});
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // Stand-ins: a name for a title; a brief, once `go` is there (30 s at most), each call kept.
+    let (given, name, brief, go) = (root.join("given"), root.join("name"), root.join("brief"), root.join("go"));
+    std::fs::write(&name, "#!/bin/sh\ncat > /dev/null\necho 'Login drops session'\n").unwrap();
+    let answer = format!(
+        r##"{{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}}]}}"##
+    );
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
+        given.display(),
+        go.display()
+    );
+    std::fs::write(&brief, body).unwrap();
+    for program in [&name, &brief] {
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.push(("OTTOSPACE_FEATURES".into(), "remote,task_names,task_summaries".into()));
+    env.push(("OTTOSPACE_SUMMARIZE".into(), name.to_str().unwrap().into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("remote-brief", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "find why the made-up login form drops its session >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let read = || device.get("tasks/1/brief").unwrap();
+    let row = || device.get("tasks").unwrap().1["tasks"][0].clone();
+
+    // Named once its row shows; no reply yet: no line, no brief.
+    let named = otto.wait_for("the name", |_| Some(read()).filter(|(_, b)| b["name"] == "Login drops session"));
+    assert_eq!((named.0, &named.1["needs"], &named.1["summary"]), (200, &Value::Null, &Value::Null), "{}", named.1);
+    // Its reply: the brief on its way.
+    otto.start_task(1);
+    let (_, pending) =
+        otto.wait_for("the brief on its way", |_| Some(read()).filter(|(_, b)| b["summary"]["state"] == "pending"));
+    assert_eq!((&pending["summary"]["brief"], &pending["needs"]), (&Value::Null, &Value::Null), "{pending}");
+    assert_eq!(row()["needs"], false);
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    std::fs::write(&go, "").unwrap();
+    let (_, ready) = otto.wait_for("the brief", |_| Some(read()).filter(|(_, b)| b["summary"]["state"] == "ready"));
+    println!("GET tasks/1/brief\n{ready}");
+    assert_eq!(ready["needs"], "Choose: merge #12 or wait", "{ready}");
+    let summary = &ready["summary"];
+    assert_eq!((&summary["stale"], &summary["brief"]["status"]), (&json!(false), &json!("Made-up fix done")));
+    assert_eq!(summary["brief"]["artifacts"], json!([{"kind": "pr", "label": "#12", "url": PR}]));
+    assert!(summary["age_ms"].is_u64(), "{summary}");
+    assert_eq!(row()["needs"], true);
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("brief/1")), "{changes}");
+    // Read again and again: asked once, by the reply alone.
+    for _ in 0..3 {
+        read();
+    }
+    assert_eq!(std::fs::read_to_string(&given).unwrap().matches("<task>").count(), 1);
+    assert_eq!(device.get("tasks/999/brief").unwrap().0, 404);
+    assert_eq!(device.post("tasks/1/brief", &json!({})).unwrap().0, 405);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A done task's row offers Clear alone: the user's click takes it off the list and Undo puts it
 /// back; a client's is refused. Each heading's fold mark, name and count share one middle.
 #[test]

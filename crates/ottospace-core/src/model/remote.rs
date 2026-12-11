@@ -99,6 +99,8 @@ pub struct TaskRow {
     pub doing: Option<String>,
     /// The ticket of the question card it waits on, if one.
     pub card: Option<u64>,
+    /// A needs line shows: `GET tasks/<id>/brief` gives its words.
+    pub needs: bool,
 }
 
 /// A question card, with its questions: what a device answers.
@@ -236,7 +238,7 @@ pub fn tone(rgb: u32) -> &'static str {
     }
 }
 
-fn hash(value: &impl Serialize) -> u64 {
+pub(super) fn hash(value: &impl Serialize) -> u64 {
     let mut hasher = DefaultHasher::new();
     serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
     hasher.finish()
@@ -279,6 +281,7 @@ impl Model {
             runner: self.runner_of(&Subject::Task(task.id)).map(|runner| runner.name().to_string()),
             doing: self.remote_doing(task.id),
             card: self.remote_card(task.id),
+            needs: self.needs_line(task.id).is_some(),
         };
         self.task_inbox().into_iter().map(row).collect()
     }
@@ -429,6 +432,7 @@ impl Model {
             hash(&self.remote_waiting(self.chat(&Subject::Task(task.id)), task.id)).hash(&mut hasher);
             topics.push((format!("conversation/{}", task.id), hasher.finish()));
             topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));
+            topics.extend(self.remote_brief_topic(task.id).map(|v| (format!("brief/{}", task.id), v)));
         }
         topics
     }
@@ -689,13 +693,13 @@ mod tests {
         let before = m.remote_digest();
         assert_eq!(
             before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
-            ["tasks", "cards", "status", "prs", "conversation/1", "workspace/1"]
+            ["tasks", "cards", "status", "prs", "conversation/1", "workspace/1", "brief/1"]
         );
         assert_eq!(m.remote_digest(), before);
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));
         let after = m.remote_digest();
         let moved: Vec<&str> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|(a, _)| a.0.as_str()).collect();
-        assert_eq!(moved, ["tasks", "cards", "status", "conversation/1"]);
+        assert_eq!(moved, ["tasks", "cards", "status", "conversation/1", "brief/1"]);
     }
 
     #[test]
