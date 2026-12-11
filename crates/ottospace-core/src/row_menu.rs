@@ -321,8 +321,13 @@ impl Model {
                 let MenuOf::Model(subject) = &menu.row else { return String::new() };
                 let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
                 let on = self.talk_on(subject, id);
+                let next = self.chat(subject).is_some_and(|chat| chat.model_next.as_ref() == Some(id));
                 let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
-                if on { format!("✓ {short}") } else { short }
+                match (on, next) {
+                    (true, _) => format!("✓ {short}"),
+                    (_, true) => format!("{short} · next turn"),
+                    _ => short,
+                }
             }
             // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
             Item::Base(at) => {

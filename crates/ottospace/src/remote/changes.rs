@@ -68,8 +68,8 @@ fn hash(reply: &Reply) -> u64 {
 
 impl Watch {
     /// A device's read (`ask`: the task's checkout; none, 404), answered off the app's thread. A
-    /// list read is watched from then on.
-    fn answer(&self, call: Call, ask: Option<ChangeAsk>, roots: Vec<String>) {
+    /// list read is watched from then on. Through the replies' one gate (`sealed`), `token` hidden.
+    fn answer(&self, call: Call, ask: Option<ChangeAsk>, roots: Vec<String>, token: String) {
         let Some(ask) = ask else { return drop(call.reply.send(said(404, "not found"))) };
         let seen = self.seen.clone();
         std::thread::spawn(move || {
@@ -82,7 +82,7 @@ impl Watch {
                 Ask::TaskChangesFile { task, path } => file(*task, &ask, &roots, path),
                 _ => return,
             };
-            let _ = call.reply.send(reply);
+            let _ = call.reply.send(super::sealed(reply, &token));
         });
     }
 
@@ -114,7 +114,8 @@ impl Workspace {
     pub(super) fn remote_changes(&self, call: Call) {
         let (Ask::TaskChanges(task) | Ask::TaskChangesFile { task, .. }) = &call.ask else { return };
         let ask = self.model.remote_change_ask(*task);
-        self.remote.changes.answer(call, ask, self.model.checkout_roots());
+        let token = self.remote.running.as_ref().map_or(String::new(), |running| running.token.clone());
+        self.remote.changes.answer(call, ask, self.model.checkout_roots(), token);
     }
 
     /// The watched tasks' `changes/<task>` topics.

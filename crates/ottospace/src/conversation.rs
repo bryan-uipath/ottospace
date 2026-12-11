@@ -871,7 +871,8 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let wanted = self.model.session_follows();
+        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
         self.drawer.follows.retain(|k, _| keys.contains(k));
@@ -930,6 +931,11 @@ impl Workspace {
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         let what = self.model.suggestion_key(key, mods).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
+        // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
+        let what = match what {
+            Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            what => what,
+        };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         crate::chat_trace::mark("key", || serde_json::json!({}));
@@ -3055,7 +3061,12 @@ impl Workspace {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(clean(choice.label.text())))
+                .child({
+                    // The agent's recommendation: its "(Recommended)" drawn as a tag, as the page's.
+                    let (label, rec) = ottospace_core::ask::shown(choice.label.text());
+                    let tag = rec.then(|| div().text_xs().text_color(rgb(theme::PRIMARY)).child("rec"));
+                    div().flex().gap_2().items_center().text_sm().child(clean(label)).children(tag)
+                })
                 .children((!choice.description.is_empty()).then(|| muted(clean(choice.description.text())))),
             None if here => {
                 div().flex_1().min_w_0().text_sm().child(self.render_field_of("talk", "Other: type your answer", cx))
@@ -3487,7 +3498,7 @@ impl Native {
     }
 
     /// A request's whole payload, for "Show all".
-    fn full(&self, ticket: u64) -> Option<String> {
+    pub(crate) fn full(&self, ticket: u64) -> Option<String> {
         self.tickets.iter().find(|(n, _)| *n == ticket).map(|(_, t)| t.full().text().to_string())
     }
 }
@@ -3917,6 +3928,16 @@ pub(crate) fn images(blocks: &[Block], each: &mut impl FnMut(&str)) {
     }
 }
 
+/// Each code block's text to copy, in the order the page numbers them (as `images`).
+pub(crate) fn codes(blocks: &[Block], each: &mut impl FnMut(&str)) {
+    for block in blocks {
+        if let Block::Code { copy, .. } = block {
+            each(copy)
+        }
+        markdown::inner(block).into_iter().for_each(|blocks| codes(blocks, each));
+    }
+}
+
 /// A reply's structure for the state: how many blocks of each kind (and list items with a task
 /// box, `task`), and links. No text.
 pub(crate) fn shape(blocks: &[Block]) -> serde_json::Value {
@@ -3973,10 +3994,16 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
-        Notice::Allowed { tool, label } => {
+        Notice::Allowed { tool, label, .. } => {
             format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
         }
-        Notice::Denied { tool, label } => format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label)),
+        Notice::Denied { tool, label, .. } => {
+            format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label))
+        }
+        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
+        Notice::Withdrawn { tool, label, .. } => {
+            format!("Withdrawn: {}. The agent stopped waiting.", ottospace_core::chat_page::tool_line(tool, label))
+        }
         Notice::Declined => "You declined to answer.".into(),
         Notice::DeniedBy { tool, by } => {
             let by = match by {

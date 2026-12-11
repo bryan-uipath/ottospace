@@ -1,0 +1,14 @@
+# session-watch as the page (`web_conversation`, the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`):
+# the read-only conversation draws no empty composer under it.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation"}}
+{"cmd": "split"}
+{"settle": 1000}
+{"cmd": "wait", "pane": 1, "pattern": "\\$"}
+{"cmd": "type", "pane": 1, "text": "RECORDS='{ROOT}/claude/sessions' /bin/bash '{ROOT}/stand-in.sh' claude '{ROOT}/repos/app' '{\"pid\":PID,\"sessionId\":\"11111111-1111-4111-8111-111111111111\",\"status\":\"busy\",\"updatedAt\":NOW}'\r"}
+{"cmd": "section", "section": "tasks"}
+{"until": "status_bar.agents.in_terminal", "is": 1}
+{"click": "session:claude:11111111-1111-4111-8111-111111111111", "at": [0.3, 0.3]}
+{"until":"drawer.page.ready","is":true}
+{"settle": 3000}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "watched"}

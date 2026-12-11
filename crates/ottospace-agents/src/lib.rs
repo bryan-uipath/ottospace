@@ -563,7 +563,7 @@ impl Ask<'_> {
         let (detail, cut) = excerpt(full);
         let len = full.len();
         ticket.full = Untrusted(full.to_string());
-        let claim = Untrusted::new(&payload::escaped(self.claim), MAX_DETAIL);
+        let claim = Untrusted::new(&ottospace_core::escape::escaped(self.claim), MAX_DETAIL);
         let (tool, label, station) = (self.tool, self.label, self.station);
         Event::Permission { ticket, tool, station, label, detail, len, cut, claim, questions: Vec::new() }
     }

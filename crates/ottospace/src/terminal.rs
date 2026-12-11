@@ -553,6 +553,18 @@ impl Terminal {
         let _ = self.input.send(Msg::Input(bytes.into()));
     }
 
+    /// Sends a remote device's bytes, as typed: the user's scroll and the command offered stay as
+    /// they are (the device reads the live grid). A command waiting to be typed is dropped, as
+    /// for the user's keys: it is never typed into the middle of the device's.
+    pub fn write_remote(&self, bytes: Vec<u8>) {
+        self.typed.take();
+        self.touched.set(true);
+        self.shared.stamp(|s| {
+            s.write.get_or_insert_with(Instant::now);
+        });
+        let _ = self.input.send(Msg::Input(bytes.into()));
+    }
+
     /// Moves the view through the scrollback.
     pub fn scroll(&self, scroll: Scroll) {
         let mut term = self.term.lock();
