@@ -3219,7 +3219,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     assert!(text.contains("remote-42"), "{screen}");
 
     // Over the socket: typed there, the screen is pushed.
-    let mut events = device.events().unwrap();
+    let mut events = device.events("").unwrap();
     events.set_timeout(Some(Duration::from_secs(20))).unwrap();
     assert_eq!(events.receive().unwrap()["type"], "hello");
     events.send(&json!({"op": "input", "id": 1, "pane": pane, "text": "echo socket-$((6*7))\r"})).unwrap();
@@ -3235,7 +3235,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     }
 
     // No such card: 409, never a dispatch. A pane that is no task's terminal: 404.
-    assert_eq!(device.post("cards/1/answer", &json!({"ticket": 1, "answers": [[0]]})).unwrap().0, 409);
+    assert_eq!(device.post("cards/1/answer", &json!({"ticket": 1, "run": 1, "answers": [[0]]})).unwrap().0, 409);
     assert_eq!(device.post("terminals/999/input", &json!({"text": "x"})).unwrap().0, 404);
     // Without the token: nothing there.
     let stranger = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", "0".repeat(64))).unwrap();
