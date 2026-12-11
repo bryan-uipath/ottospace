@@ -43,10 +43,11 @@ pub enum Feature {
     DiffComments,
     SideQuestions,
     Whisper,
+    Remote,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 14] = [
+pub const ALL: [Feature; 15] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -61,6 +62,7 @@ pub const ALL: [Feature; 14] = [
     Feature::DiffComments,
     Feature::SideQuestions,
     Feature::Whisper,
+    Feature::Remote,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -113,6 +115,7 @@ impl Feature {
             Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
+            Feature::Remote => "remote",
         }
     }
 
@@ -128,7 +131,8 @@ impl Feature {
             | Feature::Changes
             | Feature::DiffComments
             | Feature::SideQuestions
-            | Feature::Whisper => Stage::Experimental,
+            | Feature::Whisper
+            | Feature::Remote => Stage::Experimental,
             Feature::PlaceBox | Feature::PaneTabs | Feature::WebConversation => Stage::Preview,
         }
     }
@@ -155,6 +159,7 @@ impl Feature {
             Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
+            Feature::Remote => "Remote devices (dev transport)",
         }
     }
 
@@ -208,6 +213,9 @@ impl Feature {
             Feature::Whisper => {
                 "Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine \"whisper\"; its model downloaded once, on your first start"
             }
+            Feature::Remote => {
+                "A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
+            }
         }
     }
 
@@ -232,6 +240,7 @@ impl Feature {
             Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
+            Feature::Remote => "feature off: remote",
         }
     }
 }
@@ -386,7 +395,8 @@ mod tests {
                 Feature::Changes,
                 Feature::DiffComments,
                 Feature::SideQuestions,
-                Feature::Whisper
+                Feature::Whisper,
+                Feature::Remote
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -404,10 +414,11 @@ mod tests {
                 .with(Feature::Changes, true)
                 .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true)
-                .with(Feature::Whisper, true),
+                .with(Feature::Whisper, true)
+                .with(Feature::Remote, true),
             Features::all()
         );
-        let list = " whisper,side_questions,diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " remote,whisper,side_questions,diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -458,7 +469,8 @@ mod tests {
                     ("changes", false),
                     ("diff_comments", false),
                     ("side_questions", false),
-                    ("whisper", false)
+                    ("whisper", false),
+                    ("remote", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -483,7 +495,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions, whisper"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions, whisper, remote"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
