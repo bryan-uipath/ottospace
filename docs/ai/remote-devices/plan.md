@@ -598,6 +598,9 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   title is made from that URL's host alone (`https://me:pw@host/a?x#y` is `host`), never the tab's.
 - A card's id is its task's: `POST cards/<task>/answer` names the ticket and the run of the agent
   that asked it (`run`: tickets start again in each run) in its body.
+- §5's Session: `GET agents` lists a session no task has (`task` null), with its runner's
+  `session` id, never its title. Its `file` is a label (the path's last two parts), as the city
+  names a building: the model holds no more.
 - Rule 8 and §7's "the words go back to the device; nothing is sent by sound": `POST voice` hears
   the clip and sends its words in one request (the device's own send). The words come back in the
   reply, then are in the conversation as any message is; still never logged.
@@ -627,6 +630,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
 | `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
 | `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
+| `GET agents` | Each live agent session, a task's or none's: what it does now, as the code city's icon |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
@@ -663,6 +667,14 @@ GET prs   (`read: false`: the app holds no read of it; `prs` is then empty, not 
   {"number":3,"title":null,"state":"merged","draft":false,"branch":"fix/zoom","base":null,
    "checks":null,"worktree":"app-zoom","task":1,"url":null}]},
   {"name":"web","read":false,"prs":[]}],"seq":4,"epoch":"..."}
+
+GET agents
+{"agents":[{"task":1,"session":"9f2c…","runner":"claude","model":"claude-opus-4-7","state":"working",
+  "station":"files","file":"src/login.rs","mood":null,"subagents":{"count":1,"stations":["shell"]},
+  "context":0.82,"context_level":"amber"},
+ {"task":null,"session":"a41d…","runner":"codex","model":"gpt-6","state":"waiting","waits_for":"turn",
+  "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
+  "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
@@ -720,7 +732,7 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle

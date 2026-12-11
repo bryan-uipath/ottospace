@@ -72,7 +72,7 @@ fn show(client: &Client, path: &str) -> Done {
     print_reply(client.get(path))
 }
 
-/// Every read: the machine, the inbox, the cards, the status, each task's conversation, brief and workspace, each
+/// Every read: the machine, the inbox, the cards, the status, the agents, each task's conversation, brief and workspace, each
 /// terminal there, the changes since 0; then the socket's messages for 3 s.
 fn all(client: &Client) -> Done {
     show(client, "machine")?;
@@ -81,6 +81,7 @@ fn all(client: &Client) -> Done {
     show(client, "cards")?;
     show(client, "status")?;
     show(client, "prs")?;
+    show(client, "agents")?;
     let ids: Vec<u64> = tasks["tasks"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_u64()).collect();
     for id in ids {
         show(client, &format!("tasks/{id}/conversation"))?;

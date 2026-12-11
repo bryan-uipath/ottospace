@@ -3496,6 +3496,67 @@ fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Remote devices see who is at work (`GET agents`): a task's agent, its turn over, waits for the
+/// user; a `claude` in a terminal of the user's own (a made-up session file) works, no task's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_sees_each_agent_at_work() {
+    use ottospace_remote::client::Client;
+    let (root, _record, env) = native_setup("remote-agents", &[("turn1.jsonl", said("On it."))], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // A session no task has, busy in `app`: running `cargo test`.
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let claude = root.join("sessions/claude");
+    let id = "66666666-6666-4666-8666-666666666666";
+    let project = claude.join("projects").join(ottospace_sessions::claude::slug(&app));
+    std::fs::create_dir_all(&project).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": app, "sessionId": id});
+    let bash = json!({"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": "cargo test"}});
+    let call = json!({"type": "assistant", "message": {"id": "msg_1", "model": "claude-haiku-5-5", "content": [bash]},
+        "timestamp": "2026-11-13T09:00:01.000Z", "cwd": app, "sessionId": id});
+    std::fs::write(project.join(format!("{id}.jsonl")), format!("{user}\n{call}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let otto = launch_env("remote-agents", &env);
+    // Sessions are read while the Tasks section is open.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let agents = |device: &Client| device.get("agents").unwrap().1["agents"].as_array().cloned().unwrap_or_default();
+
+    let session = otto.wait_for("the terminal session", |_| agents(&device).into_iter().find(|a| a["task"].is_null()));
+    assert_eq!(
+        (&session["session"], &session["runner"], &session["state"], &session["station"]),
+        (&json!(id), &json!("claude"), &json!("working"), &json!("shell")),
+        "{session}"
+    );
+    assert!(session.get("waits_for").is_none(), "{session}");
+
+    // A task's agent: once its turn ends it waits, the next prompt the user's; the feed says so.
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    let row = otto.wait_for("the task's agent waiting", |_| {
+        agents(&device).into_iter().find(|a| a["task"] == task && a["state"] == "waiting")
+    });
+    assert_eq!((&row["runner"], &row["waits_for"], &row["station"]), (&json!("claude"), &json!("turn"), &Value::Null));
+    assert_eq!(row["subagents"], json!({"count": 0, "stations": []}), "{row}");
+    let list = agents(&device);
+    assert_eq!(list.first().map(|a| &a["task"]), Some(&json!(task)), "tasks' first: {list:?}");
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("agents")), "{changes}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Remote devices read a task's brief: its summarized name, then its brief on its way, then read,
 /// its needs line with it, the feed saying `brief/<task>`. Reading never asks the summarizer.
 #[test]
