@@ -11,7 +11,8 @@ Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
       ├─ Brief           (1: its summarized name, needs line and brief; fields null until summarized)
-      └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
+      ├─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
+      └─ Task changes ── File diff   (0 or 1: its checkout's files changed from its base)
 Repository               (a name only: what a new task's `repo` takes)
 Status                   (counts only: the status bar's agents, the cards, the Mac's load)
 Repository ── PullRequest ── worktree, Task   (where the app links them)
@@ -237,6 +238,39 @@ Mac's scroll position and the command a workspace offered there as they are.
 | `usage.disk` | object or null | The startup disk: `free` (bytes free for important use) and `total` (bytes) |
 
 The topic moves with the counts alone, never the load: read `usage` when it moves, or on a timer.
+## Task changes
+
+`GET tasks/<id>/changes` (`read`). Topic: `changes/<task>`, for a task whose list a device read in
+the last 10 minutes (a file's read alone watches nothing), read again every 5 s while one waits; it
+moves with the list or its commit. At most 4 reads run at once: one more is `503`, to ask again. The files the task's checkout
+(its worktree, else the listed checkout of its folder) changed from its base, as the review list
+reads them: the commits since the merge base with the pull request's base, else the default
+branch. Uncommitted work is not in it. A task with no listed checkout: `404`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number | |
+| `base` | string or null | The ref it is read from (`origin/main`, `main`). Null: none git has, and no files |
+| `files[]` | | In the review list's reading order: by folder, a test after its code, generated files last |
+| `files[].path` | string | From the checkout's top |
+| `files[].from` | string | A rename's old path; absent otherwise |
+| `files[].kind` | string | `added`, `modified`, `renamed`, `removed` |
+| `files[].added`, `files[].removed` | number | Lines; 0 for a binary file |
+| `files[].binary` | bool | Git says it differs as bytes: no lines |
+| `totals` | | `files`, `added`, `removed` |
+| `truncated` | bool | Over 5,000 files: the rest left out |
+
+`GET tasks/<id>/changes/file?path=<percent-encoded path>` (`read`): one file's diff. The path must
+be one of the list's, exactly: absolute, `..`, or a file not changed is `404`; a broken escape `400`.
+A `+` is a space, as a form encoder writes one: a `+` in a name is `%2B`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task`, `path`, `from`, `kind`, `binary` | | As the list's |
+| `hunks[]` | | `skipped` (unchanged lines folded before it), `old_start`, `new_start`, `lines[]` |
+| `hunks[].lines[]` | | `kind` (`context`, `add`, `remove`), `old` and `new` (line numbers, null on the side it is not on), `text` |
+| `max_lines` | number | 2,000: the most lines given |
+| `truncated` | bool | Lines past `max_lines`, or past 10,000 rows, or a diff over 5 MB (then no hunks), left out |
 
 ## Changes
 
@@ -248,7 +282,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, `changes/<task>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.

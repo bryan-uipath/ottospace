@@ -611,6 +611,8 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
   summarizer.
+- A task's changed files' paths and a changed file's lines leave the Mac (`GET tasks/<id>/changes`,
+  `.../changes/file`): one read of one task, or of one file the list names; never on the feed.
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
@@ -635,6 +637,8 @@ says its `text` beside the error, so the device keeps the words.
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
 | `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
+| `GET tasks/<id>/changes` | Its checkout's files changed from its base, as the review list reads them |
+| `GET tasks/<id>/changes/file?path=<percent-encoded>` | One of those files' diff, as hunks of lines (2,000 at most) |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
 | `GET events?since=<seq>&epoch=<epoch>` | The WebSocket (`Upgrade: websocket`): after `hello`, the topics changed after `since` |
 | `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
@@ -719,6 +723,19 @@ GET terminals/3   (and a workspace tab's "screen", without "pane")
  "lines":[[{"text":"$ make"}],[{"text":"ERR","fg":"red","bold":true},{"text":" ok"}],[]],
  "seq":4,"epoch":"..."}
 
+GET tasks/1/changes
+{"task":1,"base":"main","files":[
+  {"path":"src/a.rs","kind":"modified","added":1,"removed":1,"binary":false},
+  {"path":"src/b.rs","from":"src/old.rs","kind":"renamed","added":0,"removed":0,"binary":false}],
+ "totals":{"files":2,"added":1,"removed":1},"truncated":false,"seq":4,"epoch":"..."}
+
+GET tasks/1/changes/file?path=src%2Fa.rs
+{"task":1,"path":"src/a.rs","kind":"modified","binary":false,"max_lines":2000,"truncated":false,
+ "hunks":[{"skipped":0,"old_start":1,"new_start":1,"lines":[
+   {"kind":"context","old":1,"new":1,"text":"one"},
+   {"kind":"remove","old":2,"new":null,"text":"two"},
+   {"kind":"add","old":null,"new":2,"text":"TWO"}]}],"seq":4,"epoch":"..."}
+
 GET changes?since=3&wait=20000
 {"seq":4,"epoch":"...","resync":false,"changed":["cards","tasks","conversation/1","terminal/3"]}
 ```
@@ -732,11 +749,16 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
+  `terminal/<pane>`, `changes/<task>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
   Mac. A device reads the load when the counts move, or on a timer of its own.
+- `changes/<task>`: a task whose list a device read in the last 10 minutes, read again
+  every 5 s while one waits. Changes are the commits since the merge base with the base, as the
+  review list's; uncommitted work and review comments are later. A file's `path` must be one the
+  list gives: else `404`, as is a task with no listed checkout. See data-model.md.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
 - Pull requests are read when the app wants them for itself, as before: `GET prs` runs no `gh` and
   asks for no read. `read: false`: the app holds none (not read yet, the last read failed, or

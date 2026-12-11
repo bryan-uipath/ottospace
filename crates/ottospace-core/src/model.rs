@@ -5031,6 +5031,7 @@ pub mod rail;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
+pub mod remote_changes;
 pub mod remote_prs;
 pub mod spaces;
 pub mod stacks;
