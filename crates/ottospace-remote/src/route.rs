@@ -34,6 +34,8 @@ pub enum Route {
     Message { task: u32 },
     /// `POST tasks` `{"text": "fix the login", "repo": "app"}`: a new task, as the new-task box files it.
     NewTask,
+    /// `GET status`: the status bar's counts, the cards waiting and the Mac's load.
+    Status,
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
     /// without one a new task. A `task` that is not one id is 400: never a new task by mistake.
     Voice { task: Option<u32> },
@@ -68,6 +70,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
             (Route::Changes { since, wait_ms: wait.min(MAX_WAIT_MS), epoch }, false)
         }
         ["events"] => (Route::Events { since: number("since")?, epoch: param("epoch").map(String::from) }, false),
+        ["status"] => (Route::Status, false),
         ["cards", task, "answer"] => (Route::Answer { task: id(task)? }, true),
         ["terminals", pane, "input"] => (Route::Input { pane: id(pane)? }, true),
         ["tasks", task, "message"] => (Route::Message { task: id(task)? }, true),
@@ -119,6 +122,8 @@ mod tests {
             r("GET", "/v1/tok/events?since=4&epoch=e1"),
             Ok(Route::Events { since: Some(4), epoch: Some("e1".into()) })
         );
+        assert_eq!(r("GET", "/v1/tok/status"), Ok(Route::Status));
+        assert_eq!(r("POST", "/v1/tok/status"), Err(405));
         assert_eq!(r("POST", "/v1/tok/cards/3/answer"), Ok(Route::Answer { task: 3 }));
         assert_eq!(r("POST", "/v1/tok/terminals/5/input"), Ok(Route::Input { pane: 5 }));
         assert_eq!(r("POST", "/v1/tok/tasks/3/message"), Ok(Route::Message { task: 3 }));

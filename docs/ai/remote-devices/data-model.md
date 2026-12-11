@@ -12,6 +12,7 @@ Task ─┬─ Card            (0 or 1: the question it waits on; id is the task
       ├─ Conversation    (1: entries, draft, queued messages)
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
+Status                   (counts only: the status bar's agents, the cards, the Mac's load)
 Repository ── PullRequest ── worktree, Task   (where the app links them)
 ```
 
@@ -168,6 +169,22 @@ a task's workspace; any other pane is `404`.
 Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`. It leaves the
 Mac's scroll position and the command a workspace offered there as they are.
 
+## Status
+
+`GET status`. Topic: `status`. A roll-up for a wrist or a HUD: counts only, no title or name.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal |
+| `in_terminal` | number | Of `working`, those in a terminal, no task's |
+| `needs_you` | number | Tasks and terminal sessions waiting on the user, snoozed ones left out |
+| `cards` | number | The cards `GET cards` lists |
+| `usage` | object or null | The Mac's load as the status bar holds it; null while none is read |
+| `usage.cpu`, `usage.gpu`, `usage.memory` | number or null | Percent used, whole; null: not read |
+| `usage.disk` | object or null | The startup disk: `free` (bytes free for important use) and `total` (bytes) |
+
+The topic moves with the counts alone, never the load: read `usage` when it moves, or on a timer.
+
 ## Changes
 
 A device reads snapshots, then learns which to read again: `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`
@@ -178,7 +195,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.

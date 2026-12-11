@@ -120,7 +120,7 @@ impl Model {
     }
 
     /// The change feed's `prs` topic: a value that moves when `remote_prs` does.
-    pub fn remote_prs_topic(&self) -> (String, u64) {
+    pub(super) fn remote_prs_topic(&self) -> (String, u64) {
         let mut hasher = DefaultHasher::new();
         serde_json::to_string(&self.remote_prs()).unwrap_or_default().hash(&mut hasher);
         ("prs".into(), hasher.finish())

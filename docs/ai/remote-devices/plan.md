@@ -622,6 +622,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET machine` | `{"protocol":"dev-1","grants":{"read":true,"answer":true,"start":true,"control":false}}` |
 | `GET tasks` | The Tasks inbox in its order; `repos`, the names a new task's `repo` takes |
 | `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
+| `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
 | `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
@@ -644,6 +645,11 @@ GET cards
 {"cards":[{"task":1,"ticket":7,"run":2,"title":"fix the login","since":1765390000000,
   "questions":[{"header":"Scope","question":"Which login?","multi":false,
     "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
+ "seq":4,"epoch":"..."}
+
+GET status   (usage null while none is read; a figure not read null)
+{"working":2,"in_terminal":0,"needs_you":1,"cards":1,
+ "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
  "seq":4,"epoch":"..."}
 
 GET prs   (`read: false`: not read since the app started; `prs` is then empty, not "none")
@@ -703,9 +709,11 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
+- `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
+  Mac. A device reads the load when the counts move, or on a timer of its own.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
 - Pull requests are read only while the Repos section is open (or a chat is open on a task in the
   repository), every 5 minutes, as before: `GET prs` runs no `gh`. Open ones carry title and
