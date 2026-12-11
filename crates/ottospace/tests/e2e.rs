@@ -3367,7 +3367,7 @@ fn a_remote_device_says_words_and_the_router_files_or_sends_them() {
 in=$(cat); printf '%s\n' "$in" >> 'GIVEN'
 case "$in" in
   *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login form","repo":"app","agent":null,"priority":2}' ;;
-  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p'); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"and the tests\"}" ;;
+  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"REWRITTEN\"}" ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
   *) echo 'I would file that.' ;;
 esac
@@ -3409,6 +3409,10 @@ esac
         let replied = c["entries"].as_array()?.iter().any(|e| e["text"] == "On it.");
         (replied && c["doing"].is_null()).then_some(())
     });
+    // No task looked at: the router's message is proposed, never sent, with the user's own words.
+    let (status, proposed) = device.post("say", &json!({"text": "and the tests"})).unwrap();
+    assert_eq!((status, &proposed["did"], &proposed["decision"]["task"]), (200, &json!("none"), &json!(task)));
+    assert_eq!(proposed["decision"]["text"], "and the tests", "{proposed}");
     let context = json!({"task": task, "note": "the red one"});
     let (status, sent) = device.post("say", &json!({"text": "and the tests", "context": context})).unwrap();
     assert_eq!(
@@ -3416,6 +3420,8 @@ esac
         (200, &json!("message"), &json!(task), &json!(false))
     );
     otto.wait_for("the message sent", |_| stdin().contains("and the tests").then_some(()));
+    assert!(!stdin().contains("REWRITTEN"), "the user's words, not the router's");
+    assert_eq!(stdin().matches("and the tests").count(), 1, "the proposal was not sent");
 
     // A decision the Mac refuses, or none at all: `none`, the words kept, nothing filed.
     let (status, stray) = device.post("say", &json!({"text": "a stray task"})).unwrap();

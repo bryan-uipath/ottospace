@@ -163,7 +163,7 @@ The decision, by `do`:
 
 | `do` | Fields | Meaning |
 |---|---|---|
-| `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer` |
+| `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, never the router's. Applied only when `task` is `context.task`; any other is a proposal (`did: "none"`) for the device to confirm |
 | `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start` |
 | `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
 
@@ -176,6 +176,9 @@ The reply:
 | `task` | number or null | The task messaged or made. Absent with `propose` |
 | `created` | bool | A new task. Absent with `propose` |
 | `decision` | Decision | As above. With `propose`, nothing was done: the device may send it with those routes |
+
+`403` before anything is heard or routed: the device has neither `answer` nor `start` (with
+`propose` too). `503` at once: another `say` is being routed (one at a time; send it again).
 
 `403` the decision needs a grant the device lacks; a route's own refusal as it is carried out
 (`404`, `409`, `422`) is that route's status. Both have `decision` and `text` beside `error`. `503`:

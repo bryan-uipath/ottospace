@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{Ask, Reply, Shared, heard, is_wav, message, new_task, said, stamped};
 use crate::http;
 
-/// The longest the router may take, a clip ahead of it in line included.
-const ROUTE_TIMEOUT: Duration = Duration::from_secs(40);
+/// The longest a device waits for the router: past it, the shell runs none for that call.
+pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(40);
 /// The most characters of words.
 const MAX_WORDS: usize = 4000;
 
@@ -86,6 +86,13 @@ fn with_text(status: u16, mut body: Value, text: &str) -> Vec<u8> {
 }
 
 pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Vec<u8> {
+    // A device that may neither message nor start hears no clip and runs no router.
+    match shared.ask(Ask::Machine) {
+        Some(Reply::Json(200, machine))
+            if machine["grants"]["answer"] == true || machine["grants"]["start"] == true => {}
+        Some(Reply::Json(200, _)) => return said(403, "this device may not say"),
+        _ => return http::error(503),
+    }
     let (text, context) = if is_wav(request) {
         let Some(context) = from_query(&request.target) else { return said(400, "a context value is malformed") };
         match heard(request, shared) {
@@ -106,8 +113,10 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
     }
     let seq = shared.seq();
     let routed = shared.ask_for(Ask::Say { text: text.clone(), context, propose }, ROUTE_TIMEOUT);
-    let (decision, line) = match routed {
-        Some(Reply::Json(200, body)) => (body["decision"].clone(), body["line"].as_str().map(str::to_string)),
+    let (decision, line, apply) = match routed {
+        Some(Reply::Json(200, body)) => {
+            (body["decision"].clone(), body["line"].as_str().map(str::to_string), body["apply"] == true)
+        }
         Some(Reply::Json(status, body)) => return with_text(status, body, &text),
         _ => return with_text(503, json!({ "error": "the router did not answer" }), &text),
     };
@@ -118,8 +127,9 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
     if propose {
         return stamped(200, json!({ "text": text, "decision": decision }), seq, &shared.epoch);
     }
-    // Carried out as the device's own request would be: the same checks, again.
-    let ask = match decision["do"].as_str() {
+    // Carried out as the device's own request would be: the same checks, again. One the Mac does
+    // not carry out (a message to a task not looked at) is the device's to confirm.
+    let ask = match decision["do"].as_str().filter(|_| apply) {
         Some("message") => {
             decision["task"].as_u64().and_then(|t| u32::try_from(t).ok()).and_then(|t| message(t, &decision))
         }

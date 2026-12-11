@@ -573,7 +573,14 @@ custom headers.
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
   own paths (`POST tasks/<id>/message`, `POST tasks`, their checks again), so it changes nothing
   the Mac shows; `?propose=1` applies nothing and gives the decision, for the device to apply
-  with those routes. One router at a time; neither words nor answer are logged. `POST say` only,
+  with those routes. **No confused deputy**: the router sees other tasks' titles and could be
+  steered by one, so a `message` is applied only to the task the device named as looked at
+  (`context.task`); to any other (or with none named) it is a proposal (`did: "none"` with the
+  decision), the device's to confirm and send. A message's text is always the user's own words,
+  never the router's. **Caps**: a device with neither `answer` nor `start` is `403` before its
+  clip is heard or the router runs, `propose` too; one router at a time, another `say` `503` at
+  once, never queued; a call the device has stopped waiting for (40 s) runs no router. Neither
+  words nor answer are logged. `POST say` only,
   not the socket (a router may take 30 s). Tested by the core's `remote_say` tests, the loopback
   test `said_words_are_routed_then_sent_filed_or_kept`, and the e2e test
   `a_remote_device_says_words_and_the_router_files_or_sends_them` (`OTTOSPACE_SAY` a stand-in).

@@ -17,12 +17,15 @@ struct Shell {
     tasks: u64,
     screen: u64,
     sent: Vec<Ask>,
+    /// The device may only read: no `answer`, no `start`.
+    read_only: bool,
 }
 
 fn answer(shell: &mut Shell, ask: Ask) -> Reply {
     shell.sent.push(ask.clone());
     match ask {
         Ask::Observe => Reply::Digest(vec![("tasks".into(), shell.tasks), ("terminal/5".into(), shell.screen)]),
+        Ask::Machine if shell.read_only => Reply::Json(200, json!({ "grants": { "read": true } })),
         Ask::Machine => Reply::Json(200, json!({ "grants": { "read": true, "answer": true, "control": true } })),
         Ask::Tasks => Reply::Json(200, json!({ "tasks": [{ "id": 1, "version": shell.tasks }] })),
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
@@ -156,14 +159,20 @@ fn a_spoken_clip_is_heard_on_the_mac_then_sent_or_filed() {
 
 /// A made-up router: the decision for each of the words the test says.
 fn routed(text: &str) -> Reply {
-    let decision = |decision: Value| Reply::Json(200, json!({ "decision": decision }));
+    let decision = |decision: Value| Reply::Json(200, json!({ "decision": decision, "apply": true }));
     match text {
         "go on" | "heard 1600 samples" => decision(json!({ "do": "message", "task": 1, "text": "go on" })),
         "to nine" => decision(json!({ "do": "message", "task": 9, "text": "go on" })),
+        // To a task not looked at: proposed, never applied.
+        "tell the other one" => Reply::Json(
+            200,
+            json!({ "decision": { "do": "message", "task": 1, "text": "tell the other one" }, "apply": false }),
+        ),
         "fix the login" => Reply::Json(
             200,
             json!({ "decision": { "do": "new_task", "title": "Fix the login", "text": "fix the login",
-                "repo": "app", "agent": null, "priority": null }, "line": "Fix the login\nfix the login" }),
+                "repo": "app", "agent": null, "priority": null }, "line": "Fix the login\nfix the login",
+                "apply": true }),
         ),
         "deny" => Reply::Json(403, json!({ "error": "starting tasks is off", "decision": { "do": "new_task" } })),
         "fail" => Reply::Json(503, json!({ "error": "the agent CLI took too long" })),
@@ -199,9 +208,17 @@ fn said_words_are_routed_then_sent_filed_or_kept() {
     let before = shell.lock().unwrap().sent.len();
     let (status, body) = client.post("say?propose=1", &json!({ "text": "fix the login" })).unwrap();
     assert_eq!((status, &body["decision"]["do"], body.get("did")), (200, &json!("new_task"), None));
-    let after: Vec<Ask> =
-        shell.lock().unwrap().sent[before..].iter().filter(|a| **a != Ask::Observe).cloned().collect();
+    let asked_since = |before: usize| -> Vec<Ask> {
+        let sent = shell.lock().unwrap().sent[before..].to_vec();
+        sent.into_iter().filter(|a| !matches!(a, Ask::Observe | Ask::Machine)).collect()
+    };
+    let after = asked_since(before);
     assert!(matches!(after.as_slice(), [Ask::Say { propose: true, .. }]), "{after:?}");
+    // A message to a task not looked at: the decision, for the device to confirm; nothing sent.
+    let before = shell.lock().unwrap().sent.len();
+    let (status, body) = client.post("say", &json!({ "text": "tell the other one" })).unwrap();
+    assert_eq!((status, &body["did"], &body["decision"]["task"]), (200, &json!("none"), &json!(1)));
+    assert!(matches!(asked_since(before).as_slice(), [Ask::Say { .. }]));
     // Refused by the task, the grants, or the router: the words and decision come back.
     let (status, body) = client.post("say", &json!({ "text": "to nine" })).unwrap();
     assert_eq!((status, &body["text"], &body["decision"]["task"]), (404, &json!("to nine"), &json!(9)));
@@ -226,8 +243,12 @@ fn said_words_are_routed_then_sent_filed_or_kept() {
     assert_eq!(client.post("say", &json!({ "text": "x".repeat(4001) })).unwrap().0, 413);
     assert_eq!(client.post_bytes("say?task=x", "audio/wav", &clip).unwrap().0, 400);
     assert_eq!(client.post_bytes("say", "audio/wav", &wav::file(&[0; 100])).unwrap().0, 422);
-    let asked = shell.lock().unwrap().sent[before..].iter().filter(|ask| **ask != Ask::Observe).count();
-    assert_eq!(asked, 0, "nothing reached the shell");
+    // A device that may neither message nor start: refused before its clip is heard, proposal or not.
+    shell.lock().unwrap().read_only = true;
+    assert_eq!(client.post("say", &json!({ "text": "go on" })).unwrap().0, 403);
+    assert_eq!(client.post("say?propose=1", &json!({ "text": "go on" })).unwrap().0, 403);
+    assert_eq!(client.post_bytes("say", "audio/wav", &wav::file(&[1])).unwrap().0, 403, "not heard: 503 if it were");
+    assert_eq!(asked_since(before), vec![], "nothing reached the shell");
 }
 
 #[test]

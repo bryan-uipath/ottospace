@@ -19,7 +19,7 @@ use crate::wav;
 use crate::ws::{self, Message};
 
 mod say;
-pub use say::SayContext;
+pub use say::{ROUTE_TIMEOUT, SayContext};
 
 /// What a device asks the shell for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +81,11 @@ impl Call {
     /// out late (a device that retries would type twice).
     pub fn expired(&self) -> bool {
         self.asked.elapsed() >= EXPIRES
+    }
+
+    /// How long ago it was asked.
+    pub fn age(&self) -> Duration {
+        self.asked.elapsed()
     }
 }
 
