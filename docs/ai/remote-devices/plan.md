@@ -538,10 +538,21 @@ custom headers.
   it. (Other flags only hide; this one also listens.)
 - **Where**: 127.0.0.1, and the IPv4 addresses of the interfaces `remote.interfaces` names
   (`["en0"]` Wi-Fi, `["utun4"]` a tailnet), on `remote.port` (7878). Read again every 5 s: a new
-  address moves the listener. A VPN or tailnet interface is allowed, where §1 refuses it.
+  address is bound, a gone one closed with every connection it accepted, the rest left as they
+  are (their sockets, the epoch); one that did not bind is tried again at the next read, loopback
+  kept. A VPN or tailnet interface is allowed, where §1 refuses it.
+- **The token** is made once: the first file linked in place wins (the app and `ottospace remote`
+  at once), and a valid one is never replaced. No reply and no pushed message holds it, nor any
+  live task pass (`pass::hide`, as the control socket's): a pass an agent quotes, a tab's title,
+  the Mac's draft, a screen, each read `[hidden]`.
 - **Grants**: `read`, `answer` (a card, or a message to a task's agent) and `start` (a new
   task, its agent started), always; `control` (type into a task's terminal) only with
-  `remote.control: true`, default false, where §4 has it on. A device's action is
+  `remote.control: true`, default false, where §4 has it on. Telling an agent that asks nothing
+  (`bypassPermissions`, started so or switched to it, or an armed routine's run that asks for it)
+  is as strong as a shell: a message to one, or a start of one, needs `control` too (`403`), and
+  a message queued without `control` is not sent by itself once its agent has come to ask
+  nothing: the queue waits for the user's ↵. Claude's `auto` and `acceptEdits` still ask for
+  commands: `answer` is enough. A device's action is
   `Origin::Remote(grants)`; the core refuses any other action from it, and the remote actions
   from anyone else (`model::remote`, the property test).
 - **Polling or a socket.** The device reads snapshots over HTTP, then either long-polls
@@ -554,9 +565,13 @@ custom headers.
   refuses it (`409`): nothing restarts one for a device. A new task is what the new-task box's ↵ does: the line read for its tags, a long
   first line cut into the title and asked whole, the agent started. Neither changes what the
   Mac shows: no drawer, space, tab or focus; and neither makes a worktree (only the user's ↵ does).
+  Nor does an answer: one to the card on show in Decisions, its last too, leaves Decisions on show
+  until the person's next step. Typing into a terminal leaves its scroll position and the command
+  a workspace offered there alone.
 - **Speech** on the Mac: a device sends a clip (WAV, 16 kHz mono 16-bit, a minute at most) and
   the Mac hears it with Apple's on-device recogniser, the one dictation uses (§7's engine), then
-  sends the words as a message or files them as a task. One clip at a time. The sound is kept in
+  sends the words as a message or files them as a task. One clip at a time: another while one is
+  heard is `503` at once, holding no connection. The sound is kept in
   memory only for the request and dropped; neither it nor the words are logged. A 4.8 s spoken
   clip takes about 0.25 s, 29 s about 0.6 s (an M3, the model in).
 
@@ -579,8 +594,10 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
 - §1's "Wi-Fi only, trusted networks, VPN refused": any interface the user names.
 - Rule 4 ("no bearer token crosses the network") and rule 5 (encryption): not held. See the risk.
 - Rule 7 and §5's "never a web pane's URL": a web tab gives its URL with the query and fragment
-  cut (`https://example.com/a?token=1#x` is `https://example.com/a`); its title is the host.
-- A card's id is its task's: `POST cards/<task>/answer` names the ticket in its body.
+  cut (`https://example.com/a?token=1#x` is `https://example.com/a`; `user:pass@` cut too); its
+  title is made from that URL's host alone (`https://me:pw@host/a?x#y` is `host`), never the tab's.
+- A card's id is its task's: `POST cards/<task>/answer` names the ticket and the run of the agent
+  that asked it (`run`: tickets start again in each run) in its body.
 - Rule 8 and §7's "the words go back to the device; nothing is sent by sound": `POST voice` hears
   the clip and sends its words in one request (the device's own send). The words come back in the
   reply, then are in the conversation as any message is; still never logged.
@@ -592,13 +609,13 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
-`{"error": "..."}` with `400` bad body or no text (or a broken WAV: cut short, half a sample), `403` no `control`, `404` no such thing or
+`{"error": "..."}` with `400` bad body or no text (or a broken WAV: cut short, half a sample; a `voice` `task` that is not one id; an answer without `run`; a socket without its key or version 13), `403` no `control` (to type, or to tell an agent that asks nothing), `404` no such thing or
 wrong token, `405` wrong method, `409` stale card (or a message the task cannot take: done, run
 in a terminal, its session at work elsewhere, its agent stopping, its queue full), `413`/`431` too large, `415` a clip
 not `audio/wav`, `422` answers that do not fit (a clip of another format, a repository not listed,
-no title, no words heard), `426` the socket without an upgrade, `503` the app did not answer in
+no title, no words heard), `426` the socket without `Upgrade: websocket` and `Connection: Upgrade`, `503` the app did not answer in
 5 s (a new task whose line is read later than that is not filed: the device may send it
-again), or the recogniser could not hear (the model missing, say). A clip refused after it was heard
+again), the recogniser could not hear (the model missing, say), or another clip is being heard. A clip refused after it was heard
 says its `text` beside the error, so the device keeps the words.
 
 | Route | Gives or does |
@@ -611,8 +628,8 @@ says its `text` beside the error, so the device keeps the words.
 | `GET terminals/<pane>` | A task's terminal's screen |
 | `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
-| `GET events` | The WebSocket (`Upgrade: websocket`) |
-| `POST cards/<task>/answer` `{"ticket":7,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
+| `GET events?since=<seq>&epoch=<epoch>` | The WebSocket (`Upgrade: websocket`): after `hello`, the topics changed after `since` |
+| `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
 | `POST terminals/<pane>/input` `{"text":"ls\r"}` | Typed into the terminal (`control`). `{"typed":true}` |
 | `POST tasks/<id>/message` `{"text":"and run the tests"}` | To its agent, as its composer's ↵ (`answer`). `{"sent":true}` |
 | `POST tasks` `{"text":"fix the login","repo":"app"}` | A new task, as the new-task box's ↵ (`start`; `repo` optional). `{"task":2}` |
@@ -625,7 +642,7 @@ GET tasks
  "repos":["app","web"],"seq":4,"epoch":"cbc020ff5f5a90d7"}
 
 GET cards
-{"cards":[{"task":1,"ticket":7,"title":"fix the login","since":1765390000000,
+{"cards":[{"task":1,"ticket":7,"run":2,"title":"fix the login","since":1765390000000,
   "questions":[{"header":"Scope","question":"Which login?","multi":false,
     "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
  "seq":4,"epoch":"..."}
@@ -701,23 +718,29 @@ GET changes?since=3&wait=20000
 
 ```
 {"type":"hello","protocol":"dev-1","epoch":"...","seq":4}
-{"type":"changes","epoch":"...","seq":5,"changed":["terminal/3"]}
+{"type":"changes","epoch":"...","seq":5,"resync":false,"changed":["terminal/3"]}
 {"type":"terminal","pane":3,"seq":5,"screen":{"cols":80,"rows":24,...}}
 {"type":"reply","id":1,"status":200,"body":{"typed":true}}
 ```
 
 From the device: `{"op":"input","id":1,"pane":3,"text":"ls\r"}`,
-`{"op":"answer","id":2,"task":1,"ticket":7,"answers":[[0]]}`,
+`{"op":"answer","id":2,"task":1,"ticket":7,"run":2,"answers":[[0]]}`,
 `{"op":"message","id":3,"task":1,"text":"go on"}` and `{"op":"task","id":4,"text":"fix it","repo":"app"}`,
 each answered by a `reply` with its `id`, as the POSTs are. A device's message is 64 KB at most;
-a clip goes by `POST voice` only.
+a clip goes by `POST voice` only. Opened with `since` and `epoch` (a snapshot's), its first
+`changes` comes at once with the topics changed since; another epoch or a `since` ahead is a
+`changes` with `resync: true`. The upgrade needs `Upgrade: websocket`, `Connection: Upgrade` (`426`
+without), `Sec-WebSocket-Key` and `Sec-WebSocket-Version: 13` (`400`). A frame against RFC 6455 (a
+length not in its fewest bytes, a close of one byte) closes the socket with `1002`.
 
 **Rates and limits.** The Mac looks for changes every 100 ms, only while a long-poll or a socket
 waits; a `changes` message and each changed terminal's whole screen go out at most once a look,
 so 10 a second per terminal; that look does not keep the app's loop at full rate. 32
 connections; a request has 10 s to arrive whole, head 16 KB and body 64 KB (a clip's, a minute of
-sound: 1.9 MB); a reply 10 s to be
-written. A socket is pinged every 20 s and closed after 40 s with nothing from the device. An
+sound: 1.9 MB); a reply, and each socket message, 10 s in all to be written, however slowly the
+device reads. Off (the flag), the listener closes every connection it accepted: no long poll,
+socket or clip is answered after, and a clip waiting on the recogniser is told to give up (no
+model is fetched for it). A socket is pinged every 20 s and closed after 40 s with nothing from the device. An
 answer or input the app has not taken within 4 s is dropped, not carried out late: the device
 was told `503` and may send it again.
 
