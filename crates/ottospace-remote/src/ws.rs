@@ -37,6 +37,8 @@ pub const BINARY: u8 = 2;
 pub const CLOSE: u8 = 8;
 pub const PING: u8 = 9;
 pub const PONG: u8 = 10;
+/// A close's code for a frame the protocol does not allow.
+pub const PROTOCOL_ERROR: u16 = 1002;
 
 /// One whole frame of `opcode`; masked with `mask` (a client's frames must be).
 pub fn frame(opcode: u8, payload: &[u8], mask: Option<[u8; 4]>) -> Vec<u8> {
@@ -98,19 +100,21 @@ impl<R: Read> Reader<R> {
             if (head[1] & 0x80 != 0) != masked {
                 return Err(bad("wrong masking"));
             }
+            // A length in the fewest bytes that hold it, as RFC 6455 §5.2 asks: 126 two, 127 eight.
             let len = match head[1] & 0x7f {
                 126 => {
                     let mut n = [0u8; 2];
                     from.read_exact(&mut n)?;
-                    u16::from_be_bytes(n) as u64
+                    Some(u16::from_be_bytes(n) as u64).filter(|n| *n >= 126)
                 }
                 127 => {
                     let mut n = [0u8; 8];
                     from.read_exact(&mut n)?;
-                    u64::from_be_bytes(n)
+                    Some(u64::from_be_bytes(n)).filter(|n| *n > 0xffff && *n >> 63 == 0)
                 }
-                n => n as u64,
+                n => Some(n as u64),
             };
+            let len = len.ok_or_else(|| bad("length not in its fewest bytes"))?;
             // A control frame (close, ping, pong) stands alone: whole, 125 bytes at most.
             let control = opcode & 0x8 != 0;
             if control && (!fin || len > 125) {
@@ -134,6 +138,8 @@ impl<R: Read> Reader<R> {
                 payload.iter_mut().enumerate().for_each(|(i, b)| *b ^= key[i % 4]);
             }
             match opcode {
+                // A close's payload is empty, or a two-byte code and its reason.
+                CLOSE if payload.len() == 1 => return Err(bad("a close of one byte")),
                 CLOSE => return Ok(Message::Close),
                 PING => return Ok(Message::Ping(payload)),
                 PONG => return Ok(Message::Pong),
@@ -258,5 +264,29 @@ mod tests {
         let mut from = Reader::new(full.as_slice());
         assert_eq!(from.read(true).unwrap(), Message::Ping(b"p".to_vec()));
         assert!(matches!(from.read(true).unwrap(), Message::Text(text) if text.len() == MAX_MESSAGE));
+    }
+
+    #[test]
+    fn a_length_in_more_bytes_than_it_needs_or_a_close_of_one_byte_is_a_protocol_error() {
+        let protocol = |bytes: &[u8]| Reader::new(bytes).read(false).map_err(|e| e.kind());
+        // 5 bytes said in two, and in eight; 200 in eight; a length with its top bit set.
+        assert_eq!(protocol(&[0x81, 126, 0, 5, b'h', b'e', b'l', b'l', b'o']), Err(io::ErrorKind::InvalidData));
+        let mut eight = vec![0x81, 127];
+        eight.extend(5u64.to_be_bytes());
+        eight.extend(b"hello");
+        assert_eq!(protocol(&eight), Err(io::ErrorKind::InvalidData));
+        let mut long = vec![0x81, 127];
+        long.extend(200u64.to_be_bytes());
+        long.extend([b'x'; 200]);
+        assert_eq!(protocol(&long), Err(io::ErrorKind::InvalidData));
+        let mut top = vec![0x81, 127];
+        top.extend((1u64 << 63 | 0x1_0000).to_be_bytes());
+        assert_eq!(protocol(&top), Err(io::ErrorKind::InvalidData));
+        // As the writer makes them: read.
+        for n in [125, 126, 0xffff, 0x1_0000] {
+            assert!(protocol(&frame(TEXT, &vec![b'x'; n], None)).is_ok(), "{n}");
+        }
+        assert_eq!(protocol(&frame(CLOSE, b"x", None)), Err(io::ErrorKind::InvalidData));
+        assert_eq!(protocol(&frame(CLOSE, &1000u16.to_be_bytes(), None)), Ok(Message::Close));
     }
 }

@@ -3,3 +3,6 @@
 /.shots/
 /.bench/
 __pycache__/
+
+# The prototypes' local backdrop (a scripts/shot picture), never committed.
+docs/ai/web-new-task/backdrop-*.png

@@ -20,6 +20,7 @@ Status                   (counts only: the status bar's agents, the cards, the M
 - A value a device does not know (a state, a tab kind, a tool) it shows as text: lists grow.
 - **Words** (a conversation's text, a card's questions, a terminal's screen) are given only by a
   read of one task or one pane, never in a list or on the change feed.
+- No reply or pushed message holds a live task pass or the token: each reads `[hidden]`.
 
 ## Machine
 
@@ -55,9 +56,13 @@ Writes:
 
 - `POST tasks` `{"text", "repo"?}` (`start`) → `{"task"}`. As the new-task box's ↵.
 - `POST tasks/<id>/message` `{"text"}` (`answer`) → `{"sent": true}`. As its composer's ↵: sent
-  now if the agent is idle, else queued.
+  now if the agent is idle, else queued. To an agent that asks nothing (`bypassPermissions`, or
+  an armed routine's run that asks for it), `control` too: else `403`. A message queued without
+  `control` is never sent by itself to an agent that has come to ask nothing: the queue waits
+  for the user's ↵ (`held`).
 - `POST voice[?task=<id>]`, a WAV clip (`answer` or `start`) → `{"text", "task", "created"}`. Heard
-  on the Mac, then one of the two above.
+  on the Mac, then one of the two above. A `task` that is not one id (`?task`, `?task=x`, two of
+  them) is `400`, never a new task. One clip is heard at a time: another meanwhile is `503` at once.
 
 ## Repository
 
@@ -71,14 +76,16 @@ named by its task, and its `ticket` says which ask.
 | Field | Type | Meaning |
 |---|---|---|
 | `task` | number | Its task, and the card's id in paths |
-| `ticket` | number | Which ask this is. An answer names it |
+| `ticket` | number | Which ask of its agent's run this is |
+| `run` | number | Which run of its agent asked it: a restarted agent counts its tickets again. An answer names both |
 | `title` | string | Its task's title |
 | `since` | number | When it started waiting |
 | `questions[]` | | `header`, `question`, `multi` (several options may be picked), `options[]`: `label`, `description` |
 
-Write: `POST cards/<task>/answer` `{"ticket", "answers": [[0], [1, 2]]}` (`answer`) →
-`{"answered": true}`: each question's picked options, by index. `409` if the ticket is no longer
-the task's ask; `422` if the answers do not fit.
+Write: `POST cards/<task>/answer` `{"ticket", "run", "answers": [[0], [1, 2]]}` (`answer`) →
+`{"answered": true}`: each question's picked options, by index. `400` without `run`; `409` if the
+ticket and run are no longer the task's ask; `422` if the answers do not fit. An answer to the card
+on show in Decisions leaves it on show until the person's next step.
 
 ## Conversation
 
@@ -87,7 +94,7 @@ the task's ask; `422` if the answers do not fit.
 | Field | Type | Meaning |
 |---|---|---|
 | `task` | number | |
-| `native` | bool | It runs in ottospace's own view. False: it runs in a terminal and has no entries here |
+| `native` | bool | It runs, or would run, in ottospace's own view (the task's view setting). False: in a terminal, no entries here |
 | `live` | bool | Its process runs |
 | `doing` | string or null | As a task's |
 | `entries[]` | | Rows, as the drawer folds them (below) |
@@ -117,7 +124,7 @@ An entry, by `kind`:
 | `panes[]` | | In reading order: `shown` (the tab on show) and `tabs[]` |
 | `tabs[].id` | number | The pane id, as `terminals/<pane>` takes |
 | `tabs[].kind` | string | `conversation`, `terminal`, `web`, or another kind's name (shown as a title alone) |
-| `tabs[].title` | string | A web tab's is its host |
+| `tabs[].title` | string | A web tab's is its `url`'s host (no sign-in, port or path) |
 | `tabs[].task` | number | A conversation's task |
 | `tabs[].url` | string | A web tab's address, query and fragment cut |
 | `tabs[].screen` | Screen | A terminal tab's |
@@ -135,7 +142,8 @@ a task's workspace; any other pane is `404`.
 | `alt_screen` | bool | |
 | `lines[]` | | `rows` rows, each a list of runs: `text`, and optional `fg` (`dim`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`), `bold`, `inverse`. A blank row is `[]` |
 
-Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`.
+Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`. It leaves the
+Mac's scroll position and the command a workspace offered there as they are.
 
 ## Status
 
@@ -156,19 +164,23 @@ The topic moves with the counts alone, never the load: read `usage` when it move
 ## Changes
 
 A device reads snapshots, then learns which to read again: `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`
-(long poll) or `GET events` (WebSocket).
+(long poll) or `GET events?since=<seq>&epoch=<epoch>` (WebSocket: after `hello`, a `changes` of the
+topics changed after `since` at once, so nothing between the snapshot and the socket is missed).
 
 | Field | Meaning |
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
 | `changed[]` | Topics: `tasks`, `cards`, `status`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
-| `resync` | True: read everything again |
+| `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.
 
 ## Errors
 
-`{"error": "…"}`. `400` bad body, `403` a grant the device lacks, `404` no such thing or a wrong
+`{"error": "…"}`. `400` bad body (a socket without its key or version 13), `403` a grant the
+device lacks (`control`, also for an agent that asks nothing), `404` no such thing or a wrong
 token, `405` wrong method, `409` stale, `413`/`431` too large, `415` not `audio/wav`, `422` does
-not fit, `426` the socket without an upgrade, `503` the app did not answer.
+not fit, `426` the socket without `Upgrade: websocket` and `Connection: Upgrade`, `503` the app did
+not answer (or another clip is being heard). A socket frame against RFC 6455 (a length not in its
+fewest bytes, a close of one byte) closes it with `1002`.
