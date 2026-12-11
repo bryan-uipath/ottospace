@@ -1,7 +1,8 @@
 //! The transport over loopback, a made-up shell answering: every route, the change feed, the
 //! WebSocket's pushes and messages.
 
-use std::net::SocketAddr;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -56,11 +57,18 @@ fn start() -> (Server, Client, Arc<Mutex<Shell>>) {
     (server, client, shell)
 }
 
-/// A made-up recogniser: a clip of silence is no words, one sample of 1 fails, anything else says
-/// how many samples it heard.
+/// A made-up recogniser: a clip of silence is no words, one sample of 1 fails, one of 2 takes a
+/// second (or until the listener stops), anything else says how many samples it heard.
 fn transcriber() -> ottospace_remote::server::Transcribe {
-    Arc::new(|samples: &[i16]| match samples {
+    Arc::new(|samples: &[i16], stop: &std::sync::atomic::AtomicBool| match samples {
         [1] => Err("the speech model is not installed".into()),
+        [2] => {
+            let until = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < until && !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok("slow".into())
+        }
         _ if samples.iter().all(|s| *s == 0) => Ok("  ".into()),
         _ => Ok(format!("heard {} samples", samples.len())),
     })
@@ -82,13 +90,16 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
     assert_eq!(client.get("terminals/5").unwrap().1["cols"], 80);
     assert_eq!(client.get("tasks/2/conversation").unwrap().0, 404);
     // Writes: the shell gets what was posted.
-    let (status, _) = client.post("cards/1/answer", &json!({ "ticket": 7, "answers": [[0], [1, 2]] })).unwrap();
+    let (status, _) =
+        client.post("cards/1/answer", &json!({ "ticket": 7, "run": 2, "answers": [[0], [1, 2]] })).unwrap();
     assert_eq!(status, 200);
-    assert_eq!(client.post("cards/1/answer", &json!({ "ticket": 6, "answers": [[0]] })).unwrap().0, 409);
+    assert_eq!(client.post("cards/1/answer", &json!({ "ticket": 6, "run": 2, "answers": [[0]] })).unwrap().0, 409);
     assert_eq!(client.post("cards/1/answer", &json!({ "answers": "no" })).unwrap().0, 400);
+    // An answer names the run of the agent that asked: without it, no answer.
+    assert_eq!(client.post("cards/1/answer", &json!({ "ticket": 7, "answers": [[0]] })).unwrap().0, 400);
     assert_eq!(client.post("terminals/5/input", &json!({ "text": "ls\r" })).unwrap().0, 200);
     let sent = shell.lock().unwrap().sent.clone();
-    assert!(sent.contains(&Ask::Answer { task: 1, ticket: 7, answers: vec![vec![0], vec![1, 2]] }));
+    assert!(sent.contains(&Ask::Answer { task: 1, ticket: 7, run: 2, answers: vec![vec![0], vec![1, 2]] }));
     assert!(sent.contains(&Ask::Input { pane: 5, text: "ls\r".into() }));
     // Another token is no path at all; another method is not allowed.
     let stranger = Client::new(&format!("http://{}/v1/guess", _server.addrs()[0])).unwrap();
@@ -182,7 +193,7 @@ fn changes_waits_for_a_change_and_names_its_topics() {
 #[test]
 fn the_socket_pushes_changes_with_a_terminals_screen_and_takes_input() {
     let (_server, client, shell) = start();
-    let mut events = client.events().unwrap();
+    let mut events = client.events("").unwrap();
     events.set_timeout(Some(Duration::from_secs(5))).unwrap();
     let hello = events.receive().unwrap();
     assert_eq!((hello["type"].as_str(), hello["epoch"].as_str()), (Some("hello"), Some("e1")));
@@ -198,7 +209,7 @@ fn the_socket_pushes_changes_with_a_terminals_screen_and_takes_input() {
     events.send(&json!({ "op": "input", "id": 1, "pane": 5, "text": "q" })).unwrap();
     let reply = next_of(&mut events, "reply");
     assert_eq!((reply["id"].as_u64(), reply["status"].as_u64()), (Some(1), Some(200)));
-    events.send(&json!({ "op": "answer", "id": "a", "task": 1, "ticket": 6, "answers": [[0]] })).unwrap();
+    events.send(&json!({ "op": "answer", "id": "a", "task": 1, "ticket": 6, "run": 2, "answers": [[0]] })).unwrap();
     assert_eq!(next_of(&mut events, "reply")["status"], 409);
     events.send(&json!({ "op": "message", "id": 4, "task": 1, "text": "go on" })).unwrap();
     assert_eq!(next_of(&mut events, "reply")["body"], json!({ "sent": true }));
@@ -228,4 +239,222 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+/// `request` as it is written, and the reply's status line.
+fn raw(addr: SocketAddr, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut status = String::new();
+    BufReader::new(stream).read_line(&mut status).unwrap();
+    status.trim_end().to_string()
+}
+
+#[test]
+fn a_socket_needs_the_whole_upgrade() {
+    let (server, _, _) = start();
+    let addr = server.addrs()[0];
+    let ask = |headers: &str| raw(addr, &format!("GET /v1/s3cret/events HTTP/1.1\r\nHost: h\r\n{headers}\r\n"));
+    let key = "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    let whole = format!("Upgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n{key}Sec-WebSocket-Version: 13\r\n");
+    assert!(ask(&whole).starts_with("HTTP/1.1 101"), "{}", ask(&whole));
+    assert!(ask(&format!("Upgrade: websocket\r\n{key}Sec-WebSocket-Version: 13\r\n")).starts_with("HTTP/1.1 426"));
+    assert!(ask(&format!("Connection: Upgrade\r\n{key}Sec-WebSocket-Version: 13\r\n")).starts_with("HTTP/1.1 426"));
+    let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\n";
+    assert!(ask(&format!("{upgrade}{key}")).starts_with("HTTP/1.1 400"), "no version");
+    assert!(ask(&format!("{upgrade}{key}Sec-WebSocket-Version: 8\r\n")).starts_with("HTTP/1.1 400"));
+    assert!(ask(&format!("{upgrade}Sec-WebSocket-Version: 13\r\n")).starts_with("HTTP/1.1 400"), "no key");
+}
+
+#[test]
+fn a_frame_against_the_protocol_closes_the_socket_saying_so() {
+    use ottospace_remote::ws;
+    let (server, _, _) = start();
+    let mut stream = TcpStream::connect(server.addrs()[0]).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let head = "GET /v1/s3cret/events HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line.trim_end().is_empty() {
+            break;
+        }
+    }
+    // 5 bytes said in two: not the fewest.
+    stream.write_all(&[0x81, 0x80 | 126, 0, 5, 0, 0, 0, 0, b'h', b'e', b'l', b'l', b'o']).unwrap();
+    // Its close names 1002, after the hello and whatever came first.
+    let close = loop {
+        let (opcode, payload) = raw_frame(&mut reader);
+        if opcode == ws::CLOSE {
+            break payload;
+        }
+    };
+    assert_eq!(close, ws::PROTOCOL_ERROR.to_be_bytes());
+}
+
+/// One unmasked frame from the Mac: its opcode and payload.
+fn raw_frame(from: &mut impl Read) -> (u8, Vec<u8>) {
+    let mut head = [0u8; 2];
+    from.read_exact(&mut head).unwrap();
+    let len = match head[1] & 0x7f {
+        126 => {
+            let mut n = [0u8; 2];
+            from.read_exact(&mut n).unwrap();
+            usize::from(u16::from_be_bytes(n))
+        }
+        127 => {
+            let mut n = [0u8; 8];
+            from.read_exact(&mut n).unwrap();
+            u64::from_be_bytes(n) as usize
+        }
+        n => usize::from(n),
+    };
+    let mut payload = vec![0u8; len];
+    from.read_exact(&mut payload).unwrap();
+    (head[0] & 0x0f, payload)
+}
+
+#[test]
+fn a_socket_opened_after_a_snapshot_sends_what_changed_since_it() {
+    let (_server, client, shell) = start();
+    // Observed once (a long poll), then a snapshot at that count; a change lands before the socket.
+    client.get("changes?since=0").unwrap();
+    let seq = client.get("tasks").unwrap().1["seq"].as_u64().unwrap();
+    shell.lock().unwrap().tasks += 1;
+    let mut events = client.events(&format!("since={seq}&epoch=e1")).unwrap();
+    events.set_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(events.receive().unwrap()["type"], "hello");
+    let changes = events.receive().unwrap();
+    assert_eq!((changes["type"].as_str(), changes["changed"].clone()), (Some("changes"), json!(["tasks"])));
+    assert_eq!(changes["resync"], false);
+    // Another run's epoch, or a count ahead: read everything again.
+    for query in ["since=0&epoch=e0".to_string(), format!("since={}", seq + 99)] {
+        let mut events = client.events(&query).unwrap();
+        events.set_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(events.receive().unwrap()["type"], "hello");
+        assert_eq!(events.receive().unwrap()["resync"], true, "{query}");
+    }
+}
+
+#[test]
+fn one_clip_is_heard_at_a_time_the_next_refused_at_once() {
+    use ottospace_remote::wav;
+    let (_server, client, _) = start();
+    let slow = client.clone();
+    let first = thread::spawn(move || slow.post_bytes("voice?task=1", "audio/wav", &wav::file(&[2])).unwrap());
+    thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    let (status, body) = client.post_bytes("voice?task=1", "audio/wav", &wav::file(&[5; 100])).unwrap();
+    assert_eq!(status, 503, "{body}");
+    assert!(started.elapsed() < Duration::from_millis(500), "at once, not after the first");
+    assert_eq!(first.join().unwrap().1["text"], "slow");
+    // Heard, the next is.
+    assert_eq!(client.post_bytes("voice?task=1", "audio/wav", &wav::file(&[5; 100])).unwrap().0, 200);
+}
+
+#[test]
+fn a_stopped_listener_answers_no_wait_and_no_clip_it_took() {
+    use ottospace_remote::wav;
+    let (server, client, _) = start();
+    let seq = client.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    let (waits, clip) = (client.clone(), client.clone());
+    let polled = thread::spawn(move || waits.get(&format!("changes?since={seq}&wait=20000")));
+    let heard = thread::spawn(move || clip.post_bytes("voice?task=1", "audio/wav", &wav::file(&[2])));
+    thread::sleep(Duration::from_millis(300));
+    let stopped = Instant::now();
+    drop(server);
+    // Closed, not answered 200.
+    assert!(polled.join().unwrap().is_err_or_not(200));
+    assert!(heard.join().unwrap().is_err_or_not(200));
+    assert!(stopped.elapsed() < Duration::from_secs(2));
+}
+
+trait NotOk {
+    fn is_err_or_not(&self, status: u16) -> bool;
+}
+
+impl NotOk for std::io::Result<(u16, Value)> {
+    fn is_err_or_not(&self, status: u16) -> bool {
+        self.as_ref().map_or(true, |(got, _)| *got != status)
+    }
+}
+
+#[test]
+fn the_client_bounds_a_replys_head_and_body_before_it_makes_room() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for (n, stream) in listener.incoming().enumerate() {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let reply = match n {
+                0 => "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n".to_string(),
+                _ => format!("HTTP/1.1 200 OK\r\nX: {}\r\n\r\n", "a".repeat(32 << 10)),
+            };
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    let client = Client::new(&format!("http://{addr}/v1/t")).unwrap();
+    assert!(client.get("tasks").is_err(), "a body of 2^64 bytes");
+    assert!(client.get("tasks").is_err(), "a head of 32 KB");
+}
+
+#[test]
+fn a_rebind_keeps_the_addresses_kept_and_says_which_new_one_failed() {
+    let (mut server, client, _) = start();
+    let kept = server.addrs()[0];
+    let asked: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let mut events = client.events("").unwrap();
+    events.set_timeout(Some(Duration::from_secs(5))).unwrap();
+    let epoch = events.receive().unwrap()["epoch"].clone();
+    // A port already taken: that one fails, the one kept is left alone (its socket too).
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let _holder = TcpListener::bind(taken);
+    let failed = server.rebind(&[asked, taken]);
+    assert_eq!(failed.iter().map(|(addr, _)| *addr).collect::<Vec<_>>(), [taken]);
+    assert_eq!(server.addrs(), [kept]);
+    assert_eq!(client.get("machine").unwrap().1["epoch"], epoch);
+    events.send(&json!({ "op": "input", "id": 1, "pane": 5, "text": "q" })).unwrap();
+    assert_eq!(next_of(&mut events, "reply")["status"], 200, "the socket stays");
+    // Gone from the list: closed.
+    let other: SocketAddr = "[::1]:0".parse().unwrap();
+    assert!(server.rebind(&[other]).is_empty());
+    assert!(TcpStream::connect(kept).is_err());
+    assert_eq!(server.addrs().len(), 1);
+}
+
+#[test]
+fn an_address_dropped_closes_what_it_took_the_kept_ones_stay() {
+    let (calls, asked) = channel::<ottospace_remote::server::Call>();
+    let shell = Arc::new(Mutex::new(Shell::default()));
+    let answering = shell.clone();
+    thread::spawn(move || {
+        for call in asked {
+            let _ = call.reply.send(answer(&mut answering.lock().unwrap(), call.ask));
+        }
+    });
+    let (v4, v6): (SocketAddr, SocketAddr) = ("127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap());
+    let config = Config { addrs: vec![v4, v6], token: "s3cret".into(), epoch: "e1".into(), transcribe: transcriber() };
+    let mut server = Server::start(config, calls, |_| {}).expect("listens");
+    let socket = |addr: SocketAddr| {
+        let client = Client::new(&format!("http://{addr}/v1/s3cret")).unwrap();
+        let mut events = client.events("").unwrap();
+        events.set_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(events.receive().unwrap()["type"], "hello");
+        events
+    };
+    let (mut kept, mut dropped) = (socket(server.addrs()[0]), socket(server.addrs()[1]));
+    assert!(server.rebind(&[v4]).is_empty());
+    // Closed, not timed out: a timeout would say it stayed open.
+    let closed = dropped.receive().map_err(|e| e.kind());
+    assert!(
+        matches!(closed, Err(kind) if !matches!(kind, std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "{closed:?}"
+    );
+    kept.send(&json!({ "op": "input", "id": 1, "pane": 5, "text": "q" })).unwrap();
+    assert_eq!(next_of(&mut kept, "reply")["status"], 200, "the kept address's socket stays");
 }
