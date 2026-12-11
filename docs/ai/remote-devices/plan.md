@@ -637,9 +637,6 @@ says its `text` beside the error, so the device keeps the words.
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
 | `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
-| `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
-| `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
-| `GET terminals/<pane>` | A task's terminal's screen |
 | `GET tasks/<id>/changes` | Its checkout's files changed from its base, as the review list reads them |
 | `GET tasks/<id>/changes/file?path=<percent-encoded>` | One of those files' diff, as hunks of lines (2,000 at most) |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
@@ -758,7 +755,7 @@ GET changes?since=3&wait=20000
   a `since` ahead of the Mac): read everything again.
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
   Mac. A device reads the load when the counts move, or on a timer of its own.
-- `changes/<task>`: a task whose changes a device read since the listener started, read again
+- `changes/<task>`: a task whose list a device read in the last 10 minutes, read again
   every 5 s while one waits. Changes are the commits since the merge base with the base, as the
   review list's; uncommitted work and review comments are later. A file's `path` must be one the
   list gives: else `404`, as is a task with no listed checkout. See data-model.md.

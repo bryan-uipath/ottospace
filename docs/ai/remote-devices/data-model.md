@@ -240,8 +240,9 @@ Mac's scroll position and the command a workspace offered there as they are.
 The topic moves with the counts alone, never the load: read `usage` when it moves, or on a timer.
 ## Task changes
 
-`GET tasks/<id>/changes` (`read`). Topic: `changes/<task>`, for a task whose changes a device read
-since the listener started, read again every 5 s while one waits. The files the task's checkout
+`GET tasks/<id>/changes` (`read`). Topic: `changes/<task>`, for a task whose list a device read in
+the last 10 minutes (a file's read alone watches nothing), read again every 5 s while one waits; it
+moves with the list or its commit. At most 4 reads run at once: one more is `503`, to ask again. The files the task's checkout
 (its worktree, else the listed checkout of its folder) changed from its base, as the review list
 reads them: the commits since the merge base with the pull request's base, else the default
 branch. Uncommitted work is not in it. A task with no listed checkout: `404`.
@@ -261,6 +262,7 @@ branch. Uncommitted work is not in it. A task with no listed checkout: `404`.
 
 `GET tasks/<id>/changes/file?path=<percent-encoded path>` (`read`): one file's diff. The path must
 be one of the list's, exactly: absolute, `..`, or a file not changed is `404`; a broken escape `400`.
+A `+` is a space, as a form encoder writes one: a `+` in a name is `%2B`.
 
 | Field | Type | Meaning |
 |---|---|---|
