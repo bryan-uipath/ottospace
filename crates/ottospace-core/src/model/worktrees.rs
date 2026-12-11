@@ -237,7 +237,7 @@ impl Model {
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {
             Some(path) => path,
-            None => match self.shared_place() {
+            None => match self.box_shared_place() {
                 (Some(repo), None) => repo,
                 _ => return None,
             },

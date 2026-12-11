@@ -2960,6 +2960,28 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
+/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
+/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
+fn check_readout(m: &Model) -> Result<(), String> {
+    let Some(readout) = m.compose_readout() else { return Ok(()) };
+    let plan = m.compose_plan().ok_or("a readout with no plan")?;
+    for row in &readout.rows {
+        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
+        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
+        let named = row.options.iter().filter(|o| o.name.is_some()).count();
+        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
+        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
+        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
+            ('@', Some(Some(name))) => {
+                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
+            }
+            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
@@ -3425,6 +3447,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
+    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -5143,6 +5166,7 @@ impl Run {
         // The default worktree of the workspace a task started now would join, and the box's folder.
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
+        let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
@@ -6502,14 +6526,19 @@ impl Run {
                 // Started in a workspace with a default, naming no folder: it works there.
                 let joined =
                     m.task_space(task.id) != Owner::Task { id: task.id } || m.workbooks.bound_to(task.id).is_some();
-                if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none()) {
-                    let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
+                let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
+                // "no repository" chosen, none named: the home folder, not the workspace's.
+                if box_no_repo && !named && box_folder.is_none() {
+                    ensure!(task.dir().is_none(), "{task:?}: no repository chosen, yet it took a folder");
+                }
+                if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none() && !box_no_repo)
+                {
                     ensure!(named || task.dir() == Some(default), "{task:?} joined a workspace of default {default:?}");
                 }
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined;
+                let shares = repo.is_none() && joined && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
