@@ -2,7 +2,7 @@
 //! recogniser, as dictation uses it (`dictate_live`). The sound is fed once and dropped; nothing
 //! keeps or logs it, nor the words. In a test run, a fixture stands for the recogniser.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ static ONE: Mutex<()> = Mutex::new(());
 pub(crate) fn transcriber() -> Transcribe {
     if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_VOICE_REAL").is_none() {
         let fixture = std::env::var_os("OTTOSPACE_VOICE_FIXTURE");
-        return Arc::new(move |_| match &fixture {
+        return Arc::new(move |_, _| match &fixture {
             Some(path) => std::fs::read_to_string(path).map_err(|e| format!("the voice fixture: {e}")),
             None => Err("no recogniser in a test run".into()),
         });
@@ -33,10 +33,18 @@ pub(crate) fn transcriber() -> Transcribe {
 }
 
 /// `samples` (16 kHz mono) as words: the recogniser's final lines, joined. Waits on the system:
-/// call it off the main thread.
-pub(crate) fn heard(samples: &[i16]) -> Result<String, String> {
+/// call it off the main thread. `stop`: the listener stopped; no model is fetched, nothing heard.
+pub(crate) fn heard(samples: &[i16], stop: &AtomicBool) -> Result<String, String> {
+    const STOPPED: &str = "the listener stopped";
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    crate::dictate_live::model_in(&AtomicBool::new(false))?;
+    if stop.load(Ordering::SeqCst) {
+        return Err(STOPPED.into());
+    }
+    // Apple's recogniser always: a device's clip never downloads a Whisper model.
+    crate::dictate_live::model_in(stop, crate::ear::Ear::Apple)?;
+    if stop.load(Ordering::SeqCst) {
+        return Err(STOPPED.into());
+    }
     let (said, lines) = mpsc::channel();
     let recogniser = Recogniser::new(None, f64::from(wav::RATE), move |heard| drop(said.send(heard)))
         .map_err(|why| format!("the recogniser did not start: {why}"))?;
@@ -72,7 +80,7 @@ mod tests {
         let path = std::env::var("OTTOSPACE_VOICE_CLIP").expect("OTTOSPACE_VOICE_CLIP names a WAV");
         let samples = ottospace_remote::wav::samples(&std::fs::read(path).unwrap()).expect("16 kHz mono 16-bit");
         let started = std::time::Instant::now();
-        let words = super::heard(&samples).expect("heard");
+        let words = super::heard(&samples, &std::sync::atomic::AtomicBool::new(false)).expect("heard");
         let seconds = samples.len() as f64 / 16_000.0;
         println!("{seconds:.1} s of sound heard in {} ms: {words:?}", started.elapsed().as_millis());
         assert!(!words.is_empty());

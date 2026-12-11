@@ -23,8 +23,9 @@ pub enum Route {
     /// `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`: the topics changed after `since`, once
     /// one has (or `wait` passed).
     Changes { since: u64, wait_ms: u64, epoch: Option<String> },
-    /// `GET events`: a WebSocket of the same changes, a terminal's screen with its own.
-    Events,
+    /// `GET events?since=<seq>&epoch=<epoch>`: a WebSocket of the same changes, a terminal's screen
+    /// with its own; those after `since` (a snapshot's `seq`) first.
+    Events { since: Option<u64>, epoch: Option<String> },
     /// `POST cards/<task>/answer` `{"ticket": 7, "answers": [[0], [1, 2]]}`.
     Answer { task: u32 },
     /// `POST terminals/<pane>/input` `{"text": "ls\r"}`.
@@ -34,7 +35,7 @@ pub enum Route {
     /// `POST tasks` `{"text": "fix the login", "repo": "app"}`: a new task, as the new-task box files it.
     NewTask,
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
-    /// without one a new task.
+    /// without one a new task. A `task` that is not one id is 400: never a new task by mistake.
     Voice { task: Option<u32> },
 }
 
@@ -51,6 +52,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
     let id = |s: &str| s.parse::<u32>().map_err(|_| 404u16);
     let param =
         |name: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v);
+    let number = |name: &str| param(name).map(|v| v.parse::<u64>().map_err(|_| 400u16)).transpose();
     let (route, post) = match rest.as_slice() {
         ["machine"] => (Route::Machine, false),
         ["tasks"] if method == "POST" => (Route::NewTask, true),
@@ -61,16 +63,23 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
         ["changes"] => {
-            let number = |name: &str| param(name).map_or(Ok(0), |v| v.parse::<u64>().map_err(|_| 400u16));
+            let (since, wait) = (number("since")?.unwrap_or(0), number("wait")?.unwrap_or(0));
             let epoch = param("epoch").map(String::from);
-            (Route::Changes { since: number("since")?, wait_ms: number("wait")?.min(MAX_WAIT_MS), epoch }, false)
+            (Route::Changes { since, wait_ms: wait.min(MAX_WAIT_MS), epoch }, false)
         }
-        ["events"] => (Route::Events, false),
+        ["events"] => (Route::Events { since: number("since")?, epoch: param("epoch").map(String::from) }, false),
         ["cards", task, "answer"] => (Route::Answer { task: id(task)? }, true),
         ["terminals", pane, "input"] => (Route::Input { pane: id(pane)? }, true),
         ["tasks", task, "message"] => (Route::Message { task: id(task)? }, true),
         ["voice"] => {
-            let task = param("task").map(|v| v.parse::<u32>().map_err(|_| 400u16)).transpose()?;
+            // Every `task` key, `=` or not: `?task`, `?task=x` and `?task=1&task=2` are no task.
+            let tasks: Vec<&str> =
+                query.split('&').filter(|kv| kv.split('=').next() == Some("task")).map(|kv| &kv[4..]).collect();
+            let task = match tasks.as_slice() {
+                [] => None,
+                [one] => Some(one.strip_prefix('=').and_then(|id| id.parse::<u32>().ok()).ok_or(400u16)?),
+                _ => return Err(400),
+            };
             (Route::Voice { task }, true)
         }
         _ => return Err(404),
@@ -105,7 +114,11 @@ mod tests {
             r("GET", "/v1/tok/changes?since=12&wait=99999&epoch=e1"),
             Ok(Route::Changes { since: 12, wait_ms: MAX_WAIT_MS, epoch: Some("e1".into()) })
         );
-        assert_eq!(r("GET", "/v1/tok/events"), Ok(Route::Events));
+        assert_eq!(r("GET", "/v1/tok/events"), Ok(Route::Events { since: None, epoch: None }));
+        assert_eq!(
+            r("GET", "/v1/tok/events?since=4&epoch=e1"),
+            Ok(Route::Events { since: Some(4), epoch: Some("e1".into()) })
+        );
         assert_eq!(r("POST", "/v1/tok/cards/3/answer"), Ok(Route::Answer { task: 3 }));
         assert_eq!(r("POST", "/v1/tok/terminals/5/input"), Ok(Route::Input { pane: 5 }));
         assert_eq!(r("POST", "/v1/tok/tasks/3/message"), Ok(Route::Message { task: 3 }));
@@ -125,7 +138,12 @@ mod tests {
         assert_eq!(route("PUT", "/v1/tok/tasks", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/tasks/3/message", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/voice", "tok"), Err(405));
-        assert_eq!(route("POST", "/v1/tok/voice?task=x", "tok"), Err(400));
+        // A `task` that is not exactly one id: never a new task.
+        for bad in ["task=x", "task", "task=", "task=1&task=2", "a=1&task", "task=-1"] {
+            assert_eq!(route("POST", &format!("/v1/tok/voice?{bad}"), "tok"), Err(400), "{bad}");
+        }
+        assert_eq!(route("POST", "/v1/tok/voice?tasks=1", "tok"), Ok(Route::Voice { task: None }));
+        assert_eq!(route("GET", "/v1/tok/events?since=x", "tok"), Err(400));
         assert_eq!(route("GET", "/v1/tok/cards/3/answer", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));
         assert_eq!(route("POST", "/v1/tok/prs", "tok"), Err(405));

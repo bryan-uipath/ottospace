@@ -105,6 +105,7 @@ mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
+mod ear;
 mod editor;
 mod event_log;
 mod explorer_pane;
@@ -178,6 +179,7 @@ mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
+mod whisper;
 mod words;
 mod workbook;
 mod worktree;
@@ -1254,6 +1256,10 @@ struct Workspace {
     key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
+    /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
+    window_seen: Option<(bool, bool)>,
+    /// Hidden waits in a row (`stall::Verdict::HiddenWait`), so a busy hidden window does not fill the log.
+    hidden_log: event_log::Streak,
     /// The displays last told to the core, and the main window's (`watch_displays`).
     displays_told: Option<(Vec<ottospace_core::model::displays::Display>, Option<String>)>,
     /// When the displays last changed: a display new since waits for 1 s of quiet.
@@ -1722,6 +1728,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                whisper::quit();
                 async {}
             }),
         ];
@@ -2133,6 +2140,8 @@ impl Workspace {
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
+            window_seen: None,
+            hidden_log: event_log::Streak::default(),
             displays_told: None,
             displays_changed: None,
             displays_on: None,
@@ -2433,6 +2442,7 @@ impl Workspace {
             ottospace_core::model::rail::DRAWER_USERS,
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::NEW_TASK_USERS,
             ottospace_core::tasks::CLEAR_USERS,
             ottospace_core::model::decisions::USERS_ALONE,
         ];
@@ -2547,8 +2557,12 @@ impl Workspace {
                     // Before the program starts: a session it writes cannot say it began earlier.
                     let at = now_ms();
                     match self.start_agent(task, start, cwd.as_deref(), brief.as_deref(), command.as_deref()) {
-                        Ok(session) => agents.push(Action::AgentStarted { task: task.clone(), session, at }),
+                        Ok(session) => {
+                            self.drawer.failed.remove(task);
+                            agents.push(Action::AgentStarted { task: task.clone(), session, at })
+                        }
                         Err(why) => {
+                            self.drawer.failed.insert(task.clone());
                             self.broke(format!("agent: {why}"));
                             agents.push(Action::AgentExited { task: task.clone() });
                         }
@@ -2584,7 +2598,7 @@ impl Workspace {
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
                 Effect::RemoteInput { pane, text } => {
                     if let Some(terminal) = self.terminals.get(pane) {
-                        terminal.write(text.clone().into_bytes());
+                        terminal.write_remote(text.clone().into_bytes());
                     }
                 }
                 Effect::AgentSetModel { task, model } => {
@@ -3302,8 +3316,21 @@ impl Workspace {
         let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
+        // 1 or 0: a bug report keeps a line's numbers only.
+        let key = window.is_window_active();
+        if self.window_seen != Some((shown, key)) {
+            self.window_seen = Some((shown, key));
+            let (visible, key) = (u8::from(shown), u8::from(key));
+            event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
+        }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
+            stall::Verdict::HiddenWait => {
+                if let Some(n) = self.hidden_log.stall(now) {
+                    event_log::event("hidden_wait", serde_json::json!({ "key": u8::from(key), "n": n }));
+                }
+            }
             stall::Verdict::Kick { stalled, first } => {
                 let stalled = stalled.map(|waited| waited.as_millis() as u64);
                 trace::record("redraw", serde_json::json!({ "stalled_ms": stalled, "first": first }));
@@ -7086,6 +7113,14 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
+    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
+    /// reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -8688,14 +8723,14 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
-        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        // Always shown at its end: → goes to its own folder (folded or not), the new-task box open there.
         let go = {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+                this.repo_new_task(path.clone(), axis, window, cx);
             };
-            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
