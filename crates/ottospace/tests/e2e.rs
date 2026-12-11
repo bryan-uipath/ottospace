@@ -15808,6 +15808,9 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 
 /// The median frame of a page drawn at 60 Hz, a little slack.
 const SMOOTH: f64 = 17.5;
+/// The 95th percentile of one missed refresh at most: halfway to two missed (a missed one is 33 ms,
+/// give or take a few: 34 failed 2 of 42 local runs on that jitter alone).
+const ONE_MISSED: f64 = 2.5 * 1000. / 60.;
 
 /// Made-up stream-json: `n` replies, each a paragraph and code.
 fn long_turn(n: usize) -> String {
@@ -15885,7 +15888,7 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
     let frames = scroll_frames(&bin, "page-scroll", 600);
     eprintln!("scroll frame ms: {frames}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
-    let (p50, p95) = slow.map_or((SMOOTH, 34.), |short| (at(&short, "p50") * 2., at(&short, "p95") * 2.));
+    let (p50, p95) = slow.map_or((SMOOTH, ONE_MISSED), |short| (at(&short, "p50") * 2., at(&short, "p95") * 2.));
     assert!(frames["n"].as_u64() >= Some(30), "{frames}");
     assert!(at(&frames, "p50") <= p50, "{frames}, limit {p50:.1}");
     assert!(at(&frames, "p95") <= p95, "{frames}, limit {p95:.1}");
