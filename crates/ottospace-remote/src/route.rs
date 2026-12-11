@@ -38,6 +38,8 @@ pub enum Route {
     NewTask,
     /// `GET status`: the status bar's counts, the cards waiting and the Mac's load.
     Status,
+    /// `GET tasks/<id>/brief`: its summarized name, needs line and brief.
+    Brief(u32),
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
     /// without one a new task. A `task` that is not one id is 400: never a new task by mistake.
     Voice { task: Option<u32> },
@@ -67,6 +69,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
+        ["tasks", task, "brief"] => (Route::Brief(id(task)?), false),
         ["changes"] => {
             let (since, wait) = (number("since")?.unwrap_or(0), number("wait")?.unwrap_or(0));
             let epoch = param("epoch").map(String::from);
@@ -134,6 +137,7 @@ mod tests {
         assert_eq!(r("POST", "/v1/tok/tasks"), Ok(Route::NewTask));
         assert_eq!(r("POST", "/v1/tok/voice"), Ok(Route::Voice { task: None }));
         assert_eq!(r("POST", "/v1/tok/voice?task=4"), Ok(Route::Voice { task: Some(4) }));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/brief"), Ok(Route::Brief(3)));
     }
 
     #[test]
@@ -157,6 +161,8 @@ mod tests {
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));
         assert_eq!(route("POST", "/v1/tok/prs", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/nope/prs", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/tasks/3/brief", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/tasks/x/brief", "tok"), Err(404));
         assert_eq!(route("POST", "/v1/tok/agents", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/agents/1", "tok"), Err(404));
     }

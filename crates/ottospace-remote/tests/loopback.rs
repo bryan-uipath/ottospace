@@ -39,6 +39,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
         Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
+        Ask::Brief(1) => Reply::Json(200, json!({ "task": 1, "needs": "Choose: merge or wait", "summary": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -254,6 +255,16 @@ fn status_is_a_read_stamped_like_the_rest() {
     let (_server, client, _) = start();
     assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
     assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
+}
+
+#[test]
+fn a_tasks_brief_is_read_as_the_shell_holds_it() {
+    let (_server, client, shell) = start();
+    let (status, body) = client.get("tasks/1/brief").unwrap();
+    assert_eq!((status, &body["needs"], &body["epoch"]), (200, &json!("Choose: merge or wait"), &json!("e1")));
+    assert_eq!(client.get("tasks/9/brief").unwrap().0, 404);
+    assert_eq!(client.post("tasks/1/brief", &json!({})).unwrap().0, 405);
+    assert!(shell.lock().unwrap().sent.contains(&Ask::Brief(1)));
 }
 
 /// `request` as it is written, and the reply's status line.
