@@ -1074,20 +1074,24 @@
   // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
   let stuck = true, stuckAt = 0;
   const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
-  const unmoved = () => stuck && scroll.scrollTop === stuckAt;
-  // Only the user's hand (a wheel, a press in the transcript or its bar, a key that scrolls) leaves
-  // the foot; a scroll of the browser's own (a clamp, a reflow) while following goes back to it.
-  let hand = false;
-  const byHand = () => { hand = true; };
-  addEventListener("wheel", byHand, { capture: true, passive: true });
-  scroll.addEventListener("pointerdown", byHand, { capture: true, passive: true });
-  const scrolls = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
-  addEventListener("keydown", e => { if (scrolls.has(e.key)) byHand(); }, { capture: true, passive: true });
+  // Only the user's hand leaves the foot: a press held in the transcript or its bar, or a vertical
+  // wheel over it in the last second (a slow page scrolls late). The browser's own scroll (a clamp,
+  // a reflow) goes back.
+  let holding = false, wheeled = -Infinity;
+  scroll.addEventListener("pointerdown", () => { holding = true; }, { capture: true, passive: true });
+  for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { holding = false; }, { capture: true, passive: true });
+  addEventListener("wheel", e => {
+    if (e.deltaY !== 0 && (scroll.contains(e.target) || latestEl.contains(e.target))) wheeled = performance.now();
+  }, { capture: true, passive: true });
+  const byHand = () => holding || performance.now() - wheeled < 1000;
+  // Still following: nothing scrolled since, or only the browser did.
+  const keep = () => stuck && !anchor && (scroll.scrollTop === stuckAt || !byHand());
+  const toFoot = () => { scroll.scrollTop = scroll.scrollHeight; stick(true); };
   scroll.addEventListener("scroll", () => {
     if (scroll.scrollTop === stuckAt) return;
-    if (stuck && !hand && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } else stick(atFoot());
+    if (keep()) toFoot(); else stick(atFoot());
   }, { passive: true });
-  const restick = new ResizeObserver(() => { if (unmoved() && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } });
+  const restick = new ResizeObserver(() => { if (keep()) toFoot(); });
   restick.observe(scroll);
   restick.observe(stream);
 
@@ -1102,7 +1106,7 @@
     latestEl.hidden = !away;
     if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
   }
-  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; hand = false; latest(); report(); };
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
   // Its sneak label, as its press.
   window.chatLatest = toLatest;
   latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
@@ -1119,7 +1123,7 @@
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
     // The view shrunk since (no scroll): still following.
-    const follow = (atFoot() || unmoved()) && !anchor;
+    const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
@@ -1174,7 +1178,7 @@
     if ("head" in patch) drawHead(patch.head);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
-    else if (follow) { scroll.scrollTop = scroll.scrollHeight; hand = false; }
+    else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
