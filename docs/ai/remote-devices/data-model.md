@@ -12,6 +12,7 @@ Task ─┬─ Card            (0 or 1: the question it waits on; id is the task
       ├─ Conversation    (1: entries, draft, queued messages)
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
+Agent ── Task?           (a live session: a task's, or none's)
 ```
 
 - Every path starts `/v1/<token>/`. Every JSON reply adds `seq` and `epoch` (see Changes).
@@ -79,6 +80,29 @@ Write: `POST cards/<task>/answer` `{"ticket", "answers": [[0], [1, 2]]}` (`answe
 `{"answered": true}`: each question's picked options, by index. `409` if the ticket is no longer
 the task's ask; `422` if the answers do not fit.
 
+## Agent
+
+`GET agents` → `agents`: each live agent session the Mac knows, what it does now (the code city's
+icon, in words). Topic: `agents`. First the tasks' (by task), then those no task has. A task's
+conversation is listed while its process runs, or ended while its task is open; a session read
+from its file while it runs. A hidden session is not listed.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number or null | Its task; null: a session no task has (a `claude` the user runs in a terminal) |
+| `session` | string or null | Its runner's id for the session, once known |
+| `runner` | string or null | `claude`, `codex` |
+| `model` | string or null | As its runner names it |
+| `state` | string | `working`, `waiting`, `ended` |
+| `waits_for` | string | Only while `waiting`: `permission`, `question`, `input`, `turn` (its turn ended: the next prompt is the user's) |
+| `station` | string or null | Where its running call goes: `you`, `model`, `memory`, `files`, `shell`, `network`, `mcp`, `apps`, `agents`, `skills`, `hooks`, `other` |
+| `file` | string or null | The file its running call is at: its path's last two parts (`src/main.rs`) |
+| `mood` | string or null | Between calls, while its turn runs: `thinking`, `talking` (its reply streams), `sent` (a message just sent to it) |
+| `subagents.count` | number | The sub-agents it runs now |
+| `subagents.stations[]` | string or null | Each one known's station, as `station` |
+| `context` | number or null | The share of its context window used, two places |
+| `context_level` | string or null | `calm`, `amber` (from 70%), `red` (from 90%) |
+
 ## Conversation
 
 `GET tasks/<id>/conversation`. Topic: `conversation/<task>`.
@@ -145,7 +169,7 @@ A device reads snapshots, then learns which to read again: `GET changes?since=<s
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `agents`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again |
 
 A topic says that something changed, never what: the device reads that route again.

@@ -542,7 +542,7 @@ impl Model {
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
     /// city follows it (`follows`), else from its last reading (`Found`).
-    fn session_agent<'a>(
+    pub(super) fn session_agent<'a>(
         &'a self,
         s: &'a crate::sessions::Found,
         who: Who<'a>,

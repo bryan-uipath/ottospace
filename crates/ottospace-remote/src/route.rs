@@ -12,6 +12,8 @@ pub enum Route {
     Tasks,
     /// `GET cards`: the question cards waiting, in ⌘J's order.
     Cards,
+    /// `GET agents`: each live agent session, what it does now.
+    Agents,
     /// `GET tasks/<id>/conversation`.
     Conversation(u32),
     /// `GET tasks/<id>/workspace`: its panes and their tabs, a terminal's screen in each.
@@ -54,6 +56,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["tasks"] if method == "POST" => (Route::NewTask, true),
         ["tasks"] => (Route::Tasks, false),
         ["cards"] => (Route::Cards, false),
+        ["agents"] => (Route::Agents, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
@@ -93,6 +96,7 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/machine"), Ok(Route::Machine));
         assert_eq!(r("GET", "/v1/tok/tasks"), Ok(Route::Tasks));
         assert_eq!(r("GET", "/v1/tok/cards"), Ok(Route::Cards));
+        assert_eq!(r("GET", "/v1/tok/agents"), Ok(Route::Agents));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
         assert_eq!(r("GET", "/v1/tok/terminals/5"), Ok(Route::Terminal(5)));
@@ -124,5 +128,7 @@ mod tests {
         assert_eq!(route("POST", "/v1/tok/voice?task=x", "tok"), Err(400));
         assert_eq!(route("GET", "/v1/tok/cards/3/answer", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));
+        assert_eq!(route("POST", "/v1/tok/agents", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/agents/1", "tok"), Err(404));
     }
 }
