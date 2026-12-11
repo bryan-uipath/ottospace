@@ -42,10 +42,11 @@ pub enum Feature {
     Changes,
     DiffComments,
     SideQuestions,
+    Whisper,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 14] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -59,6 +60,7 @@ pub const ALL: [Feature; 13] = [
     Feature::Changes,
     Feature::DiffComments,
     Feature::SideQuestions,
+    Feature::Whisper,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -110,6 +112,7 @@ impl Feature {
             Feature::Changes => "changes",
             Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
+            Feature::Whisper => "whisper",
         }
     }
 
@@ -124,7 +127,8 @@ impl Feature {
             | Feature::SuggestedReply
             | Feature::Changes
             | Feature::DiffComments
-            | Feature::SideQuestions => Stage::Experimental,
+            | Feature::SideQuestions
+            | Feature::Whisper => Stage::Experimental,
             Feature::PlaceBox | Feature::PaneTabs | Feature::WebConversation => Stage::Preview,
         }
     }
@@ -150,6 +154,7 @@ impl Feature {
             Feature::Changes => "Changes",
             Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
+            Feature::Whisper => "Whisper speech to text",
         }
     }
 
@@ -200,6 +205,9 @@ impl Feature {
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
             }
+            Feature::Whisper => {
+                "Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine \"whisper\"; its model downloaded once, on your first start"
+            }
         }
     }
 
@@ -223,6 +231,7 @@ impl Feature {
             Feature::Changes => "feature off: changes",
             Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
+            Feature::Whisper => "feature off: whisper",
         }
     }
 }
@@ -376,7 +385,8 @@ mod tests {
                 Feature::WebConversation,
                 Feature::Changes,
                 Feature::DiffComments,
-                Feature::SideQuestions
+                Feature::SideQuestions,
+                Feature::Whisper
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -393,10 +403,11 @@ mod tests {
                 .with(Feature::WebConversation, true)
                 .with(Feature::Changes, true)
                 .with(Feature::DiffComments, true)
-                .with(Feature::SideQuestions, true),
+                .with(Feature::SideQuestions, true)
+                .with(Feature::Whisper, true),
             Features::all()
         );
-        let list = " side_questions,diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " whisper,side_questions,diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -446,7 +457,8 @@ mod tests {
                     ("web_conversation", true),
                     ("changes", false),
                     ("diff_comments", false),
-                    ("side_questions", false)
+                    ("side_questions", false),
+                    ("whisper", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -471,7 +483,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions, whisper"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

@@ -21,8 +21,9 @@ video player. Not built. Nothing here was recorded: see [Feasibility](#feasibili
    "How the core knows the rule is the user's"). It ends by the user's Stop, or when its source or
    meeting ends (§1b); never because a client asked. A client's `close` of the source pane is
    refused while it is on.
-2. **Nothing leaves the Mac.** Audio and text go to no network, no cloud recognizer, no model
-   fetched by ottospace. A recognizer that may use a server (`SFSpeechRecognizer` without
+2. **Nothing leaves the Mac.** Audio and text go to no network, no cloud recognizer. No model
+   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) by ottospace
+   from a fixed list, its SHA-256 checked (owner, 2026-12-10: "download on user click"). A recognizer that may use a server (`SFSpeechRecognizer` without
    `requiresOnDeviceRecognition`) is never used.
 3. **Always shown while on.** The menu bar's dot always (from slice 2, where real audio
    starts; not in a test run), with its own Stop. In the window, the owner's three spots
@@ -269,6 +270,28 @@ CI on an older Xcode still builds. The package targets macOS 14 and guards every
 for `SFSpeechRecognizer`). The shell reads the OS version once and sends `ListenAvailable { on }`
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).
+
+## 3a. Whisper (built, `whisper` flag)
+
+The owner, 2026-12-10: "experiment with using the whisper model for transcription and speaker
+detection … behind a feature flag (or a setting to pick transcription strategy) … both for user
+voice and transcribing app windows". Speaker detection waits for a later slice.
+
+- **Choice**: the core's `speech::engine`: Whisper while the `whisper` flag is on and settings say
+  `"speech": {"engine": "whisper"}`; Apple's otherwise. Read at each start (a transcript's, a
+  resume's, a dictation's): the shell's `ear.rs` starts one or the other behind one `feed`.
+- **Runtime**: `whisper-rs` (whisper.cpp, Metal), in the shell (`whisper.rs`). Whisper does not
+  stream: a worker decodes the sound since the last final line again every second (a volatile
+  line), and makes it final after a 0.6 s pause or at 20 s (cut mid-speech, its last segment
+  waits). Silence is never decoded: Whisper makes words up for it. Any rate is brought to 16 kHz.
+- **Model**: `speech.whisper_model`, one of `speech::MODELS` (default `large-v3-turbo-q5_0`, 574 MB),
+  downloaded by the start that finds it missing, with `/usr/bin/curl` (`https:` only), into
+  `<home>/models`, then its SHA-256 checked. A transcript waits ("Downloading speech model…"); a
+  dictation fails at once saying so and the download goes on. Loaded once, kept until quit, when
+  it is freed (ggml's Metal device aborts at exit while a model holds its memory). A test run
+  downloads none.
+- Measured 2026-12-10 (M-series, `base.en`, `say`'s sentence at 48 kHz): heard right, its lines
+  within 0.4 s of the input's end, model cold; 0.1 s warm.
 
 ## 4. Model
 
