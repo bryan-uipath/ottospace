@@ -702,11 +702,10 @@ impl Model {
         ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty()
     }
 
-    /// ↑ in the shown composer while it is empty (`web_conversation`): the last queued message back
+    /// ↑ in the shown composer while it is empty: the last queued message back
     /// in it, as its ✎, as in a shell. `None`: ↑ does what it did.
     pub fn queue_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
-        let on = self.features.on(crate::features::Feature::WebConversation);
-        if key != "up" || mods != crate::keys::Mods::default() || !on {
+        if key != "up" || mods != crate::keys::Mods::default() {
             return None;
         }
         let chat = self.shown_draft_chat()?;
@@ -2201,8 +2200,8 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
     }
 
-    /// ↑ on an empty composer edits the last queued message; with words written, another key or
-    /// the flag off, ↑ is the field's.
+    /// ↑ on an empty composer edits the last queued message; with words written or another key,
+    /// ↑ is the field's.
     #[test]
     fn up_on_an_empty_composer_edits_the_last_queued() {
         let mut m = two_live();
@@ -2225,9 +2224,6 @@ pub(in crate::model) mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Cut });
         assert_eq!(m.queue_key("up", up), Some(Action::QueueEdit { id: ids[0] }));
-        let off = m.features.with(crate::features::Feature::WebConversation, false);
-        m.update(Action::SetFeatures { features: off });
-        assert_eq!(m.queue_key("up", up), None, "flag off: as before");
     }
 
     /// Found in review: a card waiting keeps "send now" behind the question (no stop); a full queue

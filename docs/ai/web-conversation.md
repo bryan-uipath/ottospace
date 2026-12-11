@@ -1,6 +1,6 @@
 # The conversation in a web view
 
-Status: decided by the owner 2026-12-06; the flag `web_conversation` is Preview, on by default (the web build; the lite build draws natively). Test runs keep it off unless they name it.
+Status: decided by the owner 2026-12-06; shipped behind the flag `web_conversation` (Preview, on by default), retired 2026-12-11: the web build always draws the page, the lite build natively.
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
@@ -75,8 +75,8 @@ of its own.
 
 ## The lite build
 
-No Chromium: `chat_page_on()` is false, the native drawer draws as today. The flag on without
-Chromium (lite, or the web build with Chromium not started) changes nothing
+No Chromium: `chat_page_on()` is false, the native drawer draws as today. Without Chromium
+(lite, or the web build with Chromium not started) nothing changes
 (`web_conversation_without_chromium_keeps_the_native_drawer`).
 
 ## Decided (Bryan, 2026-12-06)
@@ -329,9 +329,9 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 - Core: `chat_page` (the view-model, `ask` and its refusals). Shell: the document's CSP, no
   `innerHTML`/`eval`, link numbering.
-- E2E: under `OTTOSPACE_E2E_WEB` with `OTTOSPACE_FEATURES=web_conversation`, the web bundle's binary
+- E2E: under `OTTOSPACE_E2E_WEB`, the web bundle's binary
   named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
   label `pr-e2e-web` runs them on a pull request).
-- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened);
+- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
   readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).

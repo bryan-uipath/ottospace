@@ -1,4 +1,4 @@
-# The task header while sub-agents run (`web_conversation`; the web bundle: `--bin
+# The task header while sub-agents run (the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`): three faces and "+2", then their list
 # open. The stand-in `claude` replays chat-page-faces/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}

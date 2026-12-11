@@ -1,4 +1,4 @@
-//! The conversation drawer's transcript as a web page (`web_conversation` flag): what the page
+//! The conversation drawer's transcript as a web page: what the page
 //! shows, worked out from the transcript (`view`), and what the page may ask back (`ask`), a closed
 //! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
 //! Design: `docs/ai/web-conversation.md`.

@@ -1,4 +1,4 @@
-//! The new-task box as a page (`web_conversation`, web build): the conversation page's document in
+//! The new-task box as a page (the web build): the conversation page's document in
 //! its box mode (`boxEl`), the core's readout (`compose_readout`) under the field. The keys stay
 //! the window's, as the conversation's composer: the page draws the core's draft. Until it painted,
 //! the native box covers it. Design: `docs/ai/web-new-task.md`.

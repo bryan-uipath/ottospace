@@ -432,9 +432,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "web_conversation", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "web_conversation", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["routines", "place_box", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {

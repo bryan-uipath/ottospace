@@ -1,7 +1,7 @@
-# The new-task box as a page (`web_conversation`, the web bundle: `--bin
+# The new-task box as a page (the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`), design C: ⌘N's box over two panes, empty,
 # typed with tags, a WHERE option clicked, `more ▾`'s list. Made-up lines and repositories.
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"write":"repos/app/README.md","text":"app\n"}
 {"commit":"repos/app"}
 {"write":"repos/notes/README.md","text":"notes\n"}

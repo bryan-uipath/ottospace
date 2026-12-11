@@ -2243,7 +2243,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "web_conversation" || value === "side_questions" || value === "whisper") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper") return value;
   throw wrong(at, "a feature", value);
 }
 

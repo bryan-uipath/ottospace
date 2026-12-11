@@ -67,7 +67,7 @@ one page warm, not two), windowless, the shell's ⌘ bindings first, keys never 
 core's draft drawn by the page, as the conversation's slice 2). A windowless page draws only inside its own surface:
 its rect is the box's, grown by an open list's room (the shell knows it from the core's
 `Dropdown`: rows × row height, above or below where there is room). Until slice 3 the lists stay
-native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Behind the flag `web_conversation`, web build only; the lite
+native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Web build only; the lite
 build keeps the native box.
 
 ## Slices
@@ -77,7 +77,7 @@ No native readout first (the owner, 2026-12-10): C is built in the page alone.
 1. Core: the `Readout` (each row's options, the lit one, `more ▾`), an explicit `no repository`
    pick the plan honours; unit tests and a property-test maker for any new action. No UI.
 2. Page: idle bar, field, readout, tools, Start, and what the box holds before Start (file chips,
-   pasted images, marked-up snapshots, each with its ×) in the page (`web_conversation`); the tag
+   pasted images, marked-up snapshots, each with its ×) in the page; the tag
    dropdown and `more ▾` lists native over it. Before and after with
    `scripts/shot place-box new-task-centred`. Tests: `compose_rects`, typing
    (`the_page_composer_*` as model).

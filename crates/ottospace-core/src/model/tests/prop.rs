@@ -12673,8 +12673,8 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
 #[test]
 fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
     replay(&[
-        set_features(&["ax_mode", "task_names", "pane_tabs", "skills", "web_conversation"]).sent_by(Origin::System),
-        set_features(&["place_box", "task_names", "suggested_reply", "web_conversation"]).sent_by(Origin::System),
+        set_features(&["ax_mode", "task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
+        set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }

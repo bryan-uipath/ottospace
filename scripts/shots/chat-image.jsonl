@@ -1,6 +1,6 @@
 # A message sent with a pasted image (the clipboard's stand-in: chat-image/shot.jpeg, a picture of
 # ottospace's own task list): under its words, a thumbnail (before: the words alone). Native, or
-# the page with `web_conversation` in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
+# the page in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
 # The stand-in `claude` replays chat-image/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_CLIPBOARD_IMAGE":"{ROOT}/shot.jpeg","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}

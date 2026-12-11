@@ -78,7 +78,7 @@ pub struct Drawer {
     pub editor: Option<crate::editor::Editor>,
     /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
     pub texts: crate::chat_select::Texts,
-    /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
+    /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
@@ -1451,7 +1451,7 @@ impl Workspace {
             "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
-            // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
+            // The transcript as a page (the web build): on, loaded, its rows' counts. No word.
             "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
