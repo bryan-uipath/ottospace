@@ -2184,6 +2184,22 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkAnswer { allow: g.rng.coin(), ticket: g.card() },
     |g| Action::TalkExpand { ticket: g.card() },
     |g| Action::TalkAsk { ticket: g.card(), act: g.ask_act() },
+    // A device's answer: to the card Decisions would show, or a stray one; picks in range or not.
+    |g| {
+        let (task, ticket) = g.decision();
+        let answers = (0..g.rng.below(3)).map(|_| (0..g.rng.below(3)).map(|_| g.rng.below(4)).collect()).collect();
+        Action::RemoteAnswer { task, ticket, answers }
+    },
+    |g| Action::RemoteInput { pane: g.pane(), text: g.rng.pick(&["ls\r", "\u{3}", ""]).to_string() },
+    // A device's message to a task's agent (or a stray one), and its new task from a line.
+    |g| Action::RemoteMessage {
+        task: g.task(),
+        text: g.rng.pick(&["go on", "  ", "rebase it\nthen test"]).to_string(),
+    },
+    |g| {
+        let line = g.line();
+        Action::RemoteTask { known: g.known(&line), line }
+    },
     // Decisions: open, and keys on the card it shows (else a stray one).
     |_| Action::DecisionsOpen,
     |g| {
@@ -2866,7 +2882,16 @@ fn random(rng: &mut Rng, m: &Model) -> Envelope {
         }
         _ => rng.pick(MAKERS)(&mut Gen { rng, m }),
     };
-    action.sent_by(rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]))
+    // A device: read and answer, with or without control. Its own actions mostly from it; any other
+    // now and then (refused whole), so a device's step does not crowd out the rest.
+    let device =
+        |control| Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control });
+    let origin = match crate::model::remote::sent_by_devices(&action) {
+        true => rng.pick(&[device(false), device(true), device(true), Origin::User, Origin::Socket]),
+        false if rng.below(16) == 0 => rng.pick(&[device(false), device(true)]),
+        false => rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]),
+    };
+    action.sent_by(origin)
 }
 
 macro_rules! ensure {
@@ -5076,6 +5101,7 @@ impl Run {
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
         let chats_before = m.chats.clone();
+        let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
         // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
@@ -5309,7 +5335,9 @@ impl Run {
         let task_held_before = m.task_spaces_held(origin);
 
         // An action of a feature that is off changes nothing at all, whoever sent it.
-        let gated = m.disabled(&action).map(|_| format!("{m:?}"));
+        // Of a feature off, a device's action from anyone else, or one a device may not send: no move at all.
+        let foreign = crate::model::remote::refusal(&action, origin).is_some();
+        let gated = (m.disabled(&action).is_some() || foreign).then(|| format!("{m:?}"));
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
         let key_use = m.key_use.clone();
@@ -5394,6 +5422,7 @@ impl Run {
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
         let paned_was = m.paned_talk();
+        let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
         let tabs_were = m.tools_left();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
@@ -5816,7 +5845,7 @@ impl Run {
             Origin::System => {
                 held.iter().flat_map(|(_, panes)| panes).any(|(pane, _)| !was.iter().any(|(p, _)| p == pane))
             }
-            Origin::User => false,
+            Origin::User | Origin::Remote(_) => false,
         };
         ensure!(!changed, "{origin:?}'s {action:?} changed a closing workspace: {closing_was:?} to {held:?}");
         // Nobody but the user moves what the user types to: not the chat (its agent may end), not
@@ -5883,6 +5912,13 @@ impl Run {
         // editor took the drawer from the transcript.
         // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
         let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
+        // Nor the transcript shown over the left rail as tabs in panes go off: it would open the
+        // drawer by the way, so it folds, kept to open again (seed 1622).
+        let transcript = Some(crate::model::rail::Folded::Transcript);
+        let unleft = pane_tabs_was
+            && !m.features.on(crate::features::Feature::PaneTabs)
+            && folded_was != transcript
+            && m.folded == transcript;
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
@@ -5890,6 +5926,7 @@ impl Run {
             && m.compose.is_none()
             && m.editing.is_none()
             && !keyed_unpaned
+            && !unleft
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -6130,6 +6167,15 @@ impl Run {
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
+        // A device's message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
+        if matches!(origin, Origin::Remote(_))
+            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. })
+        {
+            ensure!(
+                m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
+                "{origin:?}'s {action:?} changed the view"
+            );
+        }
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
         // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
         let ended = origin == Origin::User && deciding && m.decisions.is_none() && m.decision_queue().is_empty();
@@ -6218,7 +6264,8 @@ impl Run {
         }
         // What the shell says beside the core, every few steps: the app's failure, or a line
         // cleared, by whoever's step it was. A client's never covers or clears the user's, and
-        // clears no timer's; any other failure of the app shows.
+        // clears no timer's; any other failure of the app shows. A device's step says nothing on
+        // the bar: its reply answers it.
         let (stood, by) = (self.held.clone(), origin);
         let failed = crate::notice::Notice { kind: crate::notice::said(false, true, by), text: "no shell".into() };
         let now = match self.steps.len() % 5 {
@@ -6226,7 +6273,7 @@ impl Run {
             1 => Some(None),
             _ => None,
         };
-        if let Some(now) = now {
+        if let Some(now) = now.filter(|_| !matches!(by, Origin::Remote(_))) {
             self.held = stood.after(now.clone(), by);
             let theirs = |of| stood.said.is_some() && stood.by == Some(of);
             let kept = by == Origin::Socket && (theirs(Origin::User) || (now.is_none() && theirs(Origin::System)));
@@ -6585,6 +6632,14 @@ impl Run {
                     ensure!((closed || card) && terminal, "{origin:?}'s {action:?} typed into {pane}");
                 }
                 // A command goes in, and the answer is kept, only by the user's key on the card.
+                // Typed by a device with `control` alone, into a terminal of a task's workspace.
+                Effect::RemoteInput { pane, .. } => {
+                    let control = matches!(origin, Origin::Remote(grants) if grants.control);
+                    ensure!(
+                        control && m.remote_terminals().contains(pane),
+                        "{origin:?}'s {action:?} typed into {pane}"
+                    );
+                }
                 Effect::TypeCommand { pane, .. } => {
                     let user = matches!(action, Action::DictateCardKey { enter: true }) && origin == Origin::User;
                     ensure!(user && m.pane(*pane).is_some(), "{origin:?}'s {action:?} typed a command into {pane}");
@@ -6932,8 +6987,16 @@ impl Run {
                         let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
                         ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
                     }
+                    // And a device's message to the task's agent, or its new task: as the user's ↵.
+                    let device = match (&action, origin) {
+                        (Action::RemoteMessage { task, .. }, Origin::Remote(g)) => {
+                            g.answer && Subject::Task(*task) == *subject
+                        }
+                        (Action::RemoteTask { .. }, Origin::Remote(g)) => g.start && !resumes && !gone(subject),
+                        _ => false,
+                    };
                     ensure!(
-                        user || made || fired || ((asked || switched) && resumes),
+                        user || made || fired || device || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");
@@ -7034,8 +7097,15 @@ impl Run {
                     let shown = open_on(&m.talk) || (decisions_before && open_on(&talk_before));
                     // Or the Decisions card's, answered there.
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
+                    // Or a device's answer to its card: the user's, on another screen.
+                    // Or a device's message to its agent: sent now, or the next queued once it is idle.
+                    let device = matches!(origin, Origin::Remote(grants) if grants.answer)
+                        && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } if Subject::Task(*t) == *task);
+                    // Or its queue's next, a device's that waited for the start, now it has started.
+                    let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
+                        && task.task().is_some_and(|id| queued_before.contains(&id));
                     ensure!(
-                        user && (shown || decided) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }
@@ -12612,6 +12682,53 @@ fn seed_408_a_session_over_home_has_its_agent_chip() {
         Action::SetSessions { found: vec![found("s1", 999000), found("s2", 5)], day: 0 }.sent_by(Origin::User),
         Action::SessionOpen { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
         Action::SessionHide { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+/// Decisions seed 4: a device's answer to a card reaches the agent, though its drawer is not shown.
+#[test]
+fn a_devices_answer_reaches_the_agent_of_a_card_not_shown() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let question = vec![crate::ask::tests::question(2, false)];
+    let empty = || Text::new("");
+    let asks = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: empty(),
+        len: 0,
+        cut: false,
+        claim: empty(),
+        questions: question,
+    };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, asks], at: 5 }
+            .sent_by(Origin::System),
+        Action::RemoteAnswer { task: 2, ticket: 1, answers: vec![vec![1]] }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Seed 1622: tabs in panes turned off by a timer, the transcript shown over the left rail: it
+/// folds rather than open the drawer by the way, and the rail is not the step's to keep.
+#[test]
+fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
+    replay(&[
+        Action::ListenAvailable { on: true }.sent_by(Origin::System),
+        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
+        Action::ListenShow { on: true }.sent_by(Origin::User),
+        set_features(&["place_box", "comment_anywhere", "pane_tabs", "task_summaries", "skills", "changes"])
+            .sent_by(Origin::System),
+        set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
+            .sent_by(Origin::System),
     ])
     .unwrap();
 }

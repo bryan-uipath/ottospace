@@ -1690,6 +1690,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
 | `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
+| `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
