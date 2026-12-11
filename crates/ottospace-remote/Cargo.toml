@@ -1,0 +1,15 @@
+[package]
+name = "ottospace-remote"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Remote devices' dev transport: plain HTTP/1.1 and WebSocket on the addresses the shell gives,
+# its routes, the token in their path, and the change feed. std alone for the network; no TLS,
+# no async runtime. The shell answers each request from the model.
+[dependencies]
+serde_json = "1"
