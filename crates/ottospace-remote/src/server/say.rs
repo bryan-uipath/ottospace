@@ -1,0 +1,182 @@
+//! `POST say`: what the user said (JSON words, or a WAV clip heard as `voice` hears one) with what
+//! they looked at, routed by the shell (`Ask::Say`) to one decision, then carried out as the
+//! device's own `POST tasks/<id>/message` or `POST tasks` would be. Nothing logs the words.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::{Ask, Reply, Shared, heard, is_wav, message, new_task, said, stamped};
+use crate::http;
+
+/// The longest the router may take, a clip ahead of it in line included.
+const ROUTE_TIMEOUT: Duration = Duration::from_secs(40);
+/// The most characters of words.
+const MAX_WORDS: usize = 4000;
+
+/// What the user was looking at, all optional. With a clip: `?task=&pane=&repo=&note=`; with
+/// JSON: `{"context": {...}}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SayContext {
+    pub task: Option<u32>,
+    pub pane: Option<u32>,
+    pub repo: Option<String>,
+    pub note: Option<String>,
+}
+
+/// A query's value, `%XX` and `+` decoded. `None`: not UTF-8, or a `%` cut short.
+fn decoded(value: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut at = value.bytes();
+    while let Some(b) = at.next() {
+        bytes.push(match b {
+            b'+' => b' ',
+            b'%' => {
+                let hex = [at.next()?, at.next()?];
+                u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+            }
+            b => b,
+        });
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// A clip's context, from the target's query.
+fn from_query(target: &str) -> Option<SayContext> {
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let mut context = SayContext::default();
+    for (key, value) in query.split('&').filter_map(|kv| kv.split_once('=')) {
+        let value = decoded(value)?;
+        match key {
+            "task" => context.task = Some(value.parse().ok()?),
+            "pane" => context.pane = Some(value.parse().ok()?),
+            "repo" => context.repo = Some(value),
+            "note" => context.note = Some(value),
+            _ => {}
+        }
+    }
+    Some(context)
+}
+
+/// `{"text": "...", "context": {"task", "pane", "repo", "note"}}`, `context` and each of its own optional.
+fn from_json(body: &Value) -> Option<(String, SayContext)> {
+    let text = body.get("text")?.as_str()?.to_string();
+    let empty = json!({});
+    let context = match body.get("context") {
+        None | Some(Value::Null) => &empty,
+        Some(context) => context.is_object().then_some(context)?,
+    };
+    let number = |name: &str| match context.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(n) => Some(Some(u32::try_from(n.as_u64()?).ok()?)),
+    };
+    let words = |name: &str| match context.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(s) => Some(Some(s.as_str()?.to_string())),
+    };
+    let context =
+        SayContext { task: number("task")?, pane: number("pane")?, repo: words("repo")?, note: words("note")? };
+    Some((text, context))
+}
+
+/// `body` with the words beside it, so the device keeps them.
+fn with_text(status: u16, mut body: Value, text: &str) -> Vec<u8> {
+    body["text"] = text.into();
+    http::response(status, &body.to_string())
+}
+
+pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Vec<u8> {
+    let (text, context) = if is_wav(request) {
+        let Some(context) = from_query(&request.target) else { return said(400, "a context value is malformed") };
+        match heard(request, shared) {
+            Ok(text) => (text, context),
+            Err(refused) => return refused,
+        }
+    } else {
+        match serde_json::from_slice(&request.body).ok().as_ref().and_then(from_json) {
+            Some((text, context)) => (text.trim().to_string(), context),
+            None => return said(400, "send {\"text\", \"context\"} as JSON, or a clip as audio/wav"),
+        }
+    };
+    if text.is_empty() {
+        return said(400, "no text");
+    }
+    if text.chars().count() > MAX_WORDS {
+        return said(413, "the words are too long");
+    }
+    let seq = shared.seq();
+    let routed = shared.ask_for(Ask::Say { text: text.clone(), context, propose }, ROUTE_TIMEOUT);
+    let (decision, line) = match routed {
+        Some(Reply::Json(200, body)) => (body["decision"].clone(), body["line"].as_str().map(str::to_string)),
+        Some(Reply::Json(status, body)) => return with_text(status, body, &text),
+        _ => return with_text(503, json!({ "error": "the router did not answer" }), &text),
+    };
+    let done = |did: &str, task: Value, created: bool| {
+        let body = json!({ "text": text, "did": did, "task": task, "created": created, "decision": decision });
+        stamped(200, body, seq, &shared.epoch)
+    };
+    if propose {
+        return stamped(200, json!({ "text": text, "decision": decision }), seq, &shared.epoch);
+    }
+    // Carried out as the device's own request would be: the same checks, again.
+    let ask = match decision["do"].as_str() {
+        Some("message") => {
+            decision["task"].as_u64().and_then(|t| u32::try_from(t).ok()).and_then(|t| message(t, &decision))
+        }
+        Some("new_task") => line.and_then(|line| new_task(&json!({ "text": line, "repo": decision["repo"] }))),
+        _ => None,
+    };
+    let Some(ask) = ask else { return done("none", Value::Null, false) };
+    let created = matches!(ask, Ask::NewTask { .. });
+    match shared.ask(ask) {
+        Some(Reply::Json(200, body)) => {
+            let task = if created { body["task"].clone() } else { decision["task"].clone() };
+            done(if created { "new_task" } else { "message" }, task, created)
+        }
+        Some(Reply::Json(status, mut body)) => {
+            body["decision"] = decision;
+            with_text(status, body, &text)
+        }
+        _ => with_text(503, json!({ "error": http::reason(503), "decision": decision }), &text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clips_context_is_its_query_decoded() {
+        let context = from_query("/v1/t/say?task=3&pane=5&repo=my%20app&note=on+the+left%2C+red&propose=1").unwrap();
+        let want = SayContext {
+            task: Some(3),
+            pane: Some(5),
+            repo: Some("my app".into()),
+            note: Some("on the left, red".into()),
+        };
+        assert_eq!(context, want);
+        assert_eq!(from_query("/v1/t/say"), Some(SayContext::default()));
+        assert_eq!(from_query("/v1/t/say?task=x"), None);
+        assert_eq!(from_query("/v1/t/say?note=%e2%8"), None);
+        assert_eq!(from_query("/v1/t/say?note=%ff"), None, "not UTF-8");
+        assert_eq!(decoded("caf%C3%A9"), Some("café".into()));
+    }
+
+    #[test]
+    fn a_json_says_its_text_and_context() {
+        let body = json!({ "text": "go on", "context": { "task": 1, "repo": "app", "pane": null } });
+        let want = SayContext { task: Some(1), repo: Some("app".into()), ..SayContext::default() };
+        assert_eq!(from_json(&body), Some(("go on".into(), want)));
+        assert_eq!(from_json(&json!({ "text": "hi" })), Some(("hi".into(), SayContext::default())));
+        for bad in [
+            json!({}),
+            json!({ "text": 3 }),
+            json!({ "text": "x", "context": "task 1" }),
+            json!({ "text": "x", "context": { "task": "1" } }),
+            json!({ "text": "x", "context": { "task": -1 } }),
+            json!({ "text": "x", "context": { "note": 5 } }),
+        ] {
+            assert_eq!(from_json(&bad), None, "{bad}");
+        }
+    }
+}

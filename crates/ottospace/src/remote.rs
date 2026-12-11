@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
+mod say;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
@@ -262,6 +263,7 @@ impl Workspace {
         for call in calls.into_iter().filter(|call| !call.expired()) {
             match call.ask {
                 Ask::NewTask { .. } => self.remote_file(call),
+                Ask::Say { .. } => self.remote_say(call, window, cx),
                 ask => drop(call.reply.send(self.remote_reply(ask, window, cx))),
             }
         }
@@ -374,6 +376,7 @@ impl Workspace {
             }
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
+            Ask::Say { .. } => said(500, "words are routed by `remote_say`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
         }
     }

@@ -35,6 +35,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Say { text, .. } => routed(&text),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -151,6 +152,82 @@ fn a_spoken_clip_is_heard_on_the_mac_then_sent_or_filed() {
     // A minute's body is read whole; any other route keeps its small limit.
     let big = vec![b'x'; ottospace_remote::http::MAX_BODY + 1];
     assert_eq!(client.post_bytes("tasks/1/message", "application/json", &big).unwrap().0, 413);
+}
+
+/// A made-up router: the decision for each of the words the test says.
+fn routed(text: &str) -> Reply {
+    let decision = |decision: Value| Reply::Json(200, json!({ "decision": decision }));
+    match text {
+        "go on" | "heard 1600 samples" => decision(json!({ "do": "message", "task": 1, "text": "go on" })),
+        "to nine" => decision(json!({ "do": "message", "task": 9, "text": "go on" })),
+        "fix the login" => Reply::Json(
+            200,
+            json!({ "decision": { "do": "new_task", "title": "Fix the login", "text": "fix the login",
+                "repo": "app", "agent": null, "priority": null }, "line": "Fix the login\nfix the login" }),
+        ),
+        "deny" => Reply::Json(403, json!({ "error": "starting tasks is off", "decision": { "do": "new_task" } })),
+        "fail" => Reply::Json(503, json!({ "error": "the agent CLI took too long" })),
+        _ => decision(json!({ "do": "none", "why": "nothing asked" })),
+    }
+}
+
+#[test]
+fn said_words_are_routed_then_sent_filed_or_kept() {
+    use ottospace_remote::server::SayContext;
+    use ottospace_remote::wav;
+    let (_server, client, shell) = start();
+    // A message to the task looked at.
+    let (status, body) = client.post("say", &json!({ "text": "go on", "context": { "task": 1 } })).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        (&body["did"], &body["task"], &body["created"], &body["text"]),
+        (&json!("message"), &json!(1), &json!(false), &json!("go on"))
+    );
+    assert_eq!(body["decision"]["do"], "message");
+    // A new task, its line filed with its repository.
+    let (_, body) = client.post("say", &json!({ "text": "fix the login" })).unwrap();
+    assert_eq!((&body["did"], &body["task"], &body["created"]), (&json!("new_task"), &json!(2), &json!(true)));
+    // Nothing asked: the words kept.
+    let (status, body) = client.post("say", &json!({ "text": "hello there" })).unwrap();
+    assert_eq!((status, &body["did"], &body["text"]), (200, &json!("none"), &json!("hello there")));
+    let sent = shell.lock().unwrap().sent.clone();
+    assert!(sent.contains(&Ask::Message { task: 1, text: "go on".into() }));
+    assert!(sent.contains(&Ask::NewTask { text: "Fix the login\nfix the login".into(), repo: Some("app".into()) }));
+    let context = SayContext { task: Some(1), ..SayContext::default() };
+    assert!(sent.contains(&Ask::Say { text: "go on".into(), context, propose: false }));
+    // Proposed: the decision alone, nothing carried out.
+    let before = shell.lock().unwrap().sent.len();
+    let (status, body) = client.post("say?propose=1", &json!({ "text": "fix the login" })).unwrap();
+    assert_eq!((status, &body["decision"]["do"], body.get("did")), (200, &json!("new_task"), None));
+    let after: Vec<Ask> =
+        shell.lock().unwrap().sent[before..].iter().filter(|a| **a != Ask::Observe).cloned().collect();
+    assert!(matches!(after.as_slice(), [Ask::Say { propose: true, .. }]), "{after:?}");
+    // Refused by the task, the grants, or the router: the words and decision come back.
+    let (status, body) = client.post("say", &json!({ "text": "to nine" })).unwrap();
+    assert_eq!((status, &body["text"], &body["decision"]["task"]), (404, &json!("to nine"), &json!(9)));
+    let (status, body) = client.post("say", &json!({ "text": "deny" })).unwrap();
+    assert_eq!((status, &body["text"], &body["decision"]["do"]), (403, &json!("deny"), &json!("new_task")));
+    let (status, body) = client.post("say", &json!({ "text": "fail" })).unwrap();
+    assert_eq!((status, &body["text"]), (503, &json!("fail")));
+    // A clip: heard, its context in the query.
+    let clip = wav::file(&[5; 1600]);
+    let (status, body) = client.post_bytes("say?task=1&note=the+red+one", "audio/wav", &clip).unwrap();
+    assert_eq!((status, &body["did"], &body["text"]), (200, &json!("message"), &json!("heard 1600 samples")));
+    let context = SayContext { task: Some(1), note: Some("the red one".into()), ..SayContext::default() };
+    assert!(shell.lock().unwrap().sent.contains(&Ask::Say {
+        text: "heard 1600 samples".into(),
+        context,
+        propose: false
+    }));
+    // Bad bodies: nothing routed.
+    let before = shell.lock().unwrap().sent.len();
+    assert_eq!(client.post("say", &json!({ "text": "  " })).unwrap().0, 400);
+    assert_eq!(client.post("say", &json!({ "text": "x", "context": { "task": "one" } })).unwrap().0, 400);
+    assert_eq!(client.post("say", &json!({ "text": "x".repeat(4001) })).unwrap().0, 413);
+    assert_eq!(client.post_bytes("say?task=x", "audio/wav", &clip).unwrap().0, 400);
+    assert_eq!(client.post_bytes("say", "audio/wav", &wav::file(&[0; 100])).unwrap().0, 422);
+    let asked = shell.lock().unwrap().sent[before..].iter().filter(|ask| **ask != Ask::Observe).count();
+    assert_eq!(asked, 0, "nothing reached the shell");
 }
 
 #[test]

@@ -57,6 +57,8 @@ Writes:
   now if the agent is idle, else queued.
 - `POST voice[?task=<id>]`, a WAV clip (`answer` or `start`) → `{"text", "task", "created"}`. Heard
   on the Mac, then one of the two above.
+- `POST say[?propose=1]`, words or a clip with context → `{"text", "did", "task", "created",
+  "decision"}`. A router on the Mac decides which of the first two, or nothing (see Say).
 
 ## Repository
 
@@ -135,6 +137,49 @@ a task's workspace; any other pane is `404`.
 | `lines[]` | | `rows` rows, each a list of runs: `text`, and optional `fg` (`dim`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`), `bold`, `inverse`. A blank row is `[]` |
 
 Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`.
+
+## Say
+
+`POST say`, or `POST say?propose=1`. What the user said, with what they looked at; a router on the
+Mac (a small model with no tools) decides one thing. Its decision is checked on the Mac before
+anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
+does.
+
+The request, one of:
+
+- JSON: `{"text", "context"?}`.
+- A clip: `Content-Type: audio/wav` (as `voice`), the context in the query, URL-encoded:
+  `say?task=1&repo=my%20app&note=the+red+one`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | string | The words, 4,000 characters at most. A clip's are heard on the Mac |
+| `context.task` | number or null | The task the user is looking at |
+| `context.pane` | number or null | The pane the user is looking at |
+| `context.repo` | string or null | A repository the user is in; one not listed is left out |
+| `context.note` | string or null | A free note for the router, cut to 500 characters |
+
+The decision, by `do`:
+
+| `do` | Fields | Meaning |
+|---|---|---|
+| `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer` |
+| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start` |
+| `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
+
+The reply:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | string | The words, so the device keeps them |
+| `did` | string | `message`, `new_task` or `none`. Absent with `propose` |
+| `task` | number or null | The task messaged or made. Absent with `propose` |
+| `created` | bool | A new task. Absent with `propose` |
+| `decision` | Decision | As above. With `propose`, nothing was done: the device may send it with those routes |
+
+`403` the decision needs a grant the device lacks; a route's own refusal as it is carried out
+(`404`, `409`, `422`) is that route's status. Both have `decision` and `text` beside `error`. `503`:
+the router failed or took over 40 s, `text` beside `error`; nothing done.
 
 ## Changes
 

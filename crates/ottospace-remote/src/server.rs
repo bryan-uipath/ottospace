@@ -18,6 +18,9 @@ use crate::route::{Route, route};
 use crate::wav;
 use crate::ws::{self, Message};
 
+mod say;
+pub use say::SayContext;
+
 /// What a device asks the shell for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -48,6 +51,13 @@ pub enum Ask {
     NewTask {
         text: String,
         repo: Option<String>,
+    },
+    /// What a device said (`POST say`), to route: `{"decision": {...}}` (a new task's with its
+    /// `line`), or `403` with it. Answered once the router has (`say::ROUTE_TIMEOUT`).
+    Say {
+        text: String,
+        context: SayContext,
+        propose: bool,
     },
     /// The digest now (`Feed::observe`).
     Observe,
@@ -118,11 +128,16 @@ struct Shared {
 
 impl Shared {
     fn ask(&self, ask: Ask) -> Option<Reply> {
+        self.ask_for(ask, ANSWER_TIMEOUT)
+    }
+
+    /// As `ask`, waiting up to `wait`.
+    fn ask_for(&self, ask: Ask, wait: Duration) -> Option<Reply> {
         let (reply, answer) = channel();
         let routine = ask == Ask::Observe;
         self.calls.send(Call { ask, reply, asked: Instant::now() }).ok()?;
         (self.wake)(routine);
-        answer.recv_timeout(ANSWER_TIMEOUT).ok()
+        answer.recv_timeout(wait).ok()
     }
 
     fn observe(&self) {
@@ -235,7 +250,7 @@ fn serve(stream: TcpStream, shared: &Shared) {
     let mut reader = BufReader::new(Timed { stream, until: Some(Instant::now() + READ_TIMEOUT) });
     // A spoken clip's body may be a minute of sound; any other, a little JSON.
     let most = |request: &http::Request| match route(&request.method, &request.target, &shared.token) {
-        Ok(Route::Voice { .. }) => wav::MAX_BYTES,
+        Ok(Route::Voice { .. } | Route::Say { .. }) => wav::MAX_BYTES,
         _ => http::MAX_BODY,
     };
     let request = match http::read(&mut reader, most) {
@@ -246,6 +261,7 @@ fn serve(stream: TcpStream, shared: &Shared) {
         Err(status) => http::error(status),
         Ok(Route::Events) => return events(reader, out, &request, shared),
         Ok(Route::Voice { task }) => voice(task, &request, shared),
+        Ok(Route::Say { propose }) => say::say(propose, &request, shared),
         Ok(route) => respond(route, &request.body, shared),
     };
     let _ = out.write_all(&reply);
@@ -326,8 +342,8 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
             None => http::error(400),
         },
         Route::Events => http::error(426),
-        // Served by `voice`, its body not JSON.
-        Route::Voice { .. } => http::error(400),
+        // Served by `voice` and `say`, their body maybe not JSON.
+        Route::Voice { .. } | Route::Say { .. } => http::error(400),
     }
 }
 
@@ -340,27 +356,13 @@ fn said(status: u16, why: &str) -> Vec<u8> {
 /// to task `task`, or a new task. `{"text": "...", "task": 7, "created": false}`. Refused after it
 /// was heard, the error says the words too, so the device keeps them. The sound is dropped here.
 fn voice(task: Option<u32>, request: &http::Request, shared: &Shared) -> Vec<u8> {
-    let kind = request.header("content-type").and_then(|t| t.split(';').next()).map(str::trim);
-    let wav =
-        kind.is_some_and(|t| ["audio/wav", "audio/x-wav", "audio/wave"].iter().any(|k| t.eq_ignore_ascii_case(k)));
-    if !wav {
+    if !is_wav(request) {
         return said(415, "send the clip as audio/wav");
     }
-    let samples = match wav::samples(&request.body) {
-        Ok(samples) => samples,
-        Err(wav::Refused::Malformed) => return said(400, "not a WAV file, or one cut short"),
-        Err(wav::Refused::Format(why)) => return said(422, &why),
-        Err(wav::Refused::TooLong) => return said(413, "the clip is over a minute"),
+    let text = match heard(request, shared) {
+        Ok(text) => text,
+        Err(refused) => return refused,
     };
-    let heard = (shared.transcribe)(&samples);
-    drop(samples);
-    let text = match heard {
-        Ok(text) => text.trim().to_string(),
-        Err(why) => return said(503, &why),
-    };
-    if text.is_empty() {
-        return said(422, "heard no words");
-    }
     let ask = match task {
         Some(task) => Ask::Message { task, text: text.clone() },
         None => Ask::NewTask { text: text.clone(), repo: None },
@@ -377,6 +379,29 @@ fn voice(task: Option<u32>, request: &http::Request, shared: &Shared) -> Vec<u8>
         }
         _ => http::response(503, &json!({ "error": http::reason(503), "text": text }).to_string()),
     }
+}
+
+/// The body is `audio/wav`.
+fn is_wav(request: &http::Request) -> bool {
+    let kind = request.header("content-type").and_then(|t| t.split(';').next()).map(str::trim);
+    kind.is_some_and(|t| ["audio/wav", "audio/x-wav", "audio/wave"].iter().any(|k| t.eq_ignore_ascii_case(k)))
+}
+
+/// A WAV body's words, or the reply that refuses it. The sound is dropped here.
+fn heard(request: &http::Request, shared: &Shared) -> Result<String, Vec<u8>> {
+    let samples = match wav::samples(&request.body) {
+        Ok(samples) => samples,
+        Err(wav::Refused::Malformed) => return Err(said(400, "not a WAV file, or one cut short")),
+        Err(wav::Refused::Format(why)) => return Err(said(422, &why)),
+        Err(wav::Refused::TooLong) => return Err(said(413, "the clip is over a minute")),
+    };
+    let heard = (shared.transcribe)(&samples);
+    drop(samples);
+    let text = heard.map_err(|why| said(503, &why))?.trim().to_string();
+    if text.is_empty() {
+        return Err(said(422, "heard no words"));
+    }
+    Ok(text)
 }
 
 /// `{"ticket": 7, "answers": [[0], [1, 2]]}`.

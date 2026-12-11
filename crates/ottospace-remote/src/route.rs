@@ -34,6 +34,9 @@ pub enum Route {
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
     /// without one a new task.
     Voice { task: Option<u32> },
+    /// `POST say[?propose=1]`: words (JSON) or a clip (WAV) with context, routed on the Mac to a
+    /// message, a new task or nothing (`server::say`). `propose`: the decision alone, applied by none.
+    Say { propose: bool },
 }
 
 /// `method` on `target`, if `token` is its token. `Err`: 404 (no such path, or another token) or
@@ -70,6 +73,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
             let task = param("task").map(|v| v.parse::<u32>().map_err(|_| 400u16)).transpose()?;
             (Route::Voice { task }, true)
         }
+        ["say"] => (Route::Say { propose: param("propose") == Some("1") }, true),
         _ => return Err(404),
     };
     match (method, post) {
@@ -108,6 +112,8 @@ mod tests {
         assert_eq!(r("POST", "/v1/tok/tasks"), Ok(Route::NewTask));
         assert_eq!(r("POST", "/v1/tok/voice"), Ok(Route::Voice { task: None }));
         assert_eq!(r("POST", "/v1/tok/voice?task=4"), Ok(Route::Voice { task: Some(4) }));
+        assert_eq!(r("POST", "/v1/tok/say"), Ok(Route::Say { propose: false }));
+        assert_eq!(r("POST", "/v1/tok/say?task=3&propose=1"), Ok(Route::Say { propose: true }));
     }
 
     #[test]
@@ -121,6 +127,7 @@ mod tests {
         assert_eq!(route("PUT", "/v1/tok/tasks", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/tasks/3/message", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/voice", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/say", "tok"), Err(405));
         assert_eq!(route("POST", "/v1/tok/voice?task=x", "tok"), Err(400));
         assert_eq!(route("GET", "/v1/tok/cards/3/answer", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));

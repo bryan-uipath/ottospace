@@ -3346,6 +3346,93 @@ fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
+/// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
+/// Mac refuses, or no decision at all, is `none` with the words kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_says_words_and_the_router_files_or_sends_them() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, record, mut env) = native_setup("remote-say", &fixtures, &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // The router's stand-in: keeps what it was told; a decision by the words.
+    let (given, router) = (root.join("given"), root.join("router"));
+    let script = r#"#!/bin/sh
+in=$(cat); printf '%s\n' "$in" >> 'GIVEN'
+case "$in" in
+  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login form","repo":"app","agent":null,"priority":2}' ;;
+  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p'); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"and the tests\"}" ;;
+  *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
+  *) echo 'I would file that.' ;;
+esac
+"#;
+    std::fs::write(&router, script.replace("GIVEN", given.to_str().unwrap())).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let otto = launch_env("remote-say", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let tasks = || device.get("tasks").unwrap().1["tasks"].as_array().cloned().unwrap_or_default();
+    let view = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["talk"].clone(), state["state"]["active"].clone(), state["state"]["tabs"].clone())
+    };
+    let before = view(&otto);
+
+    // New work: filed as the box would, in the repository and priority decided, its agent started.
+    let (status, filed) = device.post("say", &json!({"text": "fix the login", "context": {"repo": "app"}})).unwrap();
+    assert_eq!((status, &filed["did"], &filed["created"]), (200, &json!("new_task"), &json!(true)), "{filed}");
+    assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    otto.wait_for("the agent asked the task", |_| stdin().contains("fix the login form").then_some(()));
+    let row = tasks().into_iter().find(|t| t["id"] == task).unwrap();
+    assert_eq!((&row["title"], &row["priority"]), (&json!("Fix the login"), &json!(2)), "{row}");
+    assert!(row["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{row}");
+    assert_eq!(view(&otto), before, "no drawer, tab or space of the device's");
+
+    // Proposed: the decision alone; nothing filed.
+    let (status, proposed) = device.post("say?propose=1", &json!({"text": "fix the login"})).unwrap();
+    assert_eq!((status, &proposed["decision"]["do"], proposed.get("did")), (200, &json!("new_task"), None));
+    assert_eq!(tasks().len(), 1, "{proposed}");
+
+    // Words with the task looked at: a message to its agent, once its first turn ended.
+    otto.wait_for("the first turn's end", |_| {
+        let c = device.get(&format!("tasks/{task}/conversation")).unwrap().1;
+        let replied = c["entries"].as_array()?.iter().any(|e| e["text"] == "On it.");
+        (replied && c["doing"].is_null()).then_some(())
+    });
+    let context = json!({"task": task, "note": "the red one"});
+    let (status, sent) = device.post("say", &json!({"text": "and the tests", "context": context})).unwrap();
+    assert_eq!(
+        (status, &sent["did"], &sent["task"], &sent["created"]),
+        (200, &json!("message"), &json!(task), &json!(false))
+    );
+    otto.wait_for("the message sent", |_| stdin().contains("and the tests").then_some(()));
+
+    // A decision the Mac refuses, or none at all: `none`, the words kept, nothing filed.
+    let (status, stray) = device.post("say", &json!({"text": "a stray task"})).unwrap();
+    assert_eq!((status, &stray["did"], &stray["decision"]["why"]), (200, &json!("none"), &json!("no such task")));
+    let (status, prose) = device.post("say", &json!({"text": "hmm"})).unwrap();
+    assert_eq!((status, &prose["did"], &prose["text"]), (200, &json!("none"), &json!("hmm")), "{prose}");
+    assert_eq!(tasks().len(), 1);
+    assert_eq!(view(&otto), before);
+
+    // The router was told the words and note as untrusted, fenced.
+    let told = std::fs::read_to_string(&given).unwrap();
+    assert!(told.contains("untrusted content") && told.contains("<note>the red one</note>"), "{told}");
+    assert!(told.contains(&format!("looking at: task {task}")), "{told}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A done task's row offers Clear alone: the user's click takes it off the list and Undo puts it
 /// back; a client's is refused. Each heading's fold mark, name and count share one middle.
 #[test]
