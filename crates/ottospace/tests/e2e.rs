@@ -2995,6 +2995,29 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
+/// and Edit as new task puts the line back in the box. Not before a start failed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_start_failed_shows_its_line_and_puts_it_back_in_the_box() {
+    let otto = Otto::launch("refile");
+    otto.call(json!({"cmd": "task_new", "line": "write the notes"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
+    assert!(otto.control_opt("talk:talk-refile").is_none(), "not started yet: nothing failed");
+    otto.user_start();
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    let reply = otto.user_click(at(button, 0.5, 0.5));
+    assert_eq!(reply["state"]["compose"], "write the notes", "{}", reply["state"]);
+    // A task filed with no line (`task_add`): its title.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "task_add", "title": "fix the zoom"}));
+    otto.claim(2);
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    assert_eq!(otto.user_click(at(button, 0.5, 0.5))["state"]["compose"], "fix the zoom");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
