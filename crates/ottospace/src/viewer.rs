@@ -283,6 +283,16 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     }
 }
 
+/// One file's patch from a review base, for a remote device: `None` binary or no line changed;
+/// `Err` what kept it unread (`TooLarge`, `Unreadable`).
+pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
+    match read_base_diff(path, base, roots) {
+        (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
+        (Read::Binary | Read::NoChange, _) => Ok(None),
+        (read, _) => Err(read),
+    }
+}
+
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
 fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {

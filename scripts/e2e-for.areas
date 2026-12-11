@@ -64,7 +64,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
 /src/(.*/)?(edit|field|compose|complete|tags)(\.rs|/)                        text_field|new_task|tag|dropdown|path_typed|files_dropped|composer|ctrl_g|multi_select|several_questions|long_question|side_question|message_
 /src/(.*/)?(conversation|chat|chat_page|chat_select|chat_trace|shown_rows|btw|ask|talk|agent|agents|editor)(\.rs|/)   conversation|(?<!quit_)question|btw|cards|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue|briefed_once|page_header
-^crates/ottospace-remote/(src|tests)/|/src/(.*/)?remote(\.rs|/)                     a_remote_device
+^crates/ottospace-remote/(src|tests)/|/src/(.*/)?remote(_changes)?(\.rs|/)          a_remote_device
 /src/(.*/)?working(\.rs|/)                                                   working_line|tasks_are_listed
 ^crates/ottospace-agents/(src|tests/fakes)/                                  conversation|(?<!quit_)question|btw|cards|tool_rows|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|dial|follows_its_agent
 /src/(.*/)?(sessions|activity|cadence|station|snapshot|claude|codex|spent)(\.rs|/) session|dial|watched|tool_rows|native_conversation|page_header

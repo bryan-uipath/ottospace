@@ -3243,6 +3243,108 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Remote devices read a task's changes: its checkout's files changed from the base, then one
+/// file's diff by its percent-encoded path. A path not in the list, or a task with no checkout,
+/// is not there; a new commit moves `changes/<task>` on the feed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tasks_changes_and_a_files_diff() {
+    use ottospace_remote::client::Client;
+    let root = support::temp(&format!("ottospace-e2e-remote-changes-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("docs")).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/a.rs"), "made-up one\nmade-up two\nmade-up three\n").unwrap();
+    std::fs::write(app.join("docs/old.md"), "made-up old\n").unwrap();
+    std::fs::write(app.join("README.md"), "made-up readme\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up one\nmade-up TWO\nmade-up three\n").unwrap();
+    std::fs::write(app.join("src/new file.rs"), "made-up new\n").unwrap();
+    std::fs::remove_file(app.join("docs/old.md")).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"repos": [&app], "restore_layout": false, "features": {"remote": true},
+        "remote": {"port": port}});
+    let home = user_folder("remote-changes", &settings.to_string());
+    let otto = Otto::launch_with(
+        "remote-changes",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+    );
+    otto.call(json!({"cmd": "task_new", "line": "review it >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "no checkout"}));
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let get = |path: &str| device.get(path).unwrap();
+
+    let (status, changes) = get("tasks/1/changes");
+    assert_eq!((status, &changes["base"]), (200, &json!("main")), "{changes}");
+    let files: Vec<(&str, &str, u64, u64)> = (changes["files"].as_array().unwrap().iter())
+        .map(|f| {
+            (
+                f["path"].as_str().unwrap(),
+                f["kind"].as_str().unwrap(),
+                f["added"].as_u64().unwrap(),
+                f["removed"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [("docs/old.md", "removed", 0, 1), ("src/a.rs", "modified", 1, 1), ("src/new file.rs", "added", 1, 0)]
+    );
+    assert_eq!(changes["totals"], json!({"files": 3, "added": 2, "removed": 2}));
+    assert_eq!(changes["truncated"], false);
+    eprintln!("GET tasks/1/changes\n{changes}");
+
+    let (status, diff) = get("tasks/1/changes/file?path=src%2Fa.rs");
+    assert_eq!(status, 200, "{diff}");
+    eprintln!("GET tasks/1/changes/file?path=src%2Fa.rs\n{diff}");
+    let lines = diff["hunks"][0]["lines"].as_array().unwrap();
+    let kinds: Vec<&str> = lines.iter().map(|l| l["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["context", "remove", "add", "context"], "{diff}");
+    assert_eq!(lines[1], json!({"kind": "remove", "old": 2, "new": null, "text": "made-up two"}));
+    assert_eq!(lines[2], json!({"kind": "add", "old": null, "new": 2, "text": "made-up TWO"}));
+    assert_eq!((&diff["truncated"], &diff["max_lines"]), (&json!(false), &json!(2000)));
+    let (status, added) = get("tasks/1/changes/file?path=src%2Fnew%20file.rs");
+    assert_eq!(
+        (status, &added["kind"], &added["hunks"][0]["lines"][0]["text"]),
+        (200, &json!("added"), &json!("made-up new"))
+    );
+
+    // Only a path of the list: absolute, climbing out, or unchanged is not there. Nor a task's
+    // with no checkout, or no task's.
+    let absolute = format!("tasks/1/changes/file?path={}%2Fsrc%2Fa.rs", app.display().to_string().replace('/', "%2F"));
+    for path in
+        [absolute.as_str(), "tasks/1/changes/file?path=..%2Fapp%2Fsrc%2Fa.rs", "tasks/1/changes/file?path=README.md"]
+    {
+        assert_eq!(get(path).0, 404, "{path}");
+    }
+    assert_eq!(get("tasks/1/changes/file?path=%zz").0, 400);
+    assert_eq!(get("tasks/2/changes").0, 404);
+    assert_eq!(get("tasks/9/changes/file?path=src%2Fa.rs").0, 404);
+
+    // A new commit: `changes/1` moves on the feed.
+    let seq = get("changes?since=0").1["seq"].as_u64().unwrap();
+    std::fs::write(app.join("README.md"), "made-up readme, again\n").unwrap();
+    commit("more");
+    let topic = json!("changes/1");
+    otto.wait_for("changes/1 on the feed", |_| {
+        let (_, feed) = get(&format!("changes?since={seq}&wait=10000"));
+        feed["changed"].as_array()?.contains(&topic).then_some(())
+    });
+    assert_eq!(get("tasks/1/changes").1["totals"]["files"], 4);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
 /// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
 /// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or

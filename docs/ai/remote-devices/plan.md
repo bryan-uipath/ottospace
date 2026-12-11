@@ -586,6 +586,8 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   reply, then are in the conversation as any message is; still never logged.
 - A task's composer text on the Mac and its queued messages, which the state gives only as
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
+- A task's changed files' paths and a changed file's lines leave the Mac (`GET tasks/<id>/changes`,
+  `.../changes/file`): one read of one task, or of one file the list names; never on the feed.
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
@@ -606,6 +608,8 @@ says its `text` beside the error, so the device keeps the words.
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
+| `GET tasks/<id>/changes` | Its checkout's files changed from its base, as the review list reads them |
+| `GET tasks/<id>/changes/file?path=<percent-encoded>` | One of those files' diff, as hunks of lines (2,000 at most) |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
 | `GET events` | The WebSocket (`Upgrade: websocket`) |
 | `POST cards/<task>/answer` `{"ticket":7,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
@@ -662,6 +666,19 @@ GET terminals/3   (and a workspace tab's "screen", without "pane")
  "lines":[[{"text":"$ make"}],[{"text":"ERR","fg":"red","bold":true},{"text":" ok"}],[]],
  "seq":4,"epoch":"..."}
 
+GET tasks/1/changes
+{"task":1,"base":"main","files":[
+  {"path":"src/a.rs","kind":"modified","added":1,"removed":1,"binary":false},
+  {"path":"src/b.rs","from":"src/old.rs","kind":"renamed","added":0,"removed":0,"binary":false}],
+ "totals":{"files":2,"added":1,"removed":1},"truncated":false,"seq":4,"epoch":"..."}
+
+GET tasks/1/changes/file?path=src%2Fa.rs
+{"task":1,"path":"src/a.rs","kind":"modified","binary":false,"max_lines":2000,"truncated":false,
+ "hunks":[{"skipped":0,"old_start":1,"new_start":1,"lines":[
+   {"kind":"context","old":1,"new":1,"text":"one"},
+   {"kind":"remove","old":2,"new":null,"text":"two"},
+   {"kind":"add","old":null,"new":2,"text":"TWO"}]}],"seq":4,"epoch":"..."}
+
 GET changes?since=3&wait=20000
 {"seq":4,"epoch":"...","resync":false,"changed":["cards","tasks","conversation/1","terminal/3"]}
 ```
@@ -678,6 +695,10 @@ GET changes?since=3&wait=20000
 - Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
+- `changes/<task>`: a task whose changes a device read since the listener started, read again
+  every 5 s while one waits. Changes are the commits since the merge base with the base, as the
+  review list's; uncommitted work and review comments are later. A file's `path` must be one the
+  list gives: else `404`, as is a task with no listed checkout. See data-model.md.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
   its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`

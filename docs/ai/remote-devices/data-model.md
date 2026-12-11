@@ -10,7 +10,8 @@ that adds an entity adds its section here, in the same pull request.
 Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
-      └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
+      ├─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
+      └─ Task changes ── File diff   (0 or 1: its checkout's files changed from its base)
 Repository               (a name only: what a new task's `repo` takes)
 ```
 
@@ -136,6 +137,38 @@ a task's workspace; any other pane is `404`.
 
 Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`.
 
+## Task changes
+
+`GET tasks/<id>/changes` (`read`). Topic: `changes/<task>`, for a task whose changes a device read
+since the listener started, read again every 5 s while one waits. The files the task's checkout
+(its worktree, else the listed checkout of its folder) changed from its base, as the review list
+reads them: the commits since the merge base with the pull request's base, else the default
+branch. Uncommitted work is not in it. A task with no listed checkout: `404`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number | |
+| `base` | string or null | The ref it is read from (`origin/main`, `main`). Null: none git has, and no files |
+| `files[]` | | In the review list's reading order: by folder, a test after its code, generated files last |
+| `files[].path` | string | From the checkout's top |
+| `files[].from` | string | A rename's old path; absent otherwise |
+| `files[].kind` | string | `added`, `modified`, `renamed`, `removed` |
+| `files[].added`, `files[].removed` | number | Lines; 0 for a binary file |
+| `files[].binary` | bool | Git says it differs as bytes: no lines |
+| `totals` | | `files`, `added`, `removed` |
+| `truncated` | bool | Over 5,000 files: the rest left out |
+
+`GET tasks/<id>/changes/file?path=<percent-encoded path>` (`read`): one file's diff. The path must
+be one of the list's, exactly: absolute, `..`, or a file not changed is `404`; a broken escape `400`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task`, `path`, `from`, `kind`, `binary` | | As the list's |
+| `hunks[]` | | `skipped` (unchanged lines folded before it), `old_start`, `new_start`, `lines[]` |
+| `hunks[].lines[]` | | `kind` (`context`, `add`, `remove`), `old` and `new` (line numbers, null on the side it is not on), `text` |
+| `max_lines` | number | 2,000: the most lines given |
+| `truncated` | bool | Lines past `max_lines`, or past 10,000 rows, or a diff over 5 MB (then no hunks), left out |
+
 ## Changes
 
 A device reads snapshots, then learns which to read again: `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`
@@ -145,7 +178,7 @@ A device reads snapshots, then learns which to read again: `GET changes?since=<s
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, `changes/<task>` |
 | `resync` | True: read everything again |
 
 A topic says that something changed, never what: the device reads that route again.

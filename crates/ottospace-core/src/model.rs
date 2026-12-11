@@ -5016,6 +5016,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod rail;
 pub mod remote;
+pub mod remote_changes;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
