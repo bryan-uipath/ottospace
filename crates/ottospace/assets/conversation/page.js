@@ -1074,9 +1074,24 @@
   // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
   let stuck = true, stuckAt = 0;
   const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
-  const unmoved = () => stuck && scroll.scrollTop === stuckAt;
-  scroll.addEventListener("scroll", () => { if (scroll.scrollTop !== stuckAt) stick(atFoot()); }, { passive: true });
-  const restick = new ResizeObserver(() => { if (unmoved() && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } });
+  // Only the user's hand leaves the foot: a press held in the transcript or its bar, or a vertical
+  // wheel over it in the last second (a slow page scrolls late). The browser's own scroll (a clamp,
+  // a reflow) goes back.
+  let holding = false, wheeled = -Infinity;
+  scroll.addEventListener("pointerdown", () => { holding = true; }, { capture: true, passive: true });
+  for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { holding = false; }, { capture: true, passive: true });
+  addEventListener("wheel", e => {
+    if (e.deltaY !== 0 && (scroll.contains(e.target) || latestEl.contains(e.target))) wheeled = performance.now();
+  }, { capture: true, passive: true });
+  const byHand = () => holding || performance.now() - wheeled < 1000;
+  // Still following: nothing scrolled since, or only the browser did.
+  const keep = () => stuck && !anchor && (scroll.scrollTop === stuckAt || !byHand());
+  const toFoot = () => { scroll.scrollTop = scroll.scrollHeight; stick(true); };
+  scroll.addEventListener("scroll", () => {
+    if (scroll.scrollTop === stuckAt) return;
+    if (keep()) toFoot(); else stick(atFoot());
+  }, { passive: true });
+  const restick = new ResizeObserver(() => { if (keep()) toFoot(); });
   restick.observe(scroll);
   restick.observe(stream);
 
@@ -1108,7 +1123,7 @@
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
     // The view shrunk since (no scroll): still following.
-    const follow = (atFoot() || unmoved()) && !anchor;
+    const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
