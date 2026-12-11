@@ -714,6 +714,10 @@ pub struct Queued {
     /// The images pasted with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
     pub images: Vec<Pasted>,
+    /// Queued by a remote device without `control`: never sent by itself to an agent that asks
+    /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
