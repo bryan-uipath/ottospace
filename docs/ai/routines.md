@@ -69,6 +69,10 @@ Slices, each behind the `routines` flag, each shippable:
 | 4c. New routine: + opens the box as a routine's line; an agent writes the file | Built | |
 | 5. Event and watch triggers, menu-bar item, headless mode | Later | |
 
+Proposed (`later.md`): the section gets two headings, Schedule (past runs and upcoming fires,
+routines and Later tasks alike) and All routines (global and per workspace); slice 3's checker is
+shared with Later's.
+
 ### As built
 
 **Slice 1: the section.** `crates/ottospace-routines` reads `~/.ottospace/routines` and its

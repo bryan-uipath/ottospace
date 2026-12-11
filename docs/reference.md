@@ -2269,6 +2269,8 @@ first brainstorm:
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward ottospace subsuming it.
 
+[later.md](ai/later.md): one Later, always with a When (a time, spare usage, when it needs you, someday), replacing Snooze, Captured and On hold; resuming after a usage limit; Routines' Schedule; the check log. Design note, not built.
+
 [e2e-reliability.md](ai/e2e-reliability.md): replies that wait for the frame that draws them, failure folders, the trace, and repeated runs to find flaky tests.
 
 [agent-dial.md](ai/agent-dial.md): the agent dial over a native conversation: its model, the station table.
