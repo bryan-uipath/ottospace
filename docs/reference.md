@@ -2120,7 +2120,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
-| `remote_listening` | Remote devices' listener started (`remote` flag): how many `addresses`, the `port`, whether `control` is on. Never an address or the token |
+| `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
 | `remote_failed` | It could not start: the `error`'s kind (`AddrInUse`) |
 | `slot_miss` | A waiting slot offers nothing, and why changed: `pane`, `bundle`, `why` (each reason's count: `rules`, `no_id`, `other_id`, `other_title`, `other_kind`, `other_display`, `in_pane`, `passed_over`, `bigger_pane`, `other_slot`). Never a title or id |
 | `place` | A new window of a hosted app was judged: `bundle`, `subrole`, `modal`, `sheet`, `size`, `pane` (its app pane's size), `min_width` (the least width that pane's window kept), `place` (`split`, `offer`, `float`, `leave`), `why` (`no_slot`, `dialog`, `modal`, `tiny`, `sheet`, `kind`, `rule`) and `rule` (`windows[2]: manage`, `built-in rule 3: ignore`, or null). Never the title |

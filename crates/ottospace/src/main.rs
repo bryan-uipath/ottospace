@@ -2584,7 +2584,7 @@ impl Workspace {
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
                 Effect::RemoteInput { pane, text } => {
                     if let Some(terminal) = self.terminals.get(pane) {
-                        terminal.write(text.clone().into_bytes());
+                        terminal.write_remote(text.clone().into_bytes());
                     }
                 }
                 Effect::AgentSetModel { task, model } => {
