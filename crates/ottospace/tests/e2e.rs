@@ -19088,6 +19088,52 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The page over a watched session draws no composer: nothing can be written there (before: an empty
+/// box with the model's chip).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_watched_sessions_page_draws_no_empty_composer() {
+    let Some(bin) = web_bin() else { return };
+    let root = support::temp(&format!("ottospace-e2e-watch-page-{}", std::process::id()));
+    let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
+    let home = user_folder("watch-page", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WEB", "1"),
+        ("OTTOSPACE_FEATURES", "web_conversation"),
+    ];
+    let otto = launch_web(&bin, "watch-page", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    let row = format!("session:claude:{id}");
+    otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
+    otto.user_click(at(otto.control(&row), 0.3, 0.3));
+    // The page drew the transcript: its controls are in.
+    otto.wait_for("the page's transcript", |o| {
+        let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+        (page["ready"] == true && page["controls"].as_u64() > Some(0)).then_some(())
+    });
+    otto.control("talk:talk-watching");
+    assert!(!otto.controls().iter().any(|(id, _)| id == "talk:composer"), "no composer drawn");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A watched session's prompt with a picture (Claude Code's base64 image block) shows it under its
 /// words, a thumbnail the user's click shows big. Its copy is ottospace's, in its images folder;
 /// the session file is only read; the state counts it, never names it or carries its bytes.

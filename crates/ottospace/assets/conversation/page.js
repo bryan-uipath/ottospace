@@ -719,6 +719,9 @@
       const cur = foot.querySelector(".c8-opts .cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
+    // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
+    const bare = !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && !f.mic && !f.chips.length && !f.images.length;
+    if (bare && !card) return;
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
