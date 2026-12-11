@@ -87,6 +87,11 @@ tungstenite = { version = "0.30.0", default-features = false, features = ["hands
 base64 = "0.23"
 # A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
 url = "2"
+# Whisper speech to text (`whisper.rs`, `whisper` flag): whisper.cpp built by CMake, on Metal.
+# Unlicense; the models MIT. Needs CMake to build.
+whisper-rs = { version = "=0.16.0", features = ["metal"] }
+# A downloaded model's checksum (`whisper.rs`). In the lock already.
+sha2 = "0.10"
 
 [features]
 web = ["dep:cef", "dep:tungstenite"]

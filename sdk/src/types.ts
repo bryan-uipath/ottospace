@@ -206,7 +206,9 @@ export type Feature =
   | "suggested_reply"
   | "web_conversation"
   | "changes"
-  | "diff_comments";
+  | "diff_comments"
+  | "side_questions"
+  | "whisper";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1035,7 +1037,26 @@ export interface PageStopped {
 export interface ChatPage {
   on: boolean;
   ready: boolean;
-  rows: { groups: number; open: number; calls: number; says: number; working: boolean } | null;
+  /** Answered cards' rows by verdict (`quoted`: a Deny with words; `stale`: taken back mid-turn; `declined`: a question declined); never what they asked. */
+  rows: {
+    groups: number;
+    open: number;
+    calls: number;
+    says: number;
+    /** Notes (a subtask's, the CLI's) and notices drawn on a rule (stopped, resumed). */
+    notes: number;
+    dividers: number;
+    /** Of them, a resume's. */
+    resumed: number;
+    working: boolean;
+    allowed: number;
+    denied: number;
+    answered: number;
+    declined: number;
+    quoted: number;
+    withdrawn: number;
+    stale: number;
+  } | null;
   /** The composer it draws (slice 2), once sent: what docks on it, counted; never a word. */
   foot: ChatPageFoot | null;
   /** The user selected text in it: ⌘C asks it for the words. */
@@ -1047,6 +1068,53 @@ export interface ChatPage {
   frames: Spread | null;
   /** The task header it draws (mockup §7), once sent; never a word. */
   head: ChatPageHead | null;
+  /** The permission card over its composer (mockup §8.1); never its words. */
+  card: ChatPageCard | null;
+  /** The question card over its composer (mockup §8.2); never its words. */
+  ask: ChatPageAsk | null;
+  /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
+  menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
+}
+
+export interface ChatPageAsk {
+  ticket: number;
+  /** Its questions' tabs (none for one question), those answered, the one on show. */
+  tabs: number;
+  answered: number;
+  tab: number;
+  review: boolean;
+  multi: boolean;
+  /** Rows drawn (Other… last; on Review one per question), the cursor's, those picked. */
+  rows: number;
+  cursor: number;
+  picked: number[];
+  /** The agent's recommended row. */
+  rec: number | null;
+  /** Review rows with no answer. */
+  missing: number;
+  /** Other…'s words while drawn: their count, and whether keys go to them. */
+  other: { chars: number; keys: boolean } | null;
+  /** `Next` or `Submit`. */
+  submit: string;
+  more: number;
+  /** Test runs only. */
+  rect: Rect | null;
+}
+
+export interface ChatPageCard {
+  ticket: number;
+  icon: string;
+  allowable: boolean;
+  cut: boolean;
+  expanded: boolean;
+  diff: boolean;
+  claim: boolean;
+  why: boolean;
+  more: number;
+  /** The Deny's words while written: their count, and whether keys go to them. */
+  note: { chars: number; keys: boolean } | null;
+  /** Test runs only. */
+  rect: Rect | null;
 }
 
 export interface ChatPageHead {
@@ -1086,6 +1154,9 @@ export interface ChatPageFoot {
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
   brief: { state: string; open: boolean; needs: boolean } | null;
   ghost: boolean;
+  /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
+  unread: number | null;
+  unread_open: boolean;
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;

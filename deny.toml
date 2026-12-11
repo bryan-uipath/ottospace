@@ -42,6 +42,9 @@ exceptions = [
     # CDLA-Permissive-2.0 (Mozilla's CA roots, as data) and bzip2-1.0.6 (BSD-style).
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
     { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
+    # Unlicense, a public domain dedication: Whisper's bindings (`whisper` flag). whisper.cpp is MIT.
+    { allow = ["Unlicense"], crate = "whisper-rs" },
+    { allow = ["Unlicense"], crate = "whisper-rs-sys" },
 ]
 
 [bans]

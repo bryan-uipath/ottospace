@@ -389,6 +389,8 @@ pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
     pub(crate) agent: Option<String>,
+    /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
+    pub(crate) no_repo: bool,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -1124,6 +1126,12 @@ pub enum Action {
     /// A click on a repository's or worktree's row: the space of the live task working there (the
     /// one started last), else `OpenRepo`.
     RepoClick {
+        path: String,
+        axis: Axis,
+    },
+    /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
+    /// that repository. Only the user's.
+    RepoNewTask {
         path: String,
         axis: Axis,
     },
@@ -2286,6 +2294,8 @@ pub enum Action {
     RemoteAnswer {
         task: TaskId,
         ticket: u64,
+        /// Which start of its agent asked it (`Chat::run`): a ticket is counted again in each.
+        run: u64,
         answers: Vec<Vec<usize>>,
     },
     /// A remote device types `text` into terminal `pane`, as keys. Only a device with `control`.
@@ -2295,7 +2305,7 @@ pub enum Action {
     },
     /// A remote device's message to task `task`'s agent, as ↵ in its composer sends one: now if
     /// idle, else queued; one that does not run is started for it. The view stays as it is. Only
-    /// a device with `answer`.
+    /// a device with `answer`; to an agent that asks nothing, `control` too (`remote::Refused::Unasked`).
     RemoteMessage {
         task: TaskId,
         text: String,
@@ -3145,6 +3155,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
+                | Action::RepoNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -3358,6 +3369,7 @@ impl Action {
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
@@ -3780,6 +3792,13 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo => Some(Feature::DiffComments),
+            Action::BtwOpen
+            | Action::BtwKeys { .. }
+            | Action::BtwAsk
+            | Action::BtwAnswered { .. }
+            | Action::BtwFailed { .. }
+            | Action::BtwUse { .. }
+            | Action::BtwClose => Some(Feature::SideQuestions),
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
@@ -4035,6 +4054,7 @@ impl Action {
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -4166,13 +4186,6 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
-            | Action::BtwOpen
-            | Action::BtwKeys { .. }
-            | Action::BtwAsk
-            | Action::BtwAnswered { .. }
-            | Action::BtwFailed { .. }
-            | Action::BtwUse { .. }
-            | Action::BtwClose
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter
@@ -5360,6 +5373,9 @@ pub struct Model {
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
     #[serde(skip)]
     palette_over_talk: bool,
+    /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
+    #[serde(skip)]
+    keys_over_talk: Option<Subject>,
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
@@ -5495,6 +5511,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// Agents started so far (`Chat::run`): never the same number twice in a run.
+    #[serde(skip)]
+    runs: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -5773,6 +5792,7 @@ impl Default for Model {
             recent_files: Vec::new(),
             inspector: None,
             palette_over_talk: false,
+            keys_over_talk: None,
             installed: (Vec::new(), Vec::new()),
             confirm: None,
             clip: None,
@@ -5824,6 +5844,7 @@ impl Default for Model {
             default_agent: None,
             chats: Vec::new(),
             queue_next: 1,
+            runs: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
@@ -6468,6 +6489,7 @@ impl Model {
                 Some(finish::USERS_ALONE)
             }
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+            Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -6968,7 +6990,7 @@ impl Model {
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(own, drawer_keys, &mut effects);
+        self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -7356,7 +7378,11 @@ impl Model {
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
-        self.act(action, &mut effects);
+        match origin {
+            // A device's own action, carried out with its grants.
+            Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ => self.act(action, &mut effects),
+        }
         // Only ottospace's own clock fires a routine.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
@@ -7500,10 +7526,11 @@ impl Model {
 
     pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
+            // A device's alone, carried out in `step` with its grants.
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
-            | Action::RemoteTask { .. } => self.remote_act(action, effects),
+            | Action::RemoteTask { .. } => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -7710,6 +7737,7 @@ impl Model {
                 }
             }
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
+            Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -8118,6 +8146,8 @@ impl Model {
                 // A new worktree only by the user's own ↵ that starts it.
                 let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
                 let routine = self.compose_routine;
+                // "no repository" chosen: the task does not take the workspace's checkout.
+                let shares = !self.compose_picked.no_repo;
                 if let Some(id) = self.file_titled(&line, None, named, false) {
                     if routine {
                         self.routine_draft(id);
@@ -8127,7 +8157,7 @@ impl Model {
                     self.capture_keep(id, effects);
                     match worktree {
                         Some(new) => self.start_in_worktree(id, new, effects),
-                        None => self.start(id, open, effects),
+                        None => self.start_sharing(id, open, shares, effects),
                     }
                 }
             }
@@ -8761,10 +8791,17 @@ impl Model {
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
+                    self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
                     self.leave(effects);
+                } else {
+                    self.keys_closed(effects);
                 }
             }
-            Action::CloseKeys => self.keys = false,
+            Action::CloseKeys if self.keys => {
+                self.keys = false;
+                self.keys_closed(effects);
+            }
+            Action::CloseKeys => {}
             Action::QuickLookOpen { .. }
             | Action::QuickLookStep { .. }
             | Action::QuickLookClose
@@ -10330,6 +10367,15 @@ impl Model {
         }
     }
 
+    /// The key reference closed: the keyboard goes back into the conversation it was taken from.
+    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
+    fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
+        let over = self.keys_over_talk.take();
+        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
+            self.talk_keys(true, effects);
+        }
+    }
+
     /// The palette closed: the keyboard goes back into the conversation it was taken from.
     fn palette_closed(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.palette_over_talk) && self.palette.is_none() {
@@ -10409,7 +10455,7 @@ impl Model {
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
     fn with_picks(&self, draft: &mut Draft) {
-        let Picked { project, repo, agent } = &self.compose_picked;
+        let Picked { project, repo, agent, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
@@ -10714,11 +10760,17 @@ impl Model {
         match (mark, self.quick.as_mut()) {
             ('#', Some(quick)) => quick.project = name,
             ('#', None) => self.compose_picked.project = name,
-            ('>', _) if self.compose_picked.repo != name => {
-                self.compose_picked.repo = name;
-                (self.known.paths, self.known_line) = (Vec::new(), None);
+            ('>', _) => {
+                self.compose_picked.no_repo = name.is_none();
+                // "no repository" is the home folder: a folder taken from the dropdown goes too.
+                if name.is_none() {
+                    self.compose_folder = None;
+                }
+                if self.compose_picked.repo != name {
+                    self.compose_picked.repo = name;
+                    (self.known.paths, self.known_line) = (Vec::new(), None);
+                }
             }
-            ('>', _) => {}
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -10772,7 +10824,7 @@ impl Model {
             return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
         }
         // None on the line: the folder of the workspace it would join.
-        let (repo, folder) = if path.is_none() { self.shared_place() } else { (None, None) };
+        let (repo, folder) = if path.is_none() { self.box_shared_place() } else { (None, None) };
         if let Some(folder) = folder {
             return Some(Plan { agent, starts, dir: Some(folder), branch: None });
         }
@@ -11658,11 +11710,16 @@ impl Model {
 
     /// "Add and start": shows a task just filed, and the list gives up the keyboard.
     fn start(&mut self, id: TaskId, open: bool, effects: &mut Vec<Effect>) {
+        self.start_sharing(id, open, true, effects);
+    }
+
+    /// `start`; `shares`: a task with no folder of its own takes the workspace's (`share_place`).
+    fn start_sharing(&mut self, id: TaskId, open: bool, shares: bool, effects: &mut Vec<Effect>) {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
             if self.agent_start(&Subject::Task(id)).is_some() {
-                self.join_space(id);
+                self.join_space(id, shares);
             }
             self.talk_to(Subject::Task(id), true, effects);
         } else if open {
@@ -11718,7 +11775,11 @@ impl Model {
         let of = joins.as_ref();
         let away =
             || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(|id| self.put_away(*id)).max();
-        let front = of.and_then(|of| self.front(of)).or_else(away).and_then(|id| self.tasks.get(id));
+        // A task started in no folder ("no repository") is no place to share: the newest one that has one.
+        let placed = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.dir().is_some());
+        let newest = || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(placed).max();
+        let front = of.and_then(|of| self.front(of)).or_else(away);
+        let front = front.filter(placed).or_else(newest).or(front).and_then(|id| self.tasks.get(id));
         match front
             .and_then(|task| task.made.as_ref().filter(|made| made.removed && task.repo.as_ref() == Some(&made.path)))
         {
@@ -11727,6 +11788,11 @@ impl Model {
                 (task.repo.as_deref().map(|repo| self.made_from(of, repo).to_string()), task.folder.clone())
             }),
         }
+    }
+
+    /// `shared_place`, unless the box's "no repository" was chosen: then none, the home folder.
+    pub(crate) fn box_shared_place(&self) -> (Option<String>, Option<String>) {
+        if self.compose_picked.no_repo { (None, None) } else { self.shared_place() }
     }
 
     /// `path`, else, unlisted (removed elsewhere), the listed repository the newest task of `of` made it of
@@ -11752,8 +11818,10 @@ impl Model {
     /// and its conversation is in front. A kept workspace of no task becomes the task's space,
     /// in place, and stays listed, bound to it (`Workbook::task`); a workspace that has tasks
     /// takes one more, which works in the same folder unless its line said another.
-    fn join_space(&mut self, id: TaskId) {
-        self.share_place(id);
+    fn join_space(&mut self, id: TaskId, shares: bool) {
+        if shares {
+            self.share_place(id);
+        }
         match self.joins() {
             Some(Owner::Workbook { id: book }) => {
                 let (from, to) = (Owner::Workbook { id: book }, Owner::Task { id });
@@ -11975,6 +12043,22 @@ impl Model {
         self.found.iter().find(|s| (&s.runner, &s.id) == (&link.runner, &link.id))
     }
 
+    /// Where a task works, as its badge says it (the rail's row, the top row): its checkout's
+    /// open pull request, and the badge's glyph.
+    pub fn task_where(&self, task: &Task) -> (Option<crate::prs::Summary>, tasks::Glyph) {
+        let checkout = self.task_checkout(task);
+        let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
+        let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
+        let glyph = match checkout {
+            _ if pr.is_some() => tasks::Glyph::Pr,
+            Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
+            _ if made => tasks::Glyph::Branch,
+            _ => tasks::Glyph::Folder,
+        };
+        (pr, glyph)
+    }
+
     /// A task's row as drawn, at `now`.
     fn task_row(&self, task: &Task, group: tasks::Group, now: u64) -> TaskRow {
         let current = self.tab_task() == Some(task.id);
@@ -11991,18 +12075,9 @@ impl Model {
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
-        let checkout = self.task_worktree(task.id);
-        let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
+        let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
         let worktree = self.worktree_label(task.id);
-        // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
-        let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
-        let glyph = match checkout {
-            _ if pr.is_some() => tasks::Glyph::Pr,
-            Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
-            _ if made => tasks::Glyph::Branch,
-            _ => tasks::Glyph::Folder,
-        };
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
@@ -14091,6 +14166,7 @@ mod tests {
         Action::RepoRemove { .. },
         Action::OpenRepo { .. },
         Action::RepoClick { .. },
+        Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
@@ -14596,6 +14672,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
@@ -15013,7 +15090,7 @@ mod tests {
             Action::OfferDismiss { window: 9 },
             Action::OfferList { pane: 1 },
             Action::OfferGone { window: 9 },
-            Action::RemoteAnswer { task: 1, ticket: 1, answers: vec![vec![0]] },
+            Action::RemoteAnswer { task: 1, ticket: 1, run: 1, answers: vec![vec![0]] },
             Action::RemoteInput { pane: 1, text: text() },
             Action::RemoteMessage { task: 1, text: text() },
             Action::RemoteTask { line: text(), known: Default::default() },
@@ -15755,6 +15832,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
@@ -17590,6 +17668,44 @@ mod tests {
         assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 2));
     }
 
+    /// The user's → on a repository: its workspace, the new-task box open there for that
+    /// repository, though the workspace's default is another; a client's is refused.
+    #[test]
+    fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        // No workspace yet: one of its own, its terminal, the box over it.
+        m.update(arrow("/code/app-2"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&WORKSPACE, Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo, None, "the workspace's own place: nothing to pick");
+        // A task in that workspace (its default still `app-2`) works in `app`: `app`'s → goes
+        // there, the box picks `app`.
+        keys(&mut m, "fix >app");
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&task_space(1), Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo.as_deref(), Some("app"));
+        // A line the user wrote stays as it is.
+        keys(&mut m, "mine");
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!((line(&m), m.mode()), ("mine", Mode::Compose));
+        // A client's opens nothing over the user's work.
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        m.update(arrow("/code/app").sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
+    }
+
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
     fn branched() -> Vec<Repo> {
         let mut repos = listed();
@@ -17773,6 +17889,137 @@ mod tests {
         assert_eq!(cwd(&effects, 2).as_deref(), Some("/code/zed"));
         let effects = join(&mut m, "third");
         assert_eq!(cwd(&effects, 3).as_deref(), Some("/code/app-2"), "the default, not the task in front's");
+    }
+
+    /// The box's "no repository" is the home folder, not the workspace's checkout: the plan, the
+    /// readout and the start all say so; another pick, or a `>repo` typed, wins again.
+    #[test]
+    fn no_repository_starts_in_the_home_folder_not_the_workspaces_checkout() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::OpenCompose { text: "first".into() });
+        let where_lit = |m: &Model| {
+            let readout = m.compose_readout().expect("readout");
+            let row = readout.rows.iter().find(|row| row.mark == '>').expect("WHERE").clone();
+            row.options.into_iter().filter(|o| o.lit).map(|o| o.name).collect::<Vec<_>>()
+        };
+        // None chosen: the workspace's checkout, lit by its own name (a click on `app` would move it).
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app-2"));
+        assert_eq!(where_lit(&m), [Some("app-2".to_string())]);
+        m.update(Action::ComposePick { mark: '>', name: None });
+        assert_eq!(m.compose_plan().map(|plan| plan.dir), Some(None));
+        assert_eq!(m.compose_choices().map(|c| c.place), Some(None));
+        assert_eq!(where_lit(&m), [None]);
+        // A repository picked, then a tag typed: each wins over the none.
+        m.update(Action::ComposePick { mark: '>', name: Some("zed".into()) });
+        assert_eq!(where_lit(&m), [Some("zed".to_string())]);
+        m.update(Action::ComposePick { mark: '>', name: None });
+        m.update(Action::FieldEdit { edit: Edit::Insert(" >zed".into()) });
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("zed"));
+        m.update(Action::FieldEdit { edit: Edit::Replace { range: None, text: "first".into() } });
+        // ↵: the agent starts with no folder of the workspace's, and the task keeps none.
+        m.update(Action::ComposePick { mark: '>', name: None });
+        let effects = m.update(Action::ComposeEnter);
+        assert_eq!(started_in(&effects, 1), Some(None));
+        assert_eq!(m.task_worktree(1), None);
+        // The next box starts afresh: the workspace's checkout again.
+        let effects = join(&mut m, "second");
+        assert_eq!(started_in(&effects, 2).flatten().as_deref(), Some("/code/app-2"));
+    }
+
+    /// Review of #910: a task started in no folder is no place to share. In a workspace with no
+    /// default checkout the next task takes the newest one's that has a folder, not the home folder.
+    #[test]
+    fn a_task_in_no_folder_leaves_the_workspaces_place_to_the_next() {
+        let mut m = workspace_of_one_task();
+        m.update(Action::OpenCompose { text: "second".into() });
+        m.update(Action::ComposePick { mark: '>', name: None });
+        assert_eq!(started_in(&m.update(Action::ComposeEnter), 2), Some(None));
+        let effects = join(&mut m, "third");
+        assert_eq!(started_in(&effects, 3).flatten().as_deref(), Some("/code/app"));
+    }
+
+    /// Review of #910: "no repository" is the home folder, so a folder taken from the dropdown goes
+    /// too (its path stays in the line); a routine's line lights the repository it names.
+    #[test]
+    fn no_repository_drops_a_taken_folder_and_a_routine_lights_its_named_repository() {
+        let mut m = composing();
+        keys(&mut m, "plan ~/no");
+        let (text, typing) = (m.compose_line().cloned().unwrap(), Some(("~/".into(), "/Users/me".into())));
+        m.update(Action::SetKnown { line: text, typing, names: None, paths: vec![], entries: vec!["~/notes/".into()] });
+        m.update(Action::ComposeComplete.sent_by(Origin::User));
+        assert_eq!(m.compose_folder(), Some("~/notes/"));
+        m.update(Action::ComposePick { mark: '>', name: None });
+        assert_eq!((m.compose_folder(), m.compose_plan().map(|plan| plan.dir)), (None, Some(None)));
+        assert_eq!(line(&m), "plan ~/notes/");
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: vec![], broken: vec![] });
+        m.update(Action::RoutineNew);
+        let lit = |m: &Model| {
+            let rows = m.compose_readout().expect("readout").rows;
+            rows[0].options.iter().filter(|o| o.lit).map(|o| o.name.clone()).collect::<Vec<_>>()
+        };
+        // In the routines folder: no option is that.
+        assert_eq!(lit(&m), Vec::<Option<String>>::new());
+        m.update(Action::FieldEdit { edit: Edit::Insert("check CI >app".into()) });
+        assert_eq!(lit(&m), [Some("app".to_string())]);
+    }
+
+    /// The readout (design C): WHERE, WHO and, once a task has one, PROJECT; at most
+    /// `READ_SHOWN` names a row, the lit one always among them, `more` while its list has others.
+    #[test]
+    fn the_readout_shows_each_rows_first_options_and_always_the_lit_one() {
+        use pickers::{READ_SHOWN, ReadOption};
+        let mut m = Model::default();
+        let repo =
+            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+        let mut repos = ["a", "b", "c", "d", "e"].map(repo).to_vec();
+        repos[4].worktrees =
+            vec![repos::Worktree { name: "e-2".into(), path: "/code/e-2".into(), branch: None, locked: false }];
+        m.update(Action::SetRepos { repos });
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        let rows = |m: &Model| m.compose_readout().expect("readout").rows;
+        let names = |options: &[ReadOption]| options.iter().map(|o| o.name.clone()).collect::<Vec<_>>();
+        let lit = |options: &[ReadOption]| options.iter().filter(|o| o.lit).map(|o| o.name.clone()).collect::<Vec<_>>();
+        // No task has a project yet: two rows. Nothing picked, no workspace: the home folder lit.
+        let r = rows(&m);
+        assert_eq!(r.iter().map(|row| row.mark).collect::<Vec<_>>(), ['>', '@']);
+        let some = |n: &str| Some(n.to_string());
+        assert_eq!(names(&r[0].options), [some("a"), some("b"), some("c"), some("d"), None]);
+        assert_eq!((lit(&r[0].options), r[0].more), (vec![None], true));
+        // WHO: the default first and lit; the agents' list holds more than a row shows.
+        assert_eq!(r[1].options.len(), READ_SHOWN);
+        assert_eq!((r[1].options[0].name.as_deref(), r[1].options[0].lit, r[1].more), (Some("claude"), true, true));
+        // One picked from `more`: it takes the last place, lit; the rest keep theirs.
+        m.update(Action::ComposePick { mark: '>', name: Some("e".into()) });
+        let r = rows(&m);
+        assert_eq!(names(&r[0].options), [some("a"), some("b"), some("c"), some("e"), None]);
+        assert_eq!(lit(&r[0].options), [some("e")]);
+        // A task with a project: PROJECT shows, "no project" lit until one is picked or typed.
+        m.update(Action::ComposeSubmit { open: false });
+        m.update(Action::OpenCompose { text: "tidy #docs".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        m.update(Action::OpenCompose { text: "next".into() });
+        let project = |m: &Model| rows(m).into_iter().find(|row| row.mark == '#').expect("PROJECT");
+        assert_eq!((names(&project(&m).options), lit(&project(&m).options)), (vec![some("docs"), None], vec![None]));
+        m.update(Action::ComposePick { mark: '#', name: Some("docs".into()) });
+        assert_eq!(lit(&project(&m).options), [some("docs")]);
+        // Review of #910: `Docs` and `docs` are two projects, each its own option, lit as typed.
+        m.update(Action::ComposeSubmit { open: false });
+        m.update(Action::TaskFromLine { line: "more #Docs".into(), known: Default::default(), open: false });
+        m.update(Action::OpenCompose { text: "fix".into() });
+        m.update(Action::ComposePick { mark: '#', name: Some("Docs".into()) });
+        let p = project(&m);
+        assert_eq!((names(&p.options), lit(&p.options)), (vec![some("docs"), some("Docs"), None], vec![some("Docs")]));
+        // A worktree typed is lit by its own name, shown in the row's last place.
+        m.update(Action::FieldEdit { edit: Edit::Insert(" >e-2".into()) });
+        let r = rows(&m);
+        assert_eq!(lit(&r[0].options), [some("e-2")]);
+        // The quick note has no readout: its project's pill alone.
+        m.update(Action::CloseCompose);
+        assert!(m.compose_readout().is_none());
     }
 
     /// Where task `id`'s agent was asked to start, by these effects.
@@ -23933,6 +24180,49 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_key_reference_gives_the_conversation_its_keyboard_back() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "t".into(),
+            priority: 3,
+            state: State::Running,
+            tab: None,
+            assign: Assign::default(),
+        });
+        let id = m.tasks.list[0].id;
+        m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        (m.talk, m.agents) =
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+        let keys = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.keys);
+        // ⌘/ takes it; ⌘/ again gives it back.
+        m.update(Action::ToggleKeys);
+        assert!(m.keys && !keys(&m));
+        m.update(Action::ToggleKeys);
+        assert!(!m.keys && keys(&m));
+        // Esc alike.
+        m.update(Action::ToggleKeys);
+        m.update(Action::CloseKeys);
+        assert!(!m.keys && keys(&m));
+        // Put away by a picture over it: a later esc gives nothing back.
+        m.update(Action::ToggleKeys);
+        m.update(Action::QuickLookOpen { pictures: vec!["/repo/shot.png".into()], at: 0, pane: false });
+        m.update(Action::QuickLookClose);
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
+        // Another conversation in the drawer by then: it gets none.
+        m.update(Action::TalkKeys { on: true });
+        m.update(Action::ToggleKeys);
+        m.talk = Some(talk::Talk { task: Subject::Task(id + 1), open: true, keys: false });
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
+        // Opened with the keyboard elsewhere: closing it gives the conversation none.
+        m.talk = Some(talk::Talk { task: Subject::Task(id), open: true, keys: false });
+        m.update(Action::ToggleKeys);
+        m.update(Action::CloseKeys);
+        assert!(!keys(&m));
+    }
+
+    #[test]
     fn the_ax_overlay_toggles_and_parks_the_live_pane() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
@@ -24561,6 +24851,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
