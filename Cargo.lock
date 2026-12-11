@@ -4360,6 +4360,7 @@ dependencies = [
  "ottospace-agents",
  "ottospace-core",
  "ottospace-mac",
+ "ottospace-remote",
  "ottospace-routines",
  "ottospace-sessions",
  "pollster 1.0.3",
@@ -4431,6 +4432,13 @@ dependencies = [
  "objc2-quartz-core",
  "ottospace-core",
  "screencapturekit 12.0.1",
+]
+
+[[package]]
+name = "ottospace-remote"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

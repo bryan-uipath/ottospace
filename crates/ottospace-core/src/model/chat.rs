@@ -124,7 +124,7 @@ impl Chat {
         }
     }
 
-    fn new(subject: Subject) -> Self {
+    pub(super) fn new(subject: Subject) -> Self {
         let (transcript, draft) = (Transcript::default(), Field::lines(MAX_DRAFT));
         let (queued, btw, added, asked) = (None, None, None, None);
         let (held, images) = (false, Vec::new());
@@ -594,6 +594,23 @@ impl Model {
         effects.push(sent(subject, text, Vec::new()));
         self.chat_state(subject);
         true
+    }
+
+    /// `text` to `subject`'s agent as ↵ in its composer sends it, the composer untouched (a remote
+    /// device's): to a live agent as `send_message`; else last in its task's queue, sent once the
+    /// caller's start makes it idle. The queue, not the composer, keeps it if the start fails.
+    pub(super) fn send_or_queue(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) {
+        if self.chat(subject).is_some_and(|chat| chat.transcript.live) {
+            self.send_message(subject, text, effects);
+            return;
+        }
+        self.keep_chat(subject);
+        if self.enqueue(subject, text, Vec::new(), effects) {
+            // Asked to go on: the queue read back at a restart goes with it, as `TalkSend` lets it.
+            if let Some(chat) = self.chat_mut(subject) {
+                chat.held = false;
+            }
+        }
     }
 
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
@@ -1337,7 +1354,7 @@ impl Model {
 
     /// The task follows its native agent: running while a turn runs or a background task it
     /// started does (it goes on when that ends), needs you while a request waits or once both are over.
-    fn chat_state(&mut self, subject: &Subject) {
+    pub(super) fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere. A
         // snoozed one's agent goes on: its state is news.

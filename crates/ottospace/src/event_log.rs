@@ -169,6 +169,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         "host_failed" | "give_back_failed" => &["window"],
+        // Remote devices' listener: how many addresses and the port; never an address or the token.
+        "remote_listening" => &["addresses", "port", "control"],
+        "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
         "gpui" => &["level", "src", "said", "n"],
@@ -433,6 +436,8 @@ mod tests {
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
+            ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false })),
+            ("remote_failed", json!({ "error": "AddrInUse" })),
             ("quit", json!({ "hosted": 1 })),
             ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
             (
@@ -503,7 +508,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 32, "{text}");
+        assert_eq!(text.lines().count(), 34, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

@@ -141,6 +141,7 @@ mod progress;
 mod projects;
 mod prs;
 mod record;
+mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
@@ -1510,6 +1511,8 @@ struct Workspace {
     /// Test runs: the pid of the one app that may be hosted.
     host_only: Option<i32>,
     control: Option<Receiver<Call>>,
+    /// Remote devices' listener (`remote` flag).
+    remote: remote::Listener,
     /// The accessibility overlay's last read. Drawn while `model.ax_overlay` is on.
     ax_overlay: Option<ax_debug::Overlay>,
     /// The meeting timeline's feed reader and what it draws.
@@ -1790,6 +1793,7 @@ impl Workspace {
                         cx.quit();
                     }
                     this.serve_control(window, cx);
+                    this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
@@ -2264,6 +2268,7 @@ impl Workspace {
             gallery: None,
             host_only,
             control,
+            remote: remote::Listener::default(),
             ax_overlay: None,
             timeline: calendar::Timeline::start(),
             listen_feed: None,
@@ -2577,6 +2582,11 @@ impl Workspace {
                     drop(self.native_input(task, answers));
                 }
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
+                Effect::RemoteInput { pane, text } => {
+                    if let Some(terminal) = self.terminals.get(pane) {
+                        terminal.write(text.clone().into_bytes());
+                    }
+                }
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -3007,6 +3017,14 @@ impl Workspace {
                 cx.notify();
                 continue;
             }
+            if let Some(asked) = self.remote.filed(call) {
+                // Read too late: the device was told 503 and may ask again, so nothing is filed.
+                if !asked.expired() {
+                    let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
+                    self.remote_filed(asked.reply, line, known, window, cx);
+                }
+                continue;
+            }
             let Some(at) = self.filing.iter().position(|(number, _, _)| *number == call) else { continue };
             let (_, filing, reply) = self.filing.remove(at);
             let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
@@ -3184,6 +3202,7 @@ impl Workspace {
             || !self.launching.is_empty()
             || !self.settling.is_empty()
             || !self.filing.is_empty()
+            || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
             || self.dragging.is_some()
@@ -11427,6 +11446,10 @@ fn main() {
     // The MCP server of a task's agent: a client of the socket, as `ctl`, its pass kept.
     if args.get(1).is_some_and(|a| a == "mcp") {
         mcp::main();
+    }
+    // `ottospace remote`: the remote devices' token and URLs.
+    if args.get(1).is_some_and(|a| a == "remote") {
+        std::process::exit(remote::print_info());
     }
     // Started from a task agent's shell (a dev build): that pass is its, not for our children.
     // SAFETY: no thread has started yet.

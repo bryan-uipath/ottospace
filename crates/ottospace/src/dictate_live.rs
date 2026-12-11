@@ -60,7 +60,7 @@ fn take(taken: &Shared) -> Taken {
 /// Apple's model, in or not. Not in by its status (also one on disk, at times): the system is
 /// asked for it, and a quick answer settles it. A download under way fails at once; `stop` set
 /// meanwhile (a chord) fails as the user's own stop.
-fn model_in(stop: &AtomicBool) -> Result<(), String> {
+pub(crate) fn model_in(stop: &AtomicBool) -> Result<(), String> {
     const DOWNLOADING: &str = "Apple's speech model is downloading: dictate again once it is in";
     if listen_live::ready()? {
         return Ok(());
