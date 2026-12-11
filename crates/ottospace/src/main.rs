@@ -1253,6 +1253,10 @@ struct Workspace {
     key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
+    /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
+    window_seen: Option<(bool, bool)>,
+    /// Hidden waits in a row (`stall::Verdict::HiddenWait`), so a busy hidden window does not fill the log.
+    hidden_log: event_log::Streak,
     /// The displays last told to the core, and the main window's (`watch_displays`).
     displays_told: Option<(Vec<ottospace_core::model::displays::Display>, Option<String>)>,
     /// When the displays last changed: a display new since waits for 1 s of quiet.
@@ -2129,6 +2133,8 @@ impl Workspace {
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
+            window_seen: None,
+            hidden_log: event_log::Streak::default(),
             displays_told: None,
             displays_changed: None,
             displays_on: None,
@@ -3283,8 +3289,20 @@ impl Workspace {
         let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
+        let key = window.is_window_active();
+        if self.window_seen != Some((shown, key)) {
+            self.window_seen = Some((shown, key));
+            event_log::event("window_state", serde_json::json!({ "visible": shown, "key": key }));
+        }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
+            stall::Verdict::HiddenWait => {
+                trace::record("hidden_wait", serde_json::json!({ "key": key }));
+                if let Some(n) = self.hidden_log.stall(now) {
+                    event_log::event("hidden_wait", serde_json::json!({ "key": key, "n": n }));
+                }
+            }
             stall::Verdict::Kick { stalled, first } => {
                 let stalled = stalled.map(|waited| waited.as_millis() as u64);
                 trace::record("redraw", serde_json::json!({ "stalled_ms": stalled, "first": first }));
