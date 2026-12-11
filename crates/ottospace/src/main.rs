@@ -105,6 +105,7 @@ mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
+mod ear;
 mod editor;
 mod event_log;
 mod explorer_pane;
@@ -141,6 +142,7 @@ mod progress;
 mod projects;
 mod prs;
 mod record;
+mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
@@ -177,6 +179,7 @@ mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
+mod whisper;
 mod words;
 mod workbook;
 mod worktree;
@@ -1253,6 +1256,10 @@ struct Workspace {
     key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
+    /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
+    window_seen: Option<(bool, bool)>,
+    /// Hidden waits in a row (`stall::Verdict::HiddenWait`), so a busy hidden window does not fill the log.
+    hidden_log: event_log::Streak,
     /// The displays last told to the core, and the main window's (`watch_displays`).
     displays_told: Option<(Vec<ottospace_core::model::displays::Display>, Option<String>)>,
     /// When the displays last changed: a display new since waits for 1 s of quiet.
@@ -1510,6 +1517,8 @@ struct Workspace {
     /// Test runs: the pid of the one app that may be hosted.
     host_only: Option<i32>,
     control: Option<Receiver<Call>>,
+    /// Remote devices' listener (`remote` flag).
+    remote: remote::Listener,
     /// The accessibility overlay's last read. Drawn while `model.ax_overlay` is on.
     ax_overlay: Option<ax_debug::Overlay>,
     /// The meeting timeline's feed reader and what it draws.
@@ -1719,6 +1728,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                whisper::quit();
                 async {}
             }),
         ];
@@ -1790,6 +1800,7 @@ impl Workspace {
                         cx.quit();
                     }
                     this.serve_control(window, cx);
+                    this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
@@ -2129,6 +2140,8 @@ impl Workspace {
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
+            window_seen: None,
+            hidden_log: event_log::Streak::default(),
             displays_told: None,
             displays_changed: None,
             displays_on: None,
@@ -2264,6 +2277,7 @@ impl Workspace {
             gallery: None,
             host_only,
             control,
+            remote: remote::Listener::default(),
             ax_overlay: None,
             timeline: calendar::Timeline::start(),
             listen_feed: None,
@@ -2301,6 +2315,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.chat_page_heard(window, cx);
+                        this.box_page_heard(window, cx);
                         cx.notify();
                         (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
@@ -2393,6 +2408,7 @@ impl Workspace {
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
         self.chat_page_soon(cx);
+        self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -2428,6 +2444,7 @@ impl Workspace {
             ottospace_core::model::rail::DRAWER_USERS,
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::NEW_TASK_USERS,
             ottospace_core::tasks::CLEAR_USERS,
             ottospace_core::model::decisions::USERS_ALONE,
         ];
@@ -2581,6 +2598,11 @@ impl Workspace {
                     drop(self.native_input(task, answers));
                 }
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
+                Effect::RemoteInput { pane, text } => {
+                    if let Some(terminal) = self.terminals.get(pane) {
+                        terminal.write_remote(text.clone().into_bytes());
+                    }
+                }
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -3011,6 +3033,14 @@ impl Workspace {
                 cx.notify();
                 continue;
             }
+            if let Some(asked) = self.remote.filed(call) {
+                // Read too late: the device was told 503 and may ask again, so nothing is filed.
+                if !asked.expired() {
+                    let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
+                    self.remote_filed(asked.reply, line, known, window, cx);
+                }
+                continue;
+            }
             let Some(at) = self.filing.iter().position(|(number, _, _)| *number == call) else { continue };
             let (_, filing, reply) = self.filing.remove(at);
             let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
@@ -3188,6 +3218,7 @@ impl Workspace {
             || !self.launching.is_empty()
             || !self.settling.is_empty()
             || !self.filing.is_empty()
+            || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
             || self.dragging.is_some()
@@ -3287,8 +3318,21 @@ impl Workspace {
         let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
+        // 1 or 0: a bug report keeps a line's numbers only.
+        let key = window.is_window_active();
+        if self.window_seen != Some((shown, key)) {
+            self.window_seen = Some((shown, key));
+            let (visible, key) = (u8::from(shown), u8::from(key));
+            event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
+        }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
+            stall::Verdict::HiddenWait => {
+                if let Some(n) = self.hidden_log.stall(now) {
+                    event_log::event("hidden_wait", serde_json::json!({ "key": u8::from(key), "n": n }));
+                }
+            }
             stall::Verdict::Kick { stalled, first } => {
                 let stalled = stalled.map(|waited| waited.as_millis() as u64);
                 trace::record("redraw", serde_json::json!({ "stalled_ms": stalled, "first": first }));
@@ -5272,7 +5316,10 @@ impl Workspace {
                     "picker:>",
                     "picker:@",
                 ];
-                let mut drawn = ids.iter().filter_map(|id| Some((id.to_string(), rect(self.controls.bounds(id)?)))).collect::<BTreeMap<_, _>>();
+                // The page's readout (`chat_page::task_box`): each option drawn, and the worktree toggle.
+                let read = ['#', '>', '@'].into_iter().flat_map(|mark| (0..=ottospace_core::model::pickers::READ_SHOWN + 1).map(move |n| format!("read:{mark}:{n}")));
+                let ids = ids.into_iter().map(str::to_string).chain(read).chain(["pick:worktree".to_string()]);
+                let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
                     drawn.insert("picker-list".into(), rect(self.field.borrow().menu));
@@ -7071,6 +7118,14 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
+    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
+    /// reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -8673,14 +8728,14 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
-        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        // Always shown at its end: → goes to its own folder (folded or not), the new-task box open there.
         let go = {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+                this.repo_new_task(path.clone(), axis, window, cx);
             };
-            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
@@ -11075,6 +11130,8 @@ impl Render for Workspace {
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();
+        // The new-task box's page (`chat_page::task_box`).
+        self.box_page_sync(cx);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -11438,6 +11495,10 @@ fn main() {
     // The MCP server of a task's agent: a client of the socket, as `ctl`, its pass kept.
     if args.get(1).is_some_and(|a| a == "mcp") {
         mcp::main();
+    }
+    // `ottospace remote`: the remote devices' token and URLs.
+    if args.get(1).is_some_and(|a| a == "remote") {
+        std::process::exit(remote::print_info());
     }
     // Started from a task agent's shell (a dev build): that pass is its, not for our children.
     // SAFETY: no thread has started yet.

@@ -1757,6 +1757,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
     }))(o.kept_pages, `${at}.kept_pages`),
+    task_box_page: {
+      ...chatPage(o.task_box_page, `${at}.task_box_page`),
+      shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+    },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),
@@ -2239,7 +2243,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "web_conversation" || value === "side_questions") return value;
+  if (value === "routines" || value === "place_box" || value === "web_conversation" || value === "side_questions" || value === "whisper") return value;
   throw wrong(at, "a feature", value);
 }
 

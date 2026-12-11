@@ -295,6 +295,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
       },
       kept_pages: [],
+      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {

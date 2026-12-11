@@ -1,0 +1,11 @@
+# Transcribe in a pane header: offered on an app pane, never on a task's conversation (it plays no sound).
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-dots/fixture.jsonl"}}
+{"cmd":"task_new","line":"fix the login loop"}
+{"cmd":"open_space","space":{"kind":"task","id":1}}
+{"cmd":"app_fixture","name":"Zoom","user":true}
+{"settle":300}
+{"shot":"app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":300}
+{"shot":"conversation"}
