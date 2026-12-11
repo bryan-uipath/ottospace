@@ -26,6 +26,8 @@ pub enum Ask {
     Cards,
     Conversation(u32),
     Workspace(u32),
+    /// A task's code city, as boxes.
+    City(u32),
     Terminal(u32),
     /// A question card's answers: each question's options, by index.
     Answer {
@@ -307,6 +309,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Cards => read(Ask::Cards),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::Workspace(task) => read(Ask::Workspace(task)),
+        Route::City(task) => read(Ask::City(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),
         Route::Changes { since, wait_ms, epoch } => changes(since, wait_ms, epoch, shared),
         Route::Answer { task } => match json.as_ref().and_then(|v| answer(task, v)) {

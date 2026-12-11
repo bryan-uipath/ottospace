@@ -2307,6 +2307,11 @@ pub enum Action {
         line: String,
         known: compose::Known,
     },
+    /// A remote device read task `task`'s city: its checkout's files and change are read while it
+    /// follows (`remote_city::FOLLOW_MS`). Only a device with `read`.
+    RemoteCity {
+        task: TaskId,
+    },
     /// A key or click on the shown question card (`ask::Act`), `ticket` as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
@@ -3507,6 +3512,7 @@ impl Action {
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
             | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. }
             | Action::QuickPill { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -3757,7 +3763,8 @@ impl Action {
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
-            | Action::RemoteTask { .. } => Some(Feature::Remote),
+            | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. } => Some(Feature::Remote),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -5016,6 +5023,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod rail;
 pub mod remote;
+pub mod remote_city;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
@@ -5598,6 +5606,9 @@ pub struct Model {
     /// The changes asked so far, any checkout's: each ask's number (`Change::asking`).
     #[serde(skip)]
     pub(crate) change_asks: u64,
+    /// The tasks whose city a device read, and when (`remote_city`): their checkouts are read.
+    #[serde(skip)]
+    pub(crate) remote_cities: Vec<(TaskId, u64)>,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5878,6 +5889,7 @@ impl Default for Model {
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
+            remote_cities: Vec::new(),
             change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
@@ -7502,7 +7514,8 @@ impl Model {
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
-            | Action::RemoteTask { .. } => self.remote_act(action, effects),
+            | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. } => self.remote_act(action, effects),
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -14403,6 +14416,7 @@ mod tests {
         Action::RemoteInput { .. },
         Action::RemoteMessage { .. },
         Action::RemoteTask { .. },
+        Action::RemoteCity { .. },
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
@@ -15016,6 +15030,7 @@ mod tests {
             Action::RemoteInput { pane: 1, text: text() },
             Action::RemoteMessage { task: 1, text: text() },
             Action::RemoteTask { line: text(), known: Default::default() },
+            Action::RemoteCity { task: 1 },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();

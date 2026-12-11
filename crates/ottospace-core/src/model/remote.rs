@@ -36,6 +36,7 @@ pub fn sent_by_devices(action: &Action) -> bool {
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
             | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. }
     )
 }
 
@@ -46,6 +47,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             Action::RemoteAnswer { .. } | Action::RemoteMessage { .. } if grants.answer => None,
             Action::RemoteTask { .. } if grants.start => None,
             Action::RemoteInput { .. } if grants.control => None,
+            Action::RemoteCity { .. } if grants.read => None,
             _ => Some(REFUSED),
         },
         _ if sent_by_devices(action) => Some(REMOTES_ALONE),
@@ -506,6 +508,7 @@ impl Model {
                     self.remote_start(id, effects);
                 }
             }
+            Action::RemoteCity { task } => self.remote_city_follow(task),
             _ => {}
         }
     }

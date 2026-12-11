@@ -243,6 +243,11 @@ impl Reader {
         self.asked = on_show;
     }
 
+    /// The plan of the checkout at `dir`, if read and kept.
+    pub(crate) fn plan(&self, dir: &str) -> Option<&Arc<Atlas>> {
+        self.held.get(dir)
+    }
+
     /// Takes the reads that came. True if one did.
     fn take(&mut self) -> bool {
         let came: Vec<(String, (Option<Atlas>, u64))> =
@@ -1685,6 +1690,11 @@ impl Workspace {
                     lit.push(one);
                 }
             }
+        }
+        // A checkout whose city a remote device follows is read too, on show or not.
+        for dir in self.model.remote_city_dirs() {
+            let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
+            on_show.entry(dir.to_string()).or_insert_with(|| (roots, exclude.clone(), Vec::new()));
         }
         // A checkout read with files to show: its GPU opens before its first picture is asked.
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {

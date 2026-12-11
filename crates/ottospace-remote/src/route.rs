@@ -16,6 +16,8 @@ pub enum Route {
     Conversation(u32),
     /// `GET tasks/<id>/workspace`: its panes and their tabs, a terminal's screen in each.
     Workspace(u32),
+    /// `GET tasks/<id>/city`: its checkout's code city as boxes.
+    City(u32),
     /// `GET terminals/<pane>`: one terminal's screen.
     Terminal(u32),
     /// `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`: the topics changed after `since`, once
@@ -56,6 +58,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["cards"] => (Route::Cards, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
+        ["tasks", task, "city"] => (Route::City(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
         ["changes"] => {
             let number = |name: &str| param(name).map_or(Ok(0), |v| v.parse::<u64>().map_err(|_| 400u16));
@@ -96,6 +99,7 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
         assert_eq!(r("GET", "/v1/tok/terminals/5"), Ok(Route::Terminal(5)));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/city"), Ok(Route::City(3)));
         assert_eq!(r("GET", "/v1/tok/changes"), Ok(Route::Changes { since: 0, wait_ms: 0, epoch: None }));
         assert_eq!(
             r("GET", "/v1/tok/changes?since=12&wait=99999&epoch=e1"),
@@ -117,6 +121,8 @@ mod tests {
         assert_eq!(route("GET", "/v1//tasks", ""), Err(404));
         assert_eq!(route("GET", "/v1/tok/settings", "tok"), Err(404));
         assert_eq!(route("GET", "/v1/tok/tasks/x/conversation", "tok"), Err(404));
+        assert_eq!(route("GET", "/v1/tok/tasks/x/city", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/tasks/3/city", "tok"), Err(405));
         assert_eq!(route("GET", "/v2/tok/tasks", "tok"), Err(404));
         assert_eq!(route("PUT", "/v1/tok/tasks", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/tasks/3/message", "tok"), Err(405));

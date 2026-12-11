@@ -28,6 +28,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
+        Ask::City(1) => Reply::Json(200, json!({ "task": 1, "ready": true, "boxes": [] })),
         Ask::Terminal(5) => Reply::Json(200, json!({ "pane": 5, "cols": 80, "rows": 24, "version": shell.screen })),
         Ask::Answer { ticket: 7, .. } => Reply::Json(200, json!({ "answered": true })),
         Ask::Answer { .. } => Reply::Json(409, json!({ "error": "stale" })),
@@ -72,15 +73,20 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
     let (status, machine) = client.get("machine").unwrap();
     assert_eq!((status, machine["protocol"].as_str(), machine["epoch"].as_str()), (200, Some("dev-1"), Some("e1")));
     assert_eq!(machine["grants"]["answer"], true);
-    for (path, key) in
-        [("tasks", "tasks"), ("cards", "cards"), ("tasks/1/conversation", "entries"), ("tasks/1/workspace", "panes")]
-    {
+    for (path, key) in [
+        ("tasks", "tasks"),
+        ("cards", "cards"),
+        ("tasks/1/conversation", "entries"),
+        ("tasks/1/workspace", "panes"),
+        ("tasks/1/city", "boxes"),
+    ] {
         let (status, body) = client.get(path).unwrap();
         assert_eq!(status, 200, "{path}");
         assert!(body.get(key).is_some() && body["seq"].is_u64(), "{path}: {body}");
     }
     assert_eq!(client.get("terminals/5").unwrap().1["cols"], 80);
     assert_eq!(client.get("tasks/2/conversation").unwrap().0, 404);
+    assert_eq!(client.get("tasks/2/city").unwrap().0, 404);
     // Writes: the shell gets what was posted.
     let (status, _) = client.post("cards/1/answer", &json!({ "ticket": 7, "answers": [[0], [1, 2]] })).unwrap();
     assert_eq!(status, 200);

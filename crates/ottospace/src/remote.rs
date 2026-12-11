@@ -331,6 +331,13 @@ impl Workspace {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
             Ask::Workspace(task) => self.remote_workspace(task).map_or(refused(Refused::NotFound), ok),
+            Ask::City(task) => {
+                // Followed: its checkout is read, on show or not (`Model::remote_city_dirs`).
+                self.dispatch(Action::RemoteCity { task }, Origin::Remote(grants), window, cx);
+                let model = &self.model;
+                let plan = model.remote_city_dir(task).and_then(|dir| self.city.plan(dir));
+                model.remote_city(task, plan.map(|plan| &**plan)).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
+            }
             Ask::Terminal(pane) => match model.remote_input_check(pane).ok().and_then(|()| self.terminals.get(&pane)) {
                 Some(terminal) => {
                     let mut screen = terminal.remote_screen();
@@ -404,6 +411,14 @@ impl Workspace {
             let mut hasher = DefaultHasher::new();
             (terminal.output_seq(), terminal.grid_size()).hash(&mut hasher);
             digest.push((format!("terminal/{pane}"), hasher.finish()));
+        }
+        // A task's city: its checkout's mark and the plan read of it (a new read, a new `Arc`).
+        for task in self.model.remote_tasks().into_iter().map(|row| row.id) {
+            let Some((dir, mark)) = self.model.remote_city_mark(task) else { continue };
+            let plan = self.city.plan(dir).map_or(0, |plan| std::sync::Arc::as_ptr(plan) as usize);
+            let mut hasher = DefaultHasher::new();
+            (mark, plan).hash(&mut hasher);
+            digest.push((format!("city/{task}"), hasher.finish()));
         }
         digest
     }

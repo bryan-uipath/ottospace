@@ -2200,6 +2200,8 @@ const MAKERS: &[Make] = &[
         let line = g.line();
         Action::RemoteTask { known: g.known(&line), line }
     },
+    // A device reads a task's city (or a stray one's).
+    |g| Action::RemoteCity { task: g.task() },
     // Decisions: open, and keys on the card it shows (else a stray one).
     |_| Action::DecisionsOpen,
     |g| {
@@ -6169,7 +6171,7 @@ impl Run {
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // A device's message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
         if matches!(origin, Origin::Remote(_))
-            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. })
+            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. } | Action::RemoteCity { .. })
         {
             ensure!(
                 m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
