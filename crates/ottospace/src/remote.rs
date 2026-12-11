@@ -388,6 +388,7 @@ impl Workspace {
             // The names a new task's `repo` takes, as the box's `>` picker lists them.
             Ask::Tasks => ok(json!({ "tasks": model.remote_tasks(), "repos": model.remote_repos() })),
             Ask::Cards => ok(json!({ "cards": model.remote_cards() })),
+            Ask::Status => ok(json!(model.remote_status(&self.status_usage))),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
