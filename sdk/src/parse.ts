@@ -6,6 +6,7 @@ import type {
   ChatPage,
   PageStopped,
   ChatPageFoot,
+  ChatPageAsk,
   ChatPageCard,
   ChatPageHead,
   CopyAsk,
@@ -1785,6 +1786,8 @@ function chatPage(value: unknown, at: string): ChatPage {
       working: bool(r.working, `${at}.working`),
       allowed: num(r.allowed, `${at}.allowed`),
       denied: num(r.denied, `${at}.denied`),
+      answered: num(r.answered, `${at}.answered`),
+      declined: num(r.declined, `${at}.declined`),
       quoted: num(r.quoted, `${at}.quoted`),
       withdrawn: num(r.withdrawn, `${at}.withdrawn`),
       stale: num(r.stale, `${at}.stale`),
@@ -1810,6 +1813,40 @@ function chatPage(value: unknown, at: string): ChatPage {
       rect: orNull(rect)(c.rect, `${at}.rect`),
     };
   };
+  const menu = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return {
+      rows: num(m.rows, `${at}.rows`),
+      on: orNull(num)(m.on, `${at}.on`),
+      next: orNull(num)(m.next, `${at}.next`),
+      selected: orNull(num)(m.selected, `${at}.selected`),
+      turn: bool(m.turn, `${at}.turn`),
+    };
+  };
+  const ask = (value: unknown, at: string): ChatPageAsk => {
+    const a = fields(value, at);
+    const other = (value: unknown, at: string) => {
+      const n = fields(value, at);
+      return { chars: num(n.chars, `${at}.chars`), keys: bool(n.keys, `${at}.keys`) };
+    };
+    return {
+      ticket: num(a.ticket, `${at}.ticket`),
+      tabs: num(a.tabs, `${at}.tabs`),
+      answered: num(a.answered, `${at}.answered`),
+      tab: num(a.tab, `${at}.tab`),
+      review: bool(a.review, `${at}.review`),
+      multi: bool(a.multi, `${at}.multi`),
+      rows: num(a.rows, `${at}.rows`),
+      cursor: num(a.cursor, `${at}.cursor`),
+      picked: list(num)(a.picked, `${at}.picked`),
+      rec: orNull(num)(a.rec, `${at}.rec`),
+      missing: num(a.missing, `${at}.missing`),
+      other: orNull(other)(a.other, `${at}.other`),
+      submit: str(a.submit, `${at}.submit`),
+      more: num(a.more, `${at}.more`),
+      rect: orNull(rect)(a.rect, `${at}.rect`),
+    };
+  };
   return {
     on: bool(o.on, `${at}.on`),
     ready: bool(o.ready, `${at}.ready`),
@@ -1821,6 +1858,8 @@ function chatPage(value: unknown, at: string): ChatPage {
     frames: orNull(spread)(o.frames, `${at}.frames`),
     head: orNull(chatPageHead)(o.head, `${at}.head`),
     card: orNull(card)(o.card, `${at}.card`),
+    ask: orNull(ask)(o.ask, `${at}.ask`),
+    menu: orNull(menu)(o.menu, `${at}.menu`),
   };
 }
 

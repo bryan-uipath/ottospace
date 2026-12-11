@@ -3060,7 +3060,12 @@ impl Workspace {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(clean(choice.label.text())))
+                .child({
+                    // The agent's recommendation: its "(Recommended)" drawn as a tag, as the page's.
+                    let (label, rec) = ottospace_core::ask::shown(choice.label.text());
+                    let tag = rec.then(|| div().text_xs().text_color(rgb(theme::PRIMARY)).child("rec"));
+                    div().flex().gap_2().items_center().text_sm().child(clean(label)).children(tag)
+                })
                 .children((!choice.description.is_empty()).then(|| muted(clean(choice.description.text())))),
             None if here => {
                 div().flex_1().min_w_0().text_sm().child(self.render_field_of("talk", "Other: type your answer", cx))

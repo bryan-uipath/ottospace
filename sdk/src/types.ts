@@ -1036,7 +1036,7 @@ export interface PageStopped {
 export interface ChatPage {
   on: boolean;
   ready: boolean;
-  /** Answered cards' rows by verdict (`quoted`: a Deny with words; `stale`: taken back mid-turn); never what they asked. */
+  /** Answered cards' rows by verdict (`quoted`: a Deny with words; `stale`: taken back mid-turn; `declined`: a question declined); never what they asked. */
   rows: {
     groups: number;
     open: number;
@@ -1045,6 +1045,8 @@ export interface ChatPage {
     working: boolean;
     allowed: number;
     denied: number;
+    answered: number;
+    declined: number;
     quoted: number;
     withdrawn: number;
     stale: number;
@@ -1062,6 +1064,35 @@ export interface ChatPage {
   head: ChatPageHead | null;
   /** The permission card over its composer (mockup §8.1); never its words. */
   card: ChatPageCard | null;
+  /** The question card over its composer (mockup §8.2); never its words. */
+  ask: ChatPageAsk | null;
+  /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
+  menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
+}
+
+export interface ChatPageAsk {
+  ticket: number;
+  /** Its questions' tabs (none for one question), those answered, the one on show. */
+  tabs: number;
+  answered: number;
+  tab: number;
+  review: boolean;
+  multi: boolean;
+  /** Rows drawn (Other… last; on Review one per question), the cursor's, those picked. */
+  rows: number;
+  cursor: number;
+  picked: number[];
+  /** The agent's recommended row. */
+  rec: number | null;
+  /** Review rows with no answer. */
+  missing: number;
+  /** Other…'s words while drawn: their count, and whether keys go to them. */
+  other: { chars: number; keys: boolean } | null;
+  /** `Next` or `Submit`. */
+  submit: string;
+  more: number;
+  /** Test runs only. */
+  rect: Rect | null;
 }
 
 export interface ChatPageCard {

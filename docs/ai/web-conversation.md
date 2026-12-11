@@ -126,17 +126,25 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   failed), image chips, model chip, mic, Start/Resume, the done offer and unread count. Every
   ask about it is checked against what it shows (`ask`).
 - **The permission card** (`chat_page::CardView`, mockup §8.1) docks over the page's composer,
-  which stays the page's while it waits; a question card still keeps the native composer. ↵ does
+  which stays the page's while it waits. ↵ does
   nothing on it (an Allow is never a reflex); `a`, `d`, `s`, `m` stay; Esc never denies. Deny with
   a message is typed in the card (`Chat::note`), the composer's draft untouched. "Why it asks"
   shows only what ottospace knows: a path outside the session's folders, or the same request
   allowed earlier in the task; else no line. No "Allow always". A click is `Ask::Card`, checked
   against the card on show (its ticket, a button it shows) and dispatched as the user's.
+- **The question card** (`chat_page::AskView`, mockup §8.2) docks there too. One question: no
+  tabs, no Review, Submit in place of Next. The recommended option is drawn without its
+  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone on it
+  sends nothing until the user moves (never one ↵ from a reflex). The answer still goes back with
+  the label as the agent wrote it. A click is `Ask::Question`: a row of the tab on show, a tab,
+  Next/Submit or Decline all, checked against the card on show and dispatched as `TalkAsk`, the
+  user's. On Other… the row is the field: letters type.
 - **An edit's change** is drawn from the card's own request (the payload Allow approves), and only
   when it says all of it (Edit, MultiEdit, Write; no other field; plain text; nothing cut);
   else the whole request is. The request scrolls in a bounded box: the buttons stay in view.
-- **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words), or
-  Withdrawn. One the agent took back while its turn runs is drawn stale (dashed, dim, one line),
+- **Answered**, a card folds into a row (`Row::Answer`): Allowed, Denied (quoting its words),
+  Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent
+  took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
 - The page has no btw: it is native only, behind `side_questions`.
 - **No blank flash:** the native drawer draws until the page drew the first push after it loaded
@@ -290,10 +298,10 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | 1 (notes, dividers), 2 | e2e to add |
 | `chat-stop` | stop the turn | 2 | e2e |
 | `chat-allow`, `chat-deny`, `chat-deny-note`, `chat-show-all`, `chat-card-payload`, `deny-note`, `chat-deny-send` | permission card | 3, done (`chat-details` to add) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
-| `chat-ask*` (rows, tabs, send, decline, show all) | question card | 3 | e2e |
+| `chat-ask*` (rows, tabs, send, decline), `ask-other` | question card | 3, done | `the_page_draws_the_question_card_and_answers_it_as_the_user_does`; `chat_page` unit tests |
 | `chat-context`, `chat-summary`, `chat-take-over`, `talk-watching` | context dial, summary, take over | 2 | e2e |
 | `compose-*` (attach, image, editor, sheet, edge, tags, pen, folder, switch, start) | the composer and its pickers | 2: field `talk:field`, `talk:composer`, `talk:caret`, image chips `talk-image:` with thumbnails, `talk-start` done; attach, editor to add (no folder: the header shows it) | `the_page_composer_types_queues_and_sends_now`, `an_image_pasted_into_the_page_composer_shows_its_thumbnail` |
-| `talk-model`, mode and effort pickers | model, mode, effort | 2: model chip done (its picker native); mode, effort to add | `chat_page::ask` unit tests; e2e to add |
+| `talk-model`, `row-menu:N`; mode and effort pickers | model, mode, effort | 3: model menu in the page done (a pick mid-turn waits for the turn's end, the menu says so); mode, effort not built (no switch the app makes yet) | `the_page_model_menu_switches_from_the_next_turn`; `chat_page` and `model::chat` unit tests |
 | `queue-now`, `queue-edit`, `queue-remove` | queued messages | 2, done | `the_page_composer_types_queues_and_sends_now` |
 | `suggest`, `suggestion` | suggested reply, chips | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
@@ -313,7 +321,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | ⌃G | draft in the editor (`EditorOpen`) | 2, native key; the page's composer says the editor has it | `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 | ⌘A, ⌘C | select all, copy | 2: ⌘C of the page's selection done, in parts past 256 KiB | `the_user_selects_across_the_pages_messages_and_copies_them`, `a_selection_over_256_kib_copies_whole_from_the_page` |
 | a, d, s, m on a card | allow, deny, show all, deny with a message | 3, done (permission card) | `the_page_draws_the_permission_card_and_answers_it_as_the_user_does` |
-| ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3 | e2e |
+| ↑↓ j k, space, 1–9, ⇥ ⇧⇥, ↵, esc on a question | the question card | 3, done, native keys | `the_page_draws_the_question_card_and_answers_it_as_the_user_does` |
 | Right Option, ⇧ Right Option | dictation, as said | 2, done | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | ⌘ anything else | goes on to its binding | 2, native key | ⌘/: `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc` |
 
