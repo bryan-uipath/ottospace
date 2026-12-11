@@ -5451,8 +5451,9 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421).
-            let undrawn = tabs_were && !m.tools_left() && m.welcome_shown();
+            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421), and
+            // so is the transcript off the left rail (seed 1981).
+            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen.shown);
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -8738,6 +8739,39 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// `pane_tabs` turned off while the transcript showed over the left rail: the step folded the
+/// drawer it moved into, the rail's selection gone (seed 1981). It stays shown there, as a
+/// conversation leaving its pane does.
+#[test]
+fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
+    let mut m = Model::default();
+    for action in [
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
+        set_features(&["pane_tabs"]).into(),
+        Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 1 }.into(),
+    ] {
+        m.update(action);
+    }
+    assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
+    m.update(set_features(&[]).sent_by(Origin::System));
+    assert_eq!((m.listen.shown, m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
+}
+
+/// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
+/// another kind (seed 931). A page is not marked.
+#[test]
+fn a_report_page_is_not_marked() {
+    let task =
+        r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
+    replay(&[
+        restore_tasks(task, 1).sent_by(Origin::Socket),
+        Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
 /// the focus went back to the card, visual mode left on the terminal (seed 224).
