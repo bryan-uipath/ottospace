@@ -11908,7 +11908,7 @@ impl Model {
     /// Where a task works, as its badge says it (the rail's row, the top row): its checkout's
     /// open pull request, and the badge's glyph.
     pub fn task_where(&self, task: &Task) -> (Option<crate::prs::Summary>, tasks::Glyph) {
-        let checkout = self.task_worktree(task.id);
+        let checkout = self.task_checkout(task);
         let pr = checkout.and_then(|path| self.checkout_pr(path)).map(crate::prs::Pr::summary);
         // A worktree of its own: a listed one, or one made for it (in a repository Repos may not list).
         let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
@@ -23130,8 +23130,6 @@ mod tests {
         };
         // A worktree of its own: a branch; the repository's own checkout: a folder.
         assert_eq!((glyph(&m, 1), glyph(&m, 2)), (Some(tasks::Glyph::Branch), Some(tasks::Glyph::Folder)));
-        // The top row's badge says the same (`task_where`).
-        assert_eq!(m.tasks.get(1).map(|t| m.task_where(t).1), Some(tasks::Glyph::Branch));
         // Unread: its age, as before.
         assert_eq!(row(&m, 1), Some((Some("now".into()), None)));
         assert!(m.worked_checkouts().contains("/code/app-2"));

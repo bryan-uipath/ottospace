@@ -653,7 +653,7 @@ impl Workspace {
         true
     }
 
-    /// A task's badge as drawn everywhere: its letters (`Model::badges`), its identity colour,
+    /// A task's badge with its letters (`Model::badges`), its identity colour,
     /// its state's dot. `None`: no such task, or it is dismissed.
     pub(crate) fn task_badge(&self, id: TaskId, size: f32) -> Option<Div> {
         self.task_badge_of(id, size, true)
@@ -719,7 +719,7 @@ impl Workspace {
 }
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
-/// its corner. The one look of a task on the top row, its row and the drawer.
+/// its corner. A task's look in the drawer; the top row and its row draw where it works (`where_icon`).
 pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }

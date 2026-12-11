@@ -110,7 +110,7 @@ impl Model {
     }
 
     /// `task_worktree` of a task in hand: no lookup by id.
-    fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
+    pub(super) fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
         let moved = task.worktree.as_deref().filter(|path| self.repo_listed(path));
         moved.or_else(|| self.checkout_at(task.dir()?))
     }
