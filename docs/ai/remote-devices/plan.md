@@ -598,11 +598,19 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   title is made from that URL's host alone (`https://me:pw@host/a?x#y` is `host`), never the tab's.
 - A card's id is its task's: `POST cards/<task>/answer` names the ticket and the run of the agent
   that asked it (`run`: tickets start again in each run) in its body.
+- §5's Session: `GET agents` lists a session no task has (`task` null), with its runner's
+  `session` id, never its title. Its `file` is a label (the path's last two parts), as the city
+  names a building: the model holds no more.
 - Rule 8 and §7's "the words go back to the device; nothing is sent by sound": `POST voice` hears
   the clip and sends its words in one request (the device's own send). The words come back in the
   reply, then are in the conversation as any message is; still never logged.
 - A task's composer text on the Mac and its queued messages, which the state gives only as
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
+- Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
+  line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
+- A task's summarized name, needs line and brief, which the state gives only as whether they
+  show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
+  summarizer.
 - A task's changed files' paths and a changed file's lines leave the Mac (`GET tasks/<id>/changes`,
   `.../changes/file`): one read of one task, or of one file the list names; never on the feed.
 
@@ -622,6 +630,13 @@ says its `text` beside the error, so the device keeps the words.
 | `GET machine` | `{"protocol":"dev-1","grants":{"read":true,"answer":true,"start":true,"control":false}}` |
 | `GET tasks` | The Tasks inbox in its order; `repos`, the names a new task's `repo` takes |
 | `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
+| `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
+| `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
+| `GET agents` | Each live agent session, a task's or none's: what it does now, as the code city's icon |
+| `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
+| `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
+| `GET terminals/<pane>` | A task's terminal's screen |
+| `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
@@ -638,7 +653,7 @@ says its `text` beside the error, so the device keeps the words.
 ```
 GET tasks
 {"tasks":[{"id":1,"title":"fix the login","group":"needs_you","state":"needs_you","priority":3,
-  "project":null,"repo":null,"agent":null,"runner":"claude","doing":"Bash","card":7}],
+  "project":null,"repo":null,"agent":null,"runner":"claude","doing":"Bash","card":7,"needs":false}],
  "repos":["app","web"],"seq":4,"epoch":"cbc020ff5f5a90d7"}
 
 GET cards
@@ -646,6 +661,27 @@ GET cards
   "questions":[{"header":"Scope","question":"Which login?","multi":false,
     "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
  "seq":4,"epoch":"..."}
+
+GET status   (usage null while none is read; a figure not read null)
+{"working":2,"in_terminal":0,"needs_you":1,"cards":1,
+ "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
+ "seq":4,"epoch":"..."}
+
+GET prs   (`read: false`: the app holds no read of it; `prs` is then empty, not "none")
+{"repos":[{"name":"app","read":true,"prs":[
+  {"number":7,"title":"Fix the zoom","state":"open","draft":false,"branch":"fix/zoom","base":"main",
+   "checks":"pending","worktree":"app-zoom","task":1,"url":"https://github.com/o/app/pull/7"},
+  {"number":3,"title":null,"state":"merged","draft":false,"branch":"fix/zoom","base":null,
+   "checks":null,"worktree":"app-zoom","task":1,"url":null}]},
+  {"name":"web","read":false,"prs":[]}],"seq":4,"epoch":"..."}
+
+GET agents
+{"agents":[{"task":1,"session":"9f2c…","runner":"claude","model":"claude-opus-4-7","state":"working",
+  "station":"files","file":"src/login.rs","mood":null,"subagents":{"count":1,"stations":["shell"]},
+  "context":0.82,"context_level":"amber"},
+ {"task":null,"session":"a41d…","runner":"codex","model":"gpt-6","state":"waiting","waits_for":"turn",
+  "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
+  "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
@@ -670,6 +706,13 @@ POST voice          (no task: a new one)
 {"text":"check the logs","task":3,"created":true,"seq":4,"epoch":"..."}
 POST voice?task=9   (heard, then refused)
 {"error":"not found","text":"check the logs"}
+
+GET tasks/1/brief   (a field null: the summarizer has not run, or its flag is off)
+{"task":1,"title":"fix the login","name":"Login","needs":"Choose: merge #12 or wait",
+ "summary":{"state":"ready","stale":false,"age_ms":4200,"brief":{"status":"Fix done",
+   "next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{"kind":"pr",
+   "label":"#12","url":"https://github.com/o/r/pull/12"}],"reply":null,"choices":[],
+   "recommended":null}},"seq":4,"epoch":"..."}
 
 GET tasks/1/workspace
 {"task":1,"name":"fix the login","focused":3,"panes":[
@@ -709,14 +752,22 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
+  `terminal/<pane>`, `changes/<task>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
+- `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
+  Mac. A device reads the load when the counts move, or on a timer of its own.
 - `changes/<task>`: a task whose changes a device read since the listener started, read again
   every 5 s while one waits. Changes are the commits since the merge base with the base, as the
   review list's; uncommitted work and review comments are later. A file's `path` must be one the
   list gives: else `404`, as is a task with no listed checkout. See data-model.md.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
+- Pull requests are read when the app wants them for itself, as before: `GET prs` runs no `gh` and
+  asks for no read. `read: false`: the app holds none (not read yet, the last read failed, or
+  `repos_prs` is off). Open ones carry title and
+  checks; a worktree's merged and closed ones (its branch's own read) only their state. Nothing
+  about the default branch's checks is held, so none is given.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
   its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`
   null), then its queue (a device's go there).

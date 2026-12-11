@@ -268,7 +268,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (`web_conversation`) `read:<mark>:<n>` each readout option, `pick:worktree`). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
@@ -489,7 +489,8 @@ Design note: `docs/ai/attention/plan.md`.
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
 - `.github/workflows/reliability.yml`, nightly and by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; the nightly run keeps the issue "Flaky tests", one of its own (never one a
-  person opened; `issues: write` on that job only). Never on pull requests.
+  person opened; `issues: write` on that job only); a run by hand writes its body to the summary
+  only. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`

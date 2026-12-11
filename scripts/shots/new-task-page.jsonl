@@ -1,0 +1,38 @@
+# The new-task box as a page (`web_conversation`, the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`), design C: ⌘N's box over two panes, empty,
+# typed with tags, a WHERE option clicked, `more ▾`'s list. Made-up lines and repositories.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation"}}
+{"write":"repos/app/README.md","text":"app\n"}
+{"commit":"repos/app"}
+{"write":"repos/notes/README.md","text":"notes\n"}
+{"commit":"repos/notes"}
+{"write":"repos/site/README.md","text":"site\n"}
+{"commit":"repos/site"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"cmd":"repo_add","path":"{ROOT}/repos/notes"}
+{"cmd":"repo_add","path":"{ROOT}/repos/site"}
+{"until":"repos_bar.2"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":2,"text":"clear; echo right pane: notes\r"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":1500}
+{"shot":"empty"}
+{"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p space > a p p","as":"user"}
+{"settle":1000}
+{"shot":"typed"}
+{"cmd":"key","keys":"space","as":"user"}
+{"click":{"rect":"compose_rects.read:>:1"}}
+{"settle":1000}
+{"shot":"picked"}
+# WHO's more ▾: the agent's list, native over the page until slice 3.
+{"click":{"rect":"compose_rects.picker:@"}}
+{"settle":800}
+{"shot":"more"}
+{"cmd":"key","keys":"escape","as":"user"}
+# A tag typed: its dropdown at the field.
+{"cmd":"key","keys":"> s","as":"user"}
+{"settle":800}
+{"shot":"tag"}

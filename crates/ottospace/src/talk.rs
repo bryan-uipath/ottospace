@@ -82,6 +82,10 @@ pub struct Drawer {
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
+    /// The same for the new-task box's page (`chat_page::task_box`).
+    pub task_box: std::cell::RefCell<crate::chat_page::Sent>,
+    /// ⌘N's key as bound, for the box's closed line.
+    pub task_box_key: std::cell::RefCell<String>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -1454,6 +1458,8 @@ impl Workspace {
             }),
             // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
+            // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
+            "task_box_page": self.box_page_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),
