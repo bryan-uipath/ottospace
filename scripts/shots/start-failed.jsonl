@@ -1,0 +1,14 @@
+# A task whose folder is gone before its agent starts (as a worktree removed outside ottospace):
+# nothing starts; its line stays on show, with Edit as new task to put it back in the box.
+{"tree": "repos/app", "files": 3}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "think through how projects and my notes fit together >app"}
+{"cmd": "split"}
+{"cmd": "type", "pane": 1, "text": "mv '{ROOT}/repos/app' '{ROOT}/repos/moved' && echo moved\r"}
+{"cmd": "wait", "pane": 1, "pattern": "^moved$"}
+{"cmd": "section", "section": "tasks", "as": "user"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"settle": 800}
+{"shot": "start-failed"}

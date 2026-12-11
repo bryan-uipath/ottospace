@@ -1,0 +1,16 @@
+# Routines' verdicts (`routines` flag): a made-up routine's run, whose stand-in agent writes a
+# made-up `critical` verdict and ends its turn. Its row says `critical`; its hover, the headline.
+{"env":{"OTTOSPACE_FEATURES":"routines","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.state","is":"needs_you"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"shot":"row"}
+{"hover":{"rect":"routines_bar.rows.0.row"}}
+{"settle":800}
+{"shot":"hover"}

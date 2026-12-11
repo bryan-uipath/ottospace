@@ -9,7 +9,7 @@ use gpui::{
 use ottospace_core::model::{Card, ProjectGroup, TasksView};
 use ottospace_core::progress::count;
 use ottospace_core::sessions::Row;
-use ottospace_core::tasks::{Group, Segments};
+use ottospace_core::tasks::{Group, Heading, Segments};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace, home};
@@ -255,8 +255,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Project view: per project its line (fold mark, `#name`, the bar of states), its open
-    /// tasks, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
+    /// The Project view: per project its line (fold mark, its name, the bar of states), its open
+    /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
         &self,
         groups: &[ProjectGroup],
@@ -266,7 +266,7 @@ impl Workspace {
         let mut rows = Vec::new();
         for group in groups {
             let key = group.project.clone().unwrap_or_default();
-            let name = group.project.as_ref().map_or("no project".to_string(), |p| format!("#{p}"));
+            let name = group.project.clone().unwrap_or_else(|| "no project".to_string());
             let (project, tip) = (group.project.clone(), group.bar.tip());
             let selected = self.model.list == Some(*listed);
             rows.push(
@@ -302,11 +302,35 @@ impl Workspace {
                 continue;
             }
             let mut group_rows = Vec::new();
+            let mut state = None;
             for row in &group.rows {
+                // A caption where the state changes: `Running · 2` over the running tasks. Not a list row.
+                let heading = Heading::from(row.group);
+                if state != Some(heading) {
+                    state = Some(heading);
+                    let count = match heading {
+                        Heading::NeedsYou => group.bar.needs_you,
+                        Heading::Running => group.bar.running,
+                        _ => group.bar.later,
+                    };
+                    group_rows.push(
+                        div()
+                            .pl(px(22.))
+                            .pt_1()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child(format!("{} · {count}", heading.title()))
+                            .into_any_element(),
+                    );
+                }
                 if let Some(task) = self.model.tasks.get(row.id) {
                     group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
                 }
                 *listed += 1;
+                if let Some(fold) = &row.fold {
+                    group_rows.push(self.run_fold_row(fold, self.model.list == Some(*listed), cx));
+                    *listed += 1;
+                }
             }
             if group.done > 0 {
                 let project = group.project.clone();
@@ -374,9 +398,11 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
     let today = model.today(crate::day_start(now));
     let cards: serde_json::Map<String, serde_json::Value> = model
         .tasks
-        .inbox()
+        .list
         .iter()
-        .filter_map(|(_, task)| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
+        // The listed tasks, those snoozed for a time (under Snoozed) too.
+        .filter(|task| task.group().is_some() || (task.snoozed_until.is_some() && task.undone()))
+        .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();
     serde_json::json!({
         "view": model.tasks_view,

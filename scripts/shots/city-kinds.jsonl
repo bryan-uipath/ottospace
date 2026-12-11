@@ -1,9 +1,8 @@
-# Roof caps by kind of file (`city_kinds`): code-city's small repository (`app`; city-kinds/ is a
+# Roof caps by kind of file: code-city's small repository (`app`; city-kinds/ is a
 # link to code-city/) with made-up files of every kind added (data, config, tests, docs, code):
 # fitted, zoomed in, and hovered (the label's swatch and kind: the legend); then the made-up tree
 # of 2,000 (`big`, all code). After only: the base has no `city_kinds`. Before: the same steps with
 # `code_city` alone.
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_kinds"}}
 {"tree":"repos/big","files":2000}
 {"cmd":"repo_add","path":"{ROOT}/repos/big"}
 {"until":"repos_bar.1"}

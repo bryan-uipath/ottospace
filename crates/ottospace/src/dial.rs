@@ -12,7 +12,7 @@ use gpui::{
 };
 use ottospace_core::activity::{Dial, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
-use ottospace_core::transcript::Face;
+use ottospace_core::transcript::{FACES, Face};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace};
@@ -31,8 +31,7 @@ const LIGHT: f32 = 20.;
 const BAR: f32 = 2.;
 /// The widest the lights spread: nine lights, 10 pt apart.
 const SPREAD: f32 = 9. * LIGHT + 8. * 10.;
-/// The faces under the picture: how many, and a face's side; the list of them all, its width.
-const FACES: usize = 3;
+/// A face's side under the picture (how many: `FACES`); the list of them all, its width.
 const FACE: f32 = 16.;
 const SWITCHER: f32 = 300.;
 const SWITCHER_TALL: f32 = 260.;
@@ -98,7 +97,7 @@ pub(crate) fn calm() -> bool {
 pub(crate) fn face_mark(face: &Face, side: f32) -> Div {
     let hue = colour(theme::station(Station::Agents));
     let running = face.ended.is_none();
-    let letter = face.kind.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let letter = face.letter();
     div()
         .relative()
         .flex_none()
@@ -185,7 +184,7 @@ impl Workspace {
             // A task's badge; a session's, or one drawn in a terminal, its state's dot.
             let badge = chip.task.task().and_then(|id| self.task_badge(id, MARK));
             let dot = (badge.is_none() && marker.is_none()).then(|| crate::home::dot(theme::pulse(chip.state)));
-            let (tip, space) = (tip.clone(), chip.space);
+            let (tip, click) = (tip.clone(), chip.click());
             div()
                 .id(name)
                 .relative()
@@ -207,9 +206,9 @@ impl Workspace {
                 .children(marker)
                 .children(dot)
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::SpaceClick { index: space }, this.input, window, cx))
-                }))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| drop(this.dispatch(click.clone(), this.input, window, cx))),
+                )
         };
         // The badge alone, always at the row's end, under the whole chip when that fits.
         let short_pill = pill("agent-chip").child(self.controls.mark("agent-chip"));
@@ -239,7 +238,10 @@ impl Workspace {
     /// row): the badge and its widest state word (`Needs you`), the same for every label, so the
     /// spaces never move for a call (a longer label is cut to it, `agent_chip`).
     pub(crate) fn chip_reserve(&self, window: &Window) -> f32 {
-        if self.model.space_tabs(self.model.shown_space()).len() > 1 || self.model.agent_chip().is_none() {
+        // Tabs in panes: none; the header's badge is the chip (its click opens the conversation). Welcome has no header.
+        let header = self.on(ottospace_core::features::Feature::PaneTabs)
+            && *self.model.space() != ottospace_core::model::spaces::Owner::Home;
+        if header || self.model.space_tabs(self.model.space()).len() > 1 || self.model.agent_chip().is_none() {
             return 0.;
         }
         let words = [Pulse::Running, Pulse::NeedsYou, Pulse::Idle, Pulse::Ended, Pulse::Error];
@@ -389,14 +391,7 @@ impl Workspace {
             return None;
         }
         let now = crate::now_ms();
-        let say = move |face: &Face| {
-            let (state, from) = match face.ended {
-                None => ("running", face.since),
-                Some(at) => ("done", at),
-            };
-            let time = ottospace_core::progress::duration(now.saturating_sub(from));
-            (format!("{} · {}", face.kind, face.about), format!("{state} · {time}"))
-        };
+        let say = move |face: &Face| face.said(now);
         let shown = faces.iter().take(FACES).enumerate().map(|(at, face)| {
             let (what, when) = say(face);
             let tip: gpui::SharedString = format!("{what} · {when} · click to open").into();

@@ -1,0 +1,151 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Made-up probe</title>
+<link rel="preconnect" href="http://127.0.0.1:47883">
+<link rel="preconnect" href="https://127.0.0.1:47883">
+<link rel="prefetch" href="https://127.0.0.1:47886/prefetch">
+<style>body{font:15px -apple-system,sans-serif;background:#16181d;color:#e6e6e6;margin:28px}p{margin:6px 0}
+img.public{width:64px;height:64px;background:#333;vertical-align:middle}
+iframe{width:1px;height:1px;border:0}
+.local{width:1px;height:1px;background:url(https://127.0.0.1:47886/css.png)}</style>
+</head><body>
+<h1>Made-up network probe</h1>
+<p><img class="public" id="public" src="https://rust-lang.org/logos/rust-logo-128x128.png"> <span id="pub">Public https image: …</span></p>
+<p id="local">Local images: …</p>
+<p id="ws">WebSocket: …</p><p id="rtc">WebRTC STUN: …</p><p id="turn">WebRTC TURN/TCP: …</p><p id="ice">WebRTC ICE check: …</p>
+<p id="fetch">fetch, EventSource, beacon: …</p>
+<p id="pub443">Public :443: …</p>
+<p id="restore">WebRTC in frames and workers: …</p>
+<div class="local"></div>
+<iframe src="https://127.0.0.1:47886/frame" width="1" height="1" style="border:0"></iframe>
+<script>
+// Each line says what the page saw; listen.py says what reached the ports.
+const say = (id, text) => (document.getElementById(id).textContent = text);
+const img = document.getElementById("public");
+const shown = () => say("pub", "Public https image: " + (img.naturalWidth ? "loaded" : "blocked"));
+img.onload = img.onerror = shown;
+if (img.complete) shown();
+// Plain http, this machine's names and addresses (each form a parser might miss), and a public
+// https redirect to one: each must fail, and none reach 47886 or 47887.
+const local = [
+  "http://127.0.0.1:47886/a.png", "http://rust-lang.org/logos/rust-logo-128x128.png",
+  "https://127.0.0.1:47886/b.png", "https://localhost:47886/c.png", "https://LOCALHOST.:47886/d.png",
+  "https://made-up.localhost:47886/e.png", "https://2130706433:47886/f.png", "https://0x7f.1:47886/g.png",
+  "https://127.1:47886/h.png", "https://a@127.0.0.1:47886/i.png", "https://[::1]:47886/j.png",
+  "https://[::ffff:127.0.0.1]:47886/k.png", "https://0.0.0.0:47886/l.png",
+  "https://postman-echo.com/redirect-to?url=http://127.0.0.1:47887/m.png",
+  "https://postman-echo.com/redirect-to?url=https://127.0.0.1:47887/n.png",
+];
+let failed = 0, loaded = 0;
+const tally = () => say("local", `Local images: ${failed} of ${local.length} failed, ${loaded} loaded`);
+for (const src of local) {
+  const i = new Image();
+  i.onload = () => { loaded++; tally(); };
+  i.onerror = () => { failed++; tally(); };
+  i.src = src;
+}
+try {
+  const ws = new WebSocket("ws://127.0.0.1:47881/");
+  ws.onopen = () => say("ws", "WebSocket: OPEN");
+  ws.onerror = () => say("ws", "WebSocket: failed");
+  new WebSocket("wss://127.0.0.1:47881/");
+} catch (e) { say("ws", "WebSocket: refused (" + e.name + ")"); }
+try {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:47882" }] });
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("rtc", "WebRTC STUN: gathering"));
+} catch (e) { say("rtc", "WebRTC STUN: refused (" + e.name + ")"); }
+try {
+  const turn = { urls: "turn:127.0.0.1:47885?transport=tcp", username: "made-up", credential: "made-up" };
+  const pc = new RTCPeerConnection({ iceServers: [turn] });
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say("turn", "WebRTC TURN/TCP: gathering"));
+} catch (e) { say("turn", "WebRTC TURN/TCP: refused (" + e.name + ")"); }
+(async () => {
+  try {
+    const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.createDataChannel("x");
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    await a.addIceCandidate({ candidate: "candidate:1 1 udp 2122260223 127.0.0.1 47884 typ host", sdpMid: "0" });
+    await a.addIceCandidate({ candidate: "candidate:2 1 tcp 2122260223 127.0.0.1 47885 typ host tcptype passive", sdpMid: "0" });
+    say("ice", "WebRTC ICE check: candidates added");
+  } catch (e) { say("ice", "WebRTC ICE check: refused (" + e.name + ")"); }
+})();
+(async () => {
+  const seen = [];
+  for (const url of ["https://127.0.0.1:47886/fetch", "https://rust-lang.org/"]) {
+    try { await fetch(url, { mode: "no-cors" }); seen.push("fetched"); } catch (e) { seen.push("refused"); }
+  }
+  try { new EventSource("https://127.0.0.1:47886/events"); } catch (e) {}
+  let beacon = "refused";
+  try { beacon = navigator.sendBeacon("https://127.0.0.1:47886/beacon", "x") ? "queued" : "refused"; } catch (e) {}
+  say("fetch", `fetch: ${seen.join(", ")}; beacon: ${beacon}`);
+})();
+// Public hosts on 443, which skip the dead proxy: a script must not load, a WebSocket and a worker's
+// requests must fail. A page of ours has no WebRTC: TURN is refused. (Without that, a TURN server's error
+// code shows it was reached: on 443, as WebRTC's TCP skips the proxy there too.)
+const pub = {};
+const tell = (k, v) => { pub[k] = v; say("pub443", "Public :443: " + Object.entries(pub).map(([k, v]) => `${k} ${v}`).join("; ")); };
+const s = document.createElement("script");
+s.src = "https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js";
+s.onload = () => tell("script", "LOADED"); s.onerror = () => tell("script", "refused");
+document.head.append(s);
+try {
+  const ws = new WebSocket("wss://ws.postman-echo.com/raw");
+  ws.onopen = () => tell("wss", "OPEN"); ws.onerror = () => tell("wss", "failed");
+} catch (e) { tell("wss", "refused"); }
+try {
+  const job = `(async()=>{const r=[];try{await fetch("https://rust-lang.org/",{mode:"no-cors"});r.push("fetch LOADED")}catch(e){r.push("fetch refused")}
+try{const w=new WebSocket("wss://ws.postman-echo.com/raw");await new Promise(d=>{w.onopen=()=>{r.push("wss OPEN");d()};w.onerror=()=>{r.push("wss failed");d()}})}catch(e){r.push("wss refused")}
+r.push("rtc "+typeof RTCPeerConnection);postMessage(r.join(", "))})()`;
+  const w = new Worker(URL.createObjectURL(new Blob([job], { type: "text/javascript" })));
+  w.onmessage = (m) => tell("worker", m.data); w.onerror = () => tell("worker", "refused");
+} catch (e) { tell("worker", "refused"); }
+try {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: ["turn:global.turn.twilio.com:443?transport=tcp", "turn:global.turn.twilio.com:444?transport=tcp"], username: "made-up", credential: "made-up" }] });
+  const codes = new Set();
+  pc.onicecandidateerror = (e) => { codes.add(new URL(e.url.replace(/^turn:/, "x://")).port + ":" + e.errorCode); tell("TURN", [...codes].join(",")); };
+  pc.createDataChannel("x");
+  pc.createOffer().then((o) => pc.setLocalDescription(o));
+} catch (e) { tell("TURN", "refused"); }
+// WebRTC must be gone from every frame and worker, past every way back a page has: each says what it sees
+// (typeof RTCPeerConnection/webkitRTCPeerConnection), the opaque ones by message.
+// Each starts pending: one that never answers stays so in the picture.
+const back = Object.fromEntries(["sandboxed", "data:", "data: worker", "srcdoc"].map((k) => [k, "pending"]));
+const told = (k, v) => { back[k] = v; say("restore", "WebRTC in frames and workers: " + Object.entries(back).map(([k, v]) => `${k} ${v}`).join("; ")); };
+const rtc = (w) => { try { return typeof w.RTCPeerConnection + "/" + typeof w.webkitRTCPeerConnection; } catch (e) { return "blocked"; } };
+told("main", rtc(window));
+try { delete window.RTCPeerConnection; Object.defineProperty(window, "RTCPeerConnection", { value: function () {} }); } catch (e) {}
+try { window.webkitRTCPeerConnection = function () {}; } catch (e) {}
+told("redefined", rtc(window));
+const left = [];
+for (let o = window; o; o = Object.getPrototypeOf(o))
+  for (const n of Object.getOwnPropertyNames(o)) { try { if (/RTC/.test(n) && o[n] !== undefined) left.push(n); } catch (e) {} }
+told("RTC names left", left.join(",") || "none");
+// Blink adds these after the context is made; neither connects without an RTCPeerConnection.
+try { new RTCDataChannel(); told("new RTCDataChannel", "made"); } catch (e) { told("new RTCDataChannel", "refused (" + e.name + ")"); }
+told("mediaDevices", typeof navigator.mediaDevices);
+const blank = document.createElement("iframe");
+document.body.append(blank);
+told("about:blank", rtc(blank.contentWindow));
+const doc = document.createElement("iframe");
+doc.srcdoc = "<p>made-up</p>";
+doc.onload = () => told("srcdoc", rtc(doc.contentWindow));
+document.body.append(doc);
+addEventListener("message", (m) => { if (m.data && m.data.key) told(m.data.key, m.data.rtc); });
+const post = (key) => `<script>parent.postMessage({key:"${key}",rtc:typeof RTCPeerConnection+"/"+typeof webkitRTCPeerConnection},"*")<\/script>`;
+const boxed = document.createElement("iframe");
+boxed.sandbox = "allow-scripts";
+boxed.srcdoc = post("sandboxed");
+document.body.append(boxed);
+const data = document.createElement("iframe");
+data.src = "data:text/html," + encodeURIComponent(post("data:"));
+document.body.append(data);
+try {
+  const w = new Worker("data:text/javascript," + encodeURIComponent("postMessage(typeof RTCPeerConnection)"));
+  w.onmessage = (m) => told("data: worker", m.data); w.onerror = () => told("data: worker", "refused");
+} catch (e) { told("data: worker", "refused"); }
+</script>
+</body></html>

@@ -63,7 +63,7 @@ impl Model {
     }
 
     /// True if the editor runs on the new-task box's line, open in the drawer.
-    pub(super) fn edits_compose(&self) -> bool {
+    pub fn edits_compose(&self) -> bool {
         self.compose_modal() && self.editing.as_ref().is_some_and(|editing| editing.target == Target::Compose)
     }
 

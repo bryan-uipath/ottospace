@@ -1,0 +1,33 @@
+name: pr-title
+
+# Fails a pull request whose title is not `type(area): summary`: the squash merge takes the
+# title, and release notes read it. Every pull request, docs-only ones too; no checkout.
+# Not a required check: it has no merge_group run, so the queue would wait on it.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Through env, never `${{ }}` in the script: a title could inject shell.
+      - name: Check title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|perf|refactor|test|docs|ci|build|chore)(\([a-z][a-z0-9-]*\))?!?: [^[:space:]].*$'
+          # GitHub's Revert button: `Revert "fix(city): ..."`.
+          revert='^Revert ".+"$'
+          if [[ ! "$TITLE" =~ $re && ! "$TITLE" =~ $revert ]]; then
+            echo "::error::Title must be 'type(area): summary', e.g. 'fix(city): beam drawn under its label'. Types: feat fix perf refactor test docs ci build chore. See AGENTS.md, Pull requests."
+            echo "Got: $TITLE"
+            exit 1
+          fi

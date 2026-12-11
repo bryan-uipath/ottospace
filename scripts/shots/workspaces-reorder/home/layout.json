@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "selected": null,
+  "home": true,
+  "section": null,
+  "drawer": {
+    "task": null,
+    "open": false,
+    "width": 480.0,
+    "wide": false
+  },
+  "tabs": [
+    {
+      "title": "Tab 1",
+      "layout": null,
+      "panes": [],
+      "space": 1
+    },
+    {
+      "title": "Tab 1",
+      "layout": null,
+      "panes": [],
+      "space": 2
+    },
+    {
+      "title": "Tab 1",
+      "layout": null,
+      "panes": [],
+      "space": 3
+    },
+    {
+      "title": "Tab 1",
+      "layout": null,
+      "panes": [],
+      "space": 4
+    }
+  ],
+  "spaces": [
+    {
+      "kind": "workspace"
+    },
+    {
+      "kind": "workbook",
+      "workbook": "00000000000000a0",
+      "name": "Arima",
+      "hidden": true,
+      "tab": 0
+    },
+    {
+      "kind": "workbook",
+      "workbook": "00000000000000a1",
+      "name": "Slack",
+      "hidden": true,
+      "tab": 1
+    },
+    {
+      "kind": "workbook",
+      "workbook": "00000000000000a2",
+      "name": "Zoom",
+      "hidden": true,
+      "tab": 2
+    },
+    {
+      "kind": "workbook",
+      "workbook": "00000000000000a3",
+      "name": "flow-workbench",
+      "hidden": true,
+      "tab": 3
+    }
+  ]
+}

@@ -29,6 +29,11 @@
       "a": "ottospace-mac:zoom_instead_of_fullscreen",
       "b": "ottospace-mac:keep_on_top",
       "reason": "Different window settings for different reasons: zoom_instead_of_fullscreen stops native full screen (so app windows can still be hosted); keep_on_top floats the e2e window on every Space and can let clicks through. Both start from the view's window, nothing more."
+    },
+    {
+      "a": "ottospace-core:width",
+      "b": "ottospace-core:width",
+      "reason": "talk::width and sidebar::width each name their panel's bounds and default over one shared helper, layout_file::bounded; no logic is copied."
     }
   ]
 }

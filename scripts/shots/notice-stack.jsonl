@@ -5,7 +5,7 @@
 {"cmd":"type","text":"clear && for i in $(seq 1 60); do echo notices $i; done\r"}
 {"cmd":"wait","pattern":"^notices 60$"}
 {"click":"top:new_workspace"}
-{"click":"space-hide:1"}
+{"click":"space-hide:0"}
 {"until":"notice_level","is":"info"}
 {"settle":300}
 {"shot":"undo"}

@@ -1,0 +1,15 @@
+# Tabs in panes: the capture key's draft is the new-task box's, as ✎'s: no bar opens; ↵ after
+# marking is the box, centred, the capture a pill. Made-up lines.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
+{"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo build failed: login loop\r"}
+{"settle":500}
+{"cmd":"capture_start"}
+{"settle":500}
+{"drag":{"rect":"capture.picture"},"at":[0.05,0.05],"by":[260,60]}
+{"shot":"marking"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":500}
+{"shot":"box"}

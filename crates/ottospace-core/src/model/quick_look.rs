@@ -17,6 +17,9 @@ pub struct QuickLook {
     /// Their paths, checked by the shell (in the task's checkout). Never in the state.
     pub pictures: Vec<String>,
     pub at: usize,
+    /// Open in Pane is offered: not for a message's images, private files whose names a pane
+    /// would put in the state, and which go once no message shows them.
+    pub pane: bool,
 }
 
 /// In the state: where it is among how many, never a path.
@@ -40,15 +43,16 @@ impl Model {
     /// What lies over the workspace gives way: the key reference, the picker, the palette, a picture.
     pub(super) fn clear_overlays(&mut self) {
         (self.keys, self.picker, self.palette, self.quick_look) = (false, None, None, None);
+        self.keys_over_talk = None;
     }
 
     pub(super) fn quick_look(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             // One that names no picture opens none.
-            Action::QuickLookOpen { pictures, at } if at < pictures.len() => {
+            Action::QuickLookOpen { pictures, at, pane } if at < pictures.len() => {
                 // One overlay at a time; a live app's window would cover it.
                 self.clear_overlays();
-                self.quick_look = Some(QuickLook { pictures, at });
+                self.quick_look = Some(QuickLook { pictures, at, pane });
                 self.leave(effects);
             }
             // It stops at either end: a step past the last is no surprise jump to the first.
@@ -60,6 +64,7 @@ impl Model {
             }
             Action::QuickLookClose => self.quick_look = None,
             // In a viewer pane beside the focused one; the overlay goes.
+            Action::QuickLookPane if self.quick_look.as_ref().is_some_and(|look| !look.pane) => {}
             Action::QuickLookPane => {
                 if let Some(path) = self.quick_look.take().and_then(|look| look.shown().map(str::to_owned)) {
                     self.open_file(path, Axis::Right, None, false, None, effects);
@@ -78,7 +83,7 @@ mod tests {
 
     fn look(m: &mut Model, n: usize, at: usize) {
         let pictures = (0..n).map(|i| format!("/repo/shot-{i}.png")).collect();
-        m.update(Action::QuickLookOpen { pictures, at });
+        m.update(Action::QuickLookOpen { pictures, at, pane: true });
     }
 
     #[test]
@@ -96,6 +101,11 @@ mod tests {
         // One that names no picture opens none.
         look(&mut m, 2, 2);
         assert!(m.quick_look.is_none());
+        // A message's image: no pane, ↵ leaves it on show.
+        let private = vec!["/home/images/00000000000000ab.png".to_string()];
+        m.update(Action::QuickLookOpen { pictures: private, at: 0, pane: false });
+        assert!(m.update(Action::QuickLookPane).is_empty());
+        assert!(m.quick_look.is_some());
     }
 
     #[test]
@@ -117,7 +127,7 @@ mod tests {
     #[test]
     fn only_the_user_opens_one_and_the_panes_wait_behind_it() {
         let mut m = Model::default();
-        let open = Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0 };
+        let open = Action::QuickLookOpen { pictures: vec!["/repo/a.png".into()], at: 0, pane: true };
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&open, origin), Some(USERS_ALONE));
             m.update(open.clone().sent_by(origin));

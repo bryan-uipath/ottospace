@@ -5,21 +5,21 @@ conversation. Since 2026-11-29 two choices: "I'm completely done", and "keep wor
 back to me with the next thing that needs my input". Later (stop the agent, park the task) is
 gone: it did not say how long, or whether it comes back.
 
-- **Snooze** (header and the offer, while the agent runs; `TaskAwait`): off the rail and out of
+- **Snooze** (the header, while the agent runs; `TaskAwait`): off the rail and out of
   front, its agent left running (`Finishing::snoozed`, with whether it has worked since). Back on
   the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked
   since, its state leaving `running` (its turn over). Snoozed idle (an agent waiting on a
   background review), it waits for the next turn. Not kept in `layout.json`: after a restart it is
   on the rail. Snoozed, it is last under Needs you, and ⌘J picks another first. Its row in Tasks
   opens it (on the rail, in front) still snoozed: a preview; its agent's news ends the snooze.
-- **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn), the offer under the last reply): the task is
+- **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn)): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
   folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it is the
   workspace made for it (below). The notice
   bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
   its state back and puts it in front.
-- **The offer**: "Got what you needed? Snooze · ✓ Done" under the last reply, while the agent is
-  alive and idle, no card waits, the draft is empty and its last word is a reply.
+- **No offer under the reply**: Snooze and Done are the header's alone; a second copy under the
+  last reply was one too many (task 203, 2026-12-09).
 - ⌘W in the drawer closes the focused pane, as anywhere. A task parked by an older build's Later
   stays under Later in Tasks; its row brings it back.
 
@@ -63,7 +63,7 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   once the removal is answered. A done task opened again (Done today) gets it back the same way,
   and its session goes on once it is (`Finishing::resume`).
 - Done while git still makes it: removed once made (`late_worktree`).
-- Done's tip (`done_tip`, the header's ✓ Done and the offer's) says it first, from the same
+- Done's tip (`done_tip`, the header's ✓ Done) says it first, from the same
   check (`done_worktree`): removes it unless it has changes (git's answer is not known before),
   keeps it and why, "once made" while git still makes it, or names a worktree it works in and
   Done never touches: one it made and changed since (branch switched), or one it did not make.
@@ -82,7 +82,7 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   in `layout.json` (`drawer.away`) until the user opens the task again (a click, ↵ or ⌘J on
   it: `talk_to` revives it), Undo, a state reported since, or the task goes.
 - What its stopping agent reports last moves a task put away nowhere (`chat_state`).
-- `Model::finish(subject)`: the header's buttons. `done_offered`, `done_key` (⌘↵).
+- `Model::finish(subject)`: the header's buttons. `done_key` (⌘↵).
 - `Effect::Seal`: the user's Done in the drawer on that task (the core says it plays). Where each
   part is at `t` ms is `seal::frame(t, calm)` (pure, tested): seal 0–250 ms (ring overshoots
   and settles, tick draws, four sparks to 400 ms), fold 250–550 (into the rail), land 550–800

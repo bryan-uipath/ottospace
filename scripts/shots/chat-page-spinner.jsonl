@@ -1,0 +1,14 @@
+# The page's working line while a turn streams its thinking (`web_conversation`, the web bundle:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a push each 120 ms, the spinner
+# beside it on its own 10 fps. Record it: `--record`. The stand-in `claude` replays its fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"record the spinner >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"settle":1000}
+{"record":"start"}
+{"sleep_ms":5000}
+{"shot":"streaming"}

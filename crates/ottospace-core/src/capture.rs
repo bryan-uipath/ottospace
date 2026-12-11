@@ -405,7 +405,7 @@ fn area(f: &Frame) -> f64 {
 
 /// Where a node's frame is in the picture, in 0..1, cut to the picture. `None`: none of it shows
 /// (it is in the cropped title bar, scrolled out, or past the pane's edge).
-fn in_picture(frame: &Frame, shot: &Shot) -> Option<Frame> {
+pub(crate) fn in_picture(frame: &Frame, shot: &Shot) -> Option<Frame> {
     let [w, h] = shot.shown;
     if w <= 0.0 || h <= 0.0 {
         return None;
@@ -467,16 +467,16 @@ pub fn lines_under(lines: &[String], row: f64, region: &Frame) -> Vec<String> {
 }
 
 /// One capture of a draft: a pane's picture, what is drawn on it, and the text read with it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     /// Its number in the draft, from 1. Its files are named by it: `1.png`.
     pub n: u32,
-    pub pane: PaneId,
+    /// The pane it was taken of. `None`: a window ottospace does not host (a comment's block).
+    pub pane: Option<PaneId>,
     pub source: Source,
     pub marks: Marks,
     /// The text read with the picture. `None`: not read yet. In the state: its kind only
     /// (`app`, `terminal`, `missing`).
-    #[serde(serialize_with = "crate::capture_model::content_word")]
     pub content: Option<Content>,
     /// The shell froze a picture of the pane. `None`: not yet. `Some(false)`: there was none to
     /// take (a window with no frame yet).
@@ -486,6 +486,35 @@ pub struct Material {
     pub stale: bool,
     /// When it was taken (milliseconds since 1970; 0: not told).
     pub at: u64,
+}
+
+/// In the state. A window ottospace does not host is named by its app alone: its title is the
+/// brief's, fenced, never the socket's.
+impl Serialize for Material {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let source = match (&self.source, self.pane) {
+            (Source::App { name, bundle, .. }, None) => {
+                Source::App { name: name.clone(), bundle: bundle.clone(), title: String::new() }
+            }
+            (source, _) => source.clone(),
+        };
+        let content = self.content.as_ref().map(|content| match content {
+            Content::App { .. } => "app",
+            Content::Terminal { .. } => "terminal",
+            Content::Missing(_) => "missing",
+        });
+        let mut s = serializer.serialize_struct("Material", 8)?;
+        s.serialize_field("n", &self.n)?;
+        s.serialize_field("pane", &self.pane)?;
+        s.serialize_field("source", &source)?;
+        s.serialize_field("marks", &self.marks)?;
+        s.serialize_field("content", &content)?;
+        s.serialize_field("picture", &self.picture)?;
+        s.serialize_field("stale", &self.stale)?;
+        s.serialize_field("at", &self.at)?;
+        s.end()
+    }
 }
 
 impl Material {
@@ -1339,7 +1368,7 @@ mod tests {
 
     fn material(n: u32, source: Source, content: Option<Content>, shapes: Vec<Shape>) -> Material {
         let marks = Marks { shapes, ..Marks::default() };
-        Material { n, pane: 1, source, marks, content, picture: Some(true), stale: false, at: 7 }
+        Material { n, pane: Some(1), source, marks, content, picture: Some(true), stale: false, at: 7 }
     }
 
     fn slack() -> Source {

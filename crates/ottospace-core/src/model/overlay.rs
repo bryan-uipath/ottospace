@@ -14,6 +14,7 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
+use crate::talk::Subject;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -49,6 +50,7 @@ pub(super) struct Before {
     action: Action,
     sidebar: bool,
     collapsed: bool,
+    paned: Option<Subject>,
     target: Target,
     view: (u32, Owner, Option<PaneId>),
 }
@@ -72,15 +74,29 @@ impl Model {
 
     /// The view an overlay rule compares the step with.
     pub(super) fn overlay_before(&self, sent: &Envelope) -> Before {
-        let view = (self.tabs[self.main_at()].id, self.shown_space().clone(), self.focused);
+        let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
         Before {
             origin: sent.origin,
             action: sent.action.clone(),
             sidebar: self.sidebar.is_some(),
             collapsed: self.drawer_collapsed(),
+            paned: self.paned_talk(),
             target: self.focus_target(),
             view,
         }
+    }
+
+    /// The open conversation, in its pane (`pane_tabs`).
+    pub(crate) fn paned_talk(&self) -> Option<Subject> {
+        let talk = self.talk.as_ref().filter(|talk| talk.open)?;
+        self.talk_pane(&talk.task).map(|_| talk.task.clone())
+    }
+
+    /// Tabs in panes went off and the conversation open in its pane, `was`, is open in the drawer now,
+    /// keys and all (`talk_panes_off`): no overlay opened by the way (seed 55).
+    pub(crate) fn unpaned(&self, was: Option<&Subject>) -> bool {
+        let open = |s: &Subject| self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *s);
+        !self.features.on(crate::features::Feature::PaneTabs) && was.is_some_and(open)
     }
 
     /// A popup over everything (a row's menu, the palette, the picker, the quit question, the key
@@ -97,10 +113,13 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
+        if self.tools_left() {
+            self.listen.shown = false;
+        }
         self.fold_drawer(effects);
     }
 
-    /// The drawer folds into its rail, whatever it shows (a brief, the inspector, the box's line put
+    /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put
     /// aside), but a capture's draft: the user's work in progress. What the toggle opens again is kept.
     pub(super) fn fold_drawer(&mut self, effects: &mut Vec<Effect>) {
         // Nor while the user's editor writes the open box's line (⌃G): its save would find no box.
@@ -120,53 +139,88 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.open = false;
         }
-        (self.brief, self.inspector, self.drawer_open) = (None, None, false);
+        (self.inspector, self.drawer_open) = (None, false);
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }
     }
 
+    /// Pinned, it stays open: only the keyboard leaves it.
     fn close_overlay_sidebar(&mut self) {
-        let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_));
-        self.sidebar = None;
+        let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore);
+        if !self.sidebar_pinned {
+            self.sidebar = None;
+        }
         if left {
             (self.list, self.rail_focus) = (None, None);
         }
-        // The Apps filter's keyboard goes with its section: this may run after the step settled it.
-        self.settle_app_filter();
+    }
+
+    /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
+    pub fn moves_docked(&self, action: &Action) -> bool {
+        let open = self.sidebar.is_some();
+        self.sidebar_pinned
+            && match action {
+                Action::ToggleSection { section } => !open || self.sidebar == Some(*section),
+                Action::FocusList | Action::ListSection { .. } => !open,
+                Action::CloseSidebar => open,
+                _ => false,
+            }
+    }
+
+    /// A restore of `layout.json` with the sidebar pinned: it opens again as the user left it.
+    pub fn restores_pinned(&self, action: &Action) -> bool {
+        self.sidebar_pinned && matches!(action, Action::RestoreLayout { .. })
     }
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
+        // Over the left rail one at a time (`tools_left`), pinned or not: a section opened takes the
+        // transcript's place, the transcript shown an open section's.
+        if self.transcript_left() && self.sidebar.is_some() {
+            match before.sidebar {
+                false => self.listen.shown = false,
+                true => {
+                    self.close_overlay_sidebar();
+                    self.sidebar = None;
+                }
+            }
+        }
         // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
         // box): only one that asks (a section, the list, a draft; the first launch's Repos).
+        // Pinned, it opens by the way neither: the panes would move. But a restore: the user's own.
         if before.origin != Origin::User && !Self::opens_overlay(&before.action, before.origin) {
-            if !before.sidebar && self.sidebar.is_some() {
+            if !before.sidebar && self.sidebar.is_some() && !self.restores_pinned(&before.action) {
                 self.close_overlay_sidebar();
+                self.sidebar = None;
             }
-            if before.collapsed && !self.drawer_collapsed() {
+            // Nor a flag turned off: the fresh start's box, or the transcript off the left rail, is the
+            // drawer's again (no `pane_tabs`), as a conversation leaving its pane.
+            let flag =
+                matches!(before.action, Action::SetFeatures { .. }) && (self.welcome_shown() || self.listen.shown);
+            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
                 self.fold_drawer(effects);
             }
         }
         if before.origin != Origin::User {
             return;
         }
-        let left = |target: Target| matches!(target, Target::List(_) | Target::Rail(_));
+        let left = |target: Target| matches!(target, Target::List(_) | Target::Rail(_) | Target::RailMore);
         let right = |target: Target| matches!(target, Target::Drawer | Target::Inspector | Target::DrawerRail(_));
         let target = self.focus_target();
         let own =
             matches!(before.action, Action::ToggleSection { .. } | Action::ListSection { .. } | Action::CloseSidebar);
-        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List) && self.away.is_none();
+        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List);
         if !before.sidebar && self.sidebar.is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
-            // a box, a mode, an app or a tab out's window that has it.
+            // a box, a mode or an app that has it.
             self.overlay_back = before.target == Target::Drawer;
             self.talk_keys(false, effects);
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
             }
         } else if before.sidebar && self.sidebar.is_some() && !own {
-            let view = (self.tabs[self.main_at()].id, self.shown_space().clone(), self.focused);
+            let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
             let esc = matches!(before.action, Action::LeaveList) && left(before.target);
             // The drawer's own keys take the keyboard beside it: both may be open.
             let drawer = matches!(
@@ -184,7 +238,7 @@ impl Model {
                     | Action::RepoClick { .. }
                     | Action::OpenRepo { .. }
                     | Action::MarkGo { .. }
-                    | Action::WorkbookOpen { .. }
+                    | Action::ChangesOpen { .. }
             );
             if esc || gone || chose || view != before.view {
                 self.close_overlay_sidebar();
@@ -291,6 +345,60 @@ mod tests {
         }
     }
 
+    /// Pinned, the sidebar stays open after a click outside, a move from it, Esc or a restore: only
+    /// the keyboard leaves it. Its toggle still closes it. Only the user pins it.
+    #[test]
+    fn a_pinned_sidebar_stays_open_and_only_its_toggle_closes_it() {
+        let mut m = workspace();
+        assert_eq!(m.refusal(&Action::SidebarPin, Origin::Socket), Some(crate::sidebar::PIN_USERS));
+        m.update(Action::SidebarPin);
+        m.update(Action::NewTab);
+        let outside = [
+            Action::Focus { pane: 2 },
+            Action::OverlayDismiss,
+            Action::FocusDir { dir: Dir::Right },
+            Action::LeaveList,
+            Action::SelectTab { index: 0 },
+            Action::TaskTalk { id: 1 },
+        ];
+        for step in outside {
+            if m.sidebar.is_none() {
+                m.update(Action::ToggleSection { section: Section::Tasks });
+            }
+            if m.mode() != Mode::List {
+                m.update(Action::FocusList);
+            }
+            assert_eq!(m.mode(), Mode::List, "{step:?}");
+            m.update(step.clone());
+            assert_eq!((m.sidebar, m.list), (Some(Section::Tasks), None), "{step:?}");
+            assert_ne!(m.mode(), Mode::List, "{step:?}: the keyboard left it");
+        }
+        // Kept by a restart: it opens again, though a restore (no user's act) opens no overlay.
+        let file = crate::layout_file::write(&m.layout_file(&[], &[], 0));
+        let mut back = Model::default();
+        let layout = Box::new(crate::layout_file::parse(&file).unwrap());
+        back.update(
+            Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
+        );
+        assert_eq!((back.sidebar_pinned, back.sidebar), (true, Some(Section::Tasks)));
+        // A client's opening or closing of it is refused (the panes would move); its switch is not.
+        let refused = |m: &Model, a: Action| m.refusal(&a, Origin::Socket);
+        assert_eq!(refused(&m, Action::CloseSidebar), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Tasks }), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(refused(&m, Action::ToggleSection { section: Section::Repos }), None);
+        // Its toggle and ← close it; unpinned, a click outside closes it again.
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!(refused(&m, Action::FocusList), Some(crate::sidebar::DOCKED_USERS));
+        assert_eq!(m.sidebar, None);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::CloseSidebar);
+        assert_eq!(m.sidebar, None);
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::OverlayDismiss);
+        assert_eq!((m.sidebar_pinned, m.sidebar), (false, None));
+    }
+
     #[test]
     fn a_click_outside_or_a_move_from_it_closes_the_sidebar() {
         let mut m = workspace();
@@ -387,19 +495,6 @@ mod tests {
         assert!(m.drawer_collapsed());
     }
 
-    /// The Apps filter has the keyboard in the sidebar: closed by a click outside or a row chosen, it gives it up.
-    #[test]
-    fn the_apps_filter_goes_with_the_sidebar() {
-        for close in [Action::OverlayDismiss, Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right }] {
-            let mut m = workspace();
-            m.update(Action::ToggleSection { section: Section::Apps });
-            m.update(Action::AppsFilter { on: true });
-            assert!(m.app_lists.filtering, "{close:?}");
-            m.update(close.clone());
-            assert_eq!((m.sidebar, m.app_lists.filtering, m.field()), (None, false, None), "{close:?}");
-        }
-    }
-
     /// `g` typed in a viewer, then the sidebar opened: its list has the keyboard, the count goes.
     #[test]
     fn a_viewers_count_goes_with_the_keyboard_to_the_sidebar() {
@@ -463,6 +558,42 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: String::new() });
         assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
+    }
+
+    /// Tabs in panes: no drawer, so a client's box, the editor's and the fresh start's are centred.
+    #[test]
+    fn with_tabs_in_panes_every_box_is_centred() {
+        let features = crate::features::Features::all().with(crate::features::Feature::PlaceBox, false);
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: features.clone() });
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.compose_centred());
+        m.update(Action::EditorOpen);
+        assert!(m.edits_compose() && m.compose_centred());
+        // With the box in an empty place too: a client's and the editor's are centred, never at its foot.
+        let mut m = workspace();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert!(m.box_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.box_place());
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features });
+        assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert!(m.compose_centred());
+    }
+
+    /// The previews on by default, then turned off at launch (a settings file, a test run): the
+    /// fresh start's box is in the drawer, not folded away.
+    #[test]
+    fn tabs_in_panes_turned_off_at_launch_leaves_the_fresh_starts_box_in_the_drawer() {
+        use crate::features::{Feature, Features};
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
+        let off = Features::default().with(Feature::PaneTabs, false).with(Feature::PlaceBox, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.welcome_shown() && !m.drawer_collapsed(), "{:?}", m.folded);
     }
 
     /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.

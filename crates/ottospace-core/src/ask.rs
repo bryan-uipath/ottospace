@@ -20,6 +20,18 @@ pub const MAX_OTHER: usize = 2000;
 /// What a declined question card tells the agent. Fixed words.
 pub const DECLINED: &str = "The user declined to answer.";
 
+/// How Claude marks the option it recommends, at the end of its label.
+const RECOMMENDED: &str = "(Recommended)";
+
+/// An option's label as drawn, its recommendation mark left off (`rec` says it): `SQLite` for
+/// `SQLite (Recommended)`. What goes back is the label as it came.
+pub fn shown(label: &str) -> (&str, bool) {
+    match label.trim_end().strip_suffix(RECOMMENDED) {
+        Some(rest) if !rest.trim().is_empty() => (rest.trim_end(), true),
+        _ => (label, false),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     /// A short tag over it, `Colour`.
@@ -90,6 +102,9 @@ pub struct Form {
     /// Each question's rows picked, "Other…" last.
     picked: Vec<Vec<bool>>,
     other: Vec<Field>,
+    /// The user moved the cursor in the tab on show: ↵ may pick its row. Not before: the cursor
+    /// starts on the agent's recommendation, and an answer is never one ↵ from a reflex.
+    moved: bool,
 }
 
 impl fmt::Debug for Form {
@@ -106,7 +121,14 @@ impl Form {
         }
         let picked = questions.iter().map(|q| vec![false; q.options.len() + 1]).collect();
         let other = questions.iter().map(|_| Field::new("", MAX_OTHER)).collect();
-        Some(Self { questions, cursor: (0, 0), picked, other })
+        let mut form = Self { questions, cursor: (0, 0), picked, other, moved: false };
+        form.show(0);
+        Some(form)
+    }
+
+    /// The row of a question's option the agent recommends, if one.
+    pub fn rec(&self, question: usize) -> Option<usize> {
+        self.questions.get(question)?.options.iter().position(|o| shown(o.label.text()).1)
     }
 
     /// Its tabs: each question, then Review; none with one question.
@@ -182,10 +204,11 @@ impl Form {
         }
     }
 
-    /// A tab on show, its cursor on the first row picked, else the first.
+    /// A tab on show, its cursor on the first row picked, else the recommended one, else the first.
     fn show(&mut self, tab: usize) {
         let row = (0..self.rows(tab)).find(|r| tab < self.questions.len() && self.picked(tab, *r));
-        self.cursor = (tab, row.unwrap_or(0));
+        self.cursor = (tab, row.or_else(|| self.rec(tab)).unwrap_or(0));
+        self.moved = false;
     }
 
     /// Moves or picks; `Submit` and `Decline` are the card's (`submit`), and do nothing here.
@@ -193,8 +216,8 @@ impl Form {
         let (q, r) = self.cursor;
         let review = self.review();
         match act {
-            Act::Move { down: true } if r + 1 < self.rows(q) => self.cursor = (q, r + 1),
-            Act::Move { down: false } if r > 0 => self.cursor = (q, r - 1),
+            Act::Move { down: true } if r + 1 < self.rows(q) => (self.cursor, self.moved) = ((q, r + 1), true),
+            Act::Move { down: false } if r > 0 => (self.cursor, self.moved) = ((q, r - 1), true),
             Act::Tab { forward: true } if q + 1 < self.tabs() => self.show(q + 1),
             Act::Tab { forward: false } if q > 0 && self.tabs() > 0 => self.show(q - 1),
             Act::Show { tab } if tab < self.tabs() => self.show(tab),
@@ -240,13 +263,16 @@ impl Form {
         Chosen { options, other }
     }
 
-    /// ↵. On a single-select question with nothing picked, the cursor's row is picked first:
-    /// ↓ ↵ answers. One question: its answer, or `None` until it has one. Several: on a
+    /// ↵. On a single-select question with nothing picked, the cursor's row is picked first: ↓ ↵
+    /// answers. Not the recommendation the cursor started on: ↵ alone is a reflex, never an answer.
+    /// One question: its answer, or `None` until it has one. Several: on a
     /// question, the next tab shows and `None`; on Review, every answer, an unanswered one
     /// empty (no answer).
     pub fn submit(&mut self) -> Option<Vec<Chosen>> {
         let (q, r) = self.cursor;
-        if !self.review() && !self.questions[q].multi && !self.picked[q].contains(&true) && !self.on_other() {
+        let reflex = !self.moved && self.rec(q) == Some(r);
+        if !reflex && !self.review() && !self.questions[q].multi && !self.picked[q].contains(&true) && !self.on_other()
+        {
             self.pick(q, r);
         }
         let all: Vec<Chosen> = (0..self.questions.len()).map(|q| self.chosen(q)).collect();
@@ -277,13 +303,14 @@ impl Form {
         }
     }
 
-    /// A question's answer as Send sends it: the labels picked, then the user's words.
+    /// A question's answer as drawn: the labels picked, "(Recommended)" left off, then the user's words.
     pub fn parts(&self, question: usize) -> Vec<String> {
         if question >= self.questions.len() {
             return Vec::new();
         }
         let chosen = self.chosen(question);
-        let labels = chosen.options.iter().map(|o| self.questions[question].options[*o].label.text().to_string());
+        let labels =
+            chosen.options.iter().map(|o| shown(self.questions[question].options[*o].label.text()).0.to_string());
         labels.chain(chosen.other).collect()
     }
 
@@ -419,6 +446,7 @@ pub(crate) mod tests {
         assert_eq!((f.cursor, f.answered(0)), ((1, 0), true));
         // Nothing picked in the multi-select one: ↵ goes on, it stays unanswered.
         assert_eq!(f.submit(), None);
+        f.act(Act::Number { n: 1 });
         assert_eq!(f.submit(), None);
         assert!(f.review() && !f.answered(1) && f.answered(2));
         assert_eq!(f.answers(), 2);
@@ -460,6 +488,28 @@ pub(crate) mod tests {
         let all = vec![chosen(&[], Some("  green ")), chosen(&[1], Some("huge"))];
         assert_eq!(f.submit(), Some(all), "as typed");
         assert_eq!(f.summary(), "H:   green  · H: o1, huge");
+    }
+
+    /// The agent's recommendation: its mark left off the label as drawn, the cursor on it at the
+    /// start and on each tab shown, never picked; ↵ alone does not answer with it.
+    #[test]
+    fn the_cursor_starts_on_the_recommendation_and_nothing_is_picked() {
+        assert_eq!(shown("SQLite (Recommended)"), ("SQLite", true));
+        assert_eq!((shown("(Recommended)"), shown("Redis")), (("(Recommended)", false), ("Redis", false)));
+        let mut one = question(3, false);
+        one.options[2].label = Text::new("o2 (Recommended)");
+        let mut f = Form::new(vec![one.clone(), one]).unwrap();
+        assert_eq!((f.cursor, f.answers()), ((0, 2), 0));
+        assert_eq!(f.submit(), None);
+        assert_eq!((f.cursor, f.answered(0)), ((1, 2), false), "↵ went on, nothing picked");
+        f.act(Act::Move { down: false });
+        f.act(Act::Move { down: true });
+        assert_eq!(f.submit(), None);
+        assert!(f.answered(1) && f.review(), "moved, ↵ picks");
+        assert_eq!(f.parts(1), ["o2"], "drawn bare; it goes back by index, its label as it came");
+        assert_eq!(f.chosen(1).options, [2]);
+        let mut plain = form(&[(2, false)]);
+        assert!(plain.submit().is_some(), "no recommendation: ↵ answers with the cursor's row");
     }
 
     /// The state's shape: counts, picks and the cursor, never a word of the card's or the user's.

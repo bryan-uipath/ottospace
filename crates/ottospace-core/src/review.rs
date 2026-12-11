@@ -1,4 +1,4 @@
-//! Reviewing a change (`review` flag): one file's patch, as `git diff` writes it, read into the
+//! Reviewing a change: one file's patch, as `git diff` writes it, read into the
 //! rows the viewer draws, and the steps between its hunks; and a checkout's change from its base,
 //! the files in reading order. Pure: the shell runs git and draws; the model holds the hunks'
 //! rows, never a line's text. Design: `docs/ai/review/plan.md`.
@@ -379,7 +379,17 @@ pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
     })
 }
 
-/// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`.
+/// `Base::base`s that are no merge base's: what is staged (the index from `HEAD`, `git diff --cached`)
+/// and what is not (the working tree from the index, `git diff`). Never a ref's name (`:`).
+pub const STAGED: &str = ":staged";
+pub const UNSTAGED: &str = ":unstaged";
+/// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
+pub const CONFLICTED: &str = ":conflicted";
+/// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
+pub const LAST_COMMIT: &str = "HEAD~1";
+
+/// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Base {
     pub root: String,

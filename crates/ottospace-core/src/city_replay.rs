@@ -22,6 +22,8 @@ impl Replay {
     /// user's flags (the code city's on, or there is none).
     pub fn new(dir: &str, features: Features) -> Self {
         let mut model = Model::default();
+        // Its task's tab empty, the conversation in the drawer: with tabs in panes it would fill it.
+        let features = features.with(crate::features::Feature::PaneTabs, false);
         model.update(Action::SetFeatures { features }.sent_by(Origin::System));
         let name = dir.rsplit('/').next().unwrap_or(dir).into();
         let repo = Repo { name, path: dir.into(), branch: None, worktrees: vec![] };

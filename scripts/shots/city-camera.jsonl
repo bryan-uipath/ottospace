@@ -1,7 +1,6 @@
-# The code city's camera (`code_city`), moved by the user's pointer: the fitted view; turned by a
+# The code city's camera, moved by the user's pointer: the fitted view; turned by a
 # left drag; zoomed in by the mouse wheel (the e2e test covers the middle drag); its Reset view. 400 made-up files in
 # a repository's tab, its terminal closed.
-{"env":{"OTTOSPACE_FEATURES":"code_city"}}
 {"tree":"repos/app","files":400}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
