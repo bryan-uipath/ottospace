@@ -19,7 +19,7 @@
   const rows = new Map();
   let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
-  let card = null;
+  let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
@@ -360,7 +360,101 @@
     return n;
   }
 
-  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], withdrawn: ["skip", "Withdrawn"] };
+  // The question card waiting first: its tabs (several questions), the question, its options and
+  // Other…, the two buttons. The cursor starts on the agent's recommendation; nothing is picked.
+  function askEl(a) {
+    const d = ctl(el("div", "c8-card wait"), "talk:chat-ask");
+    d.dataset.ticket = a.ticket;
+    const press = (e, act, tab, row) => { e.dataset.ask = act; if (tab != null) e.dataset.tab = tab; if (row != null) e.dataset.row = row; return e; };
+    if (a.tabs.length) {
+      const tabs = el("div", "c8-tabs");
+      a.tabs.forEach(([name, done], n) => {
+        const t = press(ctl(el("span", "c8-tab" + (!a.review && n === a.tab ? " on" : "")), "talk:chat-ask-tab:" + n), "tab", n);
+        if (done) t.appendChild(el("span", "ck", "✓"));
+        else if (!a.review && n === a.tab) t.appendChild(icon("ask", "sic wait"));
+        t.appendChild(document.createTextNode(name));
+        tabs.appendChild(t);
+      });
+      tabs.appendChild(press(ctl(el("span", "c8-tab rev" + (a.review ? " on" : ""), "Review"), "talk:chat-ask-tab:" + a.tabs.length), "tab", a.tabs.length));
+      d.appendChild(tabs);
+      const prog = el("div", "c8-prog");
+      a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
+      d.appendChild(prog);
+    }
+    const q = el("div", "c8-q", a.title);
+    q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
+    d.appendChild(q);
+    const opts = el("div", "c8-opts");
+    a.rows.forEach((r, n) => {
+      const id = "talk:chat-ask:" + a.tab + ":" + n;
+      if (a.review) {
+        const rv = press(ctl(el("div", "c8-rv" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
+        rv.appendChild(el("span", "k", r.label));
+        const v = el("span", "v");
+        if (r.missing) v.appendChild(el("i", null, r.description)); else v.textContent = r.description;
+        rv.appendChild(v);
+        rv.appendChild(el("span", "go", n + 1 + " ›"));
+        opts.appendChild(rv);
+        return;
+      }
+      // Typing in Other…: a click in its words is the field's, never a pick.
+      const o = ctl(el("div", "c8-opt" + (n === a.cursor ? " cur" : "")), id);
+      if (!(r.other && n === a.cursor)) press(o, "row", a.tab, n);
+      o.appendChild(el("span", "n", String(n + 1)));
+      o.appendChild(el("span", "c8-mk" + (a.multi ? " sq" : "") + (r.picked ? " on" : ""), a.multi && r.picked ? "✓" : null));
+      const body = el("span");
+      if (r.other) {
+        // On Other… the row is the field: the app's words, its caret our own.
+        const t = r.other, box = ctl(el("span", "c8-other"), "talk:ask-other");
+        box.appendChild(document.createTextNode(t.text.slice(0, t.caret)));
+        if (t.keys) box.appendChild(el("span", "caret"));
+        box.appendChild(document.createTextNode(t.text.slice(t.caret)));
+        body.appendChild(box);
+      } else {
+        const l = el("span", "l", r.label);
+        if (n === a.rows.length - 1) l.style.color = "var(--muted)";
+        if (r.rec) l.appendChild(el("span", "badge", "rec"));
+        body.appendChild(l);
+        if (r.description) body.appendChild(el("span", "d", r.description));
+      }
+      o.appendChild(body);
+      o.appendChild(el("span"));
+      opts.appendChild(o);
+    });
+    d.appendChild(opts);
+    const f = el("div", "c8-foot");
+    f.appendChild(el("span", "hint", a.hint));
+    f.appendChild(press(ctl(el("span", "c8-btn", a.decline), "talk:chat-ask-decline"), "decline"));
+    const go = press(ctl(el("span", "c8-btn prim", a.submit), "talk:chat-ask-send"), "submit", a.tab);
+    go.appendChild(el("kbd", null, "↵"));
+    f.appendChild(go);
+    d.appendChild(f);
+    return d;
+  }
+
+  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
+  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  function menuEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    const h = el("div", "h");
+    h.appendChild(el("span", null, "Model"));
+    d.appendChild(h);
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
+      i.dataset.menu = n;
+      i.appendChild(el("span", "ck", r.on ? "✓" : null));
+      const nm = el("span", "nm", r.name);
+      if (r.next) nm.appendChild(el("small", null, "Next turn"));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
+    d.appendChild(el("div", "c8-mf", m.foot));
+    d.addEventListener("scroll", report, { passive: true });
+    return d;
+  }
+
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
     const d = el("div", "call answer");
@@ -374,7 +468,7 @@
     w.appendChild(document.createTextNode(r.words || r.what));
     desc.appendChild(w);
     if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
-    else if (r.verdict === "allowed") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
+    else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
     d.appendChild(desc);
     d.appendChild(el("span", "dur"));
@@ -386,11 +480,14 @@
     const d = el("div", "c8-card stale");
     d.appendChild(cardHead(r.icon, r.what, r.tool, "", false));
     d.appendChild(request([[r.icon === "shell" ? "command" : "", r.words]]));
-    const acts = el("div", "c8-acts");
-    acts.appendChild(cardBtn("allow off", "Allow", "a"));
-    acts.appendChild(cardBtn("off", "Deny", "d"));
-    acts.appendChild(cardBtn("off", "Deny with a message", "m"));
-    d.appendChild(acts);
+    // A question's has no Allow or Deny to grey out.
+    if (r.icon !== "ask") {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(cardBtn("allow off", "Allow", "a"));
+      acts.appendChild(cardBtn("off", "Deny", "d"));
+      acts.appendChild(cardBtn("off", "Deny with a message", "m"));
+      d.appendChild(acts);
+    }
     const gone = el("div", "c8-gone");
     gone.appendChild(el("span", "dm gone", "⠿"));
     gone.appendChild(document.createTextNode("Withdrawn: the agent stopped waiting. Nothing to answer."));
@@ -583,7 +680,7 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
-    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : ""), f.model + (f.switch ? " ▾" : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the agent's next step"; } cf.appendChild(m); }
+    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
@@ -615,6 +712,13 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
+    if (menu) foot.appendChild(menuEl(menu));
+    if (ask) {
+      foot.appendChild(askEl(ask));
+      // A long card scrolls its rows: the cursor's kept in view.
+      const cur = foot.querySelector(".c8-opts .cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
@@ -965,6 +1069,51 @@
   const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+  // At the foot, it stays there as the view or its rows change size outside a push (the dock or
+  // window shrinks, a narrower page rewraps): only a scroll moves it off. `stuckAt`: where it was
+  // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
+  let stuck = true, stuckAt = 0;
+  const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
+  // Only the user's hand leaves the foot: a press held in the transcript or its bar, or a vertical
+  // wheel over it in the last second (a slow page scrolls late). The browser's own scroll (a clamp,
+  // a reflow) goes back.
+  let holding = false, wheeled = -Infinity;
+  scroll.addEventListener("pointerdown", () => { holding = true; }, { capture: true, passive: true });
+  for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { holding = false; }, { capture: true, passive: true });
+  addEventListener("wheel", e => {
+    if (e.deltaY !== 0 && (scroll.contains(e.target) || latestEl.contains(e.target))) wheeled = performance.now();
+  }, { capture: true, passive: true });
+  const byHand = () => holding || performance.now() - wheeled < 1000;
+  // Still following: nothing scrolled since, or only the browser did.
+  const keep = () => stuck && !anchor && (scroll.scrollTop === stuckAt || !byHand());
+  const toFoot = () => { scroll.scrollTop = scroll.scrollHeight; stick(true); };
+  scroll.addEventListener("scroll", () => {
+    if (scroll.scrollTop === stuckAt) return;
+    if (keep()) toFoot(); else stick(atFoot());
+  }, { passive: true });
+  const restick = new ResizeObserver(() => { if (keep()) toFoot(); });
+  restick.observe(scroll);
+  restick.observe(stream);
+
+  // ↓ Jump to latest: over the stream's foot while scrolled away from the newest; nothing moves.
+  const latestEl = ctl(el("span", "act latest", "↓ Jump to latest"), "talk:chat-latest");
+  latestEl.title = "Back to the newest message";
+  latestEl.hidden = true;
+  foot.parentElement.appendChild(latestEl);
+  // Shown with a composer (the app knows the control then), never under an open menu or list.
+  function latest() {
+    const away = !atFoot() && rows.size > 0 && !!composer && !menu && !document.querySelector(".fswitch");
+    latestEl.hidden = !away;
+    if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
+  }
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
+  // Its sneak label, as its press.
+  window.chatLatest = toLatest;
+  latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
+  // A wheel over it scrolls the transcript under it.
+  latestEl.addEventListener("wheel", e => { e.preventDefault(); scroll.scrollTop += e.deltaY; }, { passive: false });
+  // A resize, or the foot growing, may leave the newest out of view without a scroll.
+  new ResizeObserver(() => latest()).observe(scroll);
 
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
@@ -973,10 +1122,11 @@
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
-    const follow = atFoot() && !anchor;
+    // The view shrunk since (no scroll): still following.
+    const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1021,12 +1171,18 @@
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
+    if ("ask" in patch) ask = patch.ask;
+    if ("menu" in patch) menu = patch.menu;
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
+    const anchored = kept && rows.get(anchor.id);
+    if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
+    // A row the user opened stays put: stuck only if it left the view at its very foot.
+    stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
+    latest();
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
@@ -1061,7 +1217,7 @@
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows");
+        const list = e.closest(".fswitch .rows, .c8-menu");
         const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
@@ -1071,8 +1227,8 @@
       caret();
     });
   }
-  scroll.addEventListener("scroll", report, { passive: true });
-  addEventListener("resize", report);
+  scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
+  addEventListener("resize", () => { latest(); report(); });
 
   // ---- The user's hand ----
 
@@ -1128,8 +1284,16 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    if (act || q || b || o || img || c) e.preventDefault();
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    if (act || q || b || o || img || c || k || mi) e.preventDefault();
+    if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
+    if (k) {
+      const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
+      if (k.dataset.tab != null) m.tab = +k.dataset.tab;
+      if (k.dataset.row != null) m.row = +k.dataset.row;
+      return post(m);
+    }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
     if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }

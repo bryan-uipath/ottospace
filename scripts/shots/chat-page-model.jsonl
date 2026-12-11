@@ -1,0 +1,27 @@
+# The model chip's menu in the page (`web_conversation`, the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.4: opened while idle (`idle`), and
+# while a turn runs, a pick waiting for its end (`turn`). The stand-in `claude` replays
+# chat-page-model/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache to the login service >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"click":"talk:talk-model"}
+{"settle":800}
+{"shot":"idle"}
+{"click":"talk:talk-model"}
+{"settle":400}
+{"click":"talk:composer"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"settle":800}
+{"click":"talk:talk-model"}
+{"settle":400}
+{"click":"row-menu:0"}
+{"settle":400}
+{"click":"talk:talk-model"}
+{"settle":800}
+{"shot":"turn"}

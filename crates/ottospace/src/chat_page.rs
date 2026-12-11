@@ -57,7 +57,7 @@ pub(crate) fn url() -> &'static str {
 
 /// The parts the page reports for the drawer and tests, never controls (no sneak label): the
 /// header, the matrix, the open hover, the room for the native strip; a card, its request, a Deny's words.
-const PARTS: [&str; 7] = [
+const PARTS: [&str; 8] = [
     "talk:head",
     "talk:matrix",
     "talk:spent",
@@ -65,6 +65,7 @@ const PARTS: [&str; 7] = [
     "talk:chat-card",
     "talk:chat-card-payload",
     "talk:deny-note",
+    "talk:chat-ask",
 ];
 
 /// What the page was last sent, and what it said back.
@@ -446,13 +447,10 @@ impl Workspace {
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
-    /// The page holds `subject`'s composer too, and a permission card over it: no question card
-    /// waits (it, and the composer under it, stay native). From its first push, so its layout is
-    /// the same once it shows.
+    /// The page holds `subject`'s composer too, and the card waiting over it. From its first push,
+    /// so its layout is the same once it shows.
     fn chat_page_foots(&self, subject: &Subject) -> bool {
-        let asks = |chat: &&chat::Chat| chat.transcript.cards.front().is_some_and(|card| card.ask.is_some());
-        let chat = self.model.chat(subject).filter(|chat| !asks(chat));
-        chat.is_some() && self.chat_page_held().as_ref() == Some(subject)
+        self.model.chat(subject).is_some() && self.chat_page_held().as_ref() == Some(subject)
     }
 
     /// The drawer lays `subject` out as the page with its composer: the page loaded and holds it,
@@ -756,7 +754,8 @@ impl Workspace {
         let editing = self.model.edits(subject).then(|| self.editing_words());
         let open = t.live || self.model.shown_draft_chat().is_some();
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
-        let draft = (open && editing.is_none()).then(|| self.page_draft(&chat.draft, !chat.deny));
+        let draft =
+            (open && editing.is_none()).then(|| self.page_draft(&chat.draft, !chat.deny && !chat.answers_other()));
         let task = subject.task();
         let chips = match task.and_then(|id| self.model.suggestion(id)) {
             Some(Suggestion::Choices(choices, lit)) => choices
@@ -796,7 +795,7 @@ impl Workspace {
             queue: chat_page::queue(&self.model, chat),
             brief,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
-            model: fact("Model"),
+            model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
@@ -882,7 +881,15 @@ impl Workspace {
         let head_text = head_json.to_string();
         let card = self.chat_page_card(subject, foot.is_some());
         let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
-        let card_text = card_json.to_string();
+        let ask = self
+            .model
+            .chat(subject)
+            .filter(|_| foot.is_some())
+            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)));
+        let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
+        let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
+        let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
         let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
         let rows_signature = self.signature(subject, still, "");
@@ -912,6 +919,8 @@ impl Workspace {
         view.foot = foot;
         view.head = head;
         view.card = card;
+        view.ask = ask;
+        view.menu = menu;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -993,6 +1002,8 @@ impl Workspace {
         }
         if sent.card != card_text {
             patch["card"] = card_json;
+            patch["ask"] = ask_json;
+            patch["menu"] = menu_json;
             sent.card = card_text;
         }
         if sent.foot != foot_text {
@@ -1602,6 +1613,14 @@ impl Workspace {
                 };
                 drop(self.dispatch(action, Origin::User, window, cx));
             }
+            // A question card's control as its key: the core refuses it if another card is first.
+            Ask::Question { ticket, act } => {
+                // Its "Other…" words are typed: the keyboard to the drawer first.
+                self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                drop(self.dispatch(Action::TalkAsk { ticket, act }, Origin::User, window, cx));
+            }
+            // The model menu's row, as the native menu's click.
+            Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
@@ -1632,10 +1651,16 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "open": count(|row| matches!(row, Row::Group { open: true, .. })),
             "calls": count(|row| matches!(row, Row::Call(_))),
             "says": count(|row| matches!(row, Row::Say { .. })),
+            // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
+            "notes": count(|row| matches!(row, Row::Note { .. })),
+            "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
+            "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
             "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
+            "answered": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Answered, .. })),
+            "declined": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Declined, .. })),
             "quoted": count(|row| matches!(row, Row::Answer { message: Some(_), .. })),
             "withdrawn": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Withdrawn, stale: false, .. })),
             "stale": count(|row| matches!(row, Row::Answer { stale: true, .. })),
@@ -1651,6 +1676,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
             "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
             "ghost": foot.ghost,
+            "unread": foot.unread.as_ref().map(|(n, _)| *n),
+            "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
             "images": foot.images.len(),
@@ -1712,6 +1739,37 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "rect": if test { rect("talk:chat-card") } else { None },
         })
     });
+    // The question card over the composer: its shape, where it is; never its words.
+    let ask = sent.view.as_ref().and_then(|view| view.ask.as_ref()).map(|ask| {
+        let other = ask.rows.last().and_then(|row| row.other.as_ref());
+        json!({
+            "ticket": ask.ticket,
+            "tabs": ask.tabs.len(),
+            "answered": ask.answers,
+            "tab": ask.tab,
+            "review": ask.review,
+            "multi": ask.multi,
+            "rows": ask.rows.len(),
+            "cursor": ask.cursor,
+            "picked": ask.rows.iter().enumerate().filter(|(_, row)| row.picked).map(|(n, _)| n).collect::<Vec<_>>(),
+            "rec": ask.rows.iter().position(|row| row.rec),
+            "missing": ask.rows.iter().filter(|row| row.missing).count(),
+            "other": other.map(|other| json!({ "chars": other.text.chars().count(), "keys": other.keys })),
+            "submit": ask.submit,
+            "more": ask.more,
+            "rect": if test { rect("talk:chat-ask") } else { None },
+        })
+    });
+    // The model menu it draws: how many rows, which is on, picked for next, the keys' row; never a name.
+    let menu = sent.view.as_ref().and_then(|view| view.menu.as_ref()).map(|menu| {
+        json!({
+            "rows": menu.rows.len(),
+            "on": menu.rows.iter().position(|row| row.on),
+            "next": menu.rows.iter().position(|row| row.next),
+            "selected": menu.selected,
+            "turn": menu.foot == "From the next turn",
+        })
+    });
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "on": on,
@@ -1720,6 +1778,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         "foot": foot,
         "head": head,
         "card": card,
+        "ask": ask,
+        "menu": menu,
         "selection": sent.selection,
         "controls": sent.rects.len(),
         "echo": if test { spread(&sent.echoes) } else { Value::Null },

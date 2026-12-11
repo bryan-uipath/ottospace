@@ -46,7 +46,7 @@ FULL = "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e
 SRC = re.compile(r"^crates/[^/]+/src/")
 # Built into the app or its test, read by no test or not: a change to one still runs smoke (it
 # builds). Outside crates/, what an `include_str!` names (`--check` holds this to them).
-BUILT = re.compile(r"^crates/|^docs/reference\.md$|^docs/ai/agent-runners\.md$|^sdk/test/")
+BUILT = re.compile(r"^crates/|^scripts/shots/chat-page-gif/|^docs/reference\.md$|^docs/ai/agent-runners\.md$|^sdk/test/")
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The slot's lock and queue: per machine, not per checkout; not $TMPDIR, which tests must leave
 # empty. E2E_FOR_* are scripts/test-e2e-for.sh's.

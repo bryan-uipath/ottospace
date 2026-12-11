@@ -27,8 +27,12 @@ pub struct View {
     pub foot: Option<Foot>,
     /// The task header (mockup §7); `None`: drawn natively (a sub-agent's, the editor's, a watched one's).
     pub head: Option<Head>,
+    /// The question card waiting first, over the composer (mockup §8.2).
+    pub ask: Option<AskView>,
     /// The permission card waiting first (mockup §8.1), docked over the composer.
     pub card: Option<CardView>,
+    /// The model chip's menu while open (mockup §8.4), over the transcript.
+    pub menu: Option<MenuView>,
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -108,6 +112,7 @@ pub enum Row {
 pub enum Verdict {
     Allowed,
     Denied,
+    Answered,
     Withdrawn,
 }
 
@@ -123,6 +128,8 @@ pub enum Icon {
     Agent,
     Skill,
     Tool,
+    /// A question the agent asked the user.
+    Ask,
 }
 
 /// A call's row. `words`: what it did (a command's description, else its gist's line); `code`:
@@ -284,7 +291,7 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    View { revision, dropped, rows, working, still, foot: None, head: None, card: None }
+    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
 fn row(item: &Item, look: &Look) -> Option<Row> {
@@ -297,6 +304,26 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
         }
         Entry::Tool { .. } => Row::Call(call_row(item, look)?),
+        // A question card answered: one row, each answer in short; how many, when not all.
+        Entry::Note { note: NoteKind::Answered { answered, of }, text } => {
+            let said = note_words(text.text());
+            let words = match (answered == of, said.is_empty()) {
+                (true, _) => said,
+                (false, true) => format!("{answered} of {of} answered"),
+                (false, false) => format!("{answered} of {of} · {said}"),
+            };
+            Row::Answer {
+                id,
+                verdict: Verdict::Answered,
+                icon: Icon::Ask,
+                what: String::new(),
+                tool: String::new(),
+                words,
+                message: None,
+                after: None,
+                stale: false,
+            }
+        }
         Entry::Note { note, text } => {
             let text = note_words(text.text());
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
@@ -311,6 +338,18 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::Notice(Notice::Withdrawn { tool, label, said, question: false }) => {
             answer(id, Verdict::Withdrawn, tool, label, said, None)
         }
+        // A question taken back: its first question's words.
+        Entry::Notice(Notice::Withdrawn { said, question: true, .. }) => Row::Answer {
+            id,
+            verdict: Verdict::Withdrawn,
+            icon: Icon::Ask,
+            what: String::new(),
+            tool: String::new(),
+            words: said.request.clone(),
+            message: None,
+            after: None,
+            stale: false,
+        },
         Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
     })
 }
@@ -432,6 +471,167 @@ pub fn card(
         more: t.cards.len() - 1,
         allowable: card.allowable(),
         note: note.filter(|_| chat.deny),
+    })
+}
+
+/// The question card waiting first, as the page draws it (mockup §8.2): its tabs (none with one
+/// question), the question or Review on show, its rows and the cursor. The words are the agent's
+/// and the user's: drawn, never in the state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskView {
+    pub ticket: u64,
+    /// Each question's name and whether it has an answer; Review is after them.
+    pub tabs: Vec<(String, bool)>,
+    pub tab: usize,
+    pub review: bool,
+    pub title: String,
+    /// `1 of 2 · pick one`, `pick any`, `2 answered`.
+    pub of: String,
+    pub multi: bool,
+    pub rows: Vec<AskRow>,
+    pub cursor: usize,
+    /// `Next`, or `Submit` on Review and on a card of one question.
+    pub submit: &'static str,
+    /// `Decline`, or `Decline all` on a card of several questions.
+    pub decline: &'static str,
+    pub hint: &'static str,
+    /// Questions answered.
+    pub answers: usize,
+    pub more: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskRow {
+    pub label: String,
+    pub description: String,
+    /// The agent recommends it (its label's `(Recommended)`, left off).
+    pub rec: bool,
+    pub picked: bool,
+    /// "Other…": the user's words, while typed or the cursor is on it.
+    pub other: Option<Draft>,
+    /// A Review row whose question has no answer.
+    pub missing: bool,
+}
+
+/// The model chip's menu (mockup §8.4): the runner's models, the one it runs on, the one picked
+/// for the next turn, the keys' row, and when a pick takes effect.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MenuView {
+    pub rows: Vec<MenuRow>,
+    pub selected: Option<usize>,
+    pub foot: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MenuRow {
+    pub name: String,
+    pub on: bool,
+    pub next: bool,
+}
+
+/// `subject`'s model menu as the page draws it, while open.
+pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
+    let (menu, items) = m.row_menu()?;
+    if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
+        return None;
+    }
+    let chat = m.chat(subject)?;
+    let models = m.talk_models(subject);
+    let rows = models.iter().take(items.len()).map(|id| MenuRow {
+        name: crate::sessions::short_model(id).unwrap_or_else(|| id.clone()),
+        on: m.talk_on(subject, id),
+        next: chat.model_next.as_ref() == Some(id),
+    });
+    let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
+    Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
+}
+
+/// `chat`'s first card as the page draws it, if a question card; `draft` draws the "Other…"
+/// words (keyed: the cursor on them).
+pub fn ask_view(
+    chat: &crate::model::chat::Chat,
+    draft: &dyn Fn(&crate::edit::Field, bool) -> Draft,
+) -> Option<AskView> {
+    let t = &chat.transcript;
+    let card = t.cards.front()?;
+    let form = card.ask.as_ref()?;
+    let (tab, cursor) = form.cursor;
+    let n = form.questions.len();
+    let tabs = (0..form.tabs().min(n)).map(|q| (clean(&form.name(q)), form.answered(q))).collect();
+    let review = form.review();
+    let one = n == 1;
+    let (title, of, multi, rows) = if review {
+        let rows = (0..n).map(|q| {
+            let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
+            AskRow {
+                label: clean(&form.name(q)),
+                description: if parts.is_empty() { "no answer".into() } else { parts.join(", ") },
+                rec: false,
+                picked: false,
+                other: None,
+                missing: parts.is_empty(),
+            }
+        });
+        ("Send these answers?".to_string(), format!("{} answered", form.answers()), false, rows.collect())
+    } else {
+        let q = &form.questions[tab];
+        let pick = if q.multi { "pick any" } else { "pick one" };
+        let of = if one { pick.to_string() } else { format!("{} of {n} · {pick}", tab + 1) };
+        let mut rows: Vec<AskRow> = q
+            .options
+            .iter()
+            .enumerate()
+            .map(|(r, o)| {
+                let (label, rec) = crate::ask::shown(o.label.text());
+                AskRow {
+                    label: clean(label),
+                    description: clean(o.description.text()),
+                    rec,
+                    picked: form.picked(tab, r),
+                    other: None,
+                    missing: false,
+                }
+            })
+            .collect();
+        let field = form.other(tab);
+        let on = cursor == q.options.len();
+        let typed = field.is_some_and(|f| !f.text().is_empty());
+        rows.push(AskRow {
+            label: "Other…".into(),
+            description: "Your own words".into(),
+            rec: false,
+            picked: form.picked(tab, q.options.len()),
+            other: field.filter(|_| on || typed).map(|f| draft(f, on)),
+            missing: false,
+        });
+        (clean(q.question.text()), of, q.multi, rows)
+    };
+    let submit = if one || review { "Submit" } else { "Next" };
+    // What ↵ does next: sends (one question, Review), shows Review (the last), the next question.
+    let hint = match (review, one, multi, tab + 1 == n) {
+        (true, ..) => "↵ send",
+        (_, true, true, _) => "space pick · ↵ send · esc decline",
+        (_, true, false, _) => "1–9 pick · ↵ send · esc decline",
+        (_, _, true, true) => "space pick · ↵ review · ⇥ between · esc decline",
+        (_, _, false, true) => "1–9 pick · ↵ review · ⇥ between · esc decline",
+        (_, _, true, false) => "space pick · ↵ next · ⇥ between · esc decline",
+        _ => "1–9 pick · ↵ next · ⇥ between · esc decline",
+    };
+    Some(AskView {
+        ticket: card.ticket,
+        tabs,
+        tab,
+        review,
+        title,
+        of,
+        multi,
+        rows,
+        cursor,
+        submit,
+        decline: if one { "Decline" } else { "Decline all" },
+        hint,
+        answers: form.answers(),
+        more: t.cards.len() - 1,
     })
 }
 
@@ -1111,6 +1311,14 @@ pub enum Ask {
         ticket: u64,
         act: CardAct,
     },
+    /// A control of question card `ticket`, the card drawn: a row, a tab, Next or Submit, Decline
+    /// all. The core refuses it if another card is first by then.
+    Question {
+        ticket: u64,
+        act: crate::ask::Act,
+    },
+    /// A row of the open model menu, as its click: `RowMenuChoose`.
+    Menu(usize),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -1232,7 +1440,9 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
-            | Ask::Card { .. } => Reach::Act,
+            | Ask::Card { .. }
+            | Ask::Question { .. }
+            | Ask::Menu(_) => Reach::Act,
         }
     }
 }
@@ -1376,6 +1586,34 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Ask::Keys,
             })
         }
+        Some("menu") => {
+            let menu = view.menu.as_ref().ok_or("no menu")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
+        Some("ask") => {
+            let ask = view.ask.as_ref().ok_or("no question")?;
+            if value["ticket"].as_u64() != Some(ask.ticket) {
+                return Err("not the card on show".into());
+            }
+            let n = |key: &str| value[key].as_u64().map(|n| n as usize).ok_or("no number");
+            // Only what the card shows: a row of the tab on show, a tab, its two buttons. Not
+            // "Other…" again while its words are typed: a click in them would un-pick it.
+            let typing = |row: usize| row + 1 == ask.rows.len() && ask.cursor == row && !ask.review;
+            let act = match value["do"].as_str() {
+                Some("row") if n("tab")? == ask.tab && n("row")? < ask.rows.len() && !typing(n("row")?) => {
+                    crate::ask::Act::Row { question: ask.tab, row: n("row")? }
+                }
+                Some("tab") if n("tab")? <= ask.tabs.len() && !ask.tabs.is_empty() => {
+                    crate::ask::Act::Show { tab: n("tab")? }
+                }
+                // The tab it was drawn on: a second click of Next must not send from Review.
+                Some("submit") if n("tab")? == ask.tab => crate::ask::Act::Submit,
+                Some("decline") => crate::ask::Act::Decline,
+                _ => return Err("not a control on show".into()),
+            };
+            Ok(Ask::Question { ticket: ask.ticket, act })
+        }
         Some("card") => {
             let card = view.card.as_ref().ok_or("no card")?;
             if value["ticket"].as_u64() != Some(card.ticket) {
@@ -1490,8 +1728,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(talk) = name.strip_prefix("talk:") {
                     let footed = foot.is_some_and(|foot| foot_control(foot, talk));
                     let headed = head.is_some_and(|head| head_control(head, talk));
-                    let carded = view.card.as_ref().is_some_and(|card| card_control(card, talk));
+                    let carded = view.card.as_ref().is_some_and(|card| card_control(card, talk))
+                        || view.ask.as_ref().is_some_and(|ask| ask_control(ask, talk));
                     return (footed || headed || carded).then_some(());
+                }
+                // The model menu's rows, as the native menu's (`row-menu:N`): a press there is its.
+                if let Some(n) = name.strip_prefix("row-menu:") {
+                    let n: usize = n.parse().ok()?;
+                    return view.menu.as_ref().filter(|menu| n < menu.rows.len()).map(|_| ());
                 }
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
@@ -1557,7 +1801,22 @@ fn rect_of(value: &Value) -> Result<[f32; 4], String> {
     Ok([at[0], at[1], at[2], at[3]])
 }
 
-/// A `talk:` control the page's composer draws now, by the native id after `talk:`.
+/// The question card's controls, as `askEl` draws them, the native card's ids: `chat-ask:<tab>:<row>`, `chat-ask-tab:<n>`.
+fn ask_control(ask: &AskView, name: &str) -> bool {
+    let at = |prefix: &str| {
+        name.strip_prefix(prefix).map(|rest| rest.split(':').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())
+    };
+    match name {
+        "chat-ask" | "chat-ask-send" | "chat-ask-decline" => true,
+        "ask-other" => ask.rows.last().is_some_and(|row| row.other.is_some()),
+        _ => match (at("chat-ask:"), at("chat-ask-tab:")) {
+            (Some(Ok(at)), _) => matches!(at[..], [tab, row] if tab == ask.tab && row < ask.rows.len()),
+            (_, Some(Ok(at))) => matches!(at[..], [tab] if !ask.tabs.is_empty() && tab <= ask.tabs.len()),
+            _ => false,
+        },
+    }
+}
+
 /// The permission card's controls, as `cardEl` draws them.
 fn card_control(card: &CardView, name: &str) -> bool {
     match name {
@@ -1569,12 +1828,14 @@ fn card_control(card: &CardView, name: &str) -> bool {
     }
 }
 
+/// A `talk:` control the page's composer draws now, by the native id after `talk:`.
 fn foot_control(foot: &Foot, name: &str) -> bool {
     let n = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok());
     let queue = foot.queue.as_ref();
     let brief = foot.brief.as_ref();
     match name {
-        "field" | "composer" | "caret" | "dock" => true,
+        // `chat-latest`: the page draws it while scrolled away from the newest.
+        "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "chat-unread" => foot.unread.is_some(),
@@ -1955,8 +2216,15 @@ mod tests {
         }
         let rect = |name: &str| json!([name, 1.0, 2.0, 30.0, 4.0]);
         let controls = |names: &[&str]| json!({"t": "controls", "key": "1", "rects": names.iter().map(|n| rect(n)).collect::<Vec<_>>()});
-        let ok =
-            ["talk:field", "talk:queue-now", "talk:queue-edit:7", "talk:brief-link:0", "talk:suggest:0", "dictate-mic"];
+        let ok = [
+            "talk:field",
+            "talk:chat-latest",
+            "talk:queue-now",
+            "talk:queue-edit:7",
+            "talk:brief-link:0",
+            "talk:suggest:0",
+            "dictate-mic",
+        ];
         assert!(matches!(ask(&controls(&ok).to_string(), &view, "1"), Ok(Ask::Controls(r)) if r.len() == ok.len()));
         for wrong in ["talk:queue-edit:8", "talk:brief-link:1", "talk:talk-model", "talk:anything"] {
             assert!(ask(&controls(&[wrong]).to_string(), &view, "1").is_err(), "{wrong}");
@@ -2551,5 +2819,103 @@ mod tests {
         let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
         assert!(ask(&rects("talk:chat-deny-send"), &shown, "1").is_ok());
         assert!(ask(&rects("talk:chat-show-all"), &shown, "1").is_err());
+    }
+
+    /// A chat whose first card asks `questions`, each `(question, labels, multi)`.
+    fn asking(questions: &[(&str, &[&str], bool)]) -> crate::model::chat::Chat {
+        use crate::ask::{Choice, Question};
+        let mut chat = crate::model::chat::Chat::new(crate::talk::Subject::Task(1));
+        let questions = questions.iter().map(|(question, labels, multi)| Question {
+            header: Text::new(question),
+            question: Text::new(question),
+            options: labels.iter().map(|l| Choice { label: Text::new(l), description: Text::new("") }).collect(),
+            multi: *multi,
+        });
+        let mut ask = permission(1, "");
+        if let Event::Permission { tool, questions: q, .. } = &mut ask {
+            (*tool, *q) = ("AskUserQuestion".into(), questions.collect());
+        }
+        chat.transcript.fold(ask, 1);
+        chat
+    }
+
+    #[test]
+    fn the_question_card_starts_on_the_recommendation_its_label_bare() {
+        let draft = |f: &crate::edit::Field, keys: bool| Draft {
+            text: f.text().to_string(),
+            sel: [0, 0],
+            caret: 0,
+            marked: None,
+            keys,
+        };
+        let one = asking(&[("Which?", &["Redis", "SQLite (Recommended)"], false)]);
+        let card = ask_view(&one, &draft).expect("a question card");
+        let rows: Vec<(&str, bool, bool)> = card.rows.iter().map(|r| (r.label.as_str(), r.rec, r.picked)).collect();
+        assert_eq!(rows, [("Redis", false, false), ("SQLite", true, false), ("Other…", false, false)]);
+        assert_eq!((card.cursor, card.tabs.len(), card.submit, card.review), (1, 0, "Submit", false));
+        let two = asking(&[("Which?", &["Redis"], false), ("Checks?", &["Unit", "Smoke"], true)]);
+        let card = ask_view(&two, &draft).expect("a question card");
+        assert_eq!((card.cursor, card.tabs.len(), card.submit, card.of.as_str()), (0, 2, "Next", "1 of 2 · pick one"));
+    }
+
+    #[test]
+    fn the_page_picks_only_a_row_of_the_model_menu_on_show() {
+        let none = |_| false;
+        let mut shown = view(&Transcript::default(), &look(&none, &none));
+        let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
+        assert!(pick(&shown, 0).is_err(), "no menu");
+        let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false };
+        shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
+        assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
+        assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
+        assert!(pick(&shown, 2).is_err(), "no such row");
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("row-menu:1"), &shown, "1").is_ok());
+        assert!(ask(&rects("row-menu:2"), &shown, "1").is_err());
+    }
+
+    #[test]
+    fn the_page_answers_only_the_question_on_show_with_a_control_it_shows() {
+        use crate::ask::Act;
+        let draft = |f: &crate::edit::Field, keys: bool| Draft {
+            text: f.text().to_string(),
+            sel: [0, 0],
+            caret: 0,
+            marked: None,
+            keys,
+        };
+        let none = |_| false;
+        let mut shown = view(&Transcript::default(), &look(&none, &none));
+        let asked = |shown: &View, msg: Value| ask(&msg.to_string(), shown, "1");
+        let row = |ticket: u64, tab: u64, row: u64| json!({"t": "ask", "key": "1", "ticket": ticket, "do": "row", "tab": tab, "row": row});
+        assert!(asked(&shown, row(1, 0, 0)).is_err(), "no card");
+        shown.ask = ask_view(&asking(&[("Which?", &["Redis"], false), ("Checks?", &["Unit", "Smoke"], true)]), &draft);
+        assert!(asked(&shown, row(2, 0, 0)).is_err(), "another card");
+        assert!(asked(&shown, row(1, 1, 0)).is_err(), "a row of a tab not on show");
+        assert!(asked(&shown, row(1, 0, 2)).is_err(), "no such row");
+        let picked = asked(&shown, row(1, 0, 1));
+        assert!(matches!(picked, Ok(Ask::Question { ticket: 1, act: Act::Row { question: 0, row: 1 } })));
+        assert!(picked.is_ok_and(|ask| ask.reach() == Reach::Act));
+        let tab = |n: u64| json!({"t": "ask", "key": "1", "ticket": 1, "do": "tab", "tab": n});
+        assert!(matches!(asked(&shown, tab(2)), Ok(Ask::Question { act: Act::Show { tab: 2 }, .. })), "Review");
+        assert!(asked(&shown, tab(3)).is_err());
+        for (act, want) in [("submit", Act::Submit), ("decline", Act::Decline)] {
+            let msg = json!({"t": "ask", "key": "1", "ticket": 1, "do": act, "tab": 0});
+            assert!(matches!(asked(&shown, msg), Ok(Ask::Question { act, .. }) if act == want));
+        }
+        // Next clicked twice: the second was drawn on a tab no longer on show.
+        let stale = json!({"t": "ask", "key": "1", "ticket": 1, "do": "submit", "tab": 1});
+        assert!(asked(&shown, stale).is_err(), "Next twice never sends from Review");
+        // "Other…" while its words are typed: a click in them is not a pick.
+        if let Some(card) = shown.ask.as_mut() {
+            card.cursor = 1;
+        }
+        assert!(asked(&shown, row(1, 0, 1)).is_err(), "a click in Other…'s words un-picks nothing");
+        // Its controls are known while it shows; "Other…"'s words only while typed.
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]});
+        assert!(asked(&shown, rects("talk:chat-ask:0:1")).is_ok());
+        assert!(asked(&shown, rects("talk:chat-ask-tab:2")).is_ok());
+        assert!(asked(&shown, rects("talk:chat-ask:1:0")).is_err());
+        assert!(asked(&shown, rects("talk:ask-other")).is_err());
     }
 }
