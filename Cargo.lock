@@ -4462,6 +4462,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ottospace-remote"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ottospace-routines"
 version = "0.1.0"
 dependencies = [
