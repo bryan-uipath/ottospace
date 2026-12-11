@@ -1029,6 +1029,9 @@ impl Model {
                 if let Kind::Web { .. } = pane.kind {
                     return Err("a web pane is not marked: its page is kept with its tab".into());
                 }
+                if let Kind::Page { .. } = pane.kind {
+                    return Err("a page is opened from its task again: nothing to mark".into());
+                }
                 if let Kind::WebTools { .. } = pane.kind {
                     return Err("a page's DevTools end with its page: nothing to mark".into());
                 }
@@ -1036,6 +1039,10 @@ impl Model {
                     return Err("the inspector is opened on its app's pane again: nothing to mark".into());
                 }
                 let record = self.record(pane, cwds);
+                // A kind the record keeps as empty, none named above: nothing to go back to.
+                if matches!(record.kind, RecordKind::Empty) {
+                    return Err(format!("pane {id} has nothing to mark"));
+                }
                 // What the file would not read back is not marked: an app with no name, a
                 // directory that is not absolute.
                 if let Some(wrong) = record.unsound() {

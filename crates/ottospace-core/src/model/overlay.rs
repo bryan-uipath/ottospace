@@ -194,8 +194,10 @@ impl Model {
                 self.close_overlay_sidebar();
                 self.sidebar = None;
             }
-            // Nor a flag turned off at launch: the fresh start's box is the drawer's again (no `pane_tabs`).
-            let flag = matches!(before.action, Action::SetFeatures { .. }) && self.welcome_shown();
+            // Nor a flag turned off: the fresh start's box, or the transcript off the left rail, is the
+            // drawer's again (no `pane_tabs`), as a conversation leaving its pane.
+            let flag =
+                matches!(before.action, Action::SetFeatures { .. }) && (self.welcome_shown() || self.listen.shown);
             if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
                 self.fold_drawer(effects);
             }

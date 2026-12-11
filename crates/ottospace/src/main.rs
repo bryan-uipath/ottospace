@@ -2545,8 +2545,12 @@ impl Workspace {
                     // Before the program starts: a session it writes cannot say it began earlier.
                     let at = now_ms();
                     match self.start_agent(task, start, cwd.as_deref(), brief.as_deref(), command.as_deref()) {
-                        Ok(session) => agents.push(Action::AgentStarted { task: task.clone(), session, at }),
+                        Ok(session) => {
+                            self.drawer.failed.remove(task);
+                            agents.push(Action::AgentStarted { task: task.clone(), session, at })
+                        }
                         Err(why) => {
+                            self.drawer.failed.insert(task.clone());
                             self.broke(format!("agent: {why}"));
                             agents.push(Action::AgentExited { task: task.clone() });
                         }

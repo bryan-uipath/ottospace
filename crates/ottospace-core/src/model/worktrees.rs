@@ -110,7 +110,7 @@ impl Model {
     }
 
     /// `task_worktree` of a task in hand: no lookup by id.
-    fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
+    pub(super) fn task_checkout<'a>(&'a self, task: &'a crate::tasks::Task) -> Option<&'a str> {
         let moved = task.worktree.as_deref().filter(|path| self.repo_listed(path));
         moved.or_else(|| self.checkout_at(task.dir()?))
     }
@@ -237,7 +237,7 @@ impl Model {
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {
             Some(path) => path,
-            None => match self.shared_place() {
+            None => match self.box_shared_place() {
                 (Some(repo), None) => repo,
                 _ => return None,
             },

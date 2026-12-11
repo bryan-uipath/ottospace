@@ -1585,7 +1585,6 @@ mod tests {
             .with(crate::features::Feature::CommentAnywhere, false)
             .with(crate::features::Feature::Skills, false)
             .with(crate::features::Feature::SuggestedReply, false)
-            .with(crate::features::Feature::WebConversation, false)
             .with(crate::features::Feature::Changes, false)
             .with(crate::features::Feature::DiffComments, false)
             .with(crate::features::Feature::SideQuestions, false)
