@@ -3046,8 +3046,12 @@ fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
 
     // Unread: said so, and the device's read ran no gh.
-    let (status, prs) = device.get("prs").unwrap();
-    assert_eq!((status, &prs["repos"]), (200, &json!([{"name": "app", "read": false, "prs": []}])), "{prs}");
+    // Once the app has read its repositories (a moment after its start).
+    let prs = otto.wait_for("the repository listed", |_| {
+        let (status, prs) = device.get("prs").ok()?;
+        (status == 200 && prs["repos"].as_array().is_some_and(|repos| !repos.is_empty())).then_some(prs)
+    });
+    assert_eq!(prs["repos"], json!([{"name": "app", "read": false, "prs": []}]), "{prs}");
     assert!(!root.join("gh.argv").exists(), "a device's read ran gh");
     otto.call(json!({"cmd": "task_new", "line": "zoom >app-zoom"}));
     let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
