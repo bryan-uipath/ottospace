@@ -687,7 +687,9 @@ impl Workspace {
             (Activity::Working, None) => dot = Some(theme::task(Group::Running)),
             (Activity::Idle, _) => {}
         }
-        Some(badge_in(&self.mono(id)?, border, dot, size))
+        // Where it works, as its rail row's badge (`task_glyph`).
+        let (pr, glyph) = self.model.task_where(task);
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -704,16 +706,7 @@ impl Workspace {
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
-        use ottospace_core::prs::Look;
-        let (path, colour) = match (row.glyph, row.pr.map(|pr| pr.look)) {
-            (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
-            (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
-            (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
-            (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
-            (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
-            (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
-        };
-        let icon = svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element();
+        let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
         let state = task.group().map(theme::task);
         badge_with(icon, rgb(theme::identity(task.colour)), state, size)
     }
@@ -735,6 +728,21 @@ pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> D
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
     badge_with(text.into_any_element(), border, state, size)
+}
+
+/// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
+/// branch, a folder (`Model::task_where`).
+fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) -> AnyElement {
+    use ottospace_core::prs::Look;
+    let (path, colour) = match (glyph, look) {
+        (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
+        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
+        (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
+        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
+        (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
+        (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
+    };
+    svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element()
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
