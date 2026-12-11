@@ -4,7 +4,7 @@
 //! ```text
 //! ottospace-remote-client <url>                         every read route, then the socket for 3 s
 //! ottospace-remote-client <url> get <path>              one route, e.g. `tasks/3/workspace`
-//! ottospace-remote-client <url> answer <task> <ticket> '[[0],[1]]'
+//! ottospace-remote-client <url> answer <task> <ticket> <run> '[[0],[1]]'
 //! ottospace-remote-client <url> input <pane> 'ls\r'     `\r`, `\n`, `\t`, `\e`, `\xNN` as bytes
 //! ottospace-remote-client <url> message <task> 'go on'  to the task's agent
 //! ottospace-remote-client <url> task 'fix it' [repo]     a new task
@@ -37,7 +37,7 @@ fn main() -> ExitCode {
     let done = match rest.as_slice() {
         [] | ["all"] => all(&client),
         ["get", path] => show(&client, path),
-        ["answer", task, ticket, answers] => answer(&client, task, ticket, answers),
+        ["answer", task, ticket, run, answers] => answer(&client, task, ticket, run, answers),
         ["input", pane, text] => {
             print_reply(client.post(&format!("terminals/{pane}/input"), &json!({ "text": unescape(text) })))
         }
@@ -97,10 +97,12 @@ fn all(client: &Client) -> Done {
     events(client, 3)
 }
 
-fn answer(client: &Client, task: &str, ticket: &str, answers: &str) -> Done {
+fn answer(client: &Client, task: &str, ticket: &str, run: &str, answers: &str) -> Done {
     let ticket: u64 = ticket.parse().map_err(|_| "the ticket is a number")?;
+    let run: u64 = run.parse().map_err(|_| "the run is a number")?;
     let answers: Value = serde_json::from_str(answers).map_err(|_| "the answers are JSON: [[0],[1,2]]")?;
-    print_reply(client.post(&format!("cards/{task}/answer"), &json!({ "ticket": ticket, "answers": answers })))
+    let body = json!({ "ticket": ticket, "run": run, "answers": answers });
+    print_reply(client.post(&format!("cards/{task}/answer"), &body))
 }
 
 /// A WAV clip's words to task `task`, or a new task; how long the Mac took is printed after.
@@ -115,7 +117,7 @@ fn voice(client: &Client, file: &str, task: Option<&str>) -> Done {
 }
 
 fn events(client: &Client, secs: u64) -> Done {
-    let mut events = client.events().map_err(|e| e.to_string())?;
+    let mut events = client.events("").map_err(|e| e.to_string())?;
     let end = Instant::now() + Duration::from_secs(secs);
     println!("events for {secs}s");
     while let Some(left) = end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
