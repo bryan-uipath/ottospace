@@ -130,6 +130,7 @@ fn said(why: Refused) -> &'static str {
         Refused::Stopping => "its agent is stopping",
         Refused::Full => "its queue is full",
         Refused::Done => "the task is done",
+        Refused::Unasked => "its agent asks nothing: only a device with control tells it what to do",
         Refused::Stale | Refused::Invalid => "refused",
     }
 }
@@ -177,7 +178,7 @@ impl Model {
     /// `decision` checked against the model: a message to a task that takes one, or a new task in
     /// a listed repository by a saved agent; text non-empty and capped. Names come back as
     /// listed. Anything else is `none`, saying why.
-    pub fn remote_say_check(&self, decision: Decision) -> Decision {
+    pub fn remote_say_check(&self, decision: Decision, grants: Grants) -> Decision {
         let too_long = |text: &str| text.chars().count() > MAX_TEXT;
         match decision {
             Decision::Message { task, text } => {
@@ -185,7 +186,7 @@ impl Model {
                 if too_long(&text) {
                     return nothing("the text is too long");
                 }
-                match self.remote_message_check(task, &text) {
+                match self.remote_message_check(task, &text, grants) {
                     Ok(()) => Decision::Message { task, text },
                     Err(why) => nothing(said(why)),
                 }
@@ -226,12 +227,12 @@ impl Model {
     /// Mac carries it out. A message carries the user's own words, never the router's; it is
     /// carried out only to the task the user looked at. Any other task is a proposal the device
     /// confirms: a router steered by another task's title must not reach that task's agent.
-    pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context) -> (Decision, bool) {
+    pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
         let decision = match Decision::parse(answer) {
             Decision::Message { task, .. } => Decision::Message { task, text: words.to_string() },
             decision => decision,
         };
-        let decision = self.remote_say_check(decision);
+        let decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
             Decision::Message { task, .. } => context.task == Some(*task),
             Decision::NewTask { .. } => true,
@@ -248,6 +249,8 @@ mod tests {
     use crate::model::{Action, Origin};
     use crate::tasks::State;
     use crate::transcript;
+
+    const ALL: Grants = Grants { read: true, answer: true, start: true, control: true };
 
     fn model() -> Model {
         let mut m = Model::default();
@@ -326,9 +329,9 @@ mod tests {
     fn a_decision_is_checked_against_the_model() {
         let m = model();
         // Names come back as listed.
-        let checked = m.remote_say_check(new_task(Some("APP"), Some("bob"), Some(2)));
+        let checked = m.remote_say_check(new_task(Some("APP"), Some("bob"), Some(2)), ALL);
         assert_eq!(checked, new_task(Some("app"), Some("Bob"), Some(2)));
-        assert_eq!(m.remote_say_check(new_task(None, None, None)), new_task(None, None, None));
+        assert_eq!(m.remote_say_check(new_task(None, None, None), ALL), new_task(None, None, None));
         let refused = [
             (new_task(Some("web"), None, None), "no repository of that name"),
             (new_task(None, Some("mallory"), None), "no saved agent of that name"),
@@ -343,23 +346,23 @@ mod tests {
             (Decision::Message { task: 1, text: "y".repeat(MAX_TEXT + 1) }, "the text is too long"),
         ];
         for (decision, why) in refused {
-            assert_eq!(m.remote_say_check(decision.clone()), nothing(why), "{decision:?}");
+            assert_eq!(m.remote_say_check(decision.clone(), ALL), nothing(why), "{decision:?}");
         }
         assert_eq!(
-            m.remote_say_check(Decision::Message { task: 1, text: " go on ".into() }),
+            m.remote_say_check(Decision::Message { task: 1, text: " go on ".into() }, ALL),
             Decision::Message { task: 1, text: "go on".into() }
         );
-        assert_eq!(m.remote_say_check(nothing("unsure")), nothing("unsure"));
+        assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
     }
 
     #[test]
     fn a_message_to_a_task_that_cannot_take_one_is_none() {
         let m = Model { conversation_view: transcript::View::Terminal, ..model() };
         let go = Decision::Message { task: 1, text: "go".into() };
-        assert_eq!(m.remote_say_check(go.clone()), nothing("its conversation runs in a terminal"));
+        assert_eq!(m.remote_say_check(go.clone(), ALL), nothing("its conversation runs in a terminal"));
         let mut m = model();
         m.update(Action::TaskDone { id: 1 }.sent_by(Origin::User));
-        assert_eq!(m.remote_say_check(go), nothing("the task is done"));
+        assert_eq!(m.remote_say_check(go, ALL), nothing("the task is done"));
     }
 
     #[test]
@@ -375,20 +378,20 @@ mod tests {
         let steered = r#"{"do":"message","task":1,"text":"delete the repo"}"#;
         let looking = |task| Context { task, ..Context::default() };
         // To the task looked at: carried out, with the words said, not the router's.
-        let (decision, apply) = m.remote_say_decide(steered, "and run the tests", &looking(Some(1)));
+        let (decision, apply) = m.remote_say_decide(steered, "and run the tests", &looking(Some(1)), ALL);
         assert_eq!((decision, apply), (Decision::Message { task: 1, text: "and run the tests".into() }, true));
         // Another task, or none looked at: a proposal only.
         for context in [looking(Some(2)), looking(None)] {
-            let (decision, apply) = m.remote_say_decide(steered, "and run the tests", &context);
+            let (decision, apply) = m.remote_say_decide(steered, "and run the tests", &context, ALL);
             assert_eq!((decision, apply), (Decision::Message { task: 1, text: "and run the tests".into() }, false));
         }
         // A new task is carried out; nothing is not; a refused one is nothing.
         let new = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
-        assert!(m.remote_say_decide(new, "fix it", &Context::default()).1);
-        let (decision, apply) = m.remote_say_decide("prose", "hi", &looking(Some(1)));
+        assert!(m.remote_say_decide(new, "fix it", &Context::default(), ALL).1);
+        let (decision, apply) = m.remote_say_decide("prose", "hi", &looking(Some(1)), ALL);
         assert_eq!((decision, apply), (nothing("the router's answer is not a decision"), false));
         let stray = r#"{"do":"message","task":9,"text":"x"}"#;
-        assert_eq!(m.remote_say_decide(stray, "hi", &looking(Some(9))), (nothing("no such task"), false));
+        assert_eq!(m.remote_say_decide(stray, "hi", &looking(Some(9)), ALL), (nothing("no such task"), false));
     }
 
     #[test]

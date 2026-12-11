@@ -94,7 +94,7 @@ impl Workspace {
             Ok(answer) => answer,
             Err(why) => return Reply::Json(503, json!({ "error": format!("the router: {why}") })),
         };
-        let (decision, apply) = self.model.remote_say_decide(&answer, words, context);
+        let (decision, apply) = self.model.remote_say_decide(&answer, words, context, self.remote.grants());
         if !propose && apply && !decision.allowed(self.remote.grants()) {
             return Reply::Json(403, json!({ "error": "this device may not do that", "decision": decision }));
         }
