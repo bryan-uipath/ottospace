@@ -10,6 +10,7 @@ that adds an entity adds its section here, in the same pull request.
 Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
+      ├─ City ── Box     (0 or 1: its checkout's folders and files, as boxes)
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
 ```
@@ -136,6 +137,34 @@ a task's workspace; any other pane is `404`.
 
 Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`.
 
+## City, box
+
+`GET tasks/<id>/city`. Topic: `city/<task>`. The code city of the task's checkout, as boxes a device
+draws in 3D itself: the Mac's own layout, not a picture. `404` for a task in no listed checkout.
+Reading it has the Mac read that checkout while the device follows it (ten minutes from its last
+read). Paths are words: given only here.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number | |
+| `ready` | bool | Its files are read. False: no boxes yet; `city/<task>` moves when they come |
+| `size` | `[w, d]` | The ground, in plan units (`[1.6, 1]`): x across, z into it, y up |
+| `boxes[]` | Box | Folders before what is in them |
+
+A box:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | number | Its place in `boxes`: this reply's own |
+| `parent` | number or null | The folder box it stands on; null on the ground. A folder of one child has no box: its child stands in its place |
+| `path` | string | From the checkout's top (`src/main.rs`): a box's id for good |
+| `folder` | bool | A folder's plinth; else a file's building |
+| `rect` | `[x0, z0, x1, z1]` | Its footprint |
+| `base`, `height` | number | Where it stands (its folder's top) and how tall it is |
+| `kind` | string | A file's: `code`, `test`, `docs`, `config`, `data`. Absent: a folder, or none matched |
+| `lit` | bool | An agent is at this file now |
+| `change` | string or null | Its change from the checkout's base: `added`, `modified`, `renamed`. A removed file has no box |
+
 ## Changes
 
 A device reads snapshots, then learns which to read again: `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>`
@@ -145,7 +174,7 @@ A device reads snapshots, then learns which to read again: `GET changes?since=<s
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>`, `city/<task>` |
 | `resync` | True: read everything again |
 
 A topic says that something changed, never what: the device reads that route again.

@@ -586,6 +586,10 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   reply, then are in the conversation as any message is; still never logged.
 - A task's composer text on the Mac and its queued messages, which the state gives only as
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
+- A code city's paths, which the state never names (its `city` gives counts and rects), are in
+  `GET tasks/<id>/city`: one read of one task, each box's path from its checkout's top. A device's
+  read also has the Mac read that checkout's files and change while the device follows it (ten
+  minutes from its last read), city on show or not.
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
@@ -605,6 +609,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
+| `GET tasks/<id>/city` | Its checkout's code city as boxes: each folder and file, where it stands, lit, changed |
 | `GET terminals/<pane>` | A task's terminal's screen |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
 | `GET events` | The WebSocket (`Upgrade: websocket`) |
@@ -662,6 +667,14 @@ GET terminals/3   (and a workspace tab's "screen", without "pane")
  "lines":[[{"text":"$ make"}],[{"text":"ERR","fg":"red","bold":true},{"text":" ok"}],[]],
  "seq":4,"epoch":"..."}
 
+GET tasks/1/city
+{"task":1,"ready":true,"size":[1.6,1.0],"boxes":[
+  {"id":0,"parent":null,"path":"src","folder":true,"rect":[0.02,0.02,1.1,0.98],
+   "base":0.0,"height":0.016,"lit":false,"change":null},
+  {"id":1,"parent":0,"path":"src/auth.rs","folder":false,"rect":[0.05,0.05,0.4,0.6],
+   "base":0.016,"height":0.27,"kind":"code","lit":true,"change":"modified"}],
+ "seq":4,"epoch":"..."}
+
 GET changes?since=3&wait=20000
 {"seq":4,"epoch":"...","resync":false,"changed":["cards","tasks","conversation/1","terminal/3"]}
 ```
@@ -679,6 +692,13 @@ GET changes?since=3&wait=20000
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
+- A city is its task's checkout (as its empty tab's city): `404` for a task in none listed.
+  `ready: false` (no boxes) while the Mac reads its files; topic `city/<task>` moves when they
+  come, when the files lit or its change move. Boxes are the city's own layout (`scene::layout`),
+  in plan units: x across `size[0]`, z into `size[1]`, y up; a building stands on its folder's
+  plinth (`base`). Folders come before what is in them; a folder of one child has no box (its
+  child stands in its place). `id` is this reply's; `path` is a box's for good. A removed file
+  has no box.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
   its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`
   null), then its queue (a device's go there).
