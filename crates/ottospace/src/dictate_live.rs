@@ -10,7 +10,7 @@ use ottospace_mac::mic::Mic;
 use ottospace_mac::speech;
 
 use crate::ear::{Ear, Recogniser};
-use crate::{event_log, listen_live, listen_meter, whisper};
+use crate::{listen_live, listen_meter, whisper};
 
 /// The level wakes the loop at most this often (ms); words and the end wake it at once.
 const LEVEL_EVERY_MS: u64 = 50;
@@ -68,12 +68,7 @@ fn model_in(stop: &AtomicBool, ear: Ear) -> Result<(), String> {
     }
     // Whisper's: the user's press downloads it, on a thread of its own; this press says so.
     if let Ear::Whisper(model) = ear {
-        std::thread::spawn(move || {
-            let done = whisper::download(model).err();
-            event_log::event("whisper_download", serde_json::json!({ "model": model.name, "failed": done }));
-        });
-        let mb = model.bytes / 1_000_000;
-        return Err(format!("the Whisper model ({mb} MB) is downloading: dictate again once it is in"));
+        return Err(whisper::fetch(model));
     }
     if speech::status(None) == speech::Status::Downloading {
         return Err(DOWNLOADING.into());

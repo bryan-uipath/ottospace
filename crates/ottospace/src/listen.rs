@@ -71,6 +71,8 @@ pub(crate) struct Feed {
     /// The app's streams while they run (none while paused), and the app's pid: none for a fixture.
     live: Option<Live>,
     pid: Option<i32>,
+    /// The recogniser its start chose: a resume keeps it.
+    ear: Option<Ear>,
     /// When the app's windows were last looked at (`WINDOWS`).
     looked: Option<Instant>,
 }
@@ -292,8 +294,8 @@ impl Workspace {
                     if let Some(meter) = &mut self.listen_meter {
                         meter.restart(Instant::now());
                     }
-                    if let Some(pid) = feed.pid {
-                        self.listen_resume_live(id.clone(), pid, window, cx);
+                    if let (Some(pid), Some(ear)) = (feed.pid, feed.ear) {
+                        self.listen_resume_live(id.clone(), pid, ear, window, cx);
                     }
                 }
             }
@@ -430,7 +432,7 @@ impl Workspace {
                         Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
                         Err(why) => Err(why),
                     };
-                    live.map(|live| (VecDeque::new(), Some(live), Some(pid)))
+                    live.map(|live| (VecDeque::new(), Some(live), Some((pid, ear))))
                 }
                 Err(why) => Err(why),
             };
@@ -482,7 +484,7 @@ impl Workspace {
     fn listen_begin(
         &mut self,
         id: &str,
-        began: Result<(VecDeque<Said>, Option<Live>, Option<i32>), String>,
+        began: Result<(VecDeque<Said>, Option<Live>, Option<(i32, Ear)>), String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -494,11 +496,21 @@ impl Workspace {
             return false;
         }
         match began {
-            Ok((lines, live, pid)) => {
-                let pending = Vec::new();
-                let paused = false;
-                self.listen_feed =
-                    Some(Feed { id: id.into(), lines, due: None, run_ms: 0, paused, pending, live, pid, looked: None });
+            Ok((lines, live, app)) => {
+                let (pending, paused) = (Vec::new(), false);
+                let (pid, ear) = (app.map(|(pid, _)| pid), app.map(|(_, ear)| ear));
+                self.listen_feed = Some(Feed {
+                    id: id.into(),
+                    lines,
+                    due: None,
+                    run_ms: 0,
+                    paused,
+                    pending,
+                    live,
+                    pid,
+                    ear,
+                    looked: None,
+                });
                 self.listen_meter = Some(Meter::new(Instant::now()));
                 self.dispatch(Action::ListenBegan { id: id.into(), at: now_ms() }, Origin::System, window, cx);
                 // The others in the call are not told by ottospace: the user is reminded to.
@@ -522,7 +534,7 @@ impl Workspace {
 
     /// New streams after a pause, counting from 0, once they run. One paused or stopped
     /// meanwhile keeps none.
-    fn listen_resume_live(&mut self, id: String, pid: i32, window: &Window, cx: &mut Context<Self>) {
+    fn listen_resume_live(&mut self, id: String, pid: i32, ear: Ear, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let wanted = |this: &Workspace| {
                 this.listen_feed.as_ref().is_some_and(|feed| feed.id == id && !feed.paused && feed.live.is_none())
@@ -531,13 +543,7 @@ impl Workspace {
             if !this.update(cx, |this, _| wanted(this)).unwrap_or(false) {
                 return;
             }
-            // The recogniser chosen now: a resume's streams are new.
-            let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
-            let live = match ear {
-                Ok(Ok(ear)) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
-                Ok(Err(why)) => Err(why),
-                Err(_) => return,
-            };
+            let live = cx.background_executor().spawn(async move { Live::start(pid, ear) }).await;
             let _ = this.update_in(cx, |this, window, cx| match (wanted(this), live) {
                 (true, Ok(live)) => {
                     if let Some(feed) = this.listen_feed.as_mut() {

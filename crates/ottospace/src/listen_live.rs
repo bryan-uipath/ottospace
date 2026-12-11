@@ -98,10 +98,11 @@ pub(crate) fn available() -> Option<bool> {
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
     if let Ear::Whisper(model) = ear {
-        if std::env::var_os("OTTOSPACE_E2E").is_some() && !whisper::present(model) {
+        let present = whisper::present(model);
+        if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
             return Err("the whisper model is not here (a test run downloads none)".into());
         }
-        return Ok(whisper::present(model));
+        return Ok(present);
     }
     let status = speech::status(None);
     event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));

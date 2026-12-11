@@ -24,8 +24,8 @@ const STEP: usize = RATE;
 const PAUSE: usize = RATE * 6 / 10;
 /// Sound kept for the next line when one is cut mid-speech.
 const LONGEST: usize = RATE * 20;
-/// Below this level (RMS) a stretch is silence.
-const QUIET: f32 = 0.006;
+/// Below this level (RMS) a stretch is silence: under the meter's `SOUND`, so quiet speech still counts.
+const SILENCE: f32 = 0.006;
 
 type Sink = Box<dyn Fn(Heard) + Send + Sync>;
 
@@ -48,7 +48,19 @@ impl Recogniser {
     /// A recogniser of `rate` Hz mono samples with `model`, loaded once and kept (a dictation's
     /// start does not wait for it again). Waits on the load: off the main thread.
     pub(crate) fn new(model: Model, rate: f64, on: impl Fn(Heard) + Send + Sync + 'static) -> Result<Self, String> {
-        let context = context(model)?;
+        // Counted from before the load: a quit meanwhile waits for it to let the model go.
+        WORKERS.fetch_add(1, Ordering::SeqCst);
+        let context = context(model).and_then(|context| match CLOSING.load(Ordering::SeqCst) {
+            true => Err("ottospace is quitting".to_string()),
+            false => Ok(context),
+        });
+        let context = match context {
+            Ok(context) => context,
+            Err(why) => {
+                WORKERS.fetch_sub(1, Ordering::SeqCst);
+                return Err(why);
+            }
+        };
         let shared: Shared = Arc::default();
         let worker = Worker {
             shared: shared.clone(),
@@ -57,7 +69,6 @@ impl Recogniser {
             rate,
             on: Box::new(on),
         };
-        WORKERS.fetch_add(1, Ordering::SeqCst);
         let spawned = std::thread::Builder::new().name("whisper".into()).spawn(move || {
             worker.run();
             WORKERS.fetch_sub(1, Ordering::SeqCst);
@@ -90,7 +101,7 @@ impl Drop for Recogniser {
 
 /// The loaded model: one at a time, kept until the app quits (`quit`).
 static LOADED: Mutex<Option<(&'static str, Arc<WhisperContext>)>> = Mutex::new(None);
-/// Workers running: each holds the model.
+/// Starts and workers running: each holds the model, or may.
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 /// The app quits: workers end, a decode under way stops.
 static CLOSING: AtomicBool = AtomicBool::new(false);
@@ -99,7 +110,8 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 /// model holds its memory (`GGML_ASSERT([rsets->data count] == 0)`): a crash on every quit.
 pub(crate) fn quit() {
     CLOSING.store(true, Ordering::SeqCst);
-    let until = Instant::now() + Duration::from_secs(3);
+    // A cold load of the largest model takes seconds.
+    let until = Instant::now() + Duration::from_secs(10);
     while WORKERS.load(Ordering::SeqCst) > 0 && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -116,8 +128,11 @@ fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
     // whisper.cpp's own lines go nowhere: not the terminal, not the unified log.
     whisper_rs::install_logging_hooks();
     let path = path(model).ok_or("the whisper model has no folder: no OTTOSPACE_HOME")?;
-    let context = WhisperContext::new_with_params(&path, WhisperContextParameters::default())
-        .map_err(|why| format!("the whisper model did not load: {why}"))?;
+    // A file that does not load is ours to drop: the next start downloads it again.
+    let context = WhisperContext::new_with_params(&path, WhisperContextParameters::default()).map_err(|why| {
+        let _ = std::fs::remove_file(&path);
+        format!("the whisper model did not load ({why}): start again to download it again")
+    })?;
     let context = Arc::new(context);
     *loaded = Some((model.name, context.clone()));
     Ok(context)
@@ -145,6 +160,8 @@ impl Worker {
         // The sound since the last final line, and where it starts in the stream (samples).
         let (mut line, mut line_at) = (Vec::<f32>::new(), 0usize);
         let mut decoded = 0;
+        // A volatile line is showing: one with no final after it is cleared, never left as heard.
+        let mut guessed = false;
         loop {
             let (raw, ended) = {
                 let (input, wake) = &*self.shared;
@@ -164,47 +181,44 @@ impl Worker {
                 return;
             }
             line.extend(resampler.take(&raw));
-            let paused = line.len() >= PAUSE && !loud(&line[line.len() - PAUSE..]);
-            if !loud(&line) {
+            let step = if !loud(&line) {
                 // Silence alone: Whisper makes up words for it. Kept, a pause's worth, for the next word.
                 let gone = line.len().saturating_sub(PAUSE);
                 line.drain(..gone);
                 line_at += gone;
                 decoded = line.len();
-            } else if ended || paused || line.len() >= LONGEST {
-                let segments = decode(&mut state, self.language, &line);
+                Ok(())
+            } else if let Some(cut) = pause_end(&line).filter(|_| !ended) {
+                // A pause between the decodes ends its line there; the rest waits.
+                self.finals(&mut state, &line[..cut], line_at, false, &mut guessed).map(|_| {
+                    line.drain(..cut);
+                    line_at += cut;
+                    decoded = 0;
+                })
+            } else if ended || line.len() >= LONGEST {
                 // Cut mid-speech: its last segment waits for the rest of its words.
-                let keep_last = !ended && !paused && segments.len() > 1;
-                let finals = if keep_last { &segments[..segments.len() - 1] } else { &segments[..] };
-                for segment in finals {
-                    let at = |ms: u64| ms + samples_ms(line_at);
-                    let text = segment.text.clone();
-                    (self.on)(Heard::Line {
-                        text,
-                        start_ms: at(segment.start_ms),
-                        end_ms: at(segment.end_ms),
-                        is_final: true,
-                    });
-                }
-                let gone = match (keep_last, finals.last()) {
-                    (true, Some(last)) => ms_samples(last.end_ms).min(line.len()),
-                    _ => line.len(),
-                };
-                line.drain(..gone);
-                line_at += gone;
-                decoded = 0;
+                self.finals(&mut state, &line, line_at, !ended, &mut guessed).map(|gone| {
+                    line.drain(..gone);
+                    line_at += gone;
+                    decoded = 0;
+                })
             } else {
-                let text = decode(&mut state, self.language, &line)
-                    .into_iter()
-                    .map(|segment| segment.text)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                if !text.is_empty() {
-                    let start_ms = samples_ms(line_at);
-                    let end_ms = samples_ms(line_at + line.len());
-                    (self.on)(Heard::Line { text, start_ms, end_ms, is_final: false });
+                decode(&mut state, self.language, &line).map(|segments| {
+                    let text = segments.into_iter().map(|segment| segment.text).collect::<Vec<_>>().join(" ");
+                    if !text.is_empty() || guessed {
+                        let (start_ms, end_ms) = (samples_ms(line_at), samples_ms(line_at + line.len()));
+                        guessed = !text.is_empty();
+                        (self.on)(Heard::Line { text, start_ms, end_ms, is_final: false });
+                    }
+                    decoded = line.len();
+                })
+            };
+            if let Err(why) = step {
+                if !CLOSING.load(Ordering::Relaxed) {
+                    (self.on)(Heard::Failed(why));
                 }
-                decoded = line.len();
+                (self.on)(Heard::Finished);
+                return;
             }
             if ended {
                 (self.on)(Heard::Finished);
@@ -212,6 +226,51 @@ impl Worker {
             }
         }
     }
+
+    /// `sound`'s segments as final lines, but its last with `keep_last` and others before it;
+    /// how many samples they took. With none, a guess on show is cleared.
+    fn finals(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        sound: &[f32],
+        at: usize,
+        keep_last: bool,
+        guessed: &mut bool,
+    ) -> Result<usize, String> {
+        let segments = decode(state, self.language, sound)?;
+        let keep_last = keep_last && segments.len() > 1;
+        let finals = if keep_last { &segments[..segments.len() - 1] } else { &segments[..] };
+        let at = |ms: u64| ms + samples_ms(at);
+        for segment in finals {
+            let (start_ms, end_ms) = (at(segment.start_ms), at(segment.end_ms));
+            (self.on)(Heard::Line { text: segment.text.clone(), start_ms, end_ms, is_final: true });
+        }
+        if finals.is_empty() && *guessed {
+            let (start_ms, end_ms) = (at(0), at(0));
+            (self.on)(Heard::Line { text: String::new(), start_ms, end_ms, is_final: false });
+        }
+        *guessed = false;
+        Ok(match (keep_last, finals.last()) {
+            (true, Some(last)) => ms_samples(last.end_ms).min(sound.len()),
+            _ => sound.len(),
+        })
+    }
+}
+
+/// Where the first pause after speech ends: a run of `PAUSE` silence after a loud 100 ms.
+fn pause_end(sound: &[f32]) -> Option<usize> {
+    let (mut spoke, mut quiet) = (false, 0);
+    for (n, chunk) in sound.chunks(RATE / 10).enumerate() {
+        if listen_meter::rms(chunk) >= SILENCE {
+            (spoke, quiet) = (true, 0);
+        } else if spoke {
+            quiet += chunk.len();
+            if quiet >= PAUSE {
+                return Some((n * (RATE / 10) + chunk.len()).min(sound.len()));
+            }
+        }
+    }
+    None
 }
 
 struct Segment {
@@ -221,7 +280,7 @@ struct Segment {
     end_ms: u64,
 }
 
-fn decode(state: &mut whisper_rs::WhisperState, language: Option<&str>, sound: &[f32]) -> Vec<Segment> {
+fn decode(state: &mut whisper_rs::WhisperState, language: Option<&str>, sound: &[f32]) -> Result<Vec<Segment>, String> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(language);
     params.set_n_threads(4);
@@ -242,10 +301,8 @@ fn decode(state: &mut whisper_rs::WhisperState, language: Option<&str>, sound: &
     } else {
         sound
     };
-    if state.full(params, sound).is_err() {
-        return Vec::new();
-    }
-    state
+    state.full(params, sound).map_err(|why| format!("whisper: {why}"))?;
+    Ok(state
         .as_iter()
         .filter(|segment| segment.no_speech_probability() < 0.6)
         .filter_map(|segment| {
@@ -254,7 +311,7 @@ fn decode(state: &mut whisper_rs::WhisperState, language: Option<&str>, sound: &
             let ms = |at: i64| u64::try_from(at).unwrap_or(0) * 10;
             Some(Segment { text, start_ms: ms(segment.start_timestamp()), end_ms: ms(segment.end_timestamp()) })
         })
-        .collect()
+        .collect())
 }
 
 /// A segment's words, or none for what Whisper says of no words: `[BLANK_AUDIO]`, `(music)`.
@@ -265,9 +322,9 @@ fn said(text: &str) -> Option<String> {
     (!none).then(|| text.to_string())
 }
 
-/// Some stretch of 100 ms is louder than `QUIET`.
+/// Some stretch of 100 ms is louder than `SILENCE`.
 fn loud(sound: &[f32]) -> bool {
-    sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= QUIET)
+    sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= SILENCE)
 }
 
 fn samples_ms(samples: usize) -> u64 {
@@ -327,6 +384,24 @@ pub(crate) fn present(model: Model) -> bool {
 
 /// One download at a time: a second start waits, then finds it in.
 static DOWNLOADING: Mutex<()> = Mutex::new(());
+/// Why the last download failed, for a start that did not wait for it (`fetch`).
+static FAILED: Mutex<Option<String>> = Mutex::new(None);
+
+/// For a start that cannot wait (a dictation): what to tell the user. The last download's
+/// failure, once; else a download begun in the background, or the one under way.
+pub(crate) fn fetch(model: Model) -> String {
+    if let Some(why) = FAILED.lock().ok().and_then(|mut failed| failed.take()) {
+        return format!("the Whisper model did not download ({why}): try again to download it again");
+    }
+    if DOWNLOADING.try_lock().is_ok() {
+        std::thread::spawn(move || {
+            if let (Err(why), Ok(mut failed)) = (download(model), FAILED.lock()) {
+                *failed = Some(why);
+            }
+        });
+    }
+    format!("the Whisper model ({} MB) is downloading: try again once it is in", model.bytes / 1_000_000)
+}
 
 /// Downloads `model` from Hugging Face with `/usr/bin/curl` (`https:` only), checks its SHA-256,
 /// and puts it in place. Never in a test run. Waits: off the main thread.
@@ -346,6 +421,8 @@ pub(crate) fn download(model: Model) -> Result<(), String> {
         .args(["-q", "--fail", "--silent", "--show-error", "--location"])
         .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(["--max-filesize", &model.bytes.to_string()])
+        // A stalled transfer gives up: under 10 kB/s for a minute.
+        .args(["--connect-timeout", "30", "--speed-limit", "10000", "--speed-time", "60"])
         .arg("--output")
         .arg(&part)
         .arg(model.url())
@@ -429,7 +506,7 @@ mod tests {
         let Some(home) = std::env::var_os("OTTOSPACE_HOME") else { return };
         let model = ottospace_core::speech::model("base.en").expect("base.en");
         download(model).expect("the model");
-        let wav = PathBuf::from(home).join("said.wav");
+        let wav = PathBuf::from(home).join(format!("said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
         let spoke = std::process::Command::new("/usr/bin/say")
             .args(["--data-format=LEF32@48000", "-o"])
@@ -477,6 +554,22 @@ mod tests {
         let _ = std::fs::remove_file(&wav);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
         assert!(volatile > 0, "no volatile line came before the first final");
+    }
+
+    #[test]
+    fn a_pause_after_speech_ends_its_line_where_it_ends() {
+        let tenth = RATE / 10;
+        let (speech, quiet) = (vec![0.1; tenth], vec![0.; tenth]);
+        let of = |parts: &[&Vec<f32>]| parts.iter().flat_map(|part| part.iter().copied()).collect::<Vec<f32>>();
+        // 1.1 s of speech, 0.7 s of silence, speech again: the line ends 0.6 s into the silence,
+        // whenever the decode comes.
+        let mut sound = of(&[&speech; 11]);
+        sound.extend(of(&[&quiet; 7]));
+        sound.extend(of(&[&speech; 3]));
+        assert_eq!(pause_end(&sound), Some(tenth * 17));
+        // Silence before any word, or a pause too short, is none.
+        let short = of(&[&quiet, &quiet, &quiet, &quiet, &quiet, &quiet, &quiet, &speech, &quiet, &speech]);
+        assert_eq!(pause_end(&short), None);
     }
 
     #[test]

@@ -81,8 +81,9 @@ rustybuzz = "=0.20.1"
 cef = { version = "=156.7.0", default-features = false, optional = true }
 base64 = "0.22"
 # Whisper speech to text (`whisper.rs`, `whisper` flag): whisper.cpp built by CMake, on Metal.
-# Unlicense; the models MIT. A download's checksum (`whisper_model.rs`). In the lock already.
+# Unlicense; the models MIT. Needs CMake to build.
 whisper-rs = { version = "=0.16.0", features = ["metal"] }
+# A downloaded model's checksum (`whisper.rs`). In the lock already.
 sha2 = "0.10"
 
 [features]
