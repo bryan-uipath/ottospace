@@ -5451,8 +5451,9 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421).
-            let undrawn = tabs_were && !m.tools_left() && m.welcome_shown();
+            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421), and
+            // so is the transcript off the left rail (seed 1981).
+            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen.shown);
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -5883,8 +5884,6 @@ impl Run {
         // editor took the drawer from the transcript.
         // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
         let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
-        // Nor the transcript folded into the rail (off the left rail with `pane_tabs`): the toggle shows it again.
-        let folded = |item: &RailItem| *item == RailItem::Transcript && m.folded == Some(rail::Folded::Transcript);
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
@@ -5892,7 +5891,6 @@ impl Run {
             && m.compose.is_none()
             && m.editing.is_none()
             && !keyed_unpaned
-            && !folded(item)
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -8742,19 +8740,23 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// `pane_tabs` turned off while the transcript showed over the left rail: it moved into the
-/// drawer, which the step folded as it should, the transcript kept for the toggle; the check took
-/// that for the rail's selection moved (seed 1981).
+/// `pane_tabs` turned off while the transcript showed over the left rail: the step folded the
+/// drawer it moved into, the rail's selection gone (seed 1981). It stays shown there, as a
+/// conversation leaving its pane does.
 #[test]
-fn pane_tabs_off_folds_the_transcript_kept_for_the_toggle() {
-    replay(&[
+fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
+    let mut m = Model::default();
+    for action in [
         Action::ListenFixture.sent_by(Origin::System),
         Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
         set_features(&["pane_tabs"]).into(),
         Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 1 }.into(),
-        set_features(&[]).sent_by(Origin::System),
-    ])
-    .unwrap();
+    ] {
+        m.update(action);
+    }
+    assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
+    m.update(set_features(&[]).sent_by(Origin::System));
+    assert_eq!((m.listen.shown, m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
 }
 
 /// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
