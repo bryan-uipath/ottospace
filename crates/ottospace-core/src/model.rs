@@ -5029,6 +5029,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod rail;
 pub mod remote;
+pub mod remote_prs;
 pub mod remote_agents;
 pub mod spaces;
 pub mod stacks;

@@ -2,7 +2,6 @@
 //! transport"): each live agent session the app knows, what it does now, as the code city's icons
 //! say it. Pure: the shell serves it.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::Serialize;
 
@@ -86,13 +85,6 @@ impl Model {
         rows.extend(adopted.into_iter().chain(free).map(|(task, s)| self.session_row(task, s)));
         rows.sort_by_key(|row| (row.task.is_none(), row.task));
         rows
-    }
-
-    /// A value that moves when `remote_agents` does: the `agents` topic.
-    pub fn remote_agents_digest(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        serde_json::to_string(&self.remote_agents()).unwrap_or_default().hash(&mut hasher);
-        hasher.finish()
     }
 
     /// A task's conversation: `asking` its question card's form waits (else a card is a permission).
@@ -289,10 +281,11 @@ mod tests {
     fn the_agents_topic_moves_with_a_row_not_with_time() {
         let mut m = task_in_app();
         events(&mut m, vec![Event::TurnStarted, call("r", Station::Shell, "cargo test")]);
-        let before = m.remote_agents_digest();
+        let topic = |m: &Model| m.remote_digest().into_iter().find(|(topic, _)| topic == "agents").map(|(_, v)| v);
+        let before = topic(&m);
         m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
-        assert_eq!(m.remote_agents_digest(), before, "a minute passed, nothing else");
+        assert_eq!(topic(&m), before, "a minute passed, nothing else");
         events(&mut m, vec![Event::ToolEnd { id: "r".into(), failed: false, output: None }]);
-        assert_ne!(m.remote_agents_digest(), before);
+        assert_ne!(topic(&m), before);
     }
 }

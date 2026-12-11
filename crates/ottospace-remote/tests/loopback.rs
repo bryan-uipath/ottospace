@@ -27,6 +27,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Machine => Reply::Json(200, json!({ "grants": { "read": true, "answer": true, "control": true } })),
         Ask::Tasks => Reply::Json(200, json!({ "tasks": [{ "id": 1, "version": shell.tasks }] })),
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
+        Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
         Ask::Agents => Reply::Json(200, json!({ "agents": [{ "task": 1, "state": "working" }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
@@ -37,6 +38,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
 }
@@ -84,6 +86,7 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
     for (path, key) in [
         ("tasks", "tasks"),
         ("cards", "cards"),
+        ("prs", "repos"),
         ("agents", "agents"),
         ("tasks/1/conversation", "entries"),
         ("tasks/1/workspace", "panes"),
@@ -244,6 +247,13 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+#[test]
+fn status_is_a_read_stamped_like_the_rest() {
+    let (_server, client, _) = start();
+    assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
+    assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
 }
 
 /// `request` as it is written, and the reply's status line.

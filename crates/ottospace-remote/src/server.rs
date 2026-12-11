@@ -24,10 +24,13 @@ pub enum Ask {
     Machine,
     Tasks,
     Cards,
+    /// Each listed repository's pull requests, as the model holds them.
+    Prs,
     Agents,
     Conversation(u32),
     Workspace(u32),
     Terminal(u32),
+    Status,
     /// A question card's answers: each question's options, by index. `run`: which run of its
     /// agent asked it (a ticket is counted again in each).
     Answer {
@@ -397,10 +400,12 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         }
         Route::Tasks => read(Ask::Tasks),
         Route::Cards => read(Ask::Cards),
+        Route::Prs => read(Ask::Prs),
         Route::Agents => read(Ask::Agents),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::Workspace(task) => read(Ask::Workspace(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),
+        Route::Status => read(Ask::Status),
         Route::Changes { since, wait_ms, epoch } => changes(since, wait_ms, epoch, shared),
         Route::Answer { task } => match json.as_ref().and_then(|v| answer(task, v)) {
             Some(ask) => read(ask),
