@@ -591,8 +591,10 @@ custom headers.
   with those routes. **No confused deputy**: the router sees other tasks' titles and could be
   steered by one, so a `message` is applied only to the task the device named as looked at
   (`context.task`); to any other (or with none named) it is a proposal (`did: "none"` with the
-  decision), the device's to confirm and send. A message's text is always the user's own words,
-  never the router's. **Caps**: a device with neither `answer` nor `start` is `403` before its
+  decision), the device's to confirm and send. A message's text, and a new task's, is always the user's own
+  words, never the router's: it picks a new task's title, repository, agent and priority, and a
+  title with a tag in it is refused (the line's last tag would outrank the checked field). The
+  reply's `text` passes the replies' gate, as the decision does. **Caps**: a device with neither `answer` nor `start` is `403` before its
   clip is heard or the router runs, `propose` too; one router at a time, another `say` `503` at
   once, never queued; a call the device has stopped waiting for (40 s) runs no router. Neither
   words nor answer are logged. `POST say` only,

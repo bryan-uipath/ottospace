@@ -300,14 +300,14 @@ The decision, by `do`:
 | `do` | Fields | Meaning |
 |---|---|---|
 | `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, never the router's. Applied only when `task` is `context.task`; any other is a proposal (`did: "none"`) for the device to confirm |
-| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start` |
+| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start`. `text` is the user's words, never the router's: it picks the title, repository, agent and priority. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
 | `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
 
 The reply:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `text` | string | The words, so the device keeps them |
+| `text` | string | The words, so the device keeps them: a pass or the token in them hidden (`[hidden]`), as in every reply; a message is sent as said |
 | `did` | string | `message`, `new_task` or `none`. Absent with `propose` |
 | `task` | number or null | The task messaged or made. Absent with `propose` |
 | `created` | bool | A new task. Absent with `propose` |
@@ -318,7 +318,7 @@ The reply:
 
 `403` the decision needs a grant the device lacks; a route's own refusal as it is carried out
 (`404`, `409`, `422`) is that route's status. Both have `decision` and `text` beside `error`. `503`:
-the router failed or took over 40 s, `text` beside `error`; nothing done.
+the router failed, `text` beside `error`; or it took over 40 s, `error` alone. Nothing done.
 
 ## Changes
 
