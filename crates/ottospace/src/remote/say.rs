@@ -45,11 +45,11 @@ impl Workspace {
     pub(super) fn remote_say(&mut self, call: Call, window: &Window, cx: &mut Context<Self>) {
         let grants = self.remote.grants();
         if !grants.answer && !grants.start {
-            return drop(call.reply.send(Reply::Json(403, json!({ "error": "this device may not say" }))));
+            return self.remote.answer(&call.reply, Reply::Json(403, json!({ "error": "this device may not say" })));
         }
         if ROUTING.compare_exchange(false, true, SeqCst, SeqCst).is_err() {
             let busy = json!({ "error": "the router is busy with another say: send it again" });
-            return drop(call.reply.send(Reply::Json(503, busy)));
+            return self.remote.answer(&call.reply, Reply::Json(503, busy));
         }
         let routing = Routing;
         // The device stops waiting then; a router started later would answer no one.

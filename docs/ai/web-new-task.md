@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211). Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211). Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.

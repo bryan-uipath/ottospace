@@ -2995,6 +2995,89 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Remote devices read pull requests as the Repos section last read them (a stand-in gh): never
+/// read for the device; a repository unread says so; the feed's `prs` moves on a read.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-remote-prs-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    git(&app, &["worktree", "add", "-q", "-b", "fix/zoom", root.join("repos/app-zoom").to_str().unwrap()]);
+    let root = root.canonicalize().unwrap();
+    let head = json!({"headRefName": "fix/zoom", "headRepository": {"name": "app"},
+        "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false});
+    let mut open = json!({"number": 7, "title": "Fix the zoom", "isDraft": false, "baseRefName": "main",
+        "statusCheckRollup": [{"name": "ci", "status": "IN_PROGRESS"}], "url": "https://github.com/o/app/pull/7"});
+    open.as_object_mut().unwrap().extend(head.as_object().unwrap().clone());
+    let mut merged = json!({"number": 3, "state": "MERGED"});
+    merged.as_object_mut().unwrap().extend(head.as_object().unwrap().clone());
+    std::fs::write(root.join("open.json"), json!([open]).to_string()).unwrap();
+    std::fs::write(root.join("head.json"), json!([merged]).to_string()).unwrap();
+    // The stand-in gh: logged in; a branch's read lists the merged one, else the open list.
+    let gh = root.join("gh");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\n[ \"$1\" = auth ] && exit 0\ncase \"$*\" in *--head*) cat '{head}';; \
+         *) cat '{open}';; esac\n",
+        log = root.join("gh.argv").display(),
+        head = root.join("head.json").display(),
+        open = root.join("open.json").display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"repos": [root.join("repos/app")], "restore_layout": false, "features": {"remote": true},
+        "remote": {"port": port}});
+    let home = user_folder("remote-prs", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("remote-prs", &env);
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+
+    // Unread: said so, and the device's read ran no gh.
+    let (status, prs) = device.get("prs").unwrap();
+    assert_eq!((status, &prs["repos"]), (200, &json!([{"name": "app", "read": false, "prs": []}])), "{prs}");
+    assert!(!root.join("gh.argv").exists(), "a device's read ran gh");
+    otto.call(json!({"cmd": "task_new", "line": "zoom >app-zoom"}));
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+
+    // The user opens Repos: read there, then the device sees it, linked to its worktree and task.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let read = otto.wait_for("the pull requests read", |_| {
+        let (_, prs) = device.get("prs").ok()?;
+        (prs["repos"][0]["read"] == true).then_some(prs)
+    });
+    eprintln!("GET prs → {read}");
+    let rows = &read["repos"][0]["prs"];
+    assert_eq!(
+        rows[0],
+        json!({"number": 7, "title": "Fix the zoom", "state": "open", "draft": false, "branch": "fix/zoom",
+            "base": "main", "checks": "pending", "worktree": "app-zoom", "task": 1,
+            "url": "https://github.com/o/app/pull/7"}),
+        "{read}"
+    );
+    assert_eq!(
+        (&rows[1]["number"], &rows[1]["state"], &rows[1]["checks"]),
+        (&json!(3), &json!("merged"), &Value::Null)
+    );
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("prs")), "{changes}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
 /// and Edit as new task puts the line back in the box. Not before a start failed.
 #[test]
@@ -3267,6 +3350,49 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A remote device reads the status roll-up: the bar's counts, the cards waiting and the Mac's
+/// load (made up: a test run samples none). The `status` topic moves with the counts, not by itself.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
+    use ottospace_remote::client::Client;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"restore_layout": false, "features": {"remote": true}, "remote": {"port": port}});
+    let home = user_folder("remote-status", &settings.to_string());
+    let usage = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
+    let otto = Otto::launch_with(
+        "remote-status",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SYSTEM_USAGE", usage)],
+    );
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let get = |path: &str| device.get(path).unwrap();
+
+    let (status, idle) = get("status");
+    assert_eq!(status, 200, "{idle}");
+    assert_eq!(
+        (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),
+        (&json!(0), &json!(0), &json!(0), &json!(0)),
+        "{idle}"
+    );
+    let load = json!({"cpu": 23, "gpu": 8, "memory": 61, "disk": {"free": 412000000000u64, "total": 994000000000u64}});
+    assert_eq!(idle["usage"], load, "{idle}");
+    assert_eq!(device.post("status", &json!({})).unwrap().0, 405);
+
+    let seq = get("changes?since=0").1["seq"].as_u64().unwrap();
+
+    // A task that needs the user: the topic moves, the count with it.
+    otto.call(json!({"cmd": "task_add", "title": "fix the login", "state": "needs_you"}));
+    let (_, moved) = get(&format!("changes?since={seq}&wait=10000"));
+    assert!(moved["changed"].as_array().unwrap().contains(&json!("status")), "{moved}");
+    let (_, after) = get("status");
+    assert_eq!(after["needs_you"], 1, "{after}");
+    assert!(!after.to_string().contains("fix the login"), "counts only: {after}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
 /// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
 /// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or
@@ -3459,6 +3585,147 @@ esac
     let told = std::fs::read_to_string(&given).unwrap();
     assert!(told.contains("untrusted content") && told.contains("<note>the red one</note>"), "{told}");
     assert!(told.contains(&format!("looking at: task {task}")), "{told}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Remote devices see who is at work (`GET agents`): a task's agent, its turn over, waits for the
+/// user; a `claude` in a terminal of the user's own (a made-up session file) works, no task's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_sees_each_agent_at_work() {
+    use ottospace_remote::client::Client;
+    let (root, _record, env) = native_setup("remote-agents", &[("turn1.jsonl", said("On it."))], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // A session no task has, busy in `app`: running `cargo test`.
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let claude = root.join("sessions/claude");
+    let id = "66666666-6666-4666-8666-666666666666";
+    let project = claude.join("projects").join(ottospace_sessions::claude::slug(&app));
+    std::fs::create_dir_all(&project).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": app, "sessionId": id});
+    let bash = json!({"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": "cargo test"}});
+    let call = json!({"type": "assistant", "message": {"id": "msg_1", "model": "claude-haiku-5-5", "content": [bash]},
+        "timestamp": "2026-11-13T09:00:01.000Z", "cwd": app, "sessionId": id});
+    std::fs::write(project.join(format!("{id}.jsonl")), format!("{user}\n{call}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let otto = launch_env("remote-agents", &env);
+    // Sessions are read while the Tasks section is open.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let agents = |device: &Client| device.get("agents").unwrap().1["agents"].as_array().cloned().unwrap_or_default();
+
+    let session = otto.wait_for("the terminal session", |_| agents(&device).into_iter().find(|a| a["task"].is_null()));
+    assert_eq!(
+        (&session["session"], &session["runner"], &session["state"], &session["station"]),
+        (&json!(id), &json!("claude"), &json!("working"), &json!("shell")),
+        "{session}"
+    );
+    assert!(session.get("waits_for").is_none(), "{session}");
+
+    // A task's agent: once its turn ends it waits, the next prompt the user's; the feed says so.
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    let row = otto.wait_for("the task's agent waiting", |_| {
+        agents(&device).into_iter().find(|a| a["task"] == task && a["state"] == "waiting")
+    });
+    assert_eq!((&row["runner"], &row["waits_for"], &row["station"]), (&json!("claude"), &json!("turn"), &Value::Null));
+    assert_eq!(row["subagents"], json!({"count": 0, "stations": []}), "{row}");
+    let list = agents(&device);
+    assert_eq!(list.first().map(|a| &a["task"]), Some(&json!(task)), "tasks' first: {list:?}");
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("agents")), "{changes}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Remote devices read a task's brief: its summarized name, then its brief on its way, then read,
+/// its needs line with it, the feed saying `brief/<task>`. Reading never asks the summarizer.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130009""#;
+    const PR: &str = "https://github.com/made-up/app/pull/12";
+    let reply = format!("Done with the made-up fix in {PR}. Shall I merge it, or wait for review?");
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{reply}"}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("remote-brief", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    settings["remote"] = json!({"port": port});
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // Stand-ins: a name for a title; a brief, once `go` is there (30 s at most), each call kept.
+    let (given, name, brief, go) = (root.join("given"), root.join("name"), root.join("brief"), root.join("go"));
+    std::fs::write(&name, "#!/bin/sh\ncat > /dev/null\necho 'Login drops session'\n").unwrap();
+    let answer = format!(
+        r##"{{"status":"Made-up fix done","next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{{"kind":"pr","ref":"#12","url":"{PR}"}}]}}"##
+    );
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\ni=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\necho '{answer}'\n",
+        given.display(),
+        go.display()
+    );
+    std::fs::write(&brief, body).unwrap();
+    for program in [&name, &brief] {
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.push(("OTTOSPACE_FEATURES".into(), "remote,task_names,task_summaries".into()));
+    env.push(("OTTOSPACE_SUMMARIZE".into(), name.to_str().unwrap().into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("remote-brief", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "find why the made-up login form drops its session >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let read = || device.get("tasks/1/brief").unwrap();
+    let row = || device.get("tasks").unwrap().1["tasks"][0].clone();
+
+    // Named once its row shows; no reply yet: no line, no brief.
+    let named = otto.wait_for("the name", |_| Some(read()).filter(|(_, b)| b["name"] == "Login drops session"));
+    assert_eq!((named.0, &named.1["needs"], &named.1["summary"]), (200, &Value::Null, &Value::Null), "{}", named.1);
+    // Its reply: the brief on its way.
+    otto.start_task(1);
+    let (_, pending) =
+        otto.wait_for("the brief on its way", |_| Some(read()).filter(|(_, b)| b["summary"]["state"] == "pending"));
+    assert_eq!((&pending["summary"]["brief"], &pending["needs"]), (&Value::Null, &Value::Null), "{pending}");
+    assert_eq!(row()["needs"], false);
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    std::fs::write(&go, "").unwrap();
+    let (_, ready) = otto.wait_for("the brief", |_| Some(read()).filter(|(_, b)| b["summary"]["state"] == "ready"));
+    println!("GET tasks/1/brief\n{ready}");
+    assert_eq!(ready["needs"], "Choose: merge #12 or wait", "{ready}");
+    let summary = &ready["summary"];
+    assert_eq!((&summary["stale"], &summary["brief"]["status"]), (&json!(false), &json!("Made-up fix done")));
+    assert_eq!(summary["brief"]["artifacts"], json!([{"kind": "pr", "label": "#12", "url": PR}]));
+    assert!(summary["age_ms"].is_u64(), "{summary}");
+    assert_eq!(row()["needs"], true);
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("brief/1")), "{changes}");
+    // Read again and again: asked once, by the reply alone.
+    for _ in 0..3 {
+        read();
+    }
+    assert_eq!(std::fs::read_to_string(&given).unwrap().matches("<task>").count(), 1);
+    assert_eq!(device.get("tasks/999/brief").unwrap().0, 404);
+    assert_eq!(device.post("tasks/1/brief", &json!({})).unwrap().0, 405);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -15666,6 +15933,50 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     otto.user_click(at(reload, 0.5, 0.5));
     otto.wait_for("the page again", |o| talk_stop(o).is_none().then_some(()));
     otto.wait_for("the page loaded again", ready);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The new-task box as a page (`web_conversation`, design C, `docs/ai/web-new-task.md`): ⌘N's box
+/// over a pane is the page once it painted, the user's keys typing into its field; WHERE's options
+/// are its readout's, one click each (no repository, then the repository); Start starts it. A
+/// client's click picks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_page_types_picks_and_starts() {
+    let Some(bin) = web_bin() else { return };
+    let (root, _record, mut env) = native_setup("task-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "task-box-page", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
+    otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
+    let typed = otto.user_key("f i x space i t");
+    assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
+    assert_eq!(page(&otto)["foot"]["draft"], true);
+    // WHERE: app, then no repository. A client's click picks nothing.
+    let rects = otto.wait_for("the readout drawn", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["compose_rects"].get("read:>:1").map(|_| state["compose_rects"].clone())
+    });
+    let dir = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_plan"]["dir"].clone();
+    let app = |o: &Otto| dir(o).as_str().is_some_and(|d| d.contains("app"));
+    otto.user_click(at(rect(&rects["read:>:0"]), 0.5, 0.5));
+    otto.wait_for("app", |o| app(o).then_some(()));
+    let none = at(rect(&rects["read:>:1"]), 0.5, 0.5);
+    otto.click(none, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app(&otto), "a client's click: {}", dir(&otto));
+    otto.user_click(none);
+    otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
+    // Start: the task begins, the box gone.
+    let start = otto
+        .wait_for("Start drawn", |o| o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-start").cloned());
+    otto.user_click(at(rect(&start), 0.5, 0.5));
+    otto.wait_for("the box closed", |o| (o.call(json!({"cmd": "state"}))["mode"] != "compose").then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

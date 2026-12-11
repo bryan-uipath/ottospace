@@ -10,8 +10,12 @@ that adds an entity adds its section here, in the same pull request.
 Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
+      ├─ Brief           (1: its summarized name, needs line and brief; fields null until summarized)
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
+Status                   (counts only: the status bar's agents, the cards, the Mac's load)
+Repository ── PullRequest ── worktree, Task   (where the app links them)
+Agent ── Task?           (a live session: a task's, or none's)
 ```
 
 - Every path starts `/v1/<token>/`. Every JSON reply adds `seq` and `epoch` (see Changes).
@@ -50,6 +54,7 @@ Repository               (a name only: what a new task's `repo` takes)
 | `runner` | string or null | `claude`, `codex`: who runs or would run it |
 | `doing` | string or null | What its agent does now: the call it waits on, `Working`, or null while no turn runs |
 | `card` | number or null | The ticket of the card it waits on |
+| `needs` | bool | A needs line shows: its words are in its Brief |
 
 Writes:
 
@@ -69,6 +74,29 @@ Writes:
 
 `GET tasks` → `repos`: the names of the listed repositories, nothing else. Moves the `tasks` topic.
 
+## Pull request
+
+`GET prs` → `repos`, the listed repositories in the Repos section's order, each `name` (as
+`GET tasks` gives it in `repos`), `read` and `prs[]`. Topic: `prs`. Only what the app last read
+for itself (`gh`): the device's read runs nothing, and asks for no new read. `read` false: the app
+holds no read of it (not read yet, the last read failed, or `repos_prs` is off), and `prs` is
+empty, not "none". Nothing about the default branch's checks is held, so none is given.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `number` | number | |
+| `title` | string or null | Cleaned to one line, 200 characters at most. Null for a merged or closed one |
+| `state` | string | `open`, `merged`, `closed` |
+| `draft` | bool | |
+| `branch` | string or null | Its head branch |
+| `base` | string or null | The branch it merges into. Null for a merged or closed one |
+| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null for a merged or closed one: not read |
+| `worktree` | string or null | The checkout its branch is, by the name `repos` gives |
+| `task` | number or null | The live task working in that checkout |
+| `url` | string or null | Only a plain `https://github.com/<owner>/<repo>/pull/<n>` |
+
+Open ones come first, in gh's order; then a worktree's merged and closed ones, newest first.
+
 ## Card
 
 `GET cards` → `cards`, in ⌘J's order. Topic: `cards`. A card is one ask of one task's agent; it is
@@ -87,6 +115,38 @@ Write: `POST cards/<task>/answer` `{"ticket", "run", "answers": [[0], [1, 2]]}` 
 `{"answered": true}`: each question's picked options, by index. `400` without `run`; `409` if the
 ticket and run are no longer the task's ask; `422` if the answers do not fit. An answer to the card
 on show in Decisions leaves it on show until the person's next step.
+
+## Agent
+
+`GET agents` → `agents`: each live agent session the Mac knows, what it does now (the code city's
+icon, in words). Topic: `agents`. First the tasks' (by task), then those no task has. A task's
+conversation is listed while its process runs, or ended while its task is open; a session read
+from its file while it runs. One row a session: an ended conversation gives way to its session
+running in a terminal. A hidden session is not listed.
+
+What it does not say (the city's limits, kept):
+- A session read from its file is one the app's lists read: in a listed repository. Another
+  folder's is not listed.
+- A session no task has says `mood` and `context` only while a code city on the Mac follows it.
+- `file` is the running call's label as the city reads it: with calls side by side, the last one
+  touched; a call with no path (a search), its tool's name.
+- A session's file read just before its process ended says `working` until the file ages.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number or null | Its task; null: a session no task has (a `claude` the user runs in a terminal) |
+| `session` | string or null | Its runner's id for the session, once known |
+| `runner` | string or null | `claude`, `codex` |
+| `model` | string or null | As its runner names it |
+| `state` | string | `working`, `waiting` (a failed turn too: the next is the user's), `ended` |
+| `waits_for` | string | Only while `waiting`: `permission`, `question`, `input`, `turn` (its turn ended: the next prompt is the user's) |
+| `station` | string or null | Where its running call goes: `you`, `model`, `memory`, `files`, `shell`, `network`, `mcp`, `apps`, `agents`, `skills`, `hooks`, `other` |
+| `file` | string or null | The file its running call is at: its path's last two parts (`src/main.rs`) |
+| `mood` | string or null | Between calls, while its turn runs: `thinking`, `talking` (its reply streams), `sent` (a message just sent to it) |
+| `subagents.count` | number | The sub-agents it runs now |
+| `subagents.stations[]` | string or null | Each one known's station, as `station` |
+| `context` | number or null | The share of its context window used, two places |
+| `context_level` | string or null | `calm`, `amber` (from 70%), `red` (from 90%) |
 
 ## Conversation
 
@@ -113,6 +173,24 @@ An entry, by `kind`:
 | `tools` | `title`, `calls`, `running`, `failed`: a run of calls as one row |
 | `note` | `text` |
 | `notice` | `notice` |
+
+## Brief
+
+`GET tasks/<id>/brief`. Topic: `brief/<task>` (not its `age_ms`), for a task in the inbox: any other
+task's brief (a snoozed one's) is read, with no topic. What the summarizer said, as the
+app holds it: the read never asks it. Unknown task: `404`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task`, `title` | | The task and its title as typed |
+| `name` | string or null | A few words for a long title (`task_names` flag). Null: not named |
+| `needs` | string or null | What its agent's last reply needs from the user, one line, while it needs you |
+| `summary` | object or null | Its brief's row (`task_summaries` flag), while it needs you for a reply |
+| `summary.state` | string | `pending` (asked, or about to be), `ready`, `failed` (none will come) |
+| `summary.brief` | object or null | `status`, `next`, `needs_you` (string or null), `artifacts[]`, `reply` (string or null), `choices[]`, `recommended` (number or null). While `pending`, the previous reply's, if any |
+| `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, or a stale brief: shown as text) |
+| `summary.stale` | bool | `brief` is the previous reply's; the next is on its way |
+| `summary.age_ms` | number or null | How long ago `brief` was read, at this reply |
 
 ## Workspace, pane, tab
 
@@ -146,6 +224,21 @@ a task's workspace; any other pane is `404`.
 Write: `POST terminals/<pane>/input` `{"text"}` (`control`) → `{"typed": true}`. It leaves the
 Mac's scroll position and the command a workspace offered there as they are.
 
+## Status
+
+`GET status`. Topic: `status`. A roll-up for a wrist or a HUD: counts only, no title or name.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal |
+| `in_terminal` | number | Of `working`, those in a terminal, no task's |
+| `needs_you` | number | Tasks and terminal sessions waiting on the user, snoozed ones left out |
+| `cards` | number | The cards `GET cards` lists |
+| `usage` | object or null | The Mac's load as the status bar holds it; null while none is read |
+| `usage.cpu`, `usage.gpu`, `usage.memory` | number or null | Percent used, whole; null: not read |
+| `usage.disk` | object or null | The startup disk: `free` (bytes free for important use) and `total` (bytes) |
+
+The topic moves with the counts alone, never the load: read `usage` when it moves, or on a timer.
 ## Say
 
 `POST say`, or `POST say?propose=1`. What the user said, with what they looked at; a router on the
@@ -202,7 +295,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.
