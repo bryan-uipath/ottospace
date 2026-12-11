@@ -9536,7 +9536,7 @@ Open the conversation (⌘⇧R)"
                 .child(mark(&self.marks, Mark::Space(place)))
                 .children(heard)
                 // As the header, where its work is comes first: a long title gives way, not the repository.
-                .children(on.then(|| context.take()).flatten())
+                .children(if on { std::mem::take(&mut context) } else { Vec::new() })
                 .children(lead)
                 .children((!small || renaming).then(|| match if renaming { field.take() } else { None } {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
@@ -9731,27 +9731,29 @@ Open the conversation (⌘⇧R)"
         }
     }
 
-    /// The header's context (`pane_tabs`): after the title, its checkout, repository › worktree,
-    /// quiet, whole on hover; and, for the right, its pull request.
-    fn header_where(&self, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
-        let Some(checkout) = self.header_checkout() else { return (None, None) };
+    /// The header's context (`pane_tabs`): its checkout, repository › worktree, whole on hover;
+    /// and, for the right, its pull request.
+    fn header_where(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<AnyElement>) {
+        let Some(checkout) = self.header_checkout() else { return (Vec::new(), None) };
         let checkout = checkout.as_str();
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(checkout, home.as_deref());
         let tip: SharedString = place.full.clone().into();
-        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
-        let mut names = [place.repo, place.worktree].into_iter().flatten();
-        let Some(first_name) = names.next() else { return (None, None) };
-        // The repository stands out (its name in full text, a raised chip); the worktree stays quiet.
-        let first = div().px_1p5().rounded_sm().bg(rgb(theme::RAISED)).text_sm().font_weight(FontWeight::SEMIBOLD);
-        // Never cut: the worktree and the title give way first.
-        let first = first.flex_none().text_color(rgb(theme::TEXT)).child(first_name);
-        let parts = std::iter::once(first).chain(names.flat_map(|n| [sep(), cut_text(n)]));
-        let place = div().id("top-where").flex_shrink().flex().items_center().gap_1();
-        let place = place.pr_1().text_xs().text_color(rgb(theme::MUTED)).children(parts);
-        let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
+        let tooltip = move |_: &mut Window, cx: &mut App| AnyView::from(cx.new(|_| Tooltip(tip.clone())));
+        let Some(name) = place.repo else { return (Vec::new(), None) };
+        // The repository stands out (a raised chip) and is never cut: the worktree and the title give way.
+        let repo = div().id("top-where").flex_none().px_1p5().rounded_sm().bg(rgb(theme::RAISED)).text_sm();
+        let repo = repo.font_weight(FontWeight::SEMIBOLD).text_color(rgb(theme::TEXT)).child(name);
+        let mut parts = vec![repo.tooltip(tooltip.clone()).into_any_element()];
+        // The worktree, quiet; its › goes with it.
+        parts.extend(place.worktree.map(|name| {
+            let sep = div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
+            let worktree = div().id("top-where-worktree").flex_shrink().min_w_0().overflow_hidden().flex();
+            let worktree = worktree.items_center().gap_1().pr_1().text_xs().text_color(rgb(theme::MUTED));
+            worktree.child(sep).child(cut_text(name)).tooltip(tooltip).into_any_element()
+        }));
         let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
-        (Some(place.into_any_element()), pr)
+        (parts, pr)
     }
 
     /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
