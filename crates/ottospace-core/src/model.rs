@@ -10657,6 +10657,10 @@ impl Model {
             ('#', None) => self.compose_picked.project = name,
             ('>', _) => {
                 self.compose_picked.no_repo = name.is_none();
+                // "no repository" is the home folder: a folder taken from the dropdown goes too.
+                if name.is_none() {
+                    self.compose_folder = None;
+                }
                 if self.compose_picked.repo != name {
                     self.compose_picked.repo = name;
                     (self.known.paths, self.known_line) = (Vec::new(), None);
@@ -11659,7 +11663,11 @@ impl Model {
         let of = joins.as_ref();
         let away =
             || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(|id| self.put_away(*id)).max();
-        let front = of.and_then(|of| self.front(of)).or_else(away).and_then(|id| self.tasks.get(id));
+        // A task started in no folder ("no repository") is no place to share: the newest one that has one.
+        let placed = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.dir().is_some());
+        let newest = || of.map(|of| self.members(of)).unwrap_or_default().into_iter().filter(placed).max();
+        let front = of.and_then(|of| self.front(of)).or_else(away);
+        let front = front.filter(placed).or_else(newest).or(front).and_then(|id| self.tasks.get(id));
         match front
             .and_then(|task| task.made.as_ref().filter(|made| made.removed && task.repo.as_ref() == Some(&made.path)))
         {
@@ -17725,9 +17733,9 @@ mod tests {
             let row = readout.rows.iter().find(|row| row.mark == '>').expect("WHERE").clone();
             row.options.into_iter().filter(|o| o.lit).map(|o| o.name).collect::<Vec<_>>()
         };
-        // None chosen: the workspace's checkout, its repository lit.
+        // None chosen: the workspace's checkout, lit by its own name (a click on `app` would move it).
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app-2"));
-        assert_eq!(where_lit(&m), [Some("app".to_string())]);
+        assert_eq!(where_lit(&m), [Some("app-2".to_string())]);
         m.update(Action::ComposePick { mark: '>', name: None });
         assert_eq!(m.compose_plan().map(|plan| plan.dir), Some(None));
         assert_eq!(m.compose_choices().map(|c| c.place), Some(None));
@@ -17749,6 +17757,45 @@ mod tests {
         assert_eq!(started_in(&effects, 2).flatten().as_deref(), Some("/code/app-2"));
     }
 
+    /// Review of #910: a task started in no folder is no place to share. In a workspace with no
+    /// default checkout the next task takes the newest one's that has a folder, not the home folder.
+    #[test]
+    fn a_task_in_no_folder_leaves_the_workspaces_place_to_the_next() {
+        let mut m = workspace_of_one_task();
+        m.update(Action::OpenCompose { text: "second".into() });
+        m.update(Action::ComposePick { mark: '>', name: None });
+        assert_eq!(started_in(&m.update(Action::ComposeEnter), 2), Some(None));
+        let effects = join(&mut m, "third");
+        assert_eq!(started_in(&effects, 3).flatten().as_deref(), Some("/code/app"));
+    }
+
+    /// Review of #910: "no repository" is the home folder, so a folder taken from the dropdown goes
+    /// too (its path stays in the line); a routine's line lights the repository it names.
+    #[test]
+    fn no_repository_drops_a_taken_folder_and_a_routine_lights_its_named_repository() {
+        let mut m = composing();
+        keys(&mut m, "plan ~/no");
+        let (text, typing) = (m.compose_line().cloned().unwrap(), Some(("~/".into(), "/Users/me".into())));
+        m.update(Action::SetKnown { line: text, typing, names: None, paths: vec![], entries: vec!["~/notes/".into()] });
+        m.update(Action::ComposeComplete.sent_by(Origin::User));
+        assert_eq!(m.compose_folder(), Some("~/notes/"));
+        m.update(Action::ComposePick { mark: '>', name: None });
+        assert_eq!((m.compose_folder(), m.compose_plan().map(|plan| plan.dir)), (None, Some(None)));
+        assert_eq!(line(&m), "plan ~/notes/");
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: vec![], broken: vec![] });
+        m.update(Action::RoutineNew);
+        let lit = |m: &Model| {
+            let rows = m.compose_readout().expect("readout").rows;
+            rows[0].options.iter().filter(|o| o.lit).map(|o| o.name.clone()).collect::<Vec<_>>()
+        };
+        // In the routines folder: no option is that.
+        assert_eq!(lit(&m), Vec::<Option<String>>::new());
+        m.update(Action::FieldEdit { edit: Edit::Insert("check CI >app".into()) });
+        assert_eq!(lit(&m), [Some("app".to_string())]);
+    }
+
     /// The readout (design C): WHERE, WHO and, once a task has one, PROJECT; at most
     /// `READ_SHOWN` names a row, the lit one always among them, `more` while its list has others.
     #[test]
@@ -17757,7 +17804,10 @@ mod tests {
         let mut m = Model::default();
         let repo =
             |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: ["a", "b", "c", "d", "e"].map(repo).to_vec() });
+        let mut repos = ["a", "b", "c", "d", "e"].map(repo).to_vec();
+        repos[4].worktrees =
+            vec![repos::Worktree { name: "e-2".into(), path: "/code/e-2".into(), branch: None, locked: false }];
+        m.update(Action::SetRepos { repos });
         m.update(Action::OpenCompose { text: "fix it".into() });
         let rows = |m: &Model| m.compose_readout().expect("readout").rows;
         let names = |options: &[ReadOption]| options.iter().map(|o| o.name.clone()).collect::<Vec<_>>();
@@ -17785,6 +17835,17 @@ mod tests {
         assert_eq!((names(&project(&m).options), lit(&project(&m).options)), (vec![some("docs"), None], vec![None]));
         m.update(Action::ComposePick { mark: '#', name: Some("docs".into()) });
         assert_eq!(lit(&project(&m).options), [some("docs")]);
+        // Review of #910: `Docs` and `docs` are two projects, each its own option, lit as typed.
+        m.update(Action::ComposeSubmit { open: false });
+        m.update(Action::TaskFromLine { line: "more #Docs".into(), known: Default::default(), open: false });
+        m.update(Action::OpenCompose { text: "fix".into() });
+        m.update(Action::ComposePick { mark: '#', name: Some("Docs".into()) });
+        let p = project(&m);
+        assert_eq!((names(&p.options), lit(&p.options)), (vec![some("docs"), some("Docs"), None], vec![some("Docs")]));
+        // A worktree typed is lit by its own name, shown in the row's last place.
+        m.update(Action::FieldEdit { edit: Edit::Insert(" >e-2".into()) });
+        let r = rows(&m);
+        assert_eq!(lit(&r[0].options), [some("e-2")]);
         // The quick note has no readout: its project's pill alone.
         m.update(Action::CloseCompose);
         assert!(m.compose_readout().is_none());
