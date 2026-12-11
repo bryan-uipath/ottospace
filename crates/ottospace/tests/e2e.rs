@@ -14697,8 +14697,15 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let newest = |o: &Otto| drawn_by_id(o, "chat-row:1:").last().map(|(id, r)| (num(id), *r));
     // A row newer than `after` drawn last, its foot over the composer: the newest, on show.
     let sticks = |o: &Otto, after: u64| {
-        let (id, row) = o.wait_for("a newer row drawn last", |o| newest(o).filter(|(id, _)| *id > after));
-        let composer = o.control("talk:composer");
+        // Row and composer from one read, the page's: the native drawer under it before its first
+        // paint draws rows too, but no `talk:composer`.
+        let (id, row, composer) = o.wait_for("a newer row drawn last", |o| {
+            let drawn = o.controls();
+            let composer = drawn.iter().find(|(id, _)| id == "talk:composer")?.1;
+            let rows = drawn.iter().filter(|(id, _)| id.starts_with("chat-row:1:"));
+            let (id, row) = rows.map(|(id, r)| (num(id), *r)).max_by_key(|(id, _)| *id)?;
+            (id > after).then_some((id, row, composer))
+        });
         let gap = composer[1] - (row[1] + row[3]);
         assert!((0. ..=120.).contains(&gap), "row {row:?} over the composer {composer:?}: {gap}");
         (id, row)
@@ -14752,8 +14759,11 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
         if mid == Some(true) {
             return heads.last().cloned();
         }
-        wheel(o, if heads.last().is_some_and(|(_, r)| r[1] <= body[1] + 60.) { -40. } else { 40. });
-        std::thread::sleep(Duration::from_millis(150));
+        // On show: toward the band's middle; not on show (above): up a screenful's part. A slow page
+        // gets few wheels in the wait, so each goes far.
+        let to = body[1] + (60. + body[3] / 2.) / 2.;
+        wheel(o, heads.last().map_or(200., |(_, r)| (to - r[1]).clamp(-200., 200.)));
+        std::thread::sleep(Duration::from_millis(300));
         None
     });
     let (id, before) = head;
@@ -14877,7 +14887,12 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     let card = |o: &Otto| Some(page(o)["card"].clone()).filter(Value::is_object);
 
     // Waiting at the first open: the page draws the card and keeps its composer.
-    let first = otto.wait_for("the page's card", |o| card(o).filter(|_| o.control_opt("talk:chat-allow").is_some()));
+    // The page's, shown (its composer): the native drawer under it before its first paint has a card too.
+    let first = otto.wait_for("the page's card", |o| {
+        let drawn: Vec<String> = o.controls().into_iter().map(|(id, _)| id).collect();
+        let shown = ["talk:chat-allow", "talk:composer"].iter().all(|id| drawn.iter().any(|d| d == id));
+        card(o).filter(|c| shown && c["rect"].is_array())
+    });
     assert_eq!((&first["icon"], &first["allowable"], &first["cut"]), (&json!("shell"), &json!(true), &json!(false)));
     assert_eq!((&first["claim"], &first["more"], &first["note"]), (&json!(true), &json!(0), &Value::Null), "{first}");
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
@@ -15376,13 +15391,24 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
     let copied = |o: &Otto| o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string);
     // The replies' ids, by their code blocks: the one that opens with code, then the last.
     let reply_of = |id: &str| id.split(':').nth(2).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-    let mut codes =
-        otto.wait_for("the codes' Copy", |o| Some(drawn_by_id(o, "chat-code-copy:1:")).filter(|c| c.len() == 2));
+    // The page's (`<id>:<n>`), not the native drawer's under it before the page's first paint (`<id>.<n>`).
+    let mut codes = otto.wait_for("the codes' Copy", |o| {
+        let codes = drawn_by_id(o, "chat-code-copy:1:");
+        (codes.len() == 2 && codes.iter().all(|(id, _)| id.split(':').count() == 4)).then_some(codes)
+    });
     codes.sort_by_key(|(id, _)| reply_of(id));
     let (opens, code) = (codes[0].clone(), codes[1].clone());
     let say = reply_of(&code.0).to_string();
+    // Where a control rests: two reads alike (a slow page may still be moving it).
+    let rest = |o: &Otto, id: &str| {
+        o.wait_for(id, |o| {
+            let was = o.control_opt(id)?;
+            std::thread::sleep(Duration::from_millis(200));
+            o.control_opt(id).filter(|now| *now == was)
+        })
+    };
     let click = |id: &str, want: &str| {
-        otto.user_click(at(otto.control(id), 0.5, 0.5));
+        otto.user_click(at(rest(&otto, id), 0.5, 0.5));
         otto.wait_for(id, |o| copied(o).filter(|c| c == want));
     };
     // A client's click reaches no page.
