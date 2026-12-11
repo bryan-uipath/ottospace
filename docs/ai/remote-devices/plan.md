@@ -652,7 +652,7 @@ GET status   (usage null while none is read; a figure not read null)
  "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
  "seq":4,"epoch":"..."}
 
-GET prs   (`read: false`: not read since the app started; `prs` is then empty, not "none")
+GET prs   (`read: false`: the app holds no read of it; `prs` is then empty, not "none")
 {"repos":[{"name":"app","read":true,"prs":[
   {"number":7,"title":"Fix the zoom","state":"open","draft":false,"branch":"fix/zoom","base":"main",
    "checks":"pending","worktree":"app-zoom","task":1,"url":"https://github.com/o/app/pull/7"},
@@ -715,8 +715,9 @@ GET changes?since=3&wait=20000
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
   Mac. A device reads the load when the counts move, or on a timer of its own.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
-- Pull requests are read only while the Repos section is open (or a chat is open on a task in the
-  repository), every 5 minutes, as before: `GET prs` runs no `gh`. Open ones carry title and
+- Pull requests are read when the app wants them for itself, as before: `GET prs` runs no `gh` and
+  asks for no read. `read: false`: the app holds none (not read yet, the last read failed, or
+  `repos_prs` is off). Open ones carry title and
   checks; a worktree's merged and closed ones (its branch's own read) only their state. Nothing
   about the default branch's checks is held, so none is given.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for

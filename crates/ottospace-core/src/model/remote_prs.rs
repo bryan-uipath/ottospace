@@ -2,8 +2,6 @@
 //! last read them (`prs`, the Repos section's read). Only what the model holds: nothing is read
 //! for a device.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use serde::Serialize;
 
 use super::Model;
@@ -15,7 +13,8 @@ use crate::tasks::TaskId;
 pub struct RepoPrs {
     /// As `GET tasks` names it in `repos`.
     pub name: String,
-    /// Read since the app started: else `prs` is empty, not "none".
+    /// The app holds a read of it. False (not read yet, the last read failed, or `repos_prs` is
+    /// off): `prs` is empty, not "none".
     pub read: bool,
     /// Open ones in gh's order, then merged and closed ones (its worktrees' branches'), newest first.
     pub prs: Vec<PrRow>,
@@ -34,7 +33,7 @@ pub struct PrRow {
     pub checks: Option<CheckState>,
     /// The checkout its branch is, as `GET tasks` names it in `repos`.
     pub worktree: Option<String>,
-    /// The live task working in that checkout.
+    /// The task working in that checkout, as its Repos row's badge picks it.
     pub task: Option<TaskId>,
     /// Only a plain `https://github.com/<owner>/<repo>/pull/<n>` (`prs::openable`).
     pub url: Option<String>,
@@ -69,11 +68,17 @@ impl Model {
             };
             // Only a branch read as the one checked out now (`checkout_branch`): none after a switch.
             let now: Vec<&Branch> = branches.iter().filter(|b| self.checkout_branch(&b.path) == Some(*b)).collect();
-            let of_open = |pr: &Pr| now.iter().find(|b| prs::pick(open, b).is_some_and(|p| p.number == pr.number));
-            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr).copied())).collect();
+            // Each checkout's open one, picked once: a feed's every look builds this.
+            let picked: Vec<(u32, &Branch)> =
+                now.iter().filter_map(|b| prs::pick(open, b).map(|pr| (pr.number, *b))).collect();
+            let of_open = |pr: &Pr| picked.iter().find(|(number, _)| *number == pr.number).map(|(_, b)| *b);
+            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr))).collect();
+            // A branch's read gives states alone: an open one it finds past the open list (over
+            // gh's 100) is left out, its draft and checks unread.
+            let shut = |pr: &&Pr| matches!(pr.state.as_deref(), Some("MERGED" | "CLOSED"));
             let mut shut: Vec<PrRow> = (now.iter())
                 .flat_map(|b| b.prs.iter().flatten().filter(|pr| prs::ours(pr, b)).map(move |pr| (pr, *b)))
-                .filter(|(pr, _)| !open.iter().any(|o| o.number == pr.number))
+                .filter(|(pr, _)| shut(pr) && !open.iter().any(|o| o.number == pr.number))
                 .map(|(pr, b)| self.remote_pr(pr, Some(b)))
                 .collect();
             shut.sort_by_key(|row| std::cmp::Reverse(row.number));
@@ -88,7 +93,6 @@ impl Model {
     fn remote_pr(&self, pr: &Pr, branch: Option<&Branch>) -> PrRow {
         let path = branch.map(|b| b.path.as_str());
         let worktree = path.and_then(|path| self.repo_names().find(|(_, p)| *p == path)).map(|(n, _)| n.to_string());
-        let live = |t: &&crate::tasks::Task| !t.dismissed && path.is_some() && self.task_worktree(t.id) == path;
         let state = match pr.state.as_deref() {
             Some("MERGED") => PrState::Merged,
             Some("CLOSED") => PrState::Closed,
@@ -101,29 +105,20 @@ impl Model {
             Checks::Running => CheckState::Pending,
             Checks::None => CheckState::None,
         });
-        let title = pr
-            .title
-            .as_deref()
-            .map(|t| crate::ax::truncate(crate::transcript::clean(t).replace('\n', " ").trim(), TITLE));
+        // Other people's text, a fork's branch name too: cleaned, one line, cut.
+        let shown = |text: &Option<String>| text.as_deref().map(|t| prs::shown(t, TITLE));
         PrRow {
             number: pr.number,
-            title,
+            title: shown(&pr.title),
             state,
             draft: pr.is_draft,
-            branch: pr.head_ref_name.clone(),
-            base: pr.base_ref_name.clone(),
+            branch: shown(&pr.head_ref_name),
+            base: shown(&pr.base_ref_name),
             checks: checks.or((state == PrState::Open).then_some(CheckState::None)),
             worktree,
-            task: self.tasks.list.iter().find(live).map(|t| t.id),
+            task: path.and_then(|path| self.repo_task(path)),
             url: pr.link().map(str::to_string),
         }
-    }
-
-    /// The change feed's `prs` topic: a value that moves when `remote_prs` does.
-    pub(super) fn remote_prs_topic(&self) -> (String, u64) {
-        let mut hasher = DefaultHasher::new();
-        serde_json::to_string(&self.remote_prs()).unwrap_or_default().hash(&mut hasher);
-        ("prs".into(), hasher.finish())
     }
 }
 
@@ -254,17 +249,46 @@ mod tests {
     #[test]
     fn the_topic_moves_when_a_read_changes_what_a_device_sees() {
         let mut m = listed();
-        let before = m.remote_prs_topic();
-        assert_eq!(before.0, "prs");
-        assert_eq!(m.remote_prs_topic(), before);
+        let topic = |m: &Model| m.remote_digest().into_iter().find(|(topic, _)| topic == "prs").map(|(_, v)| v);
+        let before = topic(&m);
+        assert!(before.is_some());
+        assert_eq!(topic(&m), before);
         let branches = vec![branch("/code/app-zoom", "fix/zoom", None)];
         let open = Pr { status_check_rollup: Some(vec![check("SUCCESS")]), ..pr(7, "fix/zoom", "o") };
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![open.clone()], branches: branches.clone() });
-        let read = m.remote_prs_topic();
+        let read = topic(&m);
         assert_ne!(read, before);
         // Its checks fail: moved again.
         let failing = Pr { status_check_rollup: Some(vec![check("FAILURE")]), ..open };
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![failing], branches });
-        assert_ne!(m.remote_prs_topic(), read);
+        assert_ne!(topic(&m), read);
+    }
+
+    #[test]
+    fn an_open_one_only_its_branch_read_found_is_left_out_and_a_forks_names_are_cleaned() {
+        let mut m = listed();
+        // Past the open list (over gh's 100): the branch's read has its state alone.
+        let past = Pr { state: Some("OPEN".into()), ..pr(2, "old", "o") };
+        let forked = Pr { base_ref_name: Some("ma\u{1b}[31min".into()), ..pr(8, "fix/\u{202e}gnp\nx", "mallory") };
+        let branches = vec![branch("/code/app-old", "old", Some(vec![past]))];
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![forked], branches }.sent_by(Origin::System));
+        let rows = &m.remote_prs()[0].prs;
+        assert_eq!(rows.iter().map(|r| r.number).collect::<Vec<_>>(), [8]);
+        let shown = prs::shown("fix/\u{202e}gnp\nx", TITLE);
+        assert_eq!((rows[0].branch.as_deref(), rows[0].base.as_deref()), (Some(shown.as_str()), Some("main")));
+        assert!(!shown.contains('\n'));
+    }
+
+    #[test]
+    fn a_checkouts_task_is_the_one_its_repos_row_shows() {
+        let mut m = listed();
+        for line in ["zoom >app-zoom", "zoom again >app-zoom"] {
+            m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: false });
+        }
+        let branches = vec![branch("/code/app-zoom", "fix/zoom", None)];
+        let set = Action::SetPrs { repo: "/code/app".into(), prs: vec![pr(7, "fix/zoom", "o")], branches };
+        m.update(set.sent_by(Origin::System));
+        assert_eq!(m.remote_prs()[0].prs[0].task, m.repo_task("/code/app-zoom"));
+        assert_eq!(m.repo_task("/code/app-zoom"), Some(2));
     }
 }

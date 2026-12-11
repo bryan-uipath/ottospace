@@ -73,9 +73,9 @@ Writes:
 
 `GET prs` → `repos`, the listed repositories in the Repos section's order, each `name` (as
 `GET tasks` gives it in `repos`), `read` and `prs[]`. Topic: `prs`. Only what the app last read
-for its Repos section (`gh`, while that section is open): the device's read runs nothing. `read`
-false: not read since the app started, and `prs` is empty, not "none". Nothing about the default
-branch's checks is held, so none is given.
+for itself (`gh`): the device's read runs nothing, and asks for no new read. `read` false: the app
+holds no read of it (not read yet, the last read failed, or `repos_prs` is off), and `prs` is
+empty, not "none". Nothing about the default branch's checks is held, so none is given.
 
 | Field | Type | Meaning |
 |---|---|---|

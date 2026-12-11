@@ -416,7 +416,7 @@ impl Model {
             ("tasks".to_string(), hash(&(self.remote_tasks(), self.remote_repos()))),
             ("cards".into(), hash(&cards)),
             ("status".into(), self.remote_status_topic(cards.len())),
-            self.remote_prs_topic(),
+            ("prs".into(), hash(&self.remote_prs())),
         ];
         for (_, task) in self.task_inbox() {
             let chat = self.chat(&Subject::Task(task.id)).map(|chat| {
