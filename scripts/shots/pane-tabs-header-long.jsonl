@@ -1,0 +1,11 @@
+# The header with a long task title: the title gives way, the repository stays whole.
+# The repos-prs fixture: a stand-in gh, made-up repositories.
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"cmd":"task_new","line":"Rework zoom and pan so very large boards stay smooth while many people edit them at once, and the minimap follows the viewport >canvas-app-3"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"header"}

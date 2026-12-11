@@ -9535,6 +9535,8 @@ Open the conversation (⌘⇧R)"
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
                 .child(mark(&self.marks, Mark::Space(place)))
                 .children(heard)
+                // As the header, where its work is comes first: a long title gives way, not the repository.
+                .children(on.then(|| context.take()).flatten())
                 .children(lead)
                 .children((!small || renaming).then(|| match if renaming { field.take() } else { None } {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
@@ -9543,7 +9545,6 @@ Open the conversation (⌘⇧R)"
                         if header { name.flex_initial().min_w_0() } else { name.flex_1() }
                     }
                 }))
-                .children(on.then(|| context.take()).flatten())
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9743,10 +9744,11 @@ Open the conversation (⌘⇧R)"
         let Some(first_name) = names.next() else { return (None, None) };
         // The repository stands out (its name in full text, a raised chip); the worktree stays quiet.
         let first = div().px_1p5().rounded_sm().bg(rgb(theme::RAISED)).text_sm().font_weight(FontWeight::SEMIBOLD);
-        let first = first.text_color(rgb(theme::TEXT)).child(first_name);
-        let parts = std::iter::once(first).chain(names.flat_map(|n| [sep(), div().child(n)]));
-        let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
-        let place = place.pl_3().text_xs().text_color(rgb(theme::MUTED)).children(parts);
+        // Never cut: the worktree and the title give way first.
+        let first = first.flex_none().text_color(rgb(theme::TEXT)).child(first_name);
+        let parts = std::iter::once(first).chain(names.flat_map(|n| [sep(), cut_text(n)]));
+        let place = div().id("top-where").flex_shrink().flex().items_center().gap_1();
+        let place = place.pr_1().text_xs().text_color(rgb(theme::MUTED)).children(parts);
         let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
         let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (Some(place.into_any_element()), pr)
