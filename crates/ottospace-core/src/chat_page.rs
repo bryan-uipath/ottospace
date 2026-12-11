@@ -1358,10 +1358,11 @@ pub enum Ask {
     Menu(usize),
     /// The new-task box (`TaskBox`): its closed line's click opens it.
     Open,
-    /// Option `n` of the readout's row `mark`, as drawn: `ComposePick`.
+    /// Row `mark`'s option `name` (`None`: its none), one on show: `ComposePick`. By name, not
+    /// place: the row may change under a click.
     Pick {
         mark: char,
-        n: usize,
+        name: Option<String>,
     },
     /// Row `mark`'s `more ▾`: its picker's list.
     More(char),
@@ -1802,13 +1803,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if name == "dictate-mic" {
                     return foot.and_then(|foot| foot.mic).map(|_| ());
                 }
-                if let Some((foot, task)) = foot.and_then(|foot| Some((foot, foot.task.as_ref()?))) {
-                    return box_control(foot, task, name).then_some(());
-                }
                 // An image chip's ×, by its place, as the native one's (`image_chips`).
                 if let Some(n) = name.strip_prefix("talk-image:") {
                     let n: usize = n.parse().ok()?;
                     return foot.filter(|foot| n < foot.images.len()).map(|_| ());
+                }
+                if let Some((foot, task)) = foot.and_then(|foot| Some((foot, foot.task.as_ref()?))) {
+                    return box_control(foot, task, name).then_some(());
                 }
                 // A message's image, by its row and place: `chat-image:<key>:<id>:<n>`.
                 if let Some(rest) = name.strip_prefix("chat-image:") {
@@ -1904,8 +1905,12 @@ fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
         "open" if task.idle => Ok(Ask::Open),
         "pick" => {
             let row = row()?;
-            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < row.options.len());
-            Ok(Ask::Pick { mark: row.mark, n: n.ok_or("not an option on show")? })
+            let name = match &value["name"] {
+                Value::Null => None,
+                name => Some(name.as_str().ok_or("not a name")?.to_string()),
+            };
+            let on = row.options.iter().any(|option| option.name == name);
+            on.then_some(Ask::Pick { mark: row.mark, name }).ok_or_else(|| "not an option on show".into())
         }
         "more" => row().and_then(|row| row.more.then_some(Ask::More(row.mark)).ok_or_else(|| "no list".into())),
         "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
@@ -2306,16 +2311,19 @@ mod tests {
             ..Default::default()
         };
         let mut view = View::default();
-        view.foot = Some(Foot { start: Some("Start".into()), task: Some(task), ..Default::default() });
+        let images = vec!["img-1".to_string()];
+        view.foot = Some(Foot { start: Some("Start".into()), images, task: Some(task), ..Default::default() });
         let asked = |m: Value, view: &View| {
             let mut m = m;
             m.as_object_mut().map(|m| m.insert("key".into(), json!("box")));
             ask(&m.to_string(), view, "box")
         };
         let asked = |m: Value| asked(m, &view);
-        assert_eq!(asked(json!({"t": "pick", "mark": ">", "n": 1})), Ok(Ask::Pick { mark: '>', n: 1 }));
-        assert!(asked(json!({"t": "pick", "mark": ">", "n": 2})).is_err(), "not drawn");
-        assert!(asked(json!({"t": "pick", "mark": "#", "n": 0})).is_err(), "no project row");
+        assert_eq!(asked(json!({"t": "pick", "mark": ">", "name": null})), Ok(Ask::Pick { mark: '>', name: None }));
+        let app = asked(json!({"t": "pick", "mark": ">", "name": "app"}));
+        assert_eq!(app, Ok(Ask::Pick { mark: '>', name: Some("app".into()) }));
+        assert!(asked(json!({"t": "pick", "mark": ">", "name": "site"})).is_err(), "not drawn");
+        assert!(asked(json!({"t": "pick", "mark": "#", "name": null})).is_err(), "no project row");
         assert_eq!(asked(json!({"t": "more", "mark": ">"})), Ok(Ask::More('>')));
         assert!(asked(json!({"t": "more", "mark": "@"})).is_err(), "all on show");
         assert_eq!(asked(json!({"t": "worktree"})), Ok(Ask::Worktree));
@@ -2327,16 +2335,19 @@ mod tests {
         assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
         // Its controls by their native ids; another's refused.
         let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        // A pasted image's × with them: one report, all known.
+        let both = asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
+        assert!(both.is_ok(), "{both:?}");
         for name in ["read:>:1", "picker:>", "pick:worktree", "compose-attach", "compose-start", "compose-folder-clear"]
         {
             assert!(rects(name).is_ok(), "{name}");
         }
-        for name in ["read:>:2", "picker:@", "compose-pen", "place-box", "talk-done"] {
+        for name in ["read:>:2", "picker:@", "compose-pen", "place-box", "talk-done", "talk-image:1"] {
             assert!(rects(name).is_err(), "{name}");
         }
         // A conversation's composer has none of them.
         view.foot.as_mut().map(|foot| foot.task = None);
-        let m = json!({"t": "pick", "mark": ">", "n": 0, "key": "box"});
+        let m = json!({"t": "pick", "mark": ">", "name": "app", "key": "box"});
         assert!(ask(&m.to_string(), &view, "box").is_err());
     }
 

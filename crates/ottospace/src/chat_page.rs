@@ -249,6 +249,24 @@ fn image_thumb(image: &ottospace_core::tasks::Pasted) -> Option<String> {
     Some(data_url(mime, &bytes))
 }
 
+/// The thumbnails of `images` not sent yet (`thumbs`: each looked for once), by id; a removed
+/// image's forgotten, as the page forgets it. None: nothing new.
+fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::tasks::Pasted]) -> Option<Value> {
+    thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
+    let mut new = serde_json::Map::new();
+    for image in images {
+        if thumbs.contains_key(image.id()) {
+            continue;
+        }
+        let thumb = image_thumb(image);
+        thumbs.insert(image.id().to_string(), thumb.is_some());
+        if let Some(thumb) = thumb {
+            new.insert(image.id().to_string(), json!(thumb));
+        }
+    }
+    (!new.is_empty()).then_some(Value::Object(new))
+}
+
 /// `bytes` as a `data:` URL of `mime`.
 fn data_url(mime: &str, bytes: &[u8]) -> String {
     use base64::Engine;
@@ -988,19 +1006,8 @@ impl Workspace {
             Some(chat) if !foot_json.is_null() => &chat.images[..],
             _ => &[][..],
         };
-        sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
-        let mut thumbs = serde_json::Map::new();
-        for image in images {
-            if !sent.thumbs.contains_key(image.id()) {
-                let thumb = image_thumb(image);
-                sent.thumbs.insert(image.id().to_string(), thumb.is_some());
-                if let Some(thumb) = thumb {
-                    thumbs.insert(image.id().to_string(), json!(thumb));
-                }
-            }
-        }
-        if !thumbs.is_empty() {
-            patch["thumbs"] = Value::Object(thumbs);
+        if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
+            patch["thumbs"] = thumbs;
         }
         if sent.head != head_text {
             patch["head"] = head_json;
@@ -1132,28 +1139,7 @@ impl Workspace {
         }
         // The page draws the field; the keys and the input method stay the window's (`chat_key`),
         // so the input method asks here, at the field the page drew, its caret where it drew it.
-        let active = self.model.field().is_some_and(|(of, _)| of == "talk");
-        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
-        let input = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, cx| {
-                let at = |[x, y, w, h]: [f32; 4]| {
-                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
-                };
-                // Before the page reported its field (the first frames), the page's bounds: no key lost.
-                let field = field.map(at);
-                if let Some(field) = field {
-                    drawn.borrow_mut().set_page(field, caret.map(at));
-                }
-                if active {
-                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
+        let input = self.page_input("talk", field, caret, false, cx);
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         // Dictation as the native composer's, over the page: the ring round the field, the strip
         // floating above the composer.
@@ -1171,6 +1157,44 @@ impl Workspace {
             }))
         });
         Some(body.child(input).children(ring).children(strip).into_any_element())
+    }
+
+    /// Over a page that draws field `of` (at `field`, its caret at `caret`, in the page's points):
+    /// the input method asks the window there, the keys staying the window's. `panel`: the page's
+    /// bounds are the new-task box's content (an ⌥-click over it references nothing).
+    fn page_input(
+        &self,
+        of: &'static str,
+        field: Option<[f32; 4]>,
+        caret: Option<[f32; 4]>,
+        panel: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Canvas<()> {
+        let active = self.model.field().is_some_and(|(has, _)| has == of);
+        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let at = |[x, y, w, h]: [f32; 4]| {
+                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
+                };
+                // Before the page reported its field (the first frames), the page's bounds: no key lost.
+                let field = field.map(at);
+                if let Some(field) = field {
+                    drawn.borrow_mut().set_page(field, caret.map(at));
+                }
+                if panel {
+                    drawn.borrow_mut().set_panel(bounds);
+                }
+                if active {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// `body`, the place of the page at `host`, handing it the pointer (only the user's hand, the

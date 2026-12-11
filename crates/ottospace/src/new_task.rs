@@ -816,7 +816,7 @@ impl Workspace {
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
     pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
         // The page draws it (`chat_page::task_box`), the native box over it until it painted.
-        let lifted = self.box_page_or(self.native_task_centred(cx), cx);
+        let lifted = self.box_page_or(|this, cx| this.native_task_centred(cx), cx);
         // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
         let glow = gpui::BoxShadow {
             color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),

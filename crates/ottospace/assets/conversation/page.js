@@ -692,7 +692,7 @@
         const v = el("span", "v");
         row.options.forEach((o, n) => {
           const e = ctl(el("span", "opt" + (o.lit ? " on" : ""), o.name == null ? NONE[row.mark] : o.name), "read:" + row.mark + ":" + n);
-          e.dataset.pick = row.mark; e.dataset.n = n;
+          e.dataset.pick = row.mark; e.dataset.name = o.name == null ? "" : o.name; e.dataset.none = o.name == null ? "1" : "";
           v.appendChild(e);
         });
         if (row.more) { const m = ctl(el("span", "opt more", "more ▾"), "picker:" + row.mark); m.dataset.more = row.mark; v.appendChild(m); }
@@ -1380,7 +1380,7 @@
     const pk = t.closest("[data-pick]"), mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
     if (act || q || b || o || img || c || k || mi || pk || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
-    if (pk) return post({ t: "pick", mark: pk.dataset.pick, n: +pk.dataset.n });
+    if (pk) return post({ t: "pick", mark: pk.dataset.pick, name: pk.dataset.none ? null : pk.dataset.name });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });

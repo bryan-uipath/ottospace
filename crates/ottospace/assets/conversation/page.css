@@ -207,6 +207,7 @@ body.box .composer { margin: 0; background: rgba(24,24,27,.86); box-shadow: 0 0 
 .boxnote { padding: 2px 12px; font-size: 12px; color: var(--err); }
 .boxchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
 .boxchips .art { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 2px 0 6px; display: inline-flex; gap: 4px; align-items: center; }
+.boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
 .t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }

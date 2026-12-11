@@ -3,9 +3,7 @@
 //! the window's, as the conversation's composer: the page draws the core's draft. Until it painted,
 //! the native box covers it. Design: `docs/ai/web-new-task.md`.
 
-use std::rc::Rc;
-
-use gpui::{Bounds, ExternalPaths, Pixels};
+use gpui::ExternalPaths;
 use ottospace_core::chat_page::{BoxChip, Draft, Foot, TaskBox, Tool};
 use ottospace_core::commands::Command;
 
@@ -41,7 +39,7 @@ impl Workspace {
 
     /// The page painted the box as last pushed, at its size: it shows in place of the native one.
     pub(crate) fn box_page_shown(&self) -> bool {
-        self.box_page_draws() && self.page_shown(ChatHost::Compose)
+        self.box_page_draws() && self.web.chat_open(ChatHost::Compose) && self.page_shown(ChatHost::Compose)
     }
 
     /// The box's page for the socket: as a conversation's (`snapshot`), and `shown`. No word.
@@ -164,22 +162,8 @@ impl Workspace {
             "clicks": 0,
             "foot": foot_json,
         });
-        // Each pasted image's thumbnail once, as the conversation's.
-        let images = self.model.compose_images();
-        sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
-        let mut thumbs = serde_json::Map::new();
-        for image in images {
-            if sent.thumbs.contains_key(image.id()) {
-                continue;
-            }
-            let thumb = image_thumb(image);
-            sent.thumbs.insert(image.id().to_string(), thumb.is_some());
-            if let Some(thumb) = thumb {
-                thumbs.insert(image.id().to_string(), json!(thumb));
-            }
-        }
-        if !thumbs.is_empty() {
-            patch["thumbs"] = Value::Object(thumbs);
+        if let Some(thumbs) = new_thumbs(&mut sent.thumbs, self.model.compose_images()) {
+            patch["thumbs"] = thumbs;
         }
         let draft = patch["foot"]["draft"].to_string();
         if sent.draft != draft {
@@ -248,45 +232,30 @@ impl Workspace {
             }
             Ask::Drag(to) => act(self, Action::FieldEdit { edit: Edit::Drag { to: byte(self, to) } }, window, cx),
             Ask::Open => self.new_task(window, cx),
-            Ask::Pick { mark, n } => {
-                let readout = self.drawer.task_box.borrow().view.as_ref().and_then(|view| {
-                    let task = view.foot.as_ref()?.task.as_ref()?;
-                    let row = task.readout.as_ref()?.rows.iter().find(|row| row.mark == mark)?;
-                    Some(row.options.get(n)?.name.clone())
-                });
-                if let Some(name) = readout {
-                    act(self, Action::ComposePick { mark, name }, window, cx)
-                }
-            }
-            Ask::More(mark) => act(self, Action::ComposePicker { mark: Some(mark) }, window, cx),
-            Ask::Worktree => act(self, Action::ComposeWorktree { new: None }, window, cx),
-            Ask::Tool("compose-attach") => self.pick_files(window, cx),
-            Ask::Tool("compose-pen") => act(self, Action::ComposePen, window, cx),
-            Ask::Tool("compose-editor") => act(self, Action::EditorOpen, window, cx),
-            Ask::Tool("compose-sheet") => act(self, Action::ComposeSheet, window, cx),
-            Ask::Tool(_) => {}
-            Ask::Chip(id) if id == "compose-folder-clear" => act(self, Action::ComposeFolderClear, window, cx),
-            Ask::Chip(_) => {}
+            Ask::Pick { mark, name } => act(self, Action::ComposePick { mark, name }, window, cx),
             Ask::ImageRemove(id) => act(self, Action::ImageRemove { id }, window, cx),
             Ask::Mic => self.dictate_toggle(window, cx),
-            // Start starts: an open picker's list closes first, its row not taken.
-            Ask::Start => {
-                if self.model.picker_menu().is_some() {
-                    act(self, Action::ComposePicker { mark: None }, window, cx);
-                }
-                act(self, Action::ComposeEnter, window, cx)
-            }
+            // The rest as the native controls' labels (`activate_drawer`), by their ids.
+            Ask::More(mark) => drop(self.activate_drawer("picker", &mark.to_string(), window, cx)),
+            Ask::Worktree => drop(self.activate_drawer("pick", "worktree", window, cx)),
+            Ask::Tool(id) => drop(self.activate_drawer(id, "", window, cx)),
+            Ask::Chip(id) => drop(self.activate_drawer(&id, "", window, cx)),
+            Ask::Start => drop(self.activate_drawer("compose-start", "", window, cx)),
             _ => {}
         }
     }
 
-    /// The box as its page in place of `native` (`render_new_task_centred`, `place_box`), with the
-    /// pointer, the input method and dropped files; its height the page's. Until the page painted,
-    /// `native` covers it and lays it out; with no page, `native` alone.
-    pub(crate) fn box_page_or(&self, native: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
+    /// The box as its page in place of the native one (`render_new_task_centred`, `place_box`),
+    /// with the pointer, the input method and dropped files; its height the page's. Until the page
+    /// painted, the native box covers it and lays it out; with no page, it alone.
+    pub(crate) fn box_page_or<E: IntoElement>(
+        &self,
+        native: impl FnOnce(&Self, &mut Context<Self>) -> E,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ready = self.box_page_draws() && self.drawer.task_box.borrow().ready;
         let Some(page) = self.web.chat_body(ChatHost::Compose).filter(|_| ready) else {
-            return native.into_any_element();
+            return native(self, cx).into_any_element();
         };
         let shown = self.page_shown(ChatHost::Compose);
         let rects = if shown { self.drawer.task_box.borrow().rects.clone() } else { Vec::new() };
@@ -295,51 +264,34 @@ impl Workspace {
         // Its controls by the native ids (`compose_rects`, sneak): an image's × as the native chip's.
         let marks = rects.iter().filter(|(id, _)| !matches!(id.as_str(), "talk:field" | "talk:caret" | "new-task-box"));
         let marks = marks.map(|(id, at)| (id.replace("talk-image:", "compose-image:"), *at)).collect();
+        // The open box's: its closed line is no box (`overlays.box`).
+        let open = self.model.compose.is_some();
         // Its presses are the page's: not the dim's under it, which closes the box.
         let body = self.page_pointer(div().id("new-task-page"), ChatHost::Compose, cx).occlude().child(page);
-        let body = body.child(self.controls.marks(marks)).child(self.controls.mark("new-task-centred"));
+        let body =
+            body.child(self.controls.marks(marks)).when(open, |b| b.child(self.controls.mark("new-task-centred")));
         let body = body.on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
             this.compose_attach(dropped.paths(), this.input, window, cx);
         }));
         // The keys and the input method stay the window's, at the field the page drew.
-        let active = self.model.field().is_some_and(|(of, _)| of == "compose");
-        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
-        let panel: Rc<_> = self.field.clone();
-        let input = canvas(
-            |_, _, _| {},
-            move |bounds: Bounds<Pixels>, _, window, cx| {
-                let at = |[x, y, w, h]: [f32; 4]| {
-                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
-                };
-                let field = field.map(at);
-                if let Some(field) = field {
-                    drawn.borrow_mut().set_page(field, caret.map(at));
-                }
-                // Where the content is: an ⌥-click over it references nothing.
-                panel.borrow_mut().set_panel(bounds);
-                if active {
-                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
+        let input = self.page_input("compose", field, caret, true, cx);
         // Until slice 3 the lists are native, over the page: the tag's dropdown at the field, a
-        // picker's at its `more ▾` (or its row's first option).
+        // picker's at its `more ▾`, its row, the readout, or (no row of its own) the field.
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         let dropdown = (self.model.dropdown().zip(field)).map(|(menu, r)| at(r).child(self.render_dropdown(&menu, cx)));
         let picker = self.model.picker_menu().and_then(|menu| {
-            let anchor = rect(&format!("picker:{}", menu.mark)).or_else(|| rect(&format!("read:{}:0", menu.mark)))?;
+            let anchor = rect(&format!("picker:{}", menu.mark))
+                .or_else(|| rect(&format!("read:{}:0", menu.mark)))
+                .or_else(|| rect("compose-tags"))
+                .or(field)?;
             Some(at(anchor).child(self.picker_list(&menu, true, cx)))
         });
         let body = body.child(input).children(dropdown).children(picker);
         // Painted: as tall as the page's box. Before: under the native box, at its size.
-        let mark = crate::mark(&self.marks, crate::Mark::CentredBox);
+        let mark = open.then(|| crate::mark(&self.marks, crate::Mark::CentredBox));
         match (shown, whole) {
-            (true, Some([_, y, _, h])) => div().relative().w_full().h(px(y + h)).flex().child(body).child(mark),
-            _ => div().relative().w_full().child(div().absolute().inset_0().flex().child(body)).child(native),
+            (true, Some([_, y, _, h])) => div().relative().w_full().h(px(y + h)).flex().child(body).children(mark),
+            _ => div().relative().w_full().child(div().absolute().inset_0().flex().child(body)).child(native(self, cx)),
         }
         .into_any_element()
     }
