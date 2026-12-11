@@ -142,6 +142,9 @@ pub struct Settings {
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
+    /// What hears transcripts and dictation (`whisper` flag): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    #[serde(default)]
+    pub speech: Option<crate::speech::Speech>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
@@ -452,6 +455,7 @@ impl Settings {
                 return Err(not_a_model(&format!("{:?}", summarize.model())));
             }
         }
+        crate::speech::whisper_model(settings.speech.as_ref())?;
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
@@ -813,6 +817,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
+        // Read at each start.
+        speech: _,
         // Read each time a task is named.
         summarize: _,
         agent_mode: _,
@@ -1560,7 +1566,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions, whisper"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
@@ -1579,10 +1585,10 @@ mod tests {
             .with(crate::features::Feature::CommentAnywhere, false)
             .with(crate::features::Feature::Skills, false)
             .with(crate::features::Feature::SuggestedReply, false)
-            .with(crate::features::Feature::WebConversation, false)
             .with(crate::features::Feature::Changes, false)
             .with(crate::features::Feature::DiffComments, false)
-            .with(crate::features::Feature::SideQuestions, false);
+            .with(crate::features::Feature::SideQuestions, false)
+            .with(crate::features::Feature::Whisper, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),
