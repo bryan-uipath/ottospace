@@ -9740,8 +9740,11 @@ Open the conversation (⌘⇧R)"
         let tip: SharedString = place.full.clone().into();
         let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
         let mut names = [place.repo, place.worktree].into_iter().flatten();
-        let Some(first) = names.next() else { return (None, None) };
-        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
+        let Some(first_name) = names.next() else { return (None, None) };
+        // The repository stands out (its name in full text, a raised chip); the worktree stays quiet.
+        let first = div().px_1p5().rounded_sm().bg(rgb(theme::RAISED)).text_sm().font_weight(FontWeight::SEMIBOLD);
+        let first = first.text_color(rgb(theme::TEXT)).child(first_name);
+        let parts = std::iter::once(first).chain(names.flat_map(|n| [sep(), div().child(n)]));
         let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
         let place = place.pl_3().text_xs().text_color(rgb(theme::MUTED)).children(parts);
         let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
