@@ -62,6 +62,8 @@ pub struct Drawer {
     pub opened: Vec<&'static str>,
     /// Agents stopped for a switch of view, until their process is gone (`Stopping`).
     pub stopping: Vec<(Subject, crate::conversation::Stopping)>,
+    /// Conversations whose last start failed (nothing ran): Edit as new task offers their line.
+    pub failed: std::collections::HashSet<Subject>,
     /// The watched session's file being followed (`Model::watch_target`).
     pub watch: Option<crate::conversation::Watch>,
     /// The sessions a code city on show follows by their files (`Model::city_follows`), by
@@ -1058,10 +1060,11 @@ impl Workspace {
 
     /// The conversation: the agent's terminal as it is drawn in a pane. Stage 1 of the one seam
     /// (`docs/ai/task-conversation.md`): later stages draw the session natively here.
-    /// A task that never started (its start failed, say): its line, else its title, to read and file again.
+    /// A task whose start failed, never run: its line, else its title, to read and file again.
     fn refile_line(&self, subject: &Subject) -> Option<String> {
         let task = subject.task().and_then(|id| self.model.tasks.get(id))?;
-        (self.model.talk_resumes() == Some(false)).then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
+        (self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false))
+            .then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
     }
 
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
