@@ -1,0 +1,8 @@
+# Routines' cap (`routines` flag): eight open runs of a made-up routine, kept from before, and one
+# other task. Tasks lists five runs and `made-up-ci · and 3 more`.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"section":"tasks"}
+{"until":"tasks_bar.sections.0.count","is":8}
+{"settle":500}
+{"shot":"list"}

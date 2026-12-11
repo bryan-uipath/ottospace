@@ -1,0 +1,1402 @@
+// The conversation's transcript and composer, drawn from what the app pushes (`window.chat`).
+// Every word a model or tool wrote goes in as text (textContent), never as markup. What the user's
+// hand does goes back as one of a closed set of messages (`post`); the app checks each. The draft
+// is the app's: keys go to the app, which pushes the draft back; the page only draws it.
+"use strict";
+(() => {
+  // Measuring (`OTTOSPACE_CHAT_TRACE`: the app sets `__trace`): stages in epoch µs, the app's clock.
+  const T = () => (performance.timeOrigin + performance.now()) * 1000;
+  const trace = (ev, f) => { if (window.__trace) console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f })); };
+  window.__ping = r => trace("pong", { r });
+  const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+  // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
+  const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
+  const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
+  const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
+  const headBox = document.getElementById("head");
+  const SVG = "http://www.w3.org/2000/svg";
+  // Each row's element and the JSON it was drawn from, by id.
+  const rows = new Map();
+  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  // The permission card waiting first (`card`), drawn over the composer.
+  let card = null, ask = null, menu = null;
+  // The push whose draft the composer shows: its places are measured on it.
+  let footSerial = 0;
+  // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
+  const thumbs = new Map();
+  // The row the user's click opened or closed, and where it was: kept in place after the redraw.
+  let anchor = null;
+  // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
+  // id: until a push says the app read that click (`clicks`), then as the push has it.
+  const held = new Map();
+  let clicks = 0;
+
+  // Each says whose page it was and the revision drawn: a click heard after a switch, or on a row
+  // changed since, is refused, not read as the next one's.
+  const post = m => console.log("ottospace-chat:" + JSON.stringify({ ...m, key, rev: revision }));
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const icon = (name, cls) => { const s = document.createElementNS(SVG, "svg"); s.setAttribute("class", cls); const u = document.createElementNS(SVG, "use"); u.setAttribute("href", "#i-" + name); s.appendChild(u); return s; };
+  const reduced = () => still || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Spinners' shared frame (10 fps, the interval's). A spinner made by a push starts on it, not on
+  // frame 0: pushes many a second (streaming) would otherwise flick it back and spin it fast.
+  let frame = 0;
+  const spun = (kind, calm = reduced()) => calm ? (kind === "think" ? "●" : "⠿") : SPIN[frame % SPIN.length];
+  // The header's motion: Reduce Motion alone (`still` also stills a working line while a card waits).
+  let calm = false;
+  const headStill = () => calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // A control the app knows by its native id (sneak labels, tests' clicks).
+  const ctl = (e, id) => { e.dataset.control = id; return e; };
+
+  // A call's status cell: a running one spins, a done one is a still ⠿, a failed one a red ⠿.
+  function dm(state) {
+    const d = el("span", "dm " + (state === "running" ? "run" : state === "failed" ? "fail" : "ok"), state === "running" ? spun("") : "⠿");
+    if (state === "running") d.dataset.spin = "";
+    return d;
+  }
+
+  function spans(parent, list) {
+    for (const s of list) {
+      let e;
+      if (s.a != null) { e = el("a", null, s.t); e.dataset.link = s.a; if (s.raw) e.title = s.raw; }
+      else if (s.c) e = el("code", null, s.t);
+      else e = document.createTextNode(s.t);
+      let w = e;
+      if (s.b) { const b = el("strong"); b.appendChild(w); w = b; }
+      if (s.i) { const i = el("em"); i.appendChild(w); w = i; }
+      if (s.s) { const d = el("del"); d.appendChild(w); w = d; }
+      parent.appendChild(w);
+    }
+  }
+
+  // A Copy, as the brief's: what the app copies is its own (`Ask::Copy`), never the page's text.
+  function copyBtn(id, of, title, cls) {
+    const b = el("span", "ib " + (cls || "copy"));
+    b.title = title; b.dataset.copy = of; b.dataset.id = id;
+    if (!cls) b.appendChild(icon("copy", "ic"));
+    return b;
+  }
+  // A message's Copy and Copy as Markdown, over its top right while hovered.
+  function copies(d, id) {
+    const w = el("span", "copies");
+    w.appendChild(ctl(copyBtn(id, "plain", "Copy as plain text (or select part of it and ⌘C)"), "chat-copy:" + key + ":" + id));
+    w.appendChild(ctl(copyBtn(id, "md", "Copy as Markdown, as its author wrote it", "md"), "chat-copy-md:" + key + ":" + id));
+    d.prepend(w);
+  }
+
+  // `pics` counts a reply's pictures in the order the app lists them: a click names one by number;
+  // `codes` its code blocks, alike.
+  function blocks(parent, list, pics) {
+    for (const b of list) {
+      switch (b.k) {
+        case "p": { const p = el("p"); spans(p, b.s); parent.appendChild(p); break; }
+        case "h": { const h = el("h" + Math.min(Math.max(b.l | 0, 1), 6)); spans(h, b.s); parent.appendChild(h); break; }
+        case "code": {
+          const pre = el("pre");
+          if (b.label) pre.appendChild(el("span", "label", b.label));
+          pre.appendChild(el("code", null, b.text));
+          if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
+          const c = pics.codes++;
+          const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
+          copy.dataset.n = c;
+          const w = el("div", "codebox"); w.appendChild(pre); w.appendChild(copy);
+          parent.appendChild(w); break;
+        }
+        case "quote": { const q = el("blockquote"); blocks(q, b.b, pics); parent.appendChild(q); break; }
+        case "list": {
+          const l = el(b.start != null ? "ol" : "ul");
+          if (b.start != null) l.start = b.start;
+          for (const item of b.items) {
+            const li = el("li", item.task != null ? "task" : null);
+            if (item.task != null) li.appendChild(document.createTextNode(item.task ? "☑ " : "☐ "));
+            blocks(li, item.b, pics);
+            l.appendChild(li);
+          }
+          parent.appendChild(l); break;
+        }
+        case "table": {
+          const t = el("table");
+          b.rows.forEach((row, n) => {
+            const tr = el("tr");
+            row.forEach((cell, c) => { const td = el(n === 0 ? "th" : "td"); td.style.textAlign = b.align[c] || "left"; spans(td, cell); tr.appendChild(td); });
+            t.appendChild(tr);
+          });
+          parent.appendChild(t); break;
+        }
+        case "img": {
+          const n = pics.n++;
+          if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
+          const img = el("img", "pic");
+          img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
+          if (b.pic.anim) img.dataset.anim = "";
+          img.title = "Show it big";
+          parent.appendChild(img); break;
+        }
+        case "hr": parent.appendChild(el("hr")); break;
+        case "notes": for (const n of b.notes) { const d = el("div", "cut", "[" + n.n + "] "); blocks(d, n.b, pics); parent.appendChild(d); } break;
+        case "cut": parent.appendChild(el("p", "cut", "… " + b.blocks + " more blocks")); break;
+      }
+    }
+  }
+
+  // An edit's change: each file's path (a click reveals it, if the app checked it) and its lines.
+  function diff(c) {
+    const card = el("div", "diffcard");
+    c.diff.files.forEach((f, n) => {
+      const head = el("div", "dh");
+      const p = el("span", "p" + (f.linked ? " link" : ""), f.path + (f.to ? " → " + f.to : ""));
+      if (f.linked) { p.dataset.diffpath = n; p.dataset.call = c.id; }
+      head.appendChild(p);
+      if (f.what) head.appendChild(el("span", null, f.what));
+      const counts = el("span", "n");
+      counts.appendChild(el("span", "a", "+" + f.added)); counts.appendChild(document.createTextNode(" ")); counts.appendChild(el("span", "r", "−" + f.removed));
+      head.appendChild(counts);
+      card.appendChild(head);
+      const body = el("div", "dl");
+      for (const [sign, text] of f.lines) {
+        const cls = sign === "+" ? "add" : sign === "−" ? "del" : sign === "@" ? "hunk" : "ctx";
+        body.appendChild(el("div", "l " + cls, (sign === "@" ? "" : sign + " ") + text));
+      }
+      card.appendChild(body);
+      if (f.more) card.appendChild(el("div", "more", "… " + f.more + " more lines"));
+    });
+    if (c.diff.more_files) card.appendChild(el("div", "more", "… " + c.diff.more_files + " more files"));
+    return card;
+  }
+
+  function call(c) {
+    const r = el("div", "call" + (c.sub ? " sub" : ""));
+    r.dataset.row = c.id;
+    ctl(r, "chat-row:" + key + ":" + c.id);
+    r.appendChild(dm(c.state));
+    const ic = icon(c.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = c.tool; r.appendChild(ic);
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.words));
+    if (c.added || c.removed) {
+      const w = desc.firstChild;
+      w.appendChild(document.createTextNode(" "));
+      w.appendChild(el("span", "add", "+" + c.added));
+      w.appendChild(document.createTextNode(" "));
+      w.appendChild(el("span", "del", "−" + c.removed));
+    }
+    if (c.background) desc.firstChild.appendChild(el("span", "badge", "bg"));
+    if (c.code) desc.appendChild(el("code", null, c.code));
+    r.appendChild(desc);
+    // Its time at the right, dim mono (`41s`, running `0:41`); open, a ▾ after.
+    r.appendChild(el("span", "dur", [c.time, c.open ? "▾" : null].filter(Boolean).join(" "))).dataset.time = "";
+    if (!c.open) return r;
+    const box = el("div");
+    box.appendChild(r);
+    // Each with its Copy over its top right while hovered, as the native one's.
+    const io = (part, text, title) => {
+      const w = el("div", "io"); w.appendChild(el("div", "out" + (part === "in" ? " in" : ""), text));
+      w.appendChild(ctl(copyBtn(c.id, part, title), "chat-io-copy:" + key + ":" + c.id + ":" + part));
+      return w;
+    };
+    if (c.input) box.appendChild(io("in", c.input, "Copy the call's input (or select part of it and ⌘C)"));
+    if (c.output) box.appendChild(io("out", c.output, "Copy what it printed (or select part of it and ⌘C)"));
+    if (c.diff) box.appendChild(diff(c));
+    return box;
+  }
+
+  function meter(g) {
+    const m = el("span", "meter");
+    m.appendChild(el("span", "ok", cells(g.done)));
+    if (g.failed) m.appendChild(el("span", "fail", cells(g.failed)));
+    if (g.running) { const r = el("span", "run", spun("")); r.dataset.spin = ""; m.appendChild(r); }
+    return m;
+  }
+
+  function group(g) {
+    const d = el("details", "group");
+    d.open = held.has(String(g.id)) ? held.get(String(g.id)).open : g.open;
+    d.dataset.group = g.id;
+    const s = el("summary");
+    ctl(s, "chat-group:" + key + ":" + g.id);
+    s.appendChild(el("span", "chev", "›"));
+    // No description: its count is its title, as the native drawer's.
+    // `6 calls · 48s`, as the native head.
+    const counted = g.count + " calls" + (g.time ? " · " + g.time : "");
+    const what = s.appendChild(el("span", "what", g.title == null ? counted : g.title));
+    const meta = el("span", "meta");
+    meta.appendChild(meter(g));
+    if (g.title != null) meta.appendChild(el("span", null, counted)).dataset.time = "";
+    else what.dataset.time = "";
+    if (g.failed) meta.appendChild(el("span", "failed", g.failed + " failed"));
+    s.appendChild(meta);
+    d.appendChild(s);
+    // Closed, its calls are drawn too, hidden by the <details>: a click shows them in its own frame.
+    const calls = el("div", "calls");
+    for (const c of g.calls) calls.appendChild(call(c));
+    d.appendChild(calls);
+    return d;
+  }
+
+  // A message's images under its words, by place: a thumbnail once read, else its number.
+  function shots(r) {
+    const s = el("div", "shots"); s.dataset.you = r.id;
+    r.pics.forEach((p, n) => {
+      if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
+      const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
+      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      if (p.anim) img.dataset.anim = "";
+      img.title = "Show it big";
+      s.appendChild(img);
+    });
+    return s;
+  }
+
+  function row(r) {
+    switch (r.kind) {
+      case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
+      case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
+      case "group": return group(r);
+      case "call": return call(r);
+      case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
+      case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
+      case "denied": return el("div", "denied", r.line);
+      case "answer": return r.stale ? staleCard(r) : answered(r);
+    }
+    return el("div");
+  }
+
+  // ---- Cards (mockup §8) ----
+
+  // The request as lines: a command after a glowing `$`, any other field after its dim name.
+  function request(lines, cls) {
+    const q = el("div", "c8-req" + (cls ? " " + cls : ""));
+    lines.forEach(([k, v], n) => {
+      if (n) q.appendChild(document.createTextNode("\n"));
+      if (k === "command") q.appendChild(el("span", "p", "$"));
+      else if (k) q.appendChild(el("span", "k", k));
+      q.appendChild(document.createTextNode((k ? " " : "") + v));
+    });
+    return q;
+  }
+
+  // An edit's request is its change: the path on top, its lines red and green.
+  function changeReq(d) {
+    const q = el("div", "c8-req");
+    d.files.forEach((f, n) => {
+      if (n) q.appendChild(document.createTextNode("\n"));
+      // What it does beyond its lines, e.g. `every occurrence`: never left unsaid.
+      q.appendChild(el("span", "k", f.path + (f.to ? " → " + f.to : "") + (f.what ? " · " + f.what : "")));
+      for (const [sign, text] of f.lines) {
+        q.appendChild(document.createTextNode("\n"));
+        // The break between two edits.
+        if (sign === "@") { q.appendChild(el("span", "k", "⋯")); continue; }
+        if (sign === "+") q.appendChild(el("span", "a", "+ " + text));
+        else if (sign === "−") q.appendChild(el("span", "r", "- " + text));
+        else { q.appendChild(el("span", "k", " ")); q.appendChild(document.createTextNode(" " + text)); }
+      }
+      if (f.more) { q.appendChild(document.createTextNode("\n")); q.appendChild(el("span", "k", "… " + f.more + " more lines")); }
+    });
+    return q;
+  }
+
+  const cardHead = (icn, what, tool, more, waiting) => {
+    const h = el("div", "c8-head");
+    h.appendChild(icon(icn, "sic " + (waiting ? "wait" : "idle")));
+    h.appendChild(el("span", "c8-what", what));
+    h.appendChild(el("span", "c8-tool", tool));
+    const m = el("span", "c8-more", more || null);
+    m.appendChild(el("span", "led " + (waiting ? "warn" : "idle")));
+    h.appendChild(m);
+    return h;
+  };
+  const cardBtn = (cls, text, k, id, act) => {
+    const b = el("span", "c8-btn" + (cls ? " " + cls : ""), text);
+    b.appendChild(el("kbd", null, k));
+    if (act) { ctl(b, "talk:" + id); b.dataset.card = act; }
+    return b;
+  };
+
+  // The permission card waiting first: what it will do, the request, the agent's words and why it
+  // asks, then the choice. ↵ is inert: an Allow is never a reflex.
+  function cardEl(c) {
+    const d = ctl(el("div", "c8-card wait"), "talk:chat-card");
+    d.dataset.ticket = c.ticket;
+    d.appendChild(cardHead(c.icon, c.what, c.tool, c.more ? c.more + " more waiting" : "", true));
+    const req = c.diff ? changeReq(c.diff) : request(c.lines, c.cut != null ? "cut" : c.expanded ? "all" : "");
+    d.appendChild(ctl(req, "talk:chat-card-payload"));
+    if (c.cut != null) {
+      const bar = el("div", "c8-cutbar");
+      bar.appendChild(el("span", null, "Cut · " + c.cut.toLocaleString("en-US") + " bytes in all"));
+      bar.appendChild(cardBtn("", "Show all", "s", "chat-show-all", "all"));
+      d.appendChild(bar);
+    }
+    if (c.claim || c.why) {
+      const says = el("div", "c8-says");
+      if (c.claim) { says.appendChild(el("span", "k", "The agent says")); says.appendChild(el("span", "v", c.claim)); }
+      if (c.why) { says.appendChild(el("span", "k", "Why it asks")); says.appendChild(el("span", "v dim", c.why)); }
+      d.appendChild(says);
+    }
+    const acts = el("div", "c8-acts");
+    const allow = cardBtn("allow" + (c.allowable ? "" : " off"), "Allow", "a", "chat-allow", c.allowable ? "allow" : null);
+    if (!c.allowable) { ctl(allow, "talk:chat-allow"); allow.title = "Opens once you have seen all of it"; }
+    acts.appendChild(allow);
+    acts.appendChild(cardBtn("deny", "Deny", "d", "chat-deny", "deny"));
+    if (!c.note) {
+      acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
+      acts.appendChild(el("span", "hint", "↵ does nothing here"));
+    }
+    d.appendChild(acts);
+    if (c.note) d.appendChild(noteEl(c.note));
+    return d;
+  }
+
+  // The Deny's words, typed in the card: the app's field, its caret our own; ↵ denies with them.
+  function noteEl(t) {
+    const n = el("div", "c8-note");
+    n.appendChild(el("span", "k", "Deny ·"));
+    const box = ctl(el("span", "words" + (t.keys ? " keys" : "")), "talk:deny-note");
+    box.appendChild(document.createTextNode(t.text.slice(0, t.caret)));
+    box.appendChild(el("span", "caret"));
+    box.appendChild(document.createTextNode(t.text.slice(t.caret)));
+    if (!t.text) box.appendChild(el("span", "ph", "Why deny it?"));
+    n.appendChild(box);
+    const send = ctl(el("kbd", "send", "↵"), "talk:chat-deny-send");
+    send.dataset.card = "send"; send.title = "Deny with this message · esc back";
+    n.appendChild(send);
+    return n;
+  }
+
+  // The question card waiting first: its tabs (several questions), the question, its options and
+  // Other…, the two buttons. The cursor starts on the agent's recommendation; nothing is picked.
+  function askEl(a) {
+    const d = ctl(el("div", "c8-card wait"), "talk:chat-ask");
+    d.dataset.ticket = a.ticket;
+    const press = (e, act, tab, row) => { e.dataset.ask = act; if (tab != null) e.dataset.tab = tab; if (row != null) e.dataset.row = row; return e; };
+    if (a.tabs.length) {
+      const tabs = el("div", "c8-tabs");
+      a.tabs.forEach(([name, done], n) => {
+        const t = press(ctl(el("span", "c8-tab" + (!a.review && n === a.tab ? " on" : "")), "talk:chat-ask-tab:" + n), "tab", n);
+        if (done) t.appendChild(el("span", "ck", "✓"));
+        else if (!a.review && n === a.tab) t.appendChild(icon("ask", "sic wait"));
+        t.appendChild(document.createTextNode(name));
+        tabs.appendChild(t);
+      });
+      tabs.appendChild(press(ctl(el("span", "c8-tab rev" + (a.review ? " on" : ""), "Review"), "talk:chat-ask-tab:" + a.tabs.length), "tab", a.tabs.length));
+      d.appendChild(tabs);
+      const prog = el("div", "c8-prog");
+      a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
+      d.appendChild(prog);
+    }
+    const q = el("div", "c8-q", a.title);
+    q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
+    d.appendChild(q);
+    const opts = el("div", "c8-opts");
+    a.rows.forEach((r, n) => {
+      const id = "talk:chat-ask:" + a.tab + ":" + n;
+      if (a.review) {
+        const rv = press(ctl(el("div", "c8-rv" + (n === a.cursor ? " cur" : "")), id), "row", a.tab, n);
+        rv.appendChild(el("span", "k", r.label));
+        const v = el("span", "v");
+        if (r.missing) v.appendChild(el("i", null, r.description)); else v.textContent = r.description;
+        rv.appendChild(v);
+        rv.appendChild(el("span", "go", n + 1 + " ›"));
+        opts.appendChild(rv);
+        return;
+      }
+      // Typing in Other…: a click in its words is the field's, never a pick.
+      const o = ctl(el("div", "c8-opt" + (n === a.cursor ? " cur" : "")), id);
+      if (!(r.other && n === a.cursor)) press(o, "row", a.tab, n);
+      o.appendChild(el("span", "n", String(n + 1)));
+      o.appendChild(el("span", "c8-mk" + (a.multi ? " sq" : "") + (r.picked ? " on" : ""), a.multi && r.picked ? "✓" : null));
+      const body = el("span");
+      if (r.other) {
+        // On Other… the row is the field: the app's words, its caret our own.
+        const t = r.other, box = ctl(el("span", "c8-other"), "talk:ask-other");
+        box.appendChild(document.createTextNode(t.text.slice(0, t.caret)));
+        if (t.keys) box.appendChild(el("span", "caret"));
+        box.appendChild(document.createTextNode(t.text.slice(t.caret)));
+        body.appendChild(box);
+      } else {
+        const l = el("span", "l", r.label);
+        if (n === a.rows.length - 1) l.style.color = "var(--muted)";
+        if (r.rec) l.appendChild(el("span", "badge", "rec"));
+        body.appendChild(l);
+        if (r.description) body.appendChild(el("span", "d", r.description));
+      }
+      o.appendChild(body);
+      o.appendChild(el("span"));
+      opts.appendChild(o);
+    });
+    d.appendChild(opts);
+    const f = el("div", "c8-foot");
+    f.appendChild(el("span", "hint", a.hint));
+    f.appendChild(press(ctl(el("span", "c8-btn", a.decline), "talk:chat-ask-decline"), "decline"));
+    const go = press(ctl(el("span", "c8-btn prim", a.submit), "talk:chat-ask-send"), "submit", a.tab);
+    go.appendChild(el("kbd", null, "↵"));
+    f.appendChild(go);
+    d.appendChild(f);
+    return d;
+  }
+
+  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
+  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  function menuEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    const h = el("div", "h");
+    h.appendChild(el("span", null, "Model"));
+    d.appendChild(h);
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
+      i.dataset.menu = n;
+      i.appendChild(el("span", "ck", r.on ? "✓" : null));
+      const nm = el("span", "nm", r.name);
+      if (r.next) nm.appendChild(el("small", null, "Next turn"));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
+    d.appendChild(el("div", "c8-mf", m.foot));
+    d.addEventListener("scroll", report, { passive: true });
+    return d;
+  }
+
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
+  // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
+  function answered(r) {
+    const d = el("div", "call answer");
+    const [cls, word] = VERDICT[r.verdict];
+    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), "⠿");
+    d.appendChild(mark);
+    const ic = icon(r.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = r.tool; d.appendChild(ic);
+    const desc = el("span", "desc");
+    const w = el("span", "words");
+    w.appendChild(el("span", "c8-v " + cls, word));
+    w.appendChild(document.createTextNode(r.words || r.what));
+    desc.appendChild(w);
+    if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
+    else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
+    else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
+    d.appendChild(desc);
+    d.appendChild(el("span", "dur"));
+    return d;
+  }
+
+  // A card the agent took back while its turn runs: dashed and dimmed, one line saying why.
+  function staleCard(r) {
+    const d = el("div", "c8-card stale");
+    d.appendChild(cardHead(r.icon, r.what, r.tool, "", false));
+    d.appendChild(request([[r.icon === "shell" ? "command" : "", r.words]]));
+    // A question's has no Allow or Deny to grey out.
+    if (r.icon !== "ask") {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(cardBtn("allow off", "Allow", "a"));
+      acts.appendChild(cardBtn("off", "Deny", "d"));
+      acts.appendChild(cardBtn("off", "Deny with a message", "m"));
+      d.appendChild(acts);
+    }
+    const gone = el("div", "c8-gone");
+    gone.appendChild(el("span", "dm gone", "⠿"));
+    gone.appendChild(document.createTextNode("Withdrawn: the agent stopped waiting. Nothing to answer."));
+    d.appendChild(gone);
+    return d;
+  }
+
+  // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
+  function think(w) {
+    const d = el("div", "think");
+    const g = el("span", "glyph", spun("think"));
+    g.dataset.spin = "think";
+    d.appendChild(g);
+    d.appendChild(el("span", "shimmer", w.label));
+    const meta = el("span", "meta");
+    const time = el("span", "elapsed");
+    meta.appendChild(time);
+    if (w.tokens) meta.appendChild(el("span", null, w.tokens));
+    const stop = el("span");
+    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+    meta.appendChild(stop);
+    d.appendChild(meta);
+    return d;
+  }
+
+  function tick() {
+    if (!working || !workingEl) return;
+    const s = Math.floor((working.elapsed_ms + performance.now() - working.at) / 1000);
+    // As the core's `activity::clock`: 0:14, 12:05, from an hour 1h02.
+    const said = s < 3600 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : Math.floor(s / 3600) + "h" + String(Math.floor(s / 60) % 60).padStart(2, "0");
+    const e = workingEl.querySelector(".elapsed");
+    if (e.textContent !== said) e.textContent = said;
+  }
+
+  // ---- The composer (mockup §3 to §5) ----
+
+  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
+
+  // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
+  function brief(b) {
+    const slot = el("div", "briefslot");
+    const box = el("div", "brief" + (b.open ? " open" : ""));
+    const r = el("div", "brief-row");
+    const led = b.state === "failed" ? "fail" : b.needs ? "warn" : b.state === "ready" ? "" : "idle";
+    r.appendChild(el("span", "led " + led));
+    r.appendChild(el("span", "lbl", "Brief"));
+    const txt = el("span", "txt");
+    let chev = "";
+    if (b.state === "ready") {
+      txt.appendChild(document.createTextNode(b.status));
+      const more = b.needs ? " · Needs: " + b.needs_you : b.next ? " · " + b.next : "";
+      if (more && !b.open) txt.appendChild(el("i", null, more));
+      chev = b.open ? "▾" : "▴";
+      ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
+    } else if (b.state === "stale") {
+      // The previous reply's brief, dim: open unless the user folded it, while the next is on its way.
+      txt.appendChild(el("i", null, b.status + " · previous turn · " + b.age));
+      chev = b.open ? "▾" : "▴";
+      ctl(r, "talk:brief-toggle"); r.dataset.brief = "toggle";
+    } else if (b.state === "failed") {
+      txt.appendChild(el("i", null, "No brief"));
+      chev = "↻";
+      ctl(r, "talk:brief-refresh"); r.dataset.brief = "refresh";
+    } else {
+      txt.appendChild(el("i", null, "…"));
+      r.classList.add("still");
+    }
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", chev));
+    box.appendChild(r);
+    if (b.open) {
+      const body = el("div", "brief-body");
+      const field = (k, v, cls) => { body.appendChild(el("span", "k", k)); body.appendChild(el("span", "v" + (cls ? " " + cls : ""), v)); };
+      if (b.next) field("Next", b.next);
+      if (b.needs_you) field("Needs you", b.needs_you, "need");
+      const f = el("div", "brief-foot");
+      b.links.forEach((l, n) => {
+        if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
+        const a = ctl(el("span", "art"), "talk:brief-link:" + n);
+        a.dataset.brief = "open"; a.dataset.n = n;
+        a.appendChild(icon(KIND_ICON[l.kind] || "web", "ic"));
+        a.appendChild(document.createTextNode(l.label));
+        f.appendChild(a);
+      });
+      f.appendChild(el("span", "sp"));
+      if (b.state === "ready") {
+        const copy = ctl(el("span", "ib"), "talk:brief-copy"); copy.title = "Copy as Markdown"; copy.dataset.brief = "copy"; copy.appendChild(icon("copy", "ic"));
+        const again = ctl(el("span", "ib"), "talk:brief-refresh"); again.title = "Ask again"; again.dataset.brief = "refresh"; again.appendChild(icon("again", "ic"));
+        f.appendChild(copy); f.appendChild(again);
+      }
+      body.appendChild(f);
+      box.appendChild(body);
+    }
+    slot.appendChild(box);
+    return slot;
+  }
+
+  function queue(q) {
+    const d = el("div", "queue");
+    const head = el("div", "qhead", "Queued");
+    if (q.when) head.appendChild(el("span", "when", "· " + q.when));
+    if (q.now) {
+      const send = ctl(el("span", "send", "Send now"), "talk:queue-now");
+      send.title = q.now; send.dataset.act = "queue_now";
+      send.appendChild(el("kbd", null, "⌘↵"));
+      head.appendChild(send);
+    }
+    d.appendChild(head);
+    // Scrolls past a few: the field stays in reach.
+    const list = el("div", "rows");
+    d.appendChild(list);
+    q.rows.forEach((r, n) => {
+      const item = el("div", "qitem");
+      item.appendChild(el("span", "n", String(n + 1)));
+      item.appendChild(el("span", "txt", r.text));
+      const acts = el("span", "acts");
+      const edit = ctl(el("span", "ib", "✎"), "talk:queue-edit:" + r.id); edit.title = "Back in the composer, unsent"; edit.dataset.queue = r.id; edit.dataset.edit = "1";
+      const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
+      acts.appendChild(edit); acts.appendChild(x);
+      item.appendChild(acts);
+      list.appendChild(item);
+    });
+    return d;
+  }
+
+  // The draft as the app holds it: text with its selection and composition marked, the caret ours.
+  function draft(f) {
+    const t = f.draft;
+    const box = ctl(el("span", "text" + (t.keys ? " keys" : "")), "talk:field");
+    if (!t.text) {
+      box.classList.add("empty");
+      box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+      const said = el("span", f.ghost ? "ghost" : null);
+      if (f.ghost) said.appendChild(el("b", null, f.placeholder)); else said.textContent = f.placeholder;
+      box.appendChild(said);
+      if (f.ghost) { const tip = ctl(el("span", "kbdtip", "⇥"), "talk:suggestion"); tip.dataset.brief = "take"; tip.title = "Take the suggestion"; box.appendChild(tip); }
+      return box;
+    }
+    const [s0, s1] = t.sel, [m0, m1] = t.marked || [-1, -1];
+    const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
+    for (let i = 0; i < cuts.length; i++) {
+      const at = cuts[i];
+      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
+      if (i + 1 >= cuts.length) break;
+      const part = t.text.slice(at, cuts[i + 1]);
+      const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : ""].join(" ").trim();
+      const span = cls ? el("span", cls, part) : document.createTextNode(part);
+      // The composition's first span, where the app's tests find it drawn.
+      if (at === m0 && at < m1) ctl(span, "talk:marked");
+      box.appendChild(span);
+    }
+    return box;
+  }
+
+  function composerEl(f) {
+    const c = ctl(el("div", "composer"), "talk:composer");
+    if (f.queue) c.appendChild(queue(f.queue));
+    if (f.chips.length) {
+      const s = el("div", "sugs");
+      f.chips.forEach((chip, n) => {
+        const e = ctl(el("span", "sug" + (chip.lit ? " rec" : "")), "talk:suggest:" + n);
+        e.dataset.brief = "take"; e.dataset.n = n;
+        e.appendChild(el("span", "n", "⌥" + (n + 1)));
+        e.appendChild(document.createTextNode(chip.text));
+        s.appendChild(e);
+      });
+      c.appendChild(s);
+    }
+    if (f.images.length) {
+      const imgs = el("div", "images");
+      f.images.forEach((id, n) => {
+        const chip = el("span", "img");
+        // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
+        if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
+        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
+        chip.appendChild(x); imgs.appendChild(chip);
+      });
+      c.appendChild(imgs);
+    }
+    const field = el("div", "field");
+    if (f.draft) field.appendChild(draft(f));
+    else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
+    if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.mic != null) {
+      const mic = ctl(icon("mic", "mic" + (f.mic ? " on" : "")), "dictate-mic");
+      mic.dataset.act = "mic";
+      mic.appendChild(document.createElementNS(SVG, "title")).textContent = "Dictate · Right ⌥";
+      field.appendChild(mic);
+    }
+    c.appendChild(field);
+    const cf = el("div", "cfoot");
+    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
+    cf.appendChild(el("span", "hint", f.hint));
+    c.appendChild(cf);
+    return c;
+  }
+
+  function offer(f) {
+    if (!f.offer && !f.unread) return null;
+    const d = el("div", "offerline");
+    const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
+    const o = f.offer;
+    if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
+    if (f.unread) {
+      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
+      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
+    }
+    return d;
+  }
+
+  // The composer's dock, drawn anew from the app's `foot`; none: the app draws it natively.
+  function drawFoot(f) {
+    composer = f;
+    const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
+    const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
+    foot.textContent = "";
+    if (!f) return;
+    const o = offer(f);
+    if (o) foot.appendChild(o);
+    if (f.brief) foot.appendChild(brief(f.brief));
+    // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
+    if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
+    if (menu) foot.appendChild(menuEl(menu));
+    if (ask) {
+      foot.appendChild(askEl(ask));
+      // A long card scrolls its rows: the cursor's kept in view.
+      const cur = foot.querySelector(".c8-opts .cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
+    foot.appendChild(composerEl(f));
+    // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
+    const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
+    if (!box) return;
+    box.scrollTop = top;
+    if (c) {
+      const r = c.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+      else if (r.top < b.top) box.scrollTop -= b.top - r.top;
+    }
+  }
+
+  // ---- The task header (mockup §7) ----
+
+  // Each station's icon, by the core's id; the matrix's three folded ones (apps, hooks, other) too.
+  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "agent", hooks: "skill", other: "tool" };
+  const LED = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
+  // The flip's length, and the least a line shows before the next replaces it (several calls a
+  // second coalesce: never a flicker).
+  const FLIP_MS = 520, HOLD_MS = 600;
+  // What the header shows: the push's head, its line's key and element, when it last turned, the
+  // line waiting for its turn, and the conversation it is of.
+  let head = null, lineKey = null, lineEl = null, flipped = 0, pending = null, pendingTimer = 0, headOf = "";
+  let tipOn = false;
+
+  const headCtl = (e, id) => { e.dataset.head = id; return ctl(e, "talk:" + id); };
+
+  // The status line's item: the station's icon (cyan running, amber waiting, dim otherwise), the words, the time.
+  function lineItem(s) {
+    const it = el("span", "it" + (s.tone === "wait" ? " need" : ""));
+    it.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    it.appendChild(el("span", null, s.text));
+    if (s.time) it.appendChild(el("span", "t", s.time));
+    return it;
+  }
+
+  // The line turns over (the flip: out about its top edge while the next turns in) only when the
+  // state or the station changes; a tick or a count changes its words in place. Under Reduce Motion at once.
+  function drawLine(line, s, first) {
+    if (first || !lineEl || !line.contains(lineEl)) {
+      line.textContent = "";
+      lineEl = line.appendChild(lineItem(s));
+      lineKey = s.key;
+      return;
+    }
+    if (s.key === lineKey) {
+      // Back on what shows: a turn still waiting is stale.
+      clearTimeout(pendingTimer); pendingTimer = 0; pending = null;
+      const fresh = lineItem(s);
+      if (lineEl.className !== fresh.className || lineEl.childElementCount !== fresh.childElementCount) { lineEl.replaceWith(fresh); lineEl = fresh; return; }
+      const [a, b] = [lineEl.children, fresh.children];
+      if (a[1].textContent !== b[1].textContent) a[1].textContent = b[1].textContent;
+      if (a[2] && a[2].textContent !== b[2].textContent) a[2].textContent = b[2].textContent;
+      return;
+    }
+    const wait = flipped + HOLD_MS - performance.now();
+    if (wait > 0 && !headStill()) {
+      pending = s;
+      if (!pendingTimer) pendingTimer = setTimeout(() => { pendingTimer = 0; const p = pending; pending = null; if (p && head) turn(line, p); }, wait);
+      return;
+    }
+    turn(line, s);
+  }
+
+  function turn(line, s) {
+    const next = lineItem(s);
+    lineKey = s.key;
+    flipped = performance.now();
+    // One left leaving (its animation cancelled, so never ended) goes now.
+    line.querySelectorAll(".it.leave").forEach(o => o.remove());
+    for (const o of line.querySelectorAll(".it:not(.leave)")) {
+      o.getAnimations().forEach(a => a.finish());
+      o.classList.remove("enter");
+      if (headStill()) { o.remove(); continue; }
+      o.classList.add("leave");
+      for (const ev of ["animationend", "animationcancel"]) o.addEventListener(ev, () => o.remove(), { once: true });
+    }
+    if (!headStill()) {
+      next.classList.add("enter");
+      for (const ev of ["animationend", "animationcancel"]) next.addEventListener(ev, () => next.classList.remove("enter"), { once: true });
+    }
+    lineEl = line.appendChild(next);
+  }
+
+  // The matrix: a dot each, lit as the core says; the one that just lit flares once.
+  function drawDots(mx, dots, first) {
+    if (mx.children.length !== dots.length) { mx.textContent = ""; for (let i = 0; i < dots.length; i++) mx.appendChild(el("i")); first = true; }
+    dots.forEach((dot, i) => {
+      const d = mx.children[i], want = dot.lit === "none" ? "" : dot.lit, was = d.dataset.s || "";
+      d.title = dot.tip;
+      if (want === was && !first) return;
+      d.dataset.s = want;
+      d.className = want;
+      if (!first && !headStill() && (want === "on" || want === "wait")) { void d.offsetWidth; d.classList.add("flare"); d.addEventListener("animationend", () => d.classList.remove("flare"), { once: true }); }
+    });
+  }
+
+  // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
+  function placeLine(h) {
+    const p = h.place, line = el("span", "place");
+    if (!p) return line;
+    const where = line.appendChild(el("span", "where"));
+    where.title = p.full;
+    if (p.repo) { where.appendChild(el("i", null, p.repo)); if (p.path) where.appendChild(document.createTextNode(" › ")); }
+    if (p.path) where.appendChild(document.createTextNode(p.path));
+    if (p.branch) where.appendChild(document.createTextNode(" · " + p.branch));
+    if (p.pr) { line.appendChild(document.createTextNode(" · ")); const pr = headCtl(el("span", "pr", p.pr), "talk-pr"); pr.title = "Open the pull request"; line.appendChild(pr); }
+    return line;
+  }
+
+  function ctxBar(h) {
+    const c = h.context;
+    if (!c) return null;
+    const bar = el("div", "ctxbar" + (c.level === "amber" ? " w" : c.level === "red" ? " r" : ""));
+    bar.style.width = (Math.min(Math.max(c.used, 0), 1) * 100).toFixed(1) + "%";
+    bar.title = c.tip;
+    return bar;
+  }
+
+  // A header button, by its native id: its words, key hint and hover.
+  function act(c) {
+    const a = headCtl(el("span", "act" + (c.look === "stop" ? " stop" : c.look === "done" ? " done" : ""), c.label), c.id);
+    a.title = c.tip;
+    if (c.kbd) { a.appendChild(document.createTextNode(" ")); a.appendChild(el("kbd", null, c.kbd)); }
+    return a;
+  }
+
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
+  // (the header is their only place), ⌄ opens it.
+  function compact(h) {
+    const row = ctl(el("div", "compact"), "talk:head");
+    row.appendChild(el("span", LED[h.state]));
+    const t = row.appendChild(el("b", null, h.title)); t.title = h.tip;
+    const s = h.status;
+    row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    if (s.time) row.appendChild(el("span", null, s.time));
+    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
+    const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
+    row.appendChild(open);
+    const bar = ctxBar(h);
+    if (bar) row.appendChild(bar);
+    return row;
+  }
+
+  function expanded(h) {
+    const box = ctl(el("div", "hdr"), "talk:head");
+    const r1 = box.appendChild(el("div", "r1"));
+    const av = headCtl(el("span", "av " + (h.state === "idle" || h.state === "fail" ? "" : h.state), h.badge), "dial");
+    av.title = "Collapse the readout (⌘⇧A)";
+    av.appendChild(el("span", LED[h.state]));
+    r1.appendChild(av);
+    const ttl = r1.appendChild(el("span", "ttl"));
+    const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip;
+    ttl.appendChild(placeLine(h));
+    if (h.drawer) {
+      const win = r1.appendChild(el("span", "win"));
+      const pull = headCtl(el("span", "ib", "⇤"), "talk-wide"); pull.title = h.pulled ? "Back to its width (⌘⌥R)" : "Pull out over the panes (⌘⌥R)";
+      const rail = headCtl(el("span", "ib", "⇥"), "talk-close"); rail.title = "Collapse into the rail (⌘⇧R)";
+      win.appendChild(pull); win.appendChild(rail);
+    }
+    const r2 = box.appendChild(el("div", "r2"));
+    const mx = r2.appendChild(ctl(el("span", "mx"), "talk:matrix"));
+    mx.addEventListener("mouseenter", () => { tipOn = true; drawTip(); });
+    mx.addEventListener("mouseleave", () => { tipOn = false; drawTip(); });
+    r2.appendChild(el("span", "tline flip"));
+    const r3 = box.appendChild(el("div", "r3"));
+    if (h.view != null) {
+      const seg = r3.appendChild(el("span", "seg2"));
+      seg.appendChild(headCtl(el("span", "on", "Chat"), "view-chat")).title = "Show this conversation natively, or in the CLI's own terminal";
+      const term = seg.appendChild(headCtl(el("span", h.view ? null : "off", "Terminal"), "view-terminal"));
+      term.title = "Show this conversation natively, or in the CLI's own terminal";
+    }
+    const acts = r3.appendChild(el("span", "acts"));
+    for (const c of h.controls) acts.appendChild(act(c));
+    return box;
+  }
+
+  // A sub-agent's face: its type's letter in a ring, dimmer once done.
+  const faceMark = f => el("span", "fmark" + (f.running ? "" : " done"), f.letter);
+
+  // The sub-agents' faces, as the native row: at most three, then `+n`; its list floats under it
+  // while open. Built anew when they change; a tick changes only their times, in place (hovers stay).
+  function drawFaces(box, f) {
+    let row = box.querySelector(":scope > .faces");
+    const shape = f && JSON.stringify([f.shown.map(x => [x.letter, x.running]), f.more, f.list && f.list.map(x => [x.letter, x.running, x.what])]);
+    if (!f) { if (row) row.remove(); return; }
+    const tip = x => x.what + " · " + x.when + " · click to open";
+    if (row && row.dataset.shape === shape) {
+      row.querySelectorAll(":scope > .fmark").forEach((m, i) => { m.title = tip(f.shown[i]); });
+      row.querySelectorAll(".frow .when").forEach((w, i) => { w.textContent = f.list[i].when; });
+      return;
+    }
+    const fresh = el("div", "faces");
+    fresh.dataset.shape = shape;
+    const face = (e, x, id) => { headCtl(e, id).dataset.face = x.id; return e; };
+    f.shown.forEach((x, i) => { face(fresh.appendChild(faceMark(x)), x, "face:" + i).title = tip(x); });
+    if (f.more) fresh.appendChild(headCtl(el("span", "more", "+" + f.more), "faces-more"));
+    if (f.list) {
+      const list = fresh.appendChild(el("div", "fswitch")), rows = list.appendChild(el("div", "rows"));
+      f.list.forEach((x, i) => {
+        const r = rows.appendChild(face(el("div", "frow"), x, "switch:" + i));
+        r.appendChild(faceMark(x));
+        r.appendChild(el("span", "what", x.what));
+        r.appendChild(el("span", "when", x.when));
+      });
+      list.appendChild(el("div", "hint", "esc closes"));
+      rows.addEventListener("scroll", report, { passive: true });
+    }
+    if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
+    // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
+    const rows = fresh.querySelector(".fswitch .rows");
+    if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
+  }
+
+  // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
+  // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
+  function drawHead(h) {
+    const first = !head || headOf !== key || !headBox.firstChild;
+    const shape = h && [h.collapsed, h.badge, h.title, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const wasShape = head && head.shape;
+    head = h ? { ...h, shape } : null;
+    headOf = key;
+    if (!h) { headBox.textContent = ""; lineEl = null; tipOn = false; return; }
+    if (first || shape !== wasShape) {
+      headBox.textContent = "";
+      headBox.appendChild(h.collapsed ? compact(h) : expanded(h));
+      if (h.strip) headBox.appendChild(ctl(el("div", "strip"), "talk:strip"));
+      lineEl = null;
+    }
+    const box = headBox.firstChild;
+    if (!h.collapsed) {
+      const av = box.querySelector(".av");
+      av.className = "av " + (h.state === "idle" || h.state === "fail" ? "" : h.state);
+      av.querySelector(".led").className = LED[h.state];
+      av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
+      drawDots(box.querySelector(".mx"), h.dots, first);
+      drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
+      drawFaces(box, h.faces);
+      const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
+      if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
+      else if (was) was.remove();
+      else if (bar) box.appendChild(bar);
+    } else {
+      const fresh = compact(h);
+      box.replaceWith(fresh);
+    }
+    drawTip();
+  }
+
+  // The matrix's hover: where the time went, each station used, most first; the footer, the calls
+  // and the model's share. Words are the core's, as text.
+  function drawTip() {
+    let tip = headBox.querySelector(".mxtip");
+    const w = head && !head.collapsed && head.spent;
+    if (!tipOn || !w) { if (tip) { tip.remove(); report(); } return; }
+    const fresh = ctl(el("div", "mxtip"), "talk:spent");
+    const top = fresh.appendChild(el("div", "h"));
+    top.appendChild(el("span", null, "Where the time went"));
+    if (w.total) top.appendChild(el("span", null, w.total));
+    for (const r of w.rows) {
+      const row = fresh.appendChild(el("div", "mxrow" + (r.on || r.wait ? " on" : "")));
+      row.appendChild(icon(STATION_ICON[r.station] || "tool", "ic"));
+      const nm = row.appendChild(el("span", "nm", r.name));
+      if (r.tops) nm.appendChild(el("small", null, r.tops));
+      row.appendChild(el("span", "n", r.calls + "×"));
+      row.appendChild(el("span", "pc", r.pct == null ? "–" : r.pct + "%"));
+      const bar = row.appendChild(el("span", "bar")).appendChild(el("i"));
+      bar.style.width = Math.round(Math.min(Math.max(r.bar, 0), 1) * 100) + "%";
+    }
+    const f = fresh.appendChild(el("div", "f"));
+    f.appendChild(el("span", null, w.calls + (w.calls === 1 ? " call" : " calls") + (w.model == null ? "" : " · model " + w.model + "% of the time")));
+    if (tip) tip.replaceWith(fresh); else headBox.appendChild(fresh);
+    placeTip();
+    report();
+  }
+
+  // Under the matrix, kept inside the page.
+  function placeTip() {
+    const tip = headBox.querySelector(".mxtip"), mx = headBox.querySelector(".mx");
+    if (!tip || !mx) return;
+    const at = mx.getBoundingClientRect(), box = headBox.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(at.left - box.left, innerWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = (at.bottom - box.top + 6) + "px";
+  }
+
+  // The header's clicks: each button by its native id, as its click. By id from press to release, not
+  // `click`: a push that redraws the header between them would lose it.
+  let pressed = null;
+  headBox.addEventListener("mousedown", e => {
+    const b = e.target.closest("[data-head]");
+    pressed = b && !b.classList.contains("off") ? { id: b.dataset.head, of: key } : null;
+  });
+  headBox.addEventListener("mouseup", e => {
+    const b = e.target.closest("[data-head]"), was = pressed;
+    pressed = null;
+    // Released on the button pressed, in the conversation pressed in.
+    if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
+    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id });
+  });
+  headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
+
+
+  // ---- Places in the draft ----
+
+  const textBox = () => foot.querySelector(".field .text.keys, .field .text");
+  // The UTF-16 place of DOM point (node, offset) in the draft's text: the caret element counts none.
+  function placeOf(node, offset) {
+    const box = textBox();
+    if (!box || !composer || !composer.draft || !box.contains(node)) return null;
+    if (!composer.draft.text) return 0;
+    let at = 0;
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.parentElement.closest(".ghost, .kbdtip")) continue;
+      if (n === node) return at + offset;
+      at += n.length;
+    }
+    // An element's place: the text before its child `offset`.
+    if (node.nodeType === 1) {
+      const range = document.createRange(); range.setStart(box, 0); range.setEnd(node, offset);
+      return range.toString().length;
+    }
+    return at;
+  }
+  function placeAt(x, y) {
+    const p = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
+    if (p) return placeOf(p.offsetNode, p.offset);
+    const r = document.caretRangeFromPoint(x, y);
+    return r ? placeOf(r.startContainer, r.startOffset) : null;
+  }
+
+  // Where the caret is, and the places straight above and below it: the app's ↑ and ↓.
+  let caretSaid = "";
+  function caret() {
+    const c = foot.querySelector(".text .caret"), box = textBox();
+    if (!c || !box) return;
+    const r = c.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const line = 20;
+    const up = r.top - line >= b.top - 1 ? placeAt(r.left, r.top + r.height / 2 - line) : null;
+    const down = r.bottom + line <= b.bottom + 1 ? placeAt(r.left, r.top + r.height / 2 + line) : null;
+    const said = JSON.stringify([Math.round(r.left), Math.round(r.top), up, down]);
+    if (said === caretSaid) return;
+    caretSaid = said;
+    post({ t: "caret", rect: [r.left, r.top, r.width, r.height], up, down, seen: footSerial });
+  }
+
+  // A row's JSON without its times.
+  const untimed = r => JSON.stringify(r, (k, v) => (k === "time" ? undefined : v));
+
+  const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+  // At the foot, it stays there as the view or its rows change size outside a push (the dock or
+  // window shrinks, a narrower page rewraps): only a scroll moves it off. `stuckAt`: where it was
+  // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
+  let stuck = true, stuckAt = 0;
+  const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
+  // Only the user's hand leaves the foot: a press held in the transcript or its bar, or a vertical
+  // wheel over it in the last second (a slow page scrolls late). The browser's own scroll (a clamp,
+  // a reflow) goes back.
+  let holding = false, wheeled = -Infinity;
+  scroll.addEventListener("pointerdown", () => { holding = true; }, { capture: true, passive: true });
+  for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { holding = false; }, { capture: true, passive: true });
+  addEventListener("wheel", e => {
+    if (e.deltaY !== 0 && (scroll.contains(e.target) || latestEl.contains(e.target))) wheeled = performance.now();
+  }, { capture: true, passive: true });
+  const byHand = () => holding || performance.now() - wheeled < 1000;
+  // Still following: nothing scrolled since, or only the browser did.
+  const keep = () => stuck && !anchor && (scroll.scrollTop === stuckAt || !byHand());
+  const toFoot = () => { scroll.scrollTop = scroll.scrollHeight; stick(true); };
+  scroll.addEventListener("scroll", () => {
+    if (scroll.scrollTop === stuckAt) return;
+    if (keep()) toFoot(); else stick(atFoot());
+  }, { passive: true });
+  const restick = new ResizeObserver(() => { if (keep()) toFoot(); });
+  restick.observe(scroll);
+  restick.observe(stream);
+
+  // ↓ Jump to latest: over the stream's foot while scrolled away from the newest; nothing moves.
+  const latestEl = ctl(el("span", "act latest", "↓ Jump to latest"), "talk:chat-latest");
+  latestEl.title = "Back to the newest message";
+  latestEl.hidden = true;
+  foot.parentElement.appendChild(latestEl);
+  // Shown with a composer (the app knows the control then), never under an open menu or list.
+  function latest() {
+    const away = !atFoot() && rows.size > 0 && !!composer && !menu && !document.querySelector(".fswitch");
+    latestEl.hidden = !away;
+    if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
+  }
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
+  // Its sneak label, as its press.
+  window.chatLatest = toLatest;
+  latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
+  // A wheel over it scrolls the transcript under it.
+  latestEl.addEventListener("wheel", e => { e.preventDefault(); scroll.scrollTop += e.deltaY; }, { passive: false });
+  // A resize, or the foot growing, may leave the newest out of view without a scroll.
+  new ResizeObserver(() => latest()).observe(scroll);
+
+  // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
+  // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
+  // The push waiting for its frame to say it drew; each group's open, as drawn.
+  let drew = null;
+  const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
+  window.chat = patch => {
+    const tin = T(), sent = window.__sent;
+    // The view shrunk since (no scroll): still following.
+    const follow = !anchor && (atFoot() || keep());
+    const kept = anchor && rows.get(anchor.id);
+    const was = kept ? kept.el.getBoundingClientRect().top : 0;
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
+    // The app read these clicks: its rows say how the groups are now.
+    for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
+    key = patch.key;
+    revision = patch.revision;
+    still = patch.still;
+    document.body.classList.toggle("still", still);
+    document.body.classList.toggle("clear", !!patch.clear);
+    calm = !!patch.calm;
+    document.body.classList.toggle("calm", calm);
+    for (const [id, r] of Object.entries(patch.rows)) {
+      const old = rows.get(id);
+      const e = row(r);
+      // Only a clock moved: its words change in place, so a selection or scroll in the row stays.
+      const before = old && old.el.querySelectorAll("[data-time]"), after = e.querySelectorAll("[data-time]");
+      // A group opened by a click the app refused is drawn again, closed.
+      if (old && untimed(old.r) === untimed(r) && before.length === after.length && opens(old.el) === opens(e)) {
+        before.forEach((t, n) => { if (t.textContent !== after[n].textContent) t.textContent = after[n].textContent; });
+        old.r = r;
+        continue;
+      }
+      if (old) old.el.replaceWith(e);
+      rows.set(id, { el: e, r });
+    }
+    const order = patch.order.map(String);
+    const on = new Set(order);
+    for (const [id, r] of rows) if (!on.has(id)) { r.el.remove(); rows.delete(id); }
+    // Its count as of this push; gone at none.
+    if (droppedEl && !patch.dropped) { droppedEl.remove(); droppedEl = null; }
+    if (patch.dropped) {
+      droppedEl = droppedEl || el("div", "dropped");
+      droppedEl.textContent = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+    }
+    let at = 0;
+    const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
+    if (patch.dropped && droppedEl) place(droppedEl);
+    for (const id of order) place(rows.get(id).el);
+    if (workingEl) workingEl.remove();
+    working = patch.working ? { ...patch.working, at: performance.now() } : null;
+    workingEl = working ? think(working) : null;
+    if (workingEl) { stream.appendChild(workingEl); tick(); }
+    for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    // A removed image's thumbnail forgotten, as the app forgets it.
+    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
+    if ("card" in patch) card = patch.card;
+    if ("ask" in patch) ask = patch.ask;
+    if ("menu" in patch) menu = patch.menu;
+    if ("foot" in patch) drawFoot(patch.foot);
+    else if ("card" in patch) drawFoot(composer);
+    if ("head" in patch) drawHead(patch.head);
+    const anchored = kept && rows.get(anchor.id);
+    if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
+    else if (follow) scroll.scrollTop = scroll.scrollHeight;
+    anchor = null;
+    // A row the user opened stays put: stuck only if it left the view at its very foot.
+    stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
+    latest();
+    report();
+    const serial = patch.serial;
+    if (patch.foot !== undefined) footSerial = serial;
+    const dom = T();
+    // One `drew` a frame, the newest push's: a hidden page's pushes wait for its next frame.
+    const first = !drew;
+    drew = { serial, tin, dom, sent };
+    if (first) requestAnimationFrame(() => {
+      const d = drew;
+      drew = null;
+      post({ t: "drew", serial: d.serial });
+      motion();
+      const raf = T();
+      if (window.__trace) setTimeout(() => trace("p_chat", { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+    });
+  };
+
+  // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
+  let reporting = false;
+  function report() {
+    if (reporting) return;
+    reporting = true;
+    requestAnimationFrame(() => {
+      reporting = false;
+      const view = document.body.getBoundingClientRect(), out = [];
+      placeTip();
+      const clip = scroll.getBoundingClientRect();
+      for (const e of document.querySelectorAll("[data-control]")) {
+        // A closed group's calls are laid out, not drawn; one opened before the app read the click
+        // is not on show to it yet.
+        const calls = e.closest("details > .calls");
+        if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
+        const r = e.getBoundingClientRect();
+        // The transcript's own are cut by its scroll; the dock's by the page.
+        const list = e.closest(".fswitch .rows, .c8-menu");
+        const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
+        const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
+        const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
+        if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
+      }
+      post({ t: "controls", rects: out });
+      caret();
+    });
+  }
+  scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
+  addEventListener("resize", () => { latest(); report(); });
+
+  // ---- The user's hand ----
+
+  // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
+  // opens and closes; the page keeps what was clicked where it was.
+  stream.addEventListener("click", e => {
+    trace("p_click", {});
+    const copy = e.target.closest("[data-copy]");
+    if (copy) {
+      const n = copy.dataset.n;
+      post(n == null ? { t: "copy", id: +copy.dataset.id, of: copy.dataset.copy } : { t: "copy", id: +copy.dataset.id, of: "code", n: +n });
+      return;
+    }
+    const link = e.target.closest("a[data-link]");
+    if (link) {
+      e.preventDefault();
+      const say = link.closest("[data-say]");
+      if (say) post({ t: "link", id: +say.dataset.say, n: +link.dataset.link, cmd: e.metaKey });
+      return;
+    }
+    const pic = e.target.closest("img[data-pic]");
+    if (pic) {
+      const say = pic.closest("[data-say]"), you = pic.closest("[data-you]");
+      const id = say ? +say.dataset.say : you ? +you.dataset.you : null;
+      if (id !== null) post({ t: "picture", id, n: +pic.dataset.pic, cmd: e.metaKey });
+      return;
+    }
+    const path = e.target.closest("[data-diffpath]");
+    if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
+    const head = e.target.closest("summary");
+    if (head) {
+      const g = head.parentElement;
+      // Its <details> opens or closes after this handler: held so until the app reads the click.
+      held.set(g.dataset.group, { open: !g.open, n: ++clicks });
+      if (window.__trace) setTimeout(() => trace("p_toggled", { open: g.open, calls: g.querySelectorAll(".call").length }), 0);
+      anchor = { id: g.dataset.group };
+      post({ t: "group", id: +g.dataset.group, n: clicks });
+      return;
+    }
+    const r = e.target.closest(".call[data-row]");
+    if (r && !getSelection().toString()) {
+      const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;
+      anchor = { id: (top.dataset.group || top.dataset.row || r.dataset.row) };
+      post({ t: "row", id: +r.dataset.row });
+    }
+  });
+
+  // The dock's presses: each control acts on the press, as the native ones, and the field keeps
+  // the keyboard; a press in the text places the caret there (the app's draft), a drag selects.
+  let dragging = false, dragAt = null;
+  foot.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const t = e.target;
+    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
+    const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    if (act || q || b || o || img || c || k || mi) e.preventDefault();
+    if (mi) return post({ t: "menu", n: +mi.dataset.menu });
+    if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
+    if (k) {
+      const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
+      if (k.dataset.tab != null) m.tab = +k.dataset.tab;
+      if (k.dataset.row != null) m.row = +k.dataset.row;
+      return post(m);
+    }
+    if (act) return post({ t: act.dataset.act });
+    if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
+    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }
+    if (o) return post({ t: "offer", do: o.dataset.offer });
+    if (img) return post({ t: "image_remove", image: img.dataset.image });
+    if (t.closest(".field .text") && composer && composer.draft) {
+      e.preventDefault();
+      const at = composer.draft.text ? placeAt(e.clientX, e.clientY) : 0;
+      if (at != null) { dragging = true; dragAt = at; post({ t: "press", at, count: Math.min(e.detail || 1, 3), shift: e.shiftKey, seen: footSerial }); }
+      return;
+    }
+    if (t.closest(".composer")) { e.preventDefault(); post({ t: "keys" }); }
+  });
+  addEventListener("mousemove", e => {
+    if (!dragging || !(e.buttons & 1)) return;
+    const box = textBox().getBoundingClientRect();
+    const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 1), y = Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1);
+    const at = placeAt(x, y);
+    if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at, seen: footSerial }); }
+  });
+  addEventListener("mouseup", () => { dragging = false; });
+
+  // The transcript's selection: the app's ⌘C asks for it (`chatCopy`).
+  let selected = false;
+  document.addEventListener("selectionchange", () => {
+    const s = getSelection();
+    const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
+    if (has !== selected) { selected = has; post({ t: "selection", has }); }
+  });
+  // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
+  // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
+  let copying = null;
+  window.chatCopy = serial => {
+    const text = getSelection().toString(), PART = 32768, MOST = 512, parts = [];
+    for (let at = 0; at < text.length;) {
+      let end = Math.min(at + PART, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      parts.push(text.slice(at, end)); at = end;
+    }
+    if (!parts.length) parts.push("");
+    copying = null;
+    if (parts.length > MOST) return post({ t: "copied", serial, part: 0, of: 0, text: "" });
+    copying = { serial, parts };
+    window.chatCopyPart(serial, 0);
+  };
+  window.chatCopyPart = (serial, n) => {
+    if (!copying || copying.serial !== serial || n >= copying.parts.length) return;
+    const of = copying.parts.length, text = copying.parts[n];
+    if (n === of - 1) copying = null;
+    post({ t: "copied", serial, part: n, of, text });
+  };
+
+  // A scroll's frame times, once it settles: the app's measure of smooth scrolling.
+  let frames = [], last = 0, settle = 0, counting = false;
+  function count(now) {
+    if (last) frames.push(now - last);
+    last = now;
+    if (counting) requestAnimationFrame(count);
+  }
+  scroll.addEventListener("scroll", () => {
+    if (!counting) { counting = true; last = 0; requestAnimationFrame(count); }
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      counting = false;
+      const sorted = frames.slice().sort((a, b) => a - b);
+      frames = [];
+      if (!sorted.length) return;
+      const at = p => sorted[Math.round((sorted.length - 1) * p)];
+      post({ t: "frames", n: sorted.length, p50: at(0.5), p95: at(0.95), max: sorted[sorted.length - 1] });
+    }, 300);
+  }, { passive: true });
+
+  // The app begins this page's frames: at once on a push or the user's hand, and at the display's
+  // rate while something moves (a spinner, the shimmer, a caret's blink, a transition). Said when
+  // that changes; a change of its own otherwise (the clock) asks for one frame.
+  let moving = false;
+  // A GIF that plays (`anim`, the app's) steps only on frames: one in view moves (else it steps only at a push, e.g. a key).
+  function gifInView() {
+    const v = scroll.getBoundingClientRect();
+    return [...document.querySelectorAll("img[data-anim]")].some(g => { const r = g.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && r.right > v.left && r.left < v.right; });
+  }
+  function motion() {
+    const now = (!reduced() && !!document.querySelector("[data-spin]")) || document.getAnimations().some(a => a.playState === "running") || gifInView();
+    if (now !== moving) { moving = now; post({ t: "moving", on: now }); }
+  }
+  for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
+    document.addEventListener(ev, () => setTimeout(motion, 0));
+  }
+  // A GIF scrolled into view or out: at once, not at the next second's check.
+  scroll.addEventListener("scroll", motion, { passive: true });
+
+  // Spinners at 10 fps; still under Reduce Motion (a still ● for the thinking glyph, ⠿ for a call).
+  // Off show (`__shown`, the app's) its clock and spinners wait: nothing of it is drawn.
+  setInterval(() => {
+    if (window.__shown === false) return;
+    const was = workingEl && workingEl.querySelector(".elapsed").textContent;
+    tick();
+    if (frame % 10 === 0) motion();
+    frame++;
+    const calm = reduced();
+    for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin, calm);
+    if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
+  }, 100);
+
+  post({ t: "ready" });
+})();

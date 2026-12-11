@@ -1,0 +1,25 @@
+# The page's Copy controls (`web_conversation`, the web bundle): a reply hovered, its Copy and Copy
+# as Markdown over its top right; its code block hovered, the code's Copy; a call opened by the
+# user's click, its output hovered, its Copy. The stand-in `claude` replays chat-page-copy/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"check the login redirect >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"until":"drawer.page.rows.working","is":false}
+{"until":"drawer.page.rows.says","is":2}
+{"settle":1000}
+{"shot":"rest"}
+{"hover":"chat-row:1:2","at":[0.6,1.7]}
+{"settle":500}
+{"shot":"reply"}
+{"hover":"chat-row:1:2","at":[0.6,2.45]}
+{"settle":500}
+{"shot":"code"}
+{"click":"chat-row:1:2","at":[0.3,0.5]}
+{"settle":800}
+{"hover":"chat-row:1:2","at":[0.6,1.75]}
+{"settle":500}
+{"shot":"output"}

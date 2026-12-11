@@ -8,10 +8,10 @@ release yet.
 
 | Question | Decision |
 |---|---|
-| What is installed by default | The bare `ottospace` binary in `~/.local/bin`. The `.app` only with `--app` |
+| What is installed by default | Since osi 5, the build with web panes: `ottospace.app` in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. `--lite`: the bare binary, the `.app` only with `--app` |
 | Where `main` builds come from | A rolling prerelease, tag `main-latest`, replaced on every push to `main` that changes more than docs |
 | Where pull request builds come from | Workflow artifacts of `build.yml`, fetched with `gh` |
-| Where releases come from | `release.yml` on a `v*` tag, same four files |
+| Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` (lite and web) |
 | Default channel of the one-liner | `main`, until there is a tagged release |
 | State | `~/.ottospace/install/` |
 | Auto-update | None. `osi update` on demand, `osi update --check` to ask |
@@ -29,6 +29,13 @@ ottospace needs Accessibility and Screen Recording. macOS (TCC) grants them to a
 
 So `osi install` puts the binary on `PATH` and says to run it from a terminal. `--app` exists for
 a Dock icon, at the price above.
+
+**The web build keeps this.** Chromium's framework must sit beside the binary, so the build with
+web panes is an app; its command is a script that `exec`s the app's binary from the terminal, so
+macOS still charges the request to the terminal. It became the default in osi 5 (published to
+`main-latest` as the web zip, `BUILD-web`, `SHA256SUMS-web` and `osi`); `--lite` keeps the bare
+binary. The web bundle has the bare app's bundle id: under a Developer ID (below) that id is the
+identity, so the two would share grants.
 
 **What a Developer ID certificate would change.** With a Developer ID signature the identity is
 the bundle id plus the team id, not the hash, so grants survive updates and the `.app` becomes
@@ -179,7 +186,7 @@ POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `tar`, `plutil`, `iconv`; 
 
 `install.sh` downloads `scripts/osi` from `main`, installs it as `~/.local/bin/osi`, and runs
 `osi install main`. `OTTOSPACE_CHANNEL=stable` or `=v0.1.0` picks another build;
-`OTTOSPACE_APP=1` adds the app. osi itself has no checksum: like `install.sh`, it is trusted
+`OTTOSPACE_LITE=1` installs the build without web panes, and `OTTOSPACE_APP=1` adds its app. osi itself has no checksum: like `install.sh`, it is trusted
 because it comes over HTTPS from this repository.
 
 ## A running ottospace

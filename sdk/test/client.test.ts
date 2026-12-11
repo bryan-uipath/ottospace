@@ -31,9 +31,8 @@ test("state: the typed snapshot is the whole reply", async () => {
     assert.deepEqual(start.state.panes, []);
     // Home alone: no tab, and none on show.
     assert.deepEqual([start.state.tabs, start.state.active], [[], null]);
-    assert.deepEqual(start.spaces, [
-      { of: { kind: "home" }, hidden: false, selected: true, tabs: [], tasks: [], front: null, worktree: null, glyph: { kind: "home" }, indicator: "idle", kept: true },
-    ]);
+    // Home is off the top row: no space on it.
+    assert.deepEqual(start.spaces, []);
     assert.equal(start.notice, null);
     // No pane: the home screen, with nothing on it yet.
     assert.deepEqual(start.home?.nodes, []);
@@ -202,14 +201,14 @@ test("tasks: add, list, open", async () => {
     assert.deepEqual(inbox.map((row) => [row.id, row.group]), [[2, "needs_you"], [3, "captured"], [1, "captured"]]);
     assert.equal((await client.state()).needs_you, 1);
 
-    // Opening a task opens its space: one empty tab, after Home, selected.
+    // Opening a task opens its space: one empty tab, selected.
     const opened = await otto.tasks.open(urgent.id);
     const space = { kind: "task", id: urgent.id } as const;
     assert.deepEqual(opened.state.tabs, [{ id: 1, title: "Review the client", space }]);
-    assert.deepEqual(opened.spaces.map((row) => [row.of, row.selected]), [[{ kind: "home" }, false], [space, true]]);
+    assert.deepEqual(opened.spaces.map((row) => [row.of, row.selected]), [[space, true]]);
     // Hidden, it leaves the row and its tab stays.
     const hidden = await client.hideSpace();
-    assert.deepEqual(hidden.spaces.map((row) => [row.hidden, row.selected]), [[false, true], [true, false]]);
+    assert.deepEqual(hidden.spaces.map((row) => [row.hidden, row.selected]), [[true, false]]);
     assert.deepEqual([hidden.state.tabs.length, hidden.state.active], [1, null]);
     assert.equal(typeof opened.state.tasks.list[1]?.colour, "number");
     assert.equal(opened.badges[String(urgent.id)], "RT");
@@ -283,14 +282,13 @@ test("marks: add, list, go, rename, remove", async () => {
     assert.deepEqual([removed.marks.map((m) => m.name), removed.mark_removed], [["Tab 1"], "journal"]);
     await exactState(client);
     await assert.rejects(client.markGo({ name: "journal" }), { message: 'no mark named "journal"' });
-  }, ["marks"]);
+  });
 });
 
 test("a request of a feature that is off rejects with why", async () => {
   await withOttospace(async (client) => {
     assert.deepEqual((await client.state()).state.features, []);
-    await assert.rejects(client.marks(), { message: "feature off: marks" });
-    await assert.rejects(client.section({ section: "apps" }), { message: "feature off: apps_section" });
+    await assert.rejects(client.section({ section: "routines" }), { message: "feature off: routines" });
   });
 });
 
@@ -301,21 +299,19 @@ test("calendar: with no feed set it says only that", async () => {
   });
 });
 
-test("agent mode on: a read of an app pane with no pass is refused", async () => {
+test("agent mode: a read of an app pane with no pass is refused", async () => {
   await withOttospace(async (client) => {
     const noPass = /only a task's agent reads an app pane/;
     await assert.rejects(client.axTree({ pane: 1 }), { message: noPass });
     await assert.rejects(client.appRead({ pane: 1 }), { message: noPass });
     await assert.rejects(client.appLook({ pane: 1 }), { message: noPass });
-  }, ["agent_mode"]);
+  });
 });
 
 test("a refused request rejects with the app's message", async () => {
   await withOttospace(async (client) => {
     await assert.rejects(client.taskOpen({ id: 99 }), { name: "Error", message: "no task 99" });
     await assert.rejects(client.type({ pane: 99, text: "x" }), { message: "no terminal pane to type into" });
-    // Agent mode gates every read of an app pane: off for a new user.
-    await assert.rejects(client.axTree(), { message: "feature off: agent_mode" });
     await assert.rejects(client.send({ cmd: "no_such_request" }), /unknown variant `no_such_request`/);
     await assert.rejects(client.send({ cmd: "focus", pane: 1, extra: 1 }), /unknown field `extra`/);
     // The connection is still good after a refusal.

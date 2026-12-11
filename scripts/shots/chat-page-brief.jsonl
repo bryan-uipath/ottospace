@@ -1,0 +1,24 @@
+# The brief and the suggested reply as the page draws them (`web_conversation`, mockup §4 and §5;
+# the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): the readout amber (it
+# needs you) with the free reply as ghost text, the brief come open; folded and opened again by the
+# user's clicks; asked again, choices as chips, the third lit. The brief's stand-in as suggested-reply's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"hi, can you help me fix the made-up login redirect so it keeps the return path >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.ghost","is":true}
+{"settle":800}
+{"shot":"ghost"}
+{"click":"talk:brief-toggle"}
+{"until":"drawer.page.foot.brief.open","is":false}
+{"settle":600}
+{"shot":"folded"}
+{"click":"talk:brief-toggle"}
+{"until":"drawer.page.foot.brief.open","is":true}
+{"click":"talk:brief-refresh"}
+{"until":"drawer.page.foot.chips","is":3}
+{"settle":800}
+{"shot":"choices"}

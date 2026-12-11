@@ -17,7 +17,7 @@ pub fn startup() -> Features {
 }
 
 /// The features on as `settings` say, or in a test run as `OTTOSPACE_FEATURES` lists them
-/// (`marks,apps_section`), which no other run reads, and which wins over the file. A test run
+/// (`routines,ax_mode`), which no other run reads, and which wins over the file. A test run
 /// that names none has only those its file turns on: a preview flag is off there too.
 fn of(settings: &Settings) -> Features {
     match listed().map(|list| Features::parse_list(&list)) {
@@ -56,15 +56,21 @@ impl Workspace {
 
     fn set_features(&mut self, features: Features, cx: &mut App) {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        self.listen_ended(&effects, cx);
-        // The flag off: each accessibility mode ottospace turned on goes off now.
+        // The flag on or off: each accessibility mode ottospace has a reason for is checked, or goes off.
         self.ax_mode_effects(&effects);
-        self.dictate_flag_off(&effects, cx);
         cx.set_menus(menus::app_menus(&self.model.features));
     }
 
     /// Whether `feature` is on: a key of one that is off is no key of ottospace's.
     pub fn on(&self, feature: Feature) -> bool {
         self.model.features.on(feature)
+    }
+
+    /// ⌘} / ⌘{: the focused pane's next tab with `pane_tabs`, else the space's.
+    pub fn tab_step(&self, delta: i32) -> Action {
+        match self.on(Feature::PaneTabs) {
+            true => Action::PaneTabStep { delta },
+            false => Action::CycleTab { delta },
+        }
     }
 }

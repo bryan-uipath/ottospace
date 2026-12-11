@@ -1,0 +1,23 @@
+# The question card in the page (`web_conversation`, the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.2: two questions asked, the cursor
+# on the recommendation (`asked`); the second's picks and Other… typed (`multi`); Review (`review`);
+# sent, folded into a row (`answered`). The stand-in `claude` replays chat-page-ask/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache to the login service >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"settle":1500}
+{"shot":"asked"}
+{"cmd":"key","keys":"2 enter 1 2 4 a space c a c h e space h i t space b e n c h m a r k","as":"user"}
+{"settle":800}
+{"shot":"multi"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":800}
+{"shot":"review"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":800}
+{"shot":"answered"}

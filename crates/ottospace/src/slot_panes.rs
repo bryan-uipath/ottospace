@@ -1,4 +1,4 @@
-//! Slots on screen (`docs/ai/slots.md`, the `slots` flag): ⋯ on an app pane's header, the dialog
+//! Slots on screen (`docs/ai/slots.md`): ⋯ on an app pane's header, the dialog
 //! (its rule in one line over a form, `ui::dialog`), a slot's pane saying what it waits for and what it
 //! offers, and the shell's side: looks at the slots' apps, hosting what the core names, giving it back.
 
@@ -9,7 +9,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, rgb, svg,
 };
 use objc2_core_foundation::CGSize;
-use ottospace_core::features::Feature;
 use ottospace_core::marks::same_app;
 use ottospace_core::model::slots::{By, Choice};
 use ottospace_core::model::{Action, Kind, Origin, PaneId};
@@ -24,9 +23,9 @@ use crate::{Hosted, Workspace, capture, dialog, ui};
 const LISTED: usize = 5;
 
 impl Workspace {
-    /// ⋯ in an app pane's or a slot's header: its menu (`MenuOf::Pane`). None with the flag off.
+    /// ⋯ in an app pane's or a slot's header: its menu (`MenuOf::Pane`).
     pub(crate) fn slot_dots(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let kind = self.model.pane(pane).map(|p| &p.kind).filter(|_| self.on(Feature::Slots))?;
+        let kind = self.model.pane(pane).map(|p| &p.kind)?;
         if !matches!(kind, Kind::App { .. } | Kind::Slot { .. }) {
             return None;
         }
@@ -54,7 +53,7 @@ impl Workspace {
     pub(crate) fn slot_mark(&self, pane: PaneId) -> Option<AnyElement> {
         let filled = self.model.slots.get(&pane).is_some_and(|run| run.status == Status::Filled);
         let mark = div().flex_none().text_color(rgb(theme::MUTED)).child("slot");
-        (filled && self.on(Feature::Slots)).then(|| mark.into_any_element())
+        filled.then(|| mark.into_any_element())
     }
 
     /// The user's Keep or Edit in ⋯'s menu: a look at the pane's app now, for the dialog to be made from.
@@ -493,7 +492,7 @@ impl Workspace {
     /// dialog's words and whether it offers or takes. Offering: a solid outline and Put it here.
     /// A small pane: the icon and one line.
     pub(crate) fn slot_body(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let run = self.model.slots.get(&pane).filter(|_| self.on(Feature::Slots))?;
+        let run = self.model.slots.get(&pane)?;
         let app = run.name.clone();
         let offered = (run.status == Status::Offered).then(|| self.model.slot_offer(pane)).flatten();
         let headline = match offered {

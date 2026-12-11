@@ -1,6 +1,6 @@
-//! Draws the lattice: the home screen, and the one empty state of an empty tab, an empty pane
-//! and a folded-out tab with no pane. Where tasks sit, and what an empty place shows, are the
-//! core's (`ottospace_core::home`, `ottospace_core::empty`); this file only draws.
+//! Draws the lattice: the home screen, and the one empty state of an empty tab and an empty
+//! pane. Where tasks sit, and what an empty place shows, are the core's (`ottospace_core::home`,
+//! `ottospace_core::empty`); this file only draws.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -37,13 +37,11 @@ const ROOM: f32 = TARGET + 4.;
 /// Where the text is until a first frame has measured it: the box, then the legend.
 const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect { x: 0., y: 0.9, w: 0.36, h: 0.1 }];
 
-/// Where a lattice is drawn: the main window's tab (Home, or an empty tab), an empty pane, or a
-/// folded-out tab with no pane.
+/// Where a lattice is drawn: the tab on show (Home, or an empty tab), or an empty pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Floor {
     Main,
     Pane(PaneId),
-    Out(u32),
 }
 
 impl Floor {
@@ -51,7 +49,6 @@ impl Floor {
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Out(_) => Surface::OutTab,
             Floor::Main => Surface::Tab,
         }
     }
@@ -86,7 +83,7 @@ pub struct Drawn {
 pub type Shared = Rc<RefCell<Drawn>>;
 
 impl Drawn {
-    /// Forgets the key caps of empty panes and folded-out tabs no longer there.
+    /// Forgets the key caps of empty panes no longer there.
     pub(crate) fn keep_floors(&mut self, there: impl Fn(Floor) -> bool) {
         self.bare.retain(|floor, _| there(*floor));
     }
@@ -316,7 +313,7 @@ fn empty_hints(on_home: bool, folder: bool) -> &'static [empty::Hint] {
 }
 
 impl Workspace {
-    /// An empty pane, or a folded-out tab with no pane: the one empty state, as an empty tab's.
+    /// An empty pane: the one empty state, as an empty tab's.
     /// Its key caps just above the middle, `above` over them (why a mark left it empty), and the
     /// lattice behind, none in a pane too small for it (`empty::SMALL`). `held`: the modifiers
     /// down now.
@@ -329,13 +326,12 @@ impl Workspace {
     ) -> AnyElement {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
-            Floor::Out(tab) => (format!("empty-out:{tab}"), None),
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
             Floor::Main => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
-        let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor);
+        let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor, surface);
         let list = div()
             .relative()
             .flex()
@@ -363,7 +359,7 @@ impl Workspace {
         let place = div().absolute().top_0().left_0().w_full().h(relative(1. - FLOOR_ROOM));
         let place = place.px_4().flex().items_center().justify_center();
         let at = self.at_of(floor);
-        // With a folder and `code_city`: its city, where the lattice was.
+        // With a folder: its city, where the lattice was.
         let backdrop = self.render_city(floor, at, lines.absolute().size_full().into_any_element(), cx);
         let foot = self.place_box(floor, held, cx);
         let place = place.child(list);
@@ -374,16 +370,21 @@ impl Workspace {
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
         let Some(tab) = self.model.box_place() else { return false };
         match floor {
-            Floor::Main => self.model.tree_at(self.model.main_at()).is_none(),
+            Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
-            Floor::Out(_) => false,
         }
     }
 
-    /// `hints` less New task where the box is at the place's foot: it says the same.
-    fn foot_hints(&self, hints: &[empty::Hint], floor: Floor) -> Vec<empty::Hint> {
+    /// `hints` less New task where the box is at the place's foot: it says the same. A closed
+    /// conversation of the workspace in New task's place, before it (`Model::reopens_conversation`).
+    fn foot_hints(&self, hints: &[empty::Hint], floor: Floor, surface: Surface) -> Vec<empty::Hint> {
         let foot = self.has_foot(floor);
-        hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask)).collect()
+        let mut hints: Vec<_> = hints.iter().copied().filter(|hint| !(foot && *hint == empty::Hint::NewTask)).collect();
+        if self.model.reopens_conversation(surface) {
+            let at = hints.iter().position(|hint| *hint == empty::Hint::NewTask).unwrap_or(hints.len());
+            hints.insert(at, empty::Hint::Conversation);
+        }
+        hints
     }
 
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
@@ -502,7 +503,11 @@ impl Workspace {
             .gap_2()
             .children(heading)
             .child(div().pt_2().child(self.hint_list(
-                &self.foot_hints(empty_hints(on_home, folder), Floor::Main),
+                &self.foot_hints(
+                    empty_hints(on_home, folder),
+                    Floor::Main,
+                    if on_home { Surface::Home } else { Surface::Tab },
+                ),
                 "home",
                 None,
                 held,
@@ -525,7 +530,7 @@ impl Workspace {
                     .on_click(open_task(task.id, cx))
                     .child(self.controls.mark(format!("home-row:{}", task.id)))
                     .child(dot(theme::task(Group::NeedsYou)))
-                    .children(task_title_cells(task))
+                    .children(task_title_cells(task, self.on(ottospace_core::features::Feature::TaskNames)))
                     .children(task_tags_cell(self.model.task_tags(task), 140.))
             })
             .collect();
@@ -627,8 +632,8 @@ impl Workspace {
                 paint_lattice(&shared, Floor::Main, (bounds, [panel, legend]), build, window);
             },
         );
-        // A task's empty tab, with the `code_city` flag and its files read: the city is the floor.
-        let tab = At::Tab(self.model.tabs[self.model.main_at()].id);
+        // A task's empty tab, its files read: the city is the floor.
+        let tab = At::Tab(self.model.tabs[self.model.active].id);
         let floor = self.render_city(Floor::Main, tab, lines.absolute().size_full().into_any_element(), cx);
         div()
             .relative()

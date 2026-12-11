@@ -1,0 +1,32 @@
+# Diff comments (`diff_comments` flag): a file's diff from Changes; V, 16j, o and 13j select take's four lines, c
+# writes a comment on them; kept, a bar marks them and the foot says it; the tray, then ⌘↵ with no agent: the new-task box.
+{"env": {"OTTOSPACE_FEATURES": "changes,diff_comments"}}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1000}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"until": "changes_bar.branch", "is": "read"}
+{"settle": 800}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 1200}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "diff"}
+{"cmd": "key", "keys": "shift-v 1 6 j o 1 3 j c", "as": "user"}
+{"cmd": "key", "keys": "t a k e space s h o u l d space s a y space w h a t space i t space r e t u r n s", "as": "user"}
+{"settle": 400}
+{"shot": "writing"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"cmd": "key", "keys": "] n", "as": "user"}
+{"settle": 400}
+{"shot": "kept"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 400}
+{"shot": "tray"}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
+{"settle": 800}
+{"shot": "sent"}

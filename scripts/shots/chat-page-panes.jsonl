@@ -1,0 +1,20 @@
+# Two conversation panes on show (`pane_tabs`, `web_conversation`; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): two sessions, each opened into an empty
+# pane. The one not shown draws its own page and header; a click on it makes it the shown one.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"tasks"}
+{"until":"sessions_bar.total","is":2}
+{"cmd":"task_group","heading":"sessions"}
+{"until":"sessions_bar.rows.1"}
+{"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac130009","at":[0.3,0.3]}
+{"until":"drawer.page.ready","is":true}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"tasks"}
+{"until":"sessions_bar.rows.1"}
+{"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac13000a","at":[0.3,0.3]}
+{"settle":2500}
+{"shot":"two-panes"}
+{"click":{"rect":"bounds.1"}}
+{"settle":1500}
+{"shot":"first-shown"}

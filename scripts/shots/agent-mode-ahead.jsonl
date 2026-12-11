@@ -1,6 +1,5 @@
 # Agent mode before a task: Slack placed in a workspace no task works in is at the default; set to
 # See there, it keeps See once the user starts a task there. Nothing to accept.
-{"env":{"OTTOSPACE_FEATURES":"agent_mode"}}
 {"cmd":"app_fixture","name":"Slack","user":true}
 {"click":"agent:1"}
 {"shot":"menu-no-task"}

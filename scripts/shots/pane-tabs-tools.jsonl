@@ -1,0 +1,8 @@
+# Tabs in panes: no drawer rail; the transcript at the left rail's foot, shown over the panes from it.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
+{"click":"top:new_workspace"}
+{"cmd":"split"}
+{"shot":"rail"}
+{"click":"rail:transcript"}
+{"settle":400}
+{"shot":"transcript"}

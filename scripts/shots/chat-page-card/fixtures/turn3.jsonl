@@ -1,0 +1,3 @@
+{"type": "assistant", "parent_tool_use_id": null, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "message": {"content": [{"type": "text", "text": "One test still reads a stale token."}]}}
+{"type": "assistant", "parent_tool_use_id": null, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "message": {"content": [{"type": "tool_use", "id": "toolu_3", "name": "Bash", "input": {"command": "cat ~/.config/app/token", "description": "Read the token the failing test uses"}}]}}
+{"type": "control_request", "request_id": "3", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "cat ~/.config/app/token", "description": "Read the token the failing test uses"}, "tool_use_id": "toolu_3", "blocked_path": "/Users/me/.config/app/token"}}

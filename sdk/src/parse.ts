@@ -3,19 +3,25 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
+  ChatPage,
+  PageStopped,
+  ChatPageFoot,
+  ChatPageAsk,
+  ChatPageCard,
+  ChatPageHead,
   CopyAsk,
   ExplorerShape,
   ReviewRow,
   ReviewShape,
-  AppWindow,
   CloneDrawn,
   Display,
-  TabOut,
   BugMark,
   BugReport,
   AgentChip,
   AgentDial,
   ChatSelection,
+  ChatSummary,
+  ChatSuggestion,
   ChatWorking,
   AgentLine,
   Btw,
@@ -74,6 +80,7 @@ import type {
   AgentMode,
   AxMode,
   AxModeApp,
+  Comment,
   AppLookReply,
   WebActReply,
   AppReadReply,
@@ -141,6 +148,8 @@ import type {
   Layout,
   Mark,
   MarkInput,
+  DiffComment,
+  CommentsDiscarded,
   MarkReply,
   MarksReply,
   SettingsReply,
@@ -150,8 +159,6 @@ import type {
   AudioProbeReply,
   TraceReply,
   Workbook,
-  WorkbookPane,
-  WorkbookTab,
   Mode,
   Model,
   Pane,
@@ -173,23 +180,29 @@ import type {
   Scrollbar,
   Section,
   SessionRow,
+  Spread,
   SessionRunner,
   SessionsBar,
   ReposGroup,
   ProjectsBar,
   ProjectRow,
   RoutinesBar,
+  SkillsBar,
+  SkillRow,
+  ChangesBar,
+  ChangesBase,
+  ChangeRow,
+  StackChip,
   RoutineRow,
   RepoDirs,
   CheckoutRow,
   PullRequest,
-  AppsBar,
-  ClosedApp,
   Sneak,
   SneakApp,
   SneakTarget,
   KeyReference,
   Snapshot,
+  Stack,
   Station,
   SpaceRow,
   RowMenu,
@@ -201,14 +214,19 @@ import type {
   TaskNewReply,
   TaskReply,
   TaskRow,
+  RunFold,
   TaskSection,
   SessionCard,
   TaskState,
+  Verdict,
+  VerdictLevel,
+  RunReport,
   TasksBar,
   Terminal,
   StyledSpan,
   Truncated,
   WaitReply,
+  InputMethodReply,
   Worktree,
   Zone,
   Zoom,
@@ -295,29 +313,9 @@ function display(value: unknown, at: string): Display {
   };
 }
 
-function appWindow(value: unknown, at: string): AppWindow {
-  const o = fields(value, at);
-  const out: AppWindow = {
-    main: bool(o.main, `${at}.main`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    display: orNull(num)(o.display, `${at}.display`),
-    key: bool(o.key, `${at}.key`),
-    fill: bool(o.fill, `${at}.fill`),
-  };
-  if ("frame" in o) out.frame = orNull(rect)(o.frame, `${at}.frame`);
-  if ("frames" in o) out.frames = orNull(num)(o.frames, `${at}.frames`);
-  if ("number" in o) out.number = orNull(num)(o.number, `${at}.number`);
-  return out;
-}
-
 function cutText(value: unknown, at: string): { room: Rect; drawn: number } {
   const o = fields(value, at);
   return { room: rect(o.room, `${at}.room`), drawn: num(o.drawn, `${at}.drawn`) };
-}
-
-function tabOut(value: unknown, at: string): TabOut {
-  const o = fields(value, at);
-  return { tab: num(o.tab, `${at}.tab`), display: num(o.display, `${at}.display`) };
 }
 
 function axis(value: unknown, at: string): Axis {
@@ -335,8 +333,9 @@ function mode(value: unknown, at: string): Mode {
 }
 
 function section(value: unknown, at: string): Section {
-  if (value === "apps" || value === "workbook" || value === "tasks" || value === "repos") return value;
+  if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
+  if (value === "skills" || value === "changes") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -354,7 +353,7 @@ function group(value: unknown, at: string): Group {
 }
 
 function focus(value: unknown, at: string): Focus {
-  if (value === "drawer" || value === "inspector" || value === "nothing") return value;
+  if (value === "drawer" || value === "inspector" || value === "nothing" || value === "rail_more") return value;
   const o = fields(value, at);
   if (o.pane !== undefined) return { pane: num(o.pane, `${at}.pane`) };
   if (o.list !== undefined) return { list: num(o.list, `${at}.list`) };
@@ -370,6 +369,7 @@ function railItem(value: unknown, at: string): RailItem {
 }
 
 function railFocus(value: unknown, at: string): RailFocus {
+  if (value === "more") return value;
   const o = fields(value, at);
   if (o.right !== undefined) return { right: railItem(o.right, `${at}.right`) };
   return { left: section(o.left, `${at}.left`) };
@@ -393,7 +393,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -500,13 +500,22 @@ function taskRow(value: unknown, at: string): TaskRow {
     group: group(o.group, `${at}.group`),
     current: bool(o.current, `${at}.current`),
     fact: orNull(str)(o.fact, `${at}.fact`),
+    pr: orNull(pullRequest)(o.pr, `${at}.pr`),
+    glyph: oneOf(["pr", "branch", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
     live: orNull(str)(o.live, `${at}.live`),
     thinking: orNull(num)(o.thinking, `${at}.thinking`),
     shimmer: bool(o.shimmer, `${at}.shimmer`),
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
+    needs: bool(o.needs, `${at}.needs`),
+    ...(o.fold === undefined ? {} : { fold: runFold(o.fold, `${at}.fold`) }),
   };
+}
+
+function runFold(value: unknown, at: string): RunFold {
+  const o = fields(value, at);
+  return { routine: str(o.routine, `${at}.routine`), more: num(o.more, `${at}.more`), open: bool(o.open, `${at}.open`) };
 }
 
 function pending(value: unknown, at: string): TaskRow["pending"][number] {
@@ -572,6 +581,14 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "review") return { type: "review", root: str(o.root, `${at}.root`) };
   if (o.type === "decision") return { type: "decision" };
   if (o.type === "web") return { type: "web" };
+  if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
+  if (o.type === "inspector") return { type: "inspector", of: num(o.of, `${at}.of`) };
+  if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
+  if (o.type === "page") {
+    const p = fields(o.page, `${at}.page`);
+    if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
+    return { type: "page", page: { source: "report", task: num(p.task, `${at}.page.task`) } };
+  }
   throw wrong(`${at}.type`, "a pane kind", o.type);
 }
 
@@ -617,7 +634,18 @@ function viewer(value: unknown, at: string): Viewer {
     const marked = fields(o.marked, `${at}.marked`);
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
+  if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
   return view;
+}
+
+function diffComment(value: unknown, at: string): DiffComment {
+  const o = fields(value, at);
+  return { id: num(o.id, `${at}.id`), diff: bool(o.diff, `${at}.diff`), rows: pair(o.rows, `${at}.rows`), outdated: o.outdated === undefined ? false : bool(o.outdated, `${at}.outdated`) };
+}
+
+function commentsDiscarded(value: unknown, at: string): CommentsDiscarded {
+  const o = fields(value, at);
+  return { count: num(o.count, `${at}.count`), until: num(o.until, `${at}.until`) };
 }
 
 function explorerShape(value: unknown, at: string): ExplorerShape {
@@ -695,6 +723,12 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
     drawn.syntax = orNull(oneOf(langs, "a grammar"))(o.syntax, `${at}.syntax`);
   }
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
+  if (o.tray !== undefined) {
+    drawn.tray = orNull((value: unknown, where: string) => {
+      const t = fields(value, where);
+      return { send: orNull(rect)(t.send, `${where}.send`), discard: orNull(rect)(t.discard, `${where}.discard`), undo: orNull(rect)(t.undo, `${where}.undo`) };
+    })(o.tray, `${at}.tray`);
+  }
   return drawn;
 }
 
@@ -715,6 +749,11 @@ function pane(value: unknown, at: string): Pane {
     }
   }
   return pane;
+}
+
+function stack(value: unknown, at: string): Stack {
+  const o = fields(value, at);
+  return { tabs: list(num)(o.tabs, `${at}.tabs`), shown: num(o.shown, `${at}.shown`) };
 }
 
 function tab(value: unknown, at: string): Tab {
@@ -744,11 +783,10 @@ function reorder(value: unknown, at: string): { item: ReorderItem; to: number } 
   const o = fields(value, at);
   const item = fields(o.item, `${at}.item`);
   let carried: ReorderItem;
-  if (item.kind === "workbook") carried = { kind: "workbook", id: num(item.id, `${at}.item.id`) };
-  else if (item.kind === "space") carried = { kind: "space", of: owner(item.of, `${at}.item.of`) };
+  if (item.kind === "space") carried = { kind: "space", of: owner(item.of, `${at}.item.of`) };
   else if (item.kind === "repo") carried = { kind: "repo", path: str(item.path, `${at}.item.path`) };
   else if (item.kind === "project") carried = { kind: "project" };
-  else throw wrong(`${at}.item.kind`, "workbook, space, repo or project", item.kind);
+  else throw wrong(`${at}.item.kind`, "space, repo or project", item.kind);
   return { item: carried, to: num(o.to, `${at}.to`) };
 }
 
@@ -792,13 +830,35 @@ function task(value: unknown, at: string): Task {
     session: orNull(sessionLink)(o.session, `${at}.session`),
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
     ...(o.finished_at === undefined ? {} : { finished_at: num(o.finished_at, `${at}.finished_at`) }),
+    ...(o.ended_at === undefined ? {} : { ended_at: num(o.ended_at, `${at}.ended_at`) }),
     ...(o.work === undefined ? {} : { work: list(work)(o.work, `${at}.work`) }),
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
+    ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
+    ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
+    ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
+  };
+}
+
+const runReport = oneOf(["html", "markdown"] as const, "a run's report");
+const verdictLevel = oneOf(["normal", "critical", "immediate", "unassessed"] as const, "a verdict's level");
+
+function verdict(value: unknown, at: string): Verdict {
+  const o = fields(value, at);
+  const text = (key: "incident_key" | "headline" | "summary" | "action") =>
+    o[key] === undefined ? {} : { [key]: str(o[key], `${at}.${key}`) };
+  return {
+    level: verdictLevel(o.level, `${at}.level`),
+    ...text("incident_key"),
+    ...text("headline"),
+    ...text("summary"),
+    ...(o.evidence === undefined ? {} : { evidence: list(str)(o.evidence, `${at}.evidence`) }),
+    ...text("action"),
   };
 }
 
@@ -841,7 +901,7 @@ function material(value: unknown, at: string): Material {
   };
   return {
     n: num(o.n, `${at}.n`),
-    pane: num(o.pane, `${at}.pane`),
+    pane: orNull(num)(o.pane, `${at}.pane`),
     source: captureSource(o.source, `${at}.source`),
     marks: {
       shapes: list(shape)(marks.shapes, `${at}.marks.shapes`),
@@ -870,10 +930,6 @@ function draft(value: unknown, at: string): Draft {
 
 function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
   const o = fields(value, at);
-  const shown = (value: unknown, at: string) => {
-    const b = fields(value, at);
-    return { task: num(b.task, `${at}.task`), dir: orNull(str)(b.dir, `${at}.dir`) };
-  };
   return {
     key: orNull(str)(o.key, `${at}.key`),
     pending: num(o.pending, `${at}.pending`),
@@ -881,7 +937,6 @@ function captureDrawn(value: unknown, at: string): Snapshot["capture"] {
     picture: orNull(rect)(o.picture, `${at}.picture`),
     encoded: list(num)(o.encoded, `${at}.encoded`),
     dir: orNull(str)(o.dir, `${at}.dir`),
-    brief: orNull(shown)(o.brief, `${at}.brief`),
   };
 }
 
@@ -1026,7 +1081,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     name: str(o.name, "name"),
     tabs: list(tab)(o.tabs, "tabs"),
     elsewhere: list(pane)(o.elsewhere, "elsewhere"),
-    agent_mode: bool(o.agent_mode, "agent_mode"),
+    ...(o.agent_mode === undefined ? {} : { agent_mode: bool(o.agent_mode, "agent_mode") }),
   };
 }
 
@@ -1434,14 +1489,12 @@ function spaceRow(value: unknown, at: string): SpaceRow {
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     glyph: glyph(o.glyph, `${at}.glyph`),
     indicator: oneOf(["idle", "working", "needs_you"] as const, "a space's indicator")(o.indicator, `${at}.indicator`),
-    kept: bool(o.kept, `${at}.kept`),
   };
 }
 
 function glyph(value: unknown, at: string): Glyph {
   const o = fields(value, at);
   switch (o.kind) {
-    case "home":
     case "tasks":
     case "name":
       return { kind: o.kind };
@@ -1458,6 +1511,18 @@ function nativeChat(value: unknown, at: string): NativeChat {
   const entry = (value: unknown, at: string) => {
     const e = fields(value, at);
     return { ...e, kind: str(e.kind, `${at}.kind`) };
+  };
+  const group = (value: unknown, at: string) => {
+    const g = fields(value, at);
+    return {
+      at: num(g.at, `${at}.at`),
+      entries: num(g.entries, `${at}.entries`),
+      calls: num(g.calls, `${at}.calls`),
+      running: num(g.running, `${at}.running`),
+      failed: num(g.failed, `${at}.failed`),
+      took_ms: orNull(num)(g.took_ms, `${at}.took_ms`),
+      expanded: bool(g.expanded, `${at}.expanded`),
+    };
   };
   const form = (value: unknown, at: string) => {
     const f = fields(value, at);
@@ -1504,6 +1569,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     native: bool(o.native, `${at}.native`),
     transcript: {
       entries: list(entry)(t.entries, `${at}.transcript.entries`),
+      groups: list(group)(t.groups, `${at}.transcript.groups`),
       dropped: num(t.dropped, `${at}.transcript.dropped`),
       cards: list(card)(t.cards, `${at}.transcript.cards`),
       turn: orNull(str)(t.turn, `${at}.transcript.turn`),
@@ -1523,13 +1589,13 @@ function nativeChat(value: unknown, at: string): NativeChat {
     held: bool(o.held, `${at}.held`),
     editing: bool(o.editing, `${at}.editing`),
     deny: bool(o.deny, `${at}.deny`),
-    armed: bool(o.armed, `${at}.armed`),
     away: bool(o.away, `${at}.away`),
     details: bool(o.details, `${at}.details`),
     details_open: bool(o.details_open, `${at}.details_open`),
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
+    summary: orNull(chatSummary)(o.summary, `${at}.summary`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1549,7 +1615,27 @@ function nativeChat(value: unknown, at: string): NativeChat {
 
 function chatWorking(value: unknown, at: string): ChatWorking {
   const o = fields(value, at);
-  return { verb: orNull(str)(o.verb, `${at}.verb`), shimmer: bool(o.shimmer, `${at}.shimmer`) };
+  return {
+    verb: orNull(str)(o.verb, `${at}.verb`),
+    shimmer: bool(o.shimmer, `${at}.shimmer`),
+    tokens: orNull(num)(o.tokens, `${at}.tokens`),
+  };
+}
+
+function chatSummary(value: unknown, at: string): ChatSummary {
+  const o = fields(value, at);
+  return {
+    state: oneOf(["pending", "ready", "failed"] as const, "a summary's state")(o.state, `${at}.state`),
+    artifacts: list(oneOf(["pr", "issue", "ticket", "url"] as const, "an artifact's kind"))(o.artifacts, `${at}.artifacts`),
+    open: bool(o.open, `${at}.open`),
+    links: num(o.links, `${at}.links`),
+    suggestion: orNull((value: unknown, at: string): ChatSuggestion => {
+      const s = fields(value, at);
+      const kind = oneOf(["reply", "choices"] as const, "a suggestion's kind")(s.kind, `${at}.kind`);
+      if (kind === "reply") return { kind };
+      return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
+    })(o.suggestion, `${at}.suggestion`),
+  };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -1596,7 +1682,7 @@ function agentChip(value: unknown, at: string): AgentChip {
   const o = fields(value, at);
   return {
     task: subject(o.task, `${at}.task`),
-    space: num(o.space, `${at}.space`),
+    space: orNull(num)(o.space, `${at}.space`),
     state: pulse(o.state, `${at}.state`),
     line: str(o.line, `${at}.line`),
     rect: orNull(rect)(o.rect, `${at}.rect`),
@@ -1663,12 +1749,182 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     rail: list(railRow)(o.rail, `${at}.rail`),
     width: num(o.width, `${at}.width`),
     collapsed: bool(o.collapsed, `${at}.collapsed`),
+    transcript_left: bool(o.transcript_left, `${at}.transcript_left`),
     agents: map(agent)(o.agents, `${at}.agents`),
     native: native(o.native, `${at}.native`),
+    page: chatPage(o.page, `${at}.page`),
+    kept_pages: list((value: unknown, at: string) => ({
+      ...chatPage(value, at),
+      pane: num(fields(value, at).pane, `${at}.pane`),
+    }))(o.kept_pages, `${at}.kept_pages`),
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),
   };
+}
+
+function pageStopped(value: unknown, at: string): PageStopped {
+  const o = fields(value, at);
+  const end = fields(o.end, `${at}.end`);
+  return {
+    pane: orNull(num)(o.pane, `${at}.pane`),
+    stop: oneOf(["webrtc", "crashed"] as const, "a page's stop")(o.stop, `${at}.stop`),
+    reload: bool(o.reload, `${at}.reload`),
+    end: { how: str(end.how, `${at}.end.how`), ...(end.code === undefined ? {} : { code: num(end.code, `${at}.end.code`) }) },
+  };
+}
+
+function chatPage(value: unknown, at: string): ChatPage {
+  const o = fields(value, at);
+  const rows = (value: unknown, at: string) => {
+    const r = fields(value, at);
+    return {
+      groups: num(r.groups, `${at}.groups`),
+      open: num(r.open, `${at}.open`),
+      calls: num(r.calls, `${at}.calls`),
+      says: num(r.says, `${at}.says`),
+      notes: num(r.notes, `${at}.notes`),
+      dividers: num(r.dividers, `${at}.dividers`),
+      resumed: num(r.resumed, `${at}.resumed`),
+      working: bool(r.working, `${at}.working`),
+      allowed: num(r.allowed, `${at}.allowed`),
+      denied: num(r.denied, `${at}.denied`),
+      answered: num(r.answered, `${at}.answered`),
+      declined: num(r.declined, `${at}.declined`),
+      quoted: num(r.quoted, `${at}.quoted`),
+      withdrawn: num(r.withdrawn, `${at}.withdrawn`),
+      stale: num(r.stale, `${at}.stale`),
+    };
+  };
+  const card = (value: unknown, at: string): ChatPageCard => {
+    const c = fields(value, at);
+    const note = (value: unknown, at: string) => {
+      const n = fields(value, at);
+      return { chars: num(n.chars, `${at}.chars`), keys: bool(n.keys, `${at}.keys`) };
+    };
+    return {
+      ticket: num(c.ticket, `${at}.ticket`),
+      icon: str(c.icon, `${at}.icon`),
+      allowable: bool(c.allowable, `${at}.allowable`),
+      cut: bool(c.cut, `${at}.cut`),
+      expanded: bool(c.expanded, `${at}.expanded`),
+      diff: bool(c.diff, `${at}.diff`),
+      claim: bool(c.claim, `${at}.claim`),
+      why: bool(c.why, `${at}.why`),
+      more: num(c.more, `${at}.more`),
+      note: orNull(note)(c.note, `${at}.note`),
+      rect: orNull(rect)(c.rect, `${at}.rect`),
+    };
+  };
+  const menu = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return {
+      rows: num(m.rows, `${at}.rows`),
+      on: orNull(num)(m.on, `${at}.on`),
+      next: orNull(num)(m.next, `${at}.next`),
+      selected: orNull(num)(m.selected, `${at}.selected`),
+      turn: bool(m.turn, `${at}.turn`),
+    };
+  };
+  const ask = (value: unknown, at: string): ChatPageAsk => {
+    const a = fields(value, at);
+    const other = (value: unknown, at: string) => {
+      const n = fields(value, at);
+      return { chars: num(n.chars, `${at}.chars`), keys: bool(n.keys, `${at}.keys`) };
+    };
+    return {
+      ticket: num(a.ticket, `${at}.ticket`),
+      tabs: num(a.tabs, `${at}.tabs`),
+      answered: num(a.answered, `${at}.answered`),
+      tab: num(a.tab, `${at}.tab`),
+      review: bool(a.review, `${at}.review`),
+      multi: bool(a.multi, `${at}.multi`),
+      rows: num(a.rows, `${at}.rows`),
+      cursor: num(a.cursor, `${at}.cursor`),
+      picked: list(num)(a.picked, `${at}.picked`),
+      rec: orNull(num)(a.rec, `${at}.rec`),
+      missing: num(a.missing, `${at}.missing`),
+      other: orNull(other)(a.other, `${at}.other`),
+      submit: str(a.submit, `${at}.submit`),
+      more: num(a.more, `${at}.more`),
+      rect: orNull(rect)(a.rect, `${at}.rect`),
+    };
+  };
+  return {
+    on: bool(o.on, `${at}.on`),
+    ready: bool(o.ready, `${at}.ready`),
+    rows: orNull(rows)(o.rows, `${at}.rows`),
+    foot: orNull(chatPageFoot)(o.foot, `${at}.foot`),
+    selection: bool(o.selection, `${at}.selection`),
+    controls: num(o.controls, `${at}.controls`),
+    echo: orNull(spread)(o.echo, `${at}.echo`),
+    frames: orNull(spread)(o.frames, `${at}.frames`),
+    head: orNull(chatPageHead)(o.head, `${at}.head`),
+    card: orNull(card)(o.card, `${at}.card`),
+    ask: orNull(ask)(o.ask, `${at}.ask`),
+    menu: orNull(menu)(o.menu, `${at}.menu`),
+  };
+}
+
+function chatPageHead(value: unknown, at: string): ChatPageHead {
+  const o = fields(value, at);
+  const spent = (value: unknown, at: string) => {
+    const s = fields(value, at);
+    return { rows: list(str)(s.rows, `${at}.rows`), calls: num(s.calls, `${at}.calls`), model: orNull(num)(s.model, `${at}.model`) };
+  };
+  const rects = (value: unknown, at: string) => {
+    const r = fields(value, at);
+    return {
+      head: orNull(rect)(r.head, `${at}.head`),
+      matrix: orNull(rect)(r.matrix, `${at}.matrix`),
+      spent: orNull(rect)(r.spent, `${at}.spent`),
+      strip: orNull(rect)(r.strip, `${at}.strip`),
+    };
+  };
+  return {
+    state: str(o.state, `${at}.state`),
+    key: str(o.key, `${at}.key`),
+    icon: str(o.icon, `${at}.icon`),
+    on: list(str)(o.on, `${at}.on`),
+    wait: list(str)(o.wait, `${at}.wait`),
+    used: list(str)(o.used, `${at}.used`),
+    spent: orNull(spent)(o.spent, `${at}.spent`),
+    context: orNull(num)(o.context, `${at}.context`),
+    controls: list(str)(o.controls, `${at}.controls`),
+    drawer: bool(o.drawer, `${at}.drawer`),
+    faces: num(o.faces, `${at}.faces`),
+    faces_more: num(o.faces_more, `${at}.faces_more`),
+    switcher: bool(o.switcher, `${at}.switcher`),
+    rects: orNull(rects)(o.rects, `${at}.rects`),
+  };
+}
+
+function chatPageFoot(value: unknown, at: string): ChatPageFoot {
+  const o = fields(value, at);
+  const brief = (value: unknown, at: string) => {
+    const b = fields(value, at);
+    return { state: str(b.state, `${at}.state`), open: bool(b.open, `${at}.open`), needs: bool(b.needs, `${at}.needs`) };
+  };
+  return {
+    draft: bool(o.draft, `${at}.draft`),
+    marked: orNull(num)(o.marked, `${at}.marked`),
+    editing: bool(o.editing, `${at}.editing`),
+    queued: num(o.queued, `${at}.queued`),
+    send_now: bool(o.send_now, `${at}.send_now`),
+    brief: orNull(brief)(o.brief, `${at}.brief`),
+    ghost: bool(o.ghost, `${at}.ghost`),
+    unread: orNull(num)(o.unread, `${at}.unread`),
+    unread_open: bool(o.unread_open, `${at}.unread_open`),
+    chips: num(o.chips, `${at}.chips`),
+    mic: orNull(bool)(o.mic, `${at}.mic`),
+    images: num(o.images, `${at}.images`),
+    thumbs: num(o.thumbs, `${at}.thumbs`),
+  };
+}
+
+function spread(value: unknown, at: string): Spread {
+  const o = fields(value, at);
+  return { n: num(o.n, `${at}.n`), p50: num(o.p50, `${at}.p50`), p95: num(o.p95, `${at}.p95`), max: num(o.max, `${at}.max`) };
 }
 
 function sessionLink(value: unknown, at: string): { runner: string; id: string } {
@@ -1764,31 +2020,6 @@ function pullRequest(value: unknown, at: string): PullRequest {
   };
 }
 
-function closedApp(value: unknown, at: string): ClosedApp {
-  const o = fields(value, at);
-  return {
-    name: str(o.name, `${at}.name`),
-    path: str(o.path, `${at}.path`),
-    pinned: bool(o.pinned, `${at}.pinned`),
-    suggested: bool(o.suggested, `${at}.suggested`),
-  };
-}
-
-function appsBar(value: unknown, at: string): AppsBar {
-  const o = fields(value, at);
-  return {
-    not_running: list(closedApp)(o.not_running, `${at}.not_running`),
-    more: num(o.more, `${at}.more`),
-    more_open: bool(o.more_open, `${at}.more_open`),
-    all_count: num(o.all_count, `${at}.all_count`),
-    all_open: bool(o.all_open, `${at}.all_open`),
-    all: list(closedApp)(o.all, `${at}.all`),
-    filter: str(o.filter, `${at}.filter`),
-    filtering: bool(o.filtering, `${at}.filtering`),
-    undo: orNull(str)(o.undo, `${at}.undo`),
-  };
-}
-
 function projectsBar(value: unknown, at: string): ProjectsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(projectRow)(o.rows, `${at}.rows`) };
@@ -1796,7 +2027,11 @@ function projectsBar(value: unknown, at: string): ProjectsBar {
 
 function routinesBar(value: unknown, at: string): RoutinesBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(routineRow)(o.rows, `${at}.rows`) };
+  return {
+    on: bool(o.on, `${at}.on`),
+    paused: bool(o.paused, `${at}.paused`),
+    rows: list(routineRow)(o.rows, `${at}.rows`),
+  };
 }
 
 function routineRow(value: unknown, at: string): RoutineRow {
@@ -1805,14 +2040,85 @@ function routineRow(value: unknown, at: string): RoutineRow {
     kind: oneOf(["broken", "cron", "event", "watch"] as const, "a routine row's kind")(o.kind, `${at}.kind`),
     next_fire: orNull(num)(o.next_fire, `${at}.next_fire`),
     bypass: bool(o.bypass, `${at}.bypass`),
+    armed: oneOf(["off", "on", "changed"] as const, "a routine's arming")(o.armed, `${at}.armed`),
+    missed: bool(o.missed, `${at}.missed`),
     run: orNull(routineRun)(o.run, `${at}.run`),
     row: orNull(rect)(o.row, `${at}.row`),
   };
 }
 
-function routineRun(value: unknown, at: string): { task: number; state: TaskState } {
+function skillsBar(value: unknown, at: string): SkillsBar {
   const o = fields(value, at);
-  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`) };
+  return {
+    on: bool(o.on, `${at}.on`),
+    workspace: bool(o.workspace, `${at}.workspace`),
+    rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function changesBar(value: unknown, at: string): ChangesBar {
+  const o = fields(value, at);
+  const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
+  return {
+    on: bool(o.on, `${at}.on`),
+    checkout: bool(o.checkout, `${at}.checkout`),
+    pr: bool(o.pr, `${at}.pr`),
+    branch: orNull(branch)(o.branch, `${at}.branch`),
+    rows: list(changeRow)(o.rows, `${at}.rows`),
+    base: changesBase(o.base, `${at}.base`),
+    stack: list(stackChip)(o.stack, `${at}.stack`),
+  };
+}
+
+function changesBase(value: unknown, at: string): ChangesBase {
+  const o = fields(value, at);
+  return {
+    picked: bool(o.picked, `${at}.picked`),
+    gone: bool(o.gone, `${at}.gone`),
+    choices: num(o.choices, `${at}.choices`),
+    button: orNull(rect)(o.button, `${at}.button`),
+  };
+}
+
+function stackChip(value: unknown, at: string): StackChip {
+  const o = fields(value, at);
+  return {
+    place: oneOf(["root", "parent", "me", "child"] as const, "a stack chip's place")(o.place, `${at}.place`),
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+  };
+}
+
+function changeRow(value: unknown, at: string): ChangeRow {
+  const o = fields(value, at);
+  return {
+    area: oneOf(["staged", "unstaged", "untracked", "branch"] as const, "a change's area")(o.area, `${at}.area`),
+    status: oneOf(CHANGE_STATUSES, "a change's status")(o.status, `${at}.status`),
+    read: bool(o.read, `${at}.read`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
+function skillRow(value: unknown, at: string): SkillRow {
+  const o = fields(value, at);
+  return {
+    runner: oneOf(["agents", "claude", "codex", "plugins"] as const, "a skill's runner")(o.runner, `${at}.runner`),
+    scope: oneOf(["workspace", "global"] as const, "a skill's scope")(o.scope, `${at}.scope`),
+    linked: bool(o.linked, `${at}.linked`),
+    broken: bool(o.broken, `${at}.broken`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
+function routineRun(
+  value: unknown,
+  at: string,
+): { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } {
+  const o = fields(value, at);
+  // Absent from a build before verdicts: none.
+  const level = o.level === undefined ? null : orNull(verdictLevel)(o.level, `${at}.level`);
+  // Absent from a build before reports: none.
+  const report = o.report === undefined ? null : orNull(runReport)(o.report, `${at}.report`);
+  return { task: num(o.task, `${at}.task`), state: taskState(o.state, `${at}.state`), level, report };
 }
 
 function projectRow(value: unknown, at: string): ProjectRow {
@@ -1831,7 +2137,7 @@ function inboxRow(value: unknown, at: string): InboxRow {
   return { ...task(value, at), group: group(fields(value, at).group, `${at}.group`) };
 }
 
-function worktree(value: unknown, at: string): Worktree {
+function checkout(value: unknown, at: string): Omit<Worktree, "locked"> {
   const o = fields(value, at);
   return {
     name: str(o.name, `${at}.name`),
@@ -1840,8 +2146,12 @@ function worktree(value: unknown, at: string): Worktree {
   };
 }
 
+function worktree(value: unknown, at: string): Worktree {
+  return { ...checkout(value, at), locked: bool(fields(value, at).locked, `${at}.locked`) };
+}
+
 function repo(value: unknown, at: string): Repo {
-  return { ...worktree(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
+  return { ...checkout(value, at), worktrees: list(worktree)(fields(value, at).worktrees, `${at}.worktrees`) };
 }
 
 function repoDirs(value: unknown, at: string): RepoDirs {
@@ -1856,6 +2166,7 @@ function repoDirs(value: unknown, at: string): RepoDirs {
 function pickItem(value: unknown, at: string): PickItem {
   const o = fields(value, at);
   if (o.type === "terminal") return { type: "terminal" };
+  if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
@@ -1877,9 +2188,9 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "apps", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
-    throw wrong(`${at}.of`, "compose, picker, apps, mark, workbook, note or talk", o.of);
+    throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
   return {
     of: o.of as Field["of"],
@@ -1927,11 +2238,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "marks" || value === "apps_section" || value === "transcripts" || value === "slots" || value === "agent_mode") return value;
-  if (value === "multi_monitor" || value === "review" || value === "city_behind" || value === "city_wall_names" || value === "city_kinds" || value === "city_goto") return value;
-  if (value === "ax_mode" || value === "whisper") return value;
-  if (value === "decisions" || value === "code_city" || value === "city_live_layer") return value;
-  if (value === "session_waits" || value === "projects" || value === "terminal_tasks" || value === "zoom_out" || value === "decision_sources" || value === "web_panes" || value === "dictation" || value === "routines" || value === "place_box") return value;
+  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
+  if (value === "routines" || value === "place_box" || value === "web_conversation" || value === "side_questions" || value === "whisper") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2081,7 +2389,7 @@ function discard(value: unknown, at: string): Discard {
 
 function unsent(value: unknown, at: string): Unsent {
   const o = fields(value, at);
-  const kinds = ["message", "answer", "btw", "new_task", "capture", "editor"] as const;
+  const kinds = ["message", "answer", "btw", "new_task", "capture", "editor", "comments"] as const;
   return { kind: oneOf(kinds, "a draft's kind")(o.kind, `${at}.kind`), place: str(o.place, `${at}.place`) };
 }
 
@@ -2104,13 +2412,12 @@ function finish(value: unknown, at: string): Finish {
   return {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
-    offered: bool(o.offered, `${at}.offered`),
+    restart: bool(o.restart, `${at}.restart`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
-      offer_done: orNull(rect)(r.offer_done, `${at2}.offer_done`),
-      offer_snooze: orNull(rect)(r.offer_snooze, `${at2}.offer_snooze`),
+      offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
     },
   };
 }
@@ -2120,12 +2427,10 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "jump") return { type: "jump" };
   if (o.type === "rename") return { type: "rename", mark: num(o.mark, `${at}.mark`), text: str(o.text, `${at}.text`) };
   if (o.type === "set_key") return { type: "set_key", mark: num(o.mark, `${at}.mark`) };
-  if (o.type === "workbook") {
-    const typing = { type: "workbook" as const, workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
-    return o.tab === undefined ? typing : { ...typing, tab: num(o.tab, `${at}.tab`) };
-  }
+  if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
+  if (o.type === "comment") return { type: "comment", pane: num(o.pane, `${at}.pane`), comment: orNull(num)(o.comment, `${at}.comment`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);
 }
 
@@ -2160,53 +2465,18 @@ function mark(value: unknown, at: string): Mark {
   };
 }
 
-function closingWorkbook(value: unknown, at: string): { id: number; name: string; undo: Rect | null } {
+function closingWorkbook(value: unknown, at: string): { id: number; name: string } {
   const o = fields(value, at);
-  return { id: num(o.id, `${at}.id`), name: str(o.name, `${at}.name`), undo: orNull(rect)(o.undo, `${at}.undo`) };
+  return { id: num(o.id, `${at}.id`), name: str(o.name, `${at}.name`) };
 }
 
 function workbook(value: unknown, at: string): Workbook {
   const o = fields(value, at);
-  const buttons = fields(o.buttons, `${at}.buttons`);
-  const pane = (value: unknown, at: string): WorkbookPane => {
-    const p = fields(value, at);
-    const kind = p.kind;
-    if (kind !== "terminal" && kind !== "app" && kind !== "empty" && kind !== "file" && kind !== "explorer") {
-      throw wrong(`${at}.kind`, "a pane's kind", kind);
-    }
-    const read: WorkbookPane = p.app === undefined ? { kind } : { kind, app: str(p.app, `${at}.app`) };
-    if (p.lines !== undefined) read.lines = num(p.lines, `${at}.lines`);
-    if (p.has_command !== undefined) read.has_command = bool(p.has_command, `${at}.has_command`);
-    return read;
-  };
-  const tab = (value: unknown, at: string): WorkbookTab => {
-    const t = fields(value, at);
-    const words = fields(t.buttons, `${at}.buttons`);
-    return {
-      title: str(t.title, `${at}.title`),
-      panes: list(pane)(t.panes, `${at}.panes`),
-      summary: str(t.summary, `${at}.summary`),
-      open: bool(t.open, `${at}.open`),
-      tab: orNull(num)(t.tab, `${at}.tab`),
-      row: orNull(rect)(t.row, `${at}.row`),
-      buttons: { menu: orNull(rect)(words.menu, `${at}.buttons.menu`) },
-    };
-  };
   return {
     id: num(o.id, `${at}.id`),
     name: str(o.name, `${at}.name`),
-    panes: list(pane)(o.panes, `${at}.panes`),
-    summary: str(o.summary, `${at}.summary`),
     open: bool(o.open, `${at}.open`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
-    tabs: list(tab)(o.tabs, `${at}.tabs`),
-    unfolded: bool(o.unfolded, `${at}.unfolded`),
     task: orNull(num)(o.task, `${at}.task`),
-    row: orNull(rect)(o.row, `${at}.row`),
-    buttons: {
-      fold: orNull(rect)(buttons.fold, `${at}.buttons.fold`),
-      menu: orNull(rect)(buttons.menu, `${at}.buttons.menu`),
-    },
   };
 }
 
@@ -2239,10 +2509,10 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "delete", "remove", "keep", "pause", "resume", "delete_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
-      "close", "fold_out", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model",
+      "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
+      "terminal_here", "open_link", "copy_link", "model", "base", "skills", "calendar", "marks", "transcript",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2255,21 +2525,21 @@ function rowMenu(value: unknown, at: string): RowMenu {
   };
   return {
     workbook: orNull(num)(o.workbook, `${at}.workbook`),
-    tab: orNull(num)(o.tab, `${at}.tab`),
     space: bool(o.space, `${at}.space`),
     transcript: bool(o.transcript, `${at}.transcript`),
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
 }
 
-function workbookOffer(value: unknown, at: string): "deleted" | "updated" | "closed" {
-  if (value === "deleted" || value === "updated" || value === "closed") return value;
-  throw wrong(at, "deleted, updated or closed", value);
+function workbookOffer(value: unknown, at: string): "closed" {
+  if (value === "closed") return value;
+  throw wrong(at, "closed", value);
 }
 
 function copyAsk(value: unknown, at: string): CopyAsk {
@@ -2289,6 +2559,7 @@ function model(value: unknown, at: string): Model {
     copy_asks: map(copyAsk)(o.copy_asks, `${at}.copy_asks`),
     copy_always: list(num)(o.copy_always, `${at}.copy_always`),
     tabs: list(tab)(o.tabs, `${at}.tabs`),
+    stacks: list(stack)(o.stacks, `${at}.stacks`),
     active: orNull(num)(o.active, `${at}.active`),
     layout: orNull(layout)(o.layout, `${at}.layout`),
     focused: orNull(num)(o.focused, `${at}.focused`),
@@ -2324,9 +2595,10 @@ function model(value: unknown, at: string): Model {
     mark_input: orNull(markInput)(o.mark_input, `${at}.mark_input`),
     capture: orNull(draft)(o.capture, `${at}.capture`),
     back_to: orNull(num)(o.back_to, `${at}.back_to`),
-    brief: orNull(num)(o.brief, `${at}.brief`),
     talk: orNull(talk)(o.talk, `${at}.talk`),
     talk_width: num(o.talk_width, `${at}.talk_width`),
+    sidebar_width: num(o.sidebar_width, `${at}.sidebar_width`),
+    sidebar_pinned: bool(o.sidebar_pinned, `${at}.sidebar_pinned`),
     talk_wide: bool(o.talk_wide, `${at}.talk_wide`),
     agents: list(subject)(o.agents, `${at}.agents`),
     features: list(feature)(o.features, `${at}.features`),
@@ -2336,11 +2608,15 @@ function model(value: unknown, at: string): Model {
     transcripts: transcripts(o.transcripts, `${at}.transcripts`),
     agent_mode: agentMode(o.agent_mode, `${at}.agent_mode`),
     ax_mode: axMode(o.ax_mode, `${at}.ax_mode`),
+    comment: orNull(comment)(o.comment, `${at}.comment`),
     slots: map(slot)(o.slots, `${at}.slots`),
     offers: list(offer)(o.offers, `${at}.offers`),
     offer_list: orNull(num)(o.offer_list, `${at}.offer_list`),
     slot_dialog: orNull(slotDialog)(o.slot_dialog, `${at}.slot_dialog`),
     viewers: map(viewer)(o.viewers, `${at}.viewers`),
+    // Absent from an older build's reply: none.
+    diff_comments: o.diff_comments === undefined ? [] : list(diffComment)(o.diff_comments, `${at}.diff_comments`),
+    comments_discarded: o.comments_discarded === undefined ? [] : list(commentsDiscarded)(o.comments_discarded, `${at}.comments_discarded`),
     // Absent from an older build's reply: none open.
     decisions: o.decisions === undefined ? null : orNull(decisions)(o.decisions, `${at}.decisions`),
     // Absent from an older build's reply: not open.
@@ -2451,14 +2727,27 @@ function agentMode(value: unknown, at: string): AgentMode {
   return { panes, default: agentLevel(o.default, `${at}.default`), menu: open };
 }
 
+function comment(value: unknown, at: string): Comment {
+  const o = fields(value, at);
+  const outline = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { window: num(l.window, `${at}.window`), frame: frame(l.frame, `${at}.frame`), role: str(l.role, `${at}.role`) };
+  };
+  return {
+    outline: orNull(outline)(o.outline, `${at}.outline`),
+    reading: bool(o.reading, `${at}.reading`),
+    building: bool(o.building, `${at}.building`),
+  };
+}
+
 function axMode(value: unknown, at: string): AxMode {
   const o = fields(value, at);
   const app = (value: unknown, at: string): AxModeApp => {
     const a = fields(value, at);
     const by = a.by;
     if (by !== "checking" && by !== "already" && by !== "ottospace") throw wrong(`${at}.by`, "checking, already or ottospace", by);
-    const reason = (value: unknown, at: string): "sneak" => {
-      if (value === "sneak") return value;
+    const reason = (value: unknown, at: string): "sneak" | "comment" => {
+      if (value === "sneak" || value === "comment") return value;
       throw wrong(at, "a reason", value);
     };
     return {
@@ -2708,8 +2997,7 @@ function home(value: unknown, at: string): Home {
 function cityOn(value: unknown, at: string): CityOn {
   if (value === "tab") return value;
   const o = fields(value, at);
-  if ("pane" in o) return { pane: num(o.pane, `${at}.pane`) };
-  return { out: num(o.out, `${at}.out`) };
+  return { pane: num(o.pane, `${at}.pane`) };
 }
 
 function cityDrawn(value: unknown, at: string): CityDrawn {
@@ -3014,8 +3302,6 @@ export function snapshot(value: unknown): Snapshot {
     window: rect(o.window, "window"),
     window_active: bool(o.window_active, "window_active"),
     displays: list(display)(o.displays, "displays"),
-    out: list(tabOut)(o.out, "out"),
-    windows: list(appWindow)(o.windows, "windows"),
     parking: pair(o.parking, "parking"),
     return_key: orNull(str)(o.return_key, "return_key"),
     version: str(o.version, "version"),
@@ -3031,6 +3317,8 @@ export function snapshot(value: unknown): Snapshot {
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),
     terminals: map(terminal)(o.terminals, "terminals"),
+    // Absent from an older build: none.
+    page_stops: o.page_stops === undefined ? [] : list(pageStopped)(o.page_stops, "page_stops"),
     viewers: map(viewerDrawn)(o.viewers, "viewers"),
     explorers: map(explorerShape)(o.explorers, "explorers"),
     reviews: map(reviewShape)(o.reviews, "reviews"),
@@ -3047,6 +3335,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_host: orNull(composeHost)(o.compose_host, "compose_host"),
     compose_centred: bool(o.compose_centred, "compose_centred"),
     compose_placed: bool(o.compose_placed, "compose_placed"),
+    compose_routine: bool(o.compose_routine, "compose_routine"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),
@@ -3071,16 +3360,17 @@ export function snapshot(value: unknown): Snapshot {
     repos_bar: list(reposGroup)(o.repos_bar, "repos_bar"),
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
+    skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    changes_bar: changesBar(o.changes_bar, "changes_bar"),
+    // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),
-    // Absent from an older build's reply: no focus.
+    // Null from an older build with `decision_sources` off; absent from an older one still: no focus.
     week_focus: o.week_focus === undefined ? null : orNull(weekFocusState)(o.week_focus, "week_focus"),
     home: orNull(home)(o.home, "home"),
     home_drawn: homeDrawn(o.home_drawn, "home_drawn"),
     city: orNull(cityDrawn)(o.city, "city"),
     // Absent from an older build's reply.
     typing: o.typing === undefined ? null : orNull(typingState)(o.typing, "typing"),
-    closed_apps: list(str)(o.closed_apps, "closed_apps"),
-    apps_bar: appsBar(o.apps_bar, "apps_bar"),
     apps: list(appEntry)(o.apps, "apps"),
     ax_overlay: orNull(axOverlay)(o.ax_overlay, "ax_overlay"),
     sneak: orNull(sneak)(o.sneak, "sneak"),
@@ -3380,6 +3670,11 @@ export function taskPopReply(value: unknown): TaskPopReply {
 export function captureReply(value: unknown): CaptureReply {
   const o = fields(value, "reply");
   return { ok: true, pane: num(o.pane, "pane"), text: str(o.text, "text") };
+}
+
+export function inputMethodReply(value: unknown): InputMethodReply {
+  const o = fields(value, "reply");
+  return { ok: true, candidate: orNull(rect)(o.candidate, "candidate") };
 }
 
 export function waitReply(value: unknown): WaitReply {

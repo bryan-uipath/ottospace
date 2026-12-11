@@ -1,0 +1,16 @@
+# `$skill` per runner: made-up Claude, Codex and shared (.agents) skills. With no agent the default
+# (Claude) is offered its own; `@codex`, its own and the shared ones. OTTOSPACE_SKILLS is what a build
+# before this read; OTTOSPACE_SKILLS_HOME what this one reads.
+{"env":{"OTTOSPACE_SKILLS_HOME":"{ROOT}/user","OTTOSPACE_SKILLS":"{ROOT}/user/.claude/skills:{ROOT}/user/.codex/skills:{ROOT}/user/.agents/skills"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"ship it $"}
+{"until":"compose_menu.rows","exists":true}
+{"settle":500}
+{"shot":"claude"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"compose_rects","is":null}
+{"cmd":"compose","text":"ship it @codex $"}
+{"until":"compose_menu.rows","exists":true}
+{"settle":500}
+{"shot":"codex"}

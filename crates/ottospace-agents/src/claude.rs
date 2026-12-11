@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::payload::Payload;
 use crate::{
-    Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Refused, Start, Ticket, TicketKind, Untrusted, Wire,
-    kind_of, model_of, opaque, session_of,
+    Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Race, Refused, Start, Ticket, TicketKind, Untrusted,
+    Wire, kind_of, model_of, opaque, session_of,
 };
 
 /// Flags every session gets. Streams in and out, partial text, and permission prompts to us.
@@ -86,6 +86,17 @@ pub struct Claude {
     pending: usize,
     /// `TurnStarted` was said for the turn running now.
     announced: bool,
+    /// A message sent while another was pending: it may run as a turn of its own after the
+    /// `result` (probe 2026-12-07).
+    steered: bool,
+    /// The last turn ended `steered`, and none has started since: the next may be the steer's.
+    after_steer: bool,
+    /// An interrupt sent while `steered`: the steer's turn is the user's stop's too.
+    stopping: bool,
+    /// A stop for a steered message's turn, sent as it starts (#525). `true`: asked between turns.
+    held: Option<bool>,
+    /// What a write saw, said with the next line read.
+    noted: Vec<Event>,
     /// Our own control requests are numbered.
     next: u64,
     /// The error code an assistant message of this turn carried: a failed `result` names it.
@@ -94,6 +105,103 @@ pub struct Claude {
     sides: Vec<u64>,
     /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
     models: Vec<String>,
+    /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
+    tally: Tally,
+}
+
+/// A turn's model messages, for its output tokens. Each counts its usage's `output_tokens`; while
+/// it streams, at least its streamed chars over 4 (an estimate its final usage corrects).
+#[derive(Debug, Default)]
+struct Tally {
+    messages: Vec<Message>,
+    /// Messages dropped past `MOST_MESSAGES`, their count kept.
+    spent: u64,
+    /// The total last said.
+    said: Option<u64>,
+}
+
+#[derive(Debug)]
+struct Message {
+    id: String,
+    /// The sub-agent's call that streams it (`parent_tool_use_id`): its deltas name no message.
+    parent: Option<String>,
+    usage: u64,
+    chars: u64,
+    /// Its `message_delta` came: `usage` is final.
+    done: bool,
+}
+
+/// Messages a turn keeps apart; older ones fold into `Tally::spent`.
+const MOST_MESSAGES: usize = 64;
+
+impl Message {
+    fn tokens(&self) -> u64 {
+        if self.done { self.usage } else { self.usage.max(self.chars / 4) }
+    }
+}
+
+impl Tally {
+    /// Reads one record; the turn's new total, if it changed.
+    fn read(&mut self, record: &Value) -> Option<u64> {
+        let parent = opaque(&record["parent_tool_use_id"]);
+        let usage = |usage: &Value| usage["output_tokens"].as_u64();
+        let event = &record["event"];
+        match (record["type"].as_str(), event["type"].as_str()) {
+            (Some("stream_event"), Some("message_start")) => {
+                // A stream its agent left unfinished (an API retry) estimates nothing more.
+                if let Some(left) = self.streaming(&parent) {
+                    left.chars = 0;
+                }
+                self.message(&event["message"]["id"], parent, usage(&event["message"]["usage"]))
+            }
+            (Some("assistant"), _) => {
+                self.message(&record["message"]["id"], parent, usage(&record["message"]["usage"]))
+            }
+            (Some("stream_event"), Some("content_block_delta")) => {
+                let delta = &event["delta"];
+                let text = ["text", "thinking", "partial_json"].iter().find_map(|key| delta[*key].as_str());
+                if let (Some(text), Some(message)) = (text, self.streaming(&parent)) {
+                    message.chars = message.chars.saturating_add(text.chars().count() as u64);
+                }
+            }
+            (Some("stream_event"), Some("message_delta")) => {
+                if let (Some(n), Some(message)) = (usage(&event["usage"]), self.streaming(&parent)) {
+                    (message.usage, message.done) = (message.usage.max(n), true);
+                }
+            }
+            _ => {}
+        }
+        let total = self.messages.iter().map(Message::tokens).fold(self.spent, u64::saturating_add);
+        // Nothing said until a count: a message with no usage yet is no `0 tokens`.
+        let counted = total > 0;
+        (counted && self.said != Some(total)).then(|| *self.said.insert(total))
+    }
+
+    /// A message seen by its id: its usage so far, the most any of its records said.
+    fn message(&mut self, id: &Value, parent: Option<String>, usage: Option<u64>) {
+        let Some(id) = opaque(id) else { return };
+        let usage = usage.unwrap_or(0);
+        match self.messages.iter_mut().find(|message| message.id == id) {
+            Some(message) => message.usage = message.usage.max(usage),
+            None => {
+                if self.messages.len() == MOST_MESSAGES {
+                    // The oldest no stream reaches goes (finished, or its agent's on to the next):
+                    // one still streaming awaits its final usage.
+                    let messages = &self.messages;
+                    let past = |at: usize| messages[at + 1..].iter().any(|later| later.parent == messages[at].parent);
+                    let oldest = (0..messages.len()).find(|&at| messages[at].done || past(at)).unwrap_or(0);
+                    let oldest = self.messages.remove(oldest);
+                    self.spent = self.spent.saturating_add(oldest.tokens());
+                }
+                self.messages.push(Message { id, parent, usage, chars: 0, done: false });
+            }
+        }
+    }
+
+    /// The message streaming now for this agent (main or a sub-agent's call).
+    fn streaming(&mut self, parent: &Option<String>) -> Option<&mut Message> {
+        self.messages.iter_mut().rev().find(|message| message.parent == *parent && !message.done)
+    }
 }
 
 impl Claude {
@@ -106,10 +214,25 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        if matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true) {
+        let starts =
+            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
+            self.after_steer = false;
             emit.push(Event::TurnStarted);
+        }
+        // The CLI runs a message sent before a stop after it (races 1 and 3): stopped as its turn
+        // starts, at its `init` (2.1.337 says one each turn) or its first output.
+        let init = kind == Some("system") && record["subtype"] == "init";
+        if (starts || init)
+            && let Some(between) = self.held.take()
+        {
+            out.replies.push(self.interrupt());
+            emit.push(Event::Race(Race::StopCarried { between }));
+        }
+        if let Some(output) = self.tally.read(record) {
+            emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
         }
         match kind {
             Some("system") => match record["subtype"].as_str() {
@@ -191,9 +314,15 @@ impl Claude {
                 let window = record["modelUsage"].as_object().into_iter().flatten();
                 let window = window.filter_map(|(_, usage)| usage["contextWindow"].as_u64()).max();
                 let cost = record["total_cost_usd"].as_f64().filter(|usd| usd.is_finite() && *usd >= 0.0);
-                emit.push(Event::Usage { context: None, window, cost_micro_usd: cost.map(|usd| (usd * 1e6) as u64) });
+                let cost_micro_usd = cost.map(|usd| (usd * 1e6) as u64);
+                emit.push(Event::Usage { context: None, window, cost_micro_usd, output: None });
                 // Messages sent mid-turn were folded in, or start a turn of their own (above).
                 self.pending = 0;
+                self.after_steer = std::mem::take(&mut self.steered);
+                if std::mem::take(&mut self.stopping) {
+                    self.held = Some(false);
+                }
+                self.tally = Tally::default();
                 self.announced = false;
                 // The CLI says a turn was cut short: `terminal_reason: aborted_streaming` (seen
                 // after an interrupt). Our own interrupt counts only if the turn did not succeed:
@@ -228,6 +357,14 @@ impl Claude {
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
         }
+    }
+
+    /// An interrupt of the turn running: it ends interrupted.
+    fn interrupt(&mut self) -> String {
+        self.interrupting = true;
+        self.next += 1;
+        let id = format!("ottospace-{}", self.next);
+        json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}).to_string()
     }
 
     /// The side question a line names by its `request_id` (`btw-<id>`), if it is one waiting.
@@ -444,7 +581,7 @@ fn assistant(record: &Value, main: bool, emit: &mut Vec<Event>) -> Option<String
     let parts = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"];
     if main && usage.is_object() {
         let context = parts.iter().filter_map(|part| usage[*part].as_u64()).fold(0u64, u64::saturating_add);
-        emit.push(Event::Usage { context: Some(context), window: None, cost_micro_usd: None });
+        emit.push(Event::Usage { context: Some(context), window: None, cost_micro_usd: None, output: None });
     }
     error
 }
@@ -492,7 +629,7 @@ impl Wire for Claude {
     }
 
     fn read(&mut self, line: &str) -> Output {
-        let mut out = Output::default();
+        let mut out = Output { events: std::mem::take(&mut self.noted), replies: Vec::new() };
         if line.trim().is_empty() {
             return out;
         }
@@ -516,6 +653,13 @@ impl Wire for Claude {
                 });
                 let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
                 let content: Vec<Value> = text.into_iter().chain(images).collect();
+                // Behind a message not run yet, or a steer's turn that may be starting: either may run first.
+                self.steered |= self.pending > 0 || self.after_steer;
+                if self.after_steer {
+                    self.noted.push(Event::Race(Race::QueueEarly));
+                }
+                // A new message after a stop: its turn is wanted.
+                (self.stopping, self.held) = (false, None);
                 self.pending += 1;
                 json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null, "session_id": ""})
             }
@@ -537,12 +681,16 @@ impl Wire for Claude {
                     "response": {"subtype": "success", "request_id": ticket.id, "response": result}})
             }
             // Idle: nothing to interrupt, and no flag left to mark the next turn interrupted.
-            Input::Interrupt if self.pending == 0 => return Ok(Vec::new()),
+            // Idle, but a steered message's turn may be starting: stopped as it starts (race 1).
+            Input::Interrupt if self.pending == 0 => {
+                if self.after_steer {
+                    self.held = Some(true);
+                }
+                return Ok(Vec::new());
+            }
             Input::Interrupt => {
-                self.interrupting = true;
-                self.next += 1;
-                let id = format!("ottospace-{}", self.next);
-                json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}})
+                self.stopping = self.steered;
+                return Ok(vec![self.interrupt()]);
             }
             Input::SetModel { .. } if !RunnerId::Claude.spec().structured.set_model => {
                 return Err(Refused("no model change"));
@@ -834,8 +982,106 @@ mod tests {
         claude.write(send()).unwrap();
         claude.read(done);
         assert_eq!(claude.write(Input::Interrupt), Ok(vec![]), "folded in: nothing runs");
-        assert_eq!(claude.read(output).events, [Event::TurnStarted], "or the second message's own turn");
+        let carried = claude.read(output);
+        assert_eq!(carried.events[0], Event::TurnStarted, "or the second message's own turn");
+        assert!(carried.replies[0].contains(r#""subtype":"interrupt""#), "the stop reaches it (race 1)");
         assert!(claude.write(Input::Interrupt).unwrap()[0].contains(r#""subtype":"interrupt""#));
+    }
+
+    /// A stop while a steered message waits: the CLI ends the turn, then runs the message as a turn
+    /// of its own (probe 2026-12-07, 2.1.337, races 1 and 3 of #525). The stop reaches that turn as
+    /// it starts; never one the user sent after the stop, or one with no steer before it.
+    #[test]
+    fn a_stop_reaches_a_steered_messages_own_turn() {
+        let send = || Input::Send { text: "go".into(), images: vec![] };
+        let output = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#;
+        let aborted = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let interrupted = Event::TurnFinished { outcome: Outcome::Interrupted };
+        let steered = |claude: &mut Claude| {
+            claude.write(send()).unwrap();
+            claude.read(output);
+            claude.write(send()).unwrap();
+        };
+        // Race 3: stopped during the turn.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        assert_eq!(claude.write(Input::Interrupt).unwrap().len(), 1);
+        assert_eq!(claude.read(aborted).events.last(), Some(&interrupted));
+        let next = claude.read(output);
+        assert_eq!(next.events, [Event::TurnStarted, Event::Race(Race::StopCarried { between: false })]);
+        assert!(next.replies[0].contains(r#""subtype":"interrupt""#));
+        assert_eq!(claude.read(aborted).events.last(), Some(&interrupted));
+        assert_eq!(claude.read(output).replies, Vec::<String>::new(), "once");
+        // Race 1: stopped after the turn's `result`, before the steer's turn said anything.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.read(done);
+        assert_eq!(claude.write(Input::Interrupt), Ok(vec![]));
+        let next = claude.read(output);
+        assert_eq!(next.events, [Event::TurnStarted, Event::Race(Race::StopCarried { between: true })]);
+        assert_eq!(next.replies.len(), 1);
+        // Stopped at the steer's `init`, before any output; once.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        let init = claude.read(r#"{"type":"system","subtype":"init"}"#);
+        assert_eq!(init.replies.len(), 1);
+        assert!(init.events.contains(&Event::Race(Race::StopCarried { between: false })));
+        assert_eq!(claude.read(output).replies, Vec::<String>::new());
+        // A message written after the turn's `result`, before the steer's turn: also before the
+        // stop asked as the steer's turn runs, so its own turn is stopped too.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        claude.read(output);
+        assert_eq!(claude.write(Input::Interrupt).unwrap().len(), 1);
+        claude.read(aborted);
+        assert_eq!(claude.read(output).replies.len(), 1);
+        // A message sent after the stop: its turn runs.
+        let mut claude = Claude::new();
+        steered(&mut claude);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).replies, Vec::<String>::new());
+        // No steer: a stop holds nothing for the next turn.
+        let mut claude = Claude::new();
+        claude.write(send()).unwrap();
+        claude.read(output);
+        claude.write(Input::Interrupt).unwrap();
+        claude.read(aborted);
+        assert_eq!(claude.write(Input::Interrupt), Ok(vec![]));
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output), Output { events: vec![Event::TurnStarted], replies: vec![] });
+    }
+
+    /// Race 2 of #525: a message written after a turn that a steer went into, before another turn
+    /// started, is noted with the next line read. Never after a turn with no steer.
+    #[test]
+    fn a_message_written_as_a_steered_turn_may_start_is_noted() {
+        let send = || Input::Send { text: "go".into(), images: vec![] };
+        let output = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let mut claude = Claude::new();
+        claude.write(send()).unwrap();
+        claude.read(output);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).events, [Event::TurnStarted], "no steer");
+        claude.write(send()).unwrap();
+        claude.read(done);
+        claude.write(send()).unwrap();
+        claude.write(send()).unwrap();
+        let early = Event::Race(Race::QueueEarly);
+        assert_eq!(claude.read(output).events, [early.clone(), early, Event::TurnStarted], "each");
+        claude.read(done);
+        claude.read(output);
+        claude.read(done);
+        claude.write(send()).unwrap();
+        assert_eq!(claude.read(output).events, [Event::TurnStarted], "said once");
     }
 
     /// The path that made the CLI ask is part of what is allowed: shown with the command.
@@ -911,9 +1157,10 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "TextDelta", "Text", "Usage", "Usage", "TurnFinished"],
+            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Usage", "TurnFinished"],
             "{shown:#?}"
         );
+        assert_eq!(outputs(&events), [1], "its one message's output token, said once");
         let text: Vec<&str> =
             shown.iter().filter_map(|e| if let Event::Text { text } = e { Some(text.text()) } else { None }).collect();
         assert_eq!(text, ["ok"]);
@@ -922,8 +1169,72 @@ mod tests {
         assert!(loud(&replay(include_str!("../tests/fixtures/claude/real-2.1.325-no-reply.jsonl"))).is_empty());
     }
 
+    /// Each `Usage`'s turn output tokens, in order.
+    fn outputs(events: &[Event]) -> Vec<u64> {
+        events.iter().filter_map(|e| if let Event::Usage { output, .. } = e { *output } else { None }).collect()
+    }
+
+    /// A turn's output tokens: each message's usage, at least its streamed chars over 4 while it
+    /// streams (its final usage corrects that); a sub-agent's messages count too; the next turn
+    /// counts from none. A record that changes nothing says nothing.
+    #[test]
+    fn a_turn_counts_its_messages_output_tokens() {
+        let start = |id: &str, parent: Option<&str>, n: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "message_start", "message": {"id": id, "usage": {"output_tokens": n}}}})
+        };
+        let delta = |parent: Option<&str>, kind: &str, key: &str, chars: usize| {
+            let delta = json!({"type": kind, key: "x".repeat(chars)});
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "content_block_delta", "index": 0, "delta": delta}})
+        };
+        let end = |parent: Option<&str>, n: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": parent,
+                "event": {"type": "message_delta", "delta": {}, "usage": {"output_tokens": n}}})
+        };
+        let whole = |id: &str, parent: Option<&str>, n: u64| {
+            json!({"type": "assistant", "parent_tool_use_id": parent,
+                "message": {"id": id, "content": [], "usage": {"output_tokens": n}}})
+        };
+        let (main, sub) = (None, Some("toolu_1"));
+        let lines = [
+            // No usage yet: no `0 tokens`.
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {"id": "m0", "content": []}}),
+            start("m1", main, 1),
+            delta(main, "thinking_delta", "thinking", 40),
+            delta(main, "text_delta", "text", 2),
+            whole("m1", main, 3),
+            end(main, 8),
+            // A sub-agent's message, whole with no stream, then one of its own streaming.
+            whole("s1", sub, 100),
+            start("s2", sub, 1),
+            delta(sub, "input_json_delta", "partial_json", 80),
+            start("m2", main, 1),
+            json!({"type": "result", "subtype": "success", "is_error": false}),
+            start("m3", main, 2),
+            delta(main, "text_delta", "text", 400),
+            // Retried: the stream left unfinished estimates nothing more.
+            start("m4", main, 1),
+        ];
+        let events = replay(&lines.map(|line| line.to_string()).join("\n"));
+        assert_eq!(outputs(&events), [1, 10, 8, 108, 109, 128, 129, 2, 100, 3], "{events:#?}");
+
+        // Past `MOST_MESSAGES`, a message still streaming is kept for its final usage.
+        let many = (0..MOST_MESSAGES).map(|n| whole(&format!("w{n}"), main, 1));
+        let lines: Vec<String> =
+            [start("s", sub, 1)].into_iter().chain(many).chain([end(sub, 100)]).map(|line| line.to_string()).collect();
+        let events = replay(&lines.join("\n"));
+        assert_eq!(outputs(&events).last(), Some(&(MOST_MESSAGES as u64 + 100)), "{events:#?}");
+    }
+
     /// The CLI's own failures are never silent: an API key's failure names its code, a retry and
     /// a failed turn say so, and a result or record no table has still says its kind.
+    /// A limit code its spec names is one this reader keeps: else Restart would never be offered.
+    #[test]
+    fn its_limit_codes_are_known_errors() {
+        assert!(RunnerId::Claude.spec().structured.limited.iter().all(|code| ERRORS.contains(code)));
+    }
+
     #[test]
     fn every_error_shape_is_shown() {
         let events = replay(include_str!("../tests/fixtures/claude/synthetic-auth-failure.jsonl"));

@@ -26,7 +26,7 @@ impl Workspace {
         (icon, key): (&'static str, &'static str),
         tip: &'static str,
     ) -> Stateful<Div> {
-        let tip: gpui::SharedString = format!("{tip} · {key}").into();
+        let tip: gpui::SharedString = if key.is_empty() { tip.into() } else { format!("{tip} · {key}").into() };
         ui::button(ElementId::Name(control.into()), ui::Button::Icon(icon), ui::State::Rest)
             .child(self.controls.mark(control))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
@@ -60,6 +60,25 @@ impl Workspace {
     /// ⌘⇧R or the drawer's →, as whoever acts: a client's is refused.
     pub(crate) fn drawer_toggle(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::TalkToggle, self.input, window, cx);
+        cx.notify();
+    }
+
+    /// The sidebar header's pin: beside the panes, which make room for it, or over them again.
+    pub(crate) fn sidebar_pin_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (state, tip) = match self.model.sidebar_pinned {
+            true => (ui::State::Pressed, "Unpin: float over the panes"),
+            false => (ui::State::Rest, "Pin beside the panes"),
+        };
+        ui::button("bar-pin", ui::Button::Ghost(ui::Face::Icon("icons/pin.svg")), state)
+            .child(self.controls.mark("bar:pin"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.sidebar_pin(window, cx)))
+    }
+
+    /// The pin or its command, as whoever acts: a client's is refused.
+    pub(crate) fn sidebar_pin(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SidebarPin, self.input, window, cx);
         cx.notify();
     }
 

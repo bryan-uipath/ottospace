@@ -1,0 +1,16 @@
+# A saved agent's `@` row says what it starts: made-up `bob`, Codex on gpt-6-astra, and `ana`,
+# whose file names no runner.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review before you change anything.\n"}
+{"write":"home/agents/ana.md","text":"Made-up notes, no frontmatter.\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"review the export @"}
+{"until":"compose_menu.rows","exists":true}
+{"settle":500}
+{"shot":"agents"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"compose_rects","is":null}
+{"cmd":"compose","text":"review the export @b"}
+{"until":"compose_menu.rows","exists":true}
+{"settle":500}
+{"shot":"bob"}

@@ -261,6 +261,12 @@ pub struct Viewer {
     /// `]` or `[` typed, waiting for `c` (next or previous hunk): `true` for `]`.
     #[serde(skip)]
     pub bracket: Option<bool>,
+    /// Rows picked to comment on (`V`): where it started and where its cursor is, from 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select: Option<[u32; 2]>,
+    /// `d` typed over a selection, waiting for `c` (delete its comment).
+    #[serde(skip)]
+    pub delete: bool,
 }
 
 /// A change of a picture's zoom.
@@ -318,6 +324,16 @@ impl Viewer {
             Read::Diff { rows, .. } => *rows,
             _ => 0,
         }
+    }
+
+    /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.
+    pub fn selectable(&self) -> bool {
+        self.shows != Shows::Markdown && matches!(self.read, Read::Diff { .. } | Read::Shown { .. })
+    }
+
+    /// The selection's first and last row.
+    pub fn selected(&self) -> Option<[u32; 2]> {
+        self.select.map(|[a, b]| [a.min(b), a.max(b)])
     }
 
     /// A new view of `path` at `at`: a markdown file shows its source, so the lines can be marked.

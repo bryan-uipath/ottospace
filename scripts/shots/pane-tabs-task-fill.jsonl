@@ -1,0 +1,19 @@
+# Tabs in panes: ⌘N's box, ↵: the new task's conversation is its pane at once, and the box grows
+# into that pane, not the drawer. With --record, the grow is filmed. Made-up lines.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
+{"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":2,"text":"clear; echo right pane: notes\r"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
+{"settle":500}
+{"shot":"open"}
+{"record":"start"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":600}
+{"record":"stop"}
+{"settle":300}
+{"shot":"grown"}

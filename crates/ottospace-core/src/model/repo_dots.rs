@@ -167,7 +167,7 @@ mod tests {
 
     fn listed() -> Model {
         let mut m = Model::default();
-        let worktree = Worktree { name: "app-2".into(), path: WT.into(), branch: Some("fix".into()) };
+        let worktree = Worktree { name: "app-2".into(), path: WT.into(), branch: Some("fix".into()), locked: false };
         let repo =
             Repo { name: "app".into(), path: APP.into(), branch: Some("main".into()), worktrees: vec![worktree] };
         m.update(Action::SetRepos { repos: vec![repo] });
