@@ -28,6 +28,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Tasks => Reply::Json(200, json!({ "tasks": [{ "id": 1, "version": shell.tasks }] })),
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
         Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
+        Ask::Agents => Reply::Json(200, json!({ "agents": [{ "task": 1, "state": "working" }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
         Ask::Terminal(5) => Reply::Json(200, json!({ "pane": 5, "cols": 80, "rows": 24, "version": shell.screen })),
@@ -87,6 +88,7 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
         ("tasks", "tasks"),
         ("cards", "cards"),
         ("prs", "repos"),
+        ("agents", "agents"),
         ("tasks/1/conversation", "entries"),
         ("tasks/1/workspace", "panes"),
     ] {

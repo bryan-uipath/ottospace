@@ -15,6 +15,7 @@ Task ─┬─ Card            (0 or 1: the question it waits on; id is the task
 Repository               (a name only: what a new task's `repo` takes)
 Status                   (counts only: the status bar's agents, the cards, the Mac's load)
 Repository ── PullRequest ── worktree, Task   (where the app links them)
+Agent ── Task?           (a live session: a task's, or none's)
 ```
 
 - Every path starts `/v1/<token>/`. Every JSON reply adds `seq` and `epoch` (see Changes).
@@ -112,6 +113,38 @@ Write: `POST cards/<task>/answer` `{"ticket", "run", "answers": [[0], [1, 2]]}` 
 `{"answered": true}`: each question's picked options, by index. `400` without `run`; `409` if the
 ticket and run are no longer the task's ask; `422` if the answers do not fit. An answer to the card
 on show in Decisions leaves it on show until the person's next step.
+
+## Agent
+
+`GET agents` → `agents`: each live agent session the Mac knows, what it does now (the code city's
+icon, in words). Topic: `agents`. First the tasks' (by task), then those no task has. A task's
+conversation is listed while its process runs, or ended while its task is open; a session read
+from its file while it runs. One row a session: an ended conversation gives way to its session
+running in a terminal. A hidden session is not listed.
+
+What it does not say (the city's limits, kept):
+- A session read from its file is one the app's lists read: in a listed repository. Another
+  folder's is not listed.
+- A session no task has says `mood` and `context` only while a code city on the Mac follows it.
+- `file` is the running call's label as the city reads it: with calls side by side, the last one
+  touched; a call with no path (a search), its tool's name.
+- A session's file read just before its process ended says `working` until the file ages.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number or null | Its task; null: a session no task has (a `claude` the user runs in a terminal) |
+| `session` | string or null | Its runner's id for the session, once known |
+| `runner` | string or null | `claude`, `codex` |
+| `model` | string or null | As its runner names it |
+| `state` | string | `working`, `waiting` (a failed turn too: the next is the user's), `ended` |
+| `waits_for` | string | Only while `waiting`: `permission`, `question`, `input`, `turn` (its turn ended: the next prompt is the user's) |
+| `station` | string or null | Where its running call goes: `you`, `model`, `memory`, `files`, `shell`, `network`, `mcp`, `apps`, `agents`, `skills`, `hooks`, `other` |
+| `file` | string or null | The file its running call is at: its path's last two parts (`src/main.rs`) |
+| `mood` | string or null | Between calls, while its turn runs: `thinking`, `talking` (its reply streams), `sent` (a message just sent to it) |
+| `subagents.count` | number | The sub-agents it runs now |
+| `subagents.stations[]` | string or null | Each one known's station, as `station` |
+| `context` | number or null | The share of its context window used, two places |
+| `context_level` | string or null | `calm`, `amber` (from 70%), `red` (from 90%) |
 
 ## Conversation
 
@@ -215,7 +248,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.
