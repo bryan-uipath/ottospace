@@ -31,6 +31,8 @@ use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
+mod task_box;
+
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 // Opened by Chromium's side, a build with `--features web`, alone; and the tests.
@@ -245,6 +247,24 @@ fn image_thumb(image: &ottospace_core::tasks::Pasted) -> Option<String> {
     let file = crate::conversation::image_file(&crate::config::images_dir()?, image)?;
     let bytes = std::fs::read(file).ok().filter(|bytes| bytes.len() as u64 <= crate::conversation::MAX_PASTED)?;
     Some(data_url(mime, &bytes))
+}
+
+/// The thumbnails of `images` not sent yet (`thumbs`: each looked for once), by id; a removed
+/// image's forgotten, as the page forgets it. None: nothing new.
+fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::tasks::Pasted]) -> Option<Value> {
+    thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
+    let mut new = serde_json::Map::new();
+    for image in images {
+        if thumbs.contains_key(image.id()) {
+            continue;
+        }
+        let thumb = image_thumb(image);
+        thumbs.insert(image.id().to_string(), thumb.is_some());
+        if let Some(thumb) = thumb {
+            new.insert(image.id().to_string(), json!(thumb));
+        }
+    }
+    (!new.is_empty()).then_some(Value::Object(new))
 }
 
 /// `bytes` as a `data:` URL of `mime`.
@@ -491,6 +511,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => Some(self.drawer.page.borrow_mut()),
             ChatHost::Pane(pane) => RefMut::filter_map(self.drawer.kept.borrow_mut(), |kept| kept.get_mut(&pane)).ok(),
+            ChatHost::Compose => Some(self.drawer.task_box.borrow_mut()),
         }
     }
 
@@ -627,6 +648,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => self.talk_clear(subject),
             ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
+            ChatHost::Compose => true,
         }
     }
 
@@ -636,6 +658,7 @@ impl Workspace {
         let drawn = match host {
             ChatHost::Talk => self.chat_page_heads(subject) && self.chat_page_shown(),
             ChatHost::Pane(_) => self.page_shown(host),
+            ChatHost::Compose => false,
         };
         if !drawn {
             return None;
@@ -804,6 +827,7 @@ impl Workspace {
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
             unread_open,
+            task: None,
         })
     }
 
@@ -982,19 +1006,8 @@ impl Workspace {
             Some(chat) if !foot_json.is_null() => &chat.images[..],
             _ => &[][..],
         };
-        sent.thumbs.retain(|id, _| images.iter().any(|image| image.id() == id));
-        let mut thumbs = serde_json::Map::new();
-        for image in images {
-            if !sent.thumbs.contains_key(image.id()) {
-                let thumb = image_thumb(image);
-                sent.thumbs.insert(image.id().to_string(), thumb.is_some());
-                if let Some(thumb) = thumb {
-                    thumbs.insert(image.id().to_string(), json!(thumb));
-                }
-            }
-        }
-        if !thumbs.is_empty() {
-            patch["thumbs"] = Value::Object(thumbs);
+        if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
+            patch["thumbs"] = thumbs;
         }
         if sent.head != head_text {
             patch["head"] = head_json;
@@ -1126,28 +1139,7 @@ impl Workspace {
         }
         // The page draws the field; the keys and the input method stay the window's (`chat_key`),
         // so the input method asks here, at the field the page drew, its caret where it drew it.
-        let active = self.model.field().is_some_and(|(of, _)| of == "talk");
-        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
-        let input = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, cx| {
-                let at = |[x, y, w, h]: [f32; 4]| {
-                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
-                };
-                // Before the page reported its field (the first frames), the page's bounds: no key lost.
-                let field = field.map(at);
-                if let Some(field) = field {
-                    drawn.borrow_mut().set_page(field, caret.map(at));
-                }
-                if active {
-                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
+        let input = self.page_input("talk", field, caret, false, cx);
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         // Dictation as the native composer's, over the page: the ring round the field, the strip
         // floating above the composer.
@@ -1165,6 +1157,44 @@ impl Workspace {
             }))
         });
         Some(body.child(input).children(ring).children(strip).into_any_element())
+    }
+
+    /// Over a page that draws field `of` (at `field`, its caret at `caret`, in the page's points):
+    /// the input method asks the window there, the keys staying the window's. `panel`: the page's
+    /// bounds are the new-task box's content (an ⌥-click over it references nothing).
+    fn page_input(
+        &self,
+        of: &'static str,
+        field: Option<[f32; 4]>,
+        caret: Option<[f32; 4]>,
+        panel: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Canvas<()> {
+        let active = self.model.field().is_some_and(|(has, _)| has == of);
+        let (focus, entity, drawn) = (self.focus.clone(), cx.entity(), self.field.clone());
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let at = |[x, y, w, h]: [f32; 4]| {
+                    gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
+                };
+                // Before the page reported its field (the first frames), the page's bounds: no key lost.
+                let field = field.map(at);
+                if let Some(field) = field {
+                    drawn.borrow_mut().set_page(field, caret.map(at));
+                }
+                if panel {
+                    drawn.borrow_mut().set_panel(bounds);
+                }
+                if active {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// `body`, the place of the page at `host`, handing it the pointer (only the user's hand, the
@@ -1421,6 +1451,24 @@ impl Workspace {
         self.dispatch(Action::FieldEdit { edit }, Origin::User, window, cx);
     }
 
+    /// The page at `host` drew push `serial`: a paint after this shows it.
+    fn page_drew(&self, host: ChatHost, serial: u64) {
+        let Some(mut sent) = self.sent_at(host) else { return };
+        sent.drawn = sent.drawn.max(serial);
+        let said = sent.said.unwrap_or_else(std::time::Instant::now);
+        sent.heard = Some((sent.drawn, said));
+        if sent.echo == Some(serial) {
+            sent.drew = Some(std::time::Instant::now());
+        }
+        // Under the native drawer still: its paint may have come before this, and an idle
+        // page paints no other. One more, so it shows.
+        let covered = serial >= sent.began && sent.painted < sent.began;
+        drop(sent);
+        if covered {
+            self.web.chat_repaint(host);
+        }
+    }
+
     /// One ask of the page's, as the native control's click or key does it.
     fn chat_page_asked(
         &mut self,
@@ -1576,22 +1624,7 @@ impl Workspace {
                     self.copy_untrusted(whole, cx);
                 }
             }
-            Ask::Drew(serial) => {
-                let Some(mut sent) = self.sent_at(host) else { return };
-                sent.drawn = sent.drawn.max(serial);
-                let said = sent.said.unwrap_or_else(std::time::Instant::now);
-                sent.heard = Some((sent.drawn, said));
-                if sent.echo == Some(serial) {
-                    sent.drew = Some(std::time::Instant::now());
-                }
-                // Under the native drawer still: its paint may have come before this, and an idle
-                // page paints no other. One more, so it shows.
-                let covered = serial >= sent.began && sent.painted < sent.began;
-                drop(sent);
-                if covered {
-                    self.web.chat_repaint(host);
-                }
-            }
+            Ask::Drew(serial) => self.page_drew(host, serial),
             Ask::Frames { n, p50, p95, max } => {
                 if let Some(mut sent) = self.sent_at(host) {
                     sent.frames = Some((n, p50, p95, max));
@@ -1621,6 +1654,8 @@ impl Workspace {
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
+            // The new-task box's (`task_box`): a conversation's view has none.
+            Ask::Open | Ask::Pick { .. } | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),

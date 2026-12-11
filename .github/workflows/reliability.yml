@@ -35,7 +35,8 @@ jobs:
         # Recording, as for app-windows.yml.
         suite: [e2e, e2e-apps]
     runs-on: macos-26
-    timeout-minutes: 150
+    # cargo e2e: a run takes 23 to 35 min (413 tests, Dec 2026); five, ~140 min, up to 175.
+    timeout-minutes: 240
     permissions:
       contents: read
     steps:
@@ -55,7 +56,9 @@ jobs:
       - name: cliclick
         if: ${{ matrix.suite == 'e2e-apps' }}
         run: command -v cliclick || HOMEBREW_NO_AUTO_UPDATE=1 brew install cliclick
+      # Under the job's limit, so a hang still leaves time to tally and upload the runs done.
       - name: Repeat
+        timeout-minutes: 225
         env:
           REPEAT: ${{ inputs.repeat || '5' }}
           TEST: ${{ inputs.test }}
@@ -87,18 +90,26 @@ jobs:
           retention-days: 14
 
   issue:
-    # The nightly run only: a run by hand on a branch must not speak for main.
-    if: ${{ github.event_name == 'schedule' && !cancelled() }}
+    # A run by hand writes the body to its summary only: a branch must not speak for main.
+    if: ${{ !cancelled() }}
     needs: repeat
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
+      # By name, each to its own folder: a pattern that matches one artifact unpacks it into
+      # `in` itself, and that suite read as "no report". A missing one is the job not finishing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
         with:
-          pattern: reliability-*
-          path: ${{ runner.temp }}/in
+          name: reliability-e2e
+          path: ${{ runner.temp }}/in/reliability-e2e
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: reliability-e2e-apps
+          path: ${{ runner.temp }}/in/reliability-e2e-apps
       - name: Open or update "Flaky tests"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,15 +117,15 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           IN: ${{ runner.temp }}/in
         run: |
-          # No flaky.md: nothing failed (a run that did not start lists itself). No folder: no report.
+          # No flaky.md: nothing failed (a run that did not start lists itself). No summary: no report.
           listed() {
-            if [ ! -d "$1" ]; then echo "no report: the job did not finish"; else cat "$1/flaky.md" 2>/dev/null || true; fi
+            if [ ! -f "$1/summary.md" ]; then echo "no report: the job did not finish"; else cat "$1/flaky.md" 2>/dev/null || true; fi
           }
           FLAKY_E2E="$(listed "$IN/reliability-e2e")"
           FLAKY_APPS="$(listed "$IN/reliability-e2e-apps")"
           body="$(mktemp)"
           {
-            echo "Tests that failed at least once in the last nightly [Reliability run]($RUN_URL)."
+            echo "Tests that failed at least once in [this Reliability run]($RUN_URL)."
             echo "Each failure's folder (state, timeline, trace, stack sample) is in the run's artifacts."
             echo
             echo "### cargo e2e"
@@ -123,6 +134,8 @@ jobs:
             echo "### cargo e2e-apps"
             echo "${FLAKY_APPS:-none}"
           } > "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          [ "$GITHUB_EVENT_NAME" = schedule ] || exit 0
           # Only an issue this job wrote, as ci.yml's `main-red` (keep the two alike): anyone can
           # open one with the title. gh names the token's author `app/github-actions`.
           mine='[.[] | select(.title == "Flaky tests" and (.author.login == "app/github-actions" or .author.login == "github-actions[bot]"))][0].number // empty'

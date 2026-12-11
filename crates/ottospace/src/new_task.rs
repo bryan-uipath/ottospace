@@ -34,7 +34,7 @@ pub fn tag_color(mark: char) -> u32 {
 }
 
 /// Over a new routine's line (the Routines section's +).
-const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
+pub(crate) const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
@@ -304,7 +304,7 @@ impl Workspace {
 
     /// The dropdown, hung under the line at its tag (over it, if the window has no room below),
     /// over what is under it: nothing in the box moves when it opens.
-    fn render_dropdown(&self, menu: &Dropdown, cx: &mut Context<Self>) -> gpui::Deferred {
+    pub(crate) fn render_dropdown(&self, menu: &Dropdown, cx: &mut Context<Self>) -> gpui::Deferred {
         // Above or below by the tallest it can be, not by its rows now: it never jumps as they change.
         let height = px(ROW * (complete::MAX_ROWS + 1) as f32 + 10.);
         let place = self.field_place(menu.start);
@@ -451,14 +451,7 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward. Over the
-        // centred box, low in the window, it opens upward: below there may be no room.
-        let up = self.model.compose_centred();
-        let list = menu.map(|menu| {
-            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
-            let list = if up { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
-            gpui::deferred(if mark == '@' { list.right_0() } else { list.left_0() })
-        });
+        let list = menu.map(|menu| self.picker_list(&menu, mark == '@', cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
@@ -478,6 +471,15 @@ impl Workspace {
             )
             .children(list)
             .into_any_element()
+    }
+
+    /// A picker's open list, hung from its parent: its own width, not the picker's; `right` (the
+    /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
+    /// opens upward: below there may be no room.
+    pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
+        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+        let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
+        gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
 
     /// A chip per pasted image: its thumbnail, and × to take it off (`<mark>:<n>`, its ×'s label).
@@ -754,7 +756,7 @@ impl Workspace {
     }
 
     /// The line's placeholder: a quick note's, a new routine's (when, and what), or a task's.
-    fn compose_placeholder(&self, quick: bool) -> &'static str {
+    pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
         match (quick, self.model.compose_routine) {
             (true, _) => "Jot it down",
             (_, true) => "When, and what? e.g. weekdays 9am: check CI on main",
@@ -813,14 +815,8 @@ impl Workspace {
     /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
     pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
-        let lifted = ui::lifted(div())
-            .id("new-task-centred")
-            .relative()
-            .w_full()
-            .occlude()
-            .child(self.centred_body(cx))
-            .child(self.controls.mark("new-task-centred"))
-            .child(crate::mark(&self.marks, crate::Mark::CentredBox));
+        // The page draws it (`chat_page::task_box`), the native box over it until it painted.
+        let lifted = self.box_page_or(|this, cx| this.native_task_centred(cx), cx);
         // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
         let glow = gpui::BoxShadow {
             color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),
@@ -829,6 +825,18 @@ impl Workspace {
             spread_radius: px(0.),
         };
         div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
+    }
+
+    /// The native box: its body lifted off what is under it.
+    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        ui::lifted(div())
+            .id("new-task-centred")
+            .relative()
+            .w_full()
+            .occlude()
+            .child(self.centred_body(cx))
+            .child(self.controls.mark("new-task-centred"))
+            .child(crate::mark(&self.marks, crate::Mark::CentredBox))
     }
 
     /// The centred box's body: its line, or with tabs in panes (no drawer) the editor while ⌃G has it.

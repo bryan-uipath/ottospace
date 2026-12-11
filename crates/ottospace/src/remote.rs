@@ -389,6 +389,8 @@ impl Workspace {
             Ask::Tasks => ok(json!({ "tasks": model.remote_tasks(), "repos": model.remote_repos() })),
             Ask::Cards => ok(json!({ "cards": model.remote_cards() })),
             Ask::Status => ok(json!(model.remote_status(&self.status_usage))),
+            // As read for the Repos section: the device's read runs no gh.
+            Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
@@ -437,6 +439,9 @@ impl Workspace {
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
+            Ask::Brief(task) => {
+                model.remote_brief(task, crate::now_ms()).map_or(refused(Refused::NotFound), |b| ok(json!(b)))
+            }
         }
     }
 
