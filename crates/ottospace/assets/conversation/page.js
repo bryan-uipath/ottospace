@@ -719,6 +719,9 @@
       const cur = foot.querySelector(".c8-opts .cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
+    // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
+    const bare = !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && f.mic == null && !f.chips.length && !f.images.length;
+    if (bare && !card) return;
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
@@ -1308,8 +1311,10 @@
     if (t.closest(".composer")) { e.preventDefault(); post({ t: "keys" }); }
   });
   addEventListener("mousemove", e => {
-    if (!dragging || !(e.buttons & 1)) return;
-    const box = textBox().getBoundingClientRect();
+    // The field gone under a drag (a redraw with no draft): the drag ends.
+    const field = dragging && (e.buttons & 1) ? textBox() : null;
+    if (!field) { dragging = false; return; }
+    const box = field.getBoundingClientRect();
     const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 1), y = Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1);
     const at = placeAt(x, y);
     if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at, seen: footSerial }); }
