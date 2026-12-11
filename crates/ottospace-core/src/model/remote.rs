@@ -238,7 +238,7 @@ pub fn tone(rgb: u32) -> &'static str {
     }
 }
 
-fn hash(value: &impl Serialize) -> u64 {
+pub(super) fn hash(value: &impl Serialize) -> u64 {
     let mut hasher = DefaultHasher::new();
     serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
     hasher.finish()
@@ -432,8 +432,8 @@ impl Model {
             hash(&self.remote_waiting(self.chat(&Subject::Task(task.id)), task.id)).hash(&mut hasher);
             topics.push((format!("conversation/{}", task.id), hasher.finish()));
             topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));
+            topics.extend(self.remote_brief_topic(task.id).map(|v| (format!("brief/{}", task.id), v)));
         }
-        topics.extend(self.remote_brief_topics());
         topics
     }
 

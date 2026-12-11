@@ -141,7 +141,8 @@ An entry, by `kind`:
 
 ## Brief
 
-`GET tasks/<id>/brief`. Topic: `brief/<task>` (not its `age_ms`). What the summarizer said, as the
+`GET tasks/<id>/brief`. Topic: `brief/<task>` (not its `age_ms`), for a task in the inbox: any other
+task's brief (a snoozed one's) is read, with no topic. What the summarizer said, as the
 app holds it: the read never asks it. Unknown task: `404`.
 
 | Field | Type | Meaning |
@@ -152,9 +153,9 @@ app holds it: the read never asks it. Unknown task: `404`.
 | `summary` | object or null | Its brief's row (`task_summaries` flag), while it needs you for a reply |
 | `summary.state` | string | `pending` (asked, or about to be), `ready`, `failed` (none will come) |
 | `summary.brief` | object or null | `status`, `next`, `needs_you` (string or null), `artifacts[]`, `reply` (string or null), `choices[]`, `recommended` (number or null). While `pending`, the previous reply's, if any |
-| `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, shown as text) |
+| `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, or a stale brief: shown as text) |
 | `summary.stale` | bool | `brief` is the previous reply's; the next is on its way |
-| `summary.age_ms` | number or null | How long ago `brief` was read |
+| `summary.age_ms` | number or null | How long ago `brief` was read, at this reply |
 
 ## Workspace, pane, tab
 
