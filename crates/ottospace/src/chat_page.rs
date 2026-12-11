@@ -13,7 +13,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, CardAct, Reach, Row, View};
+use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
@@ -1502,6 +1502,39 @@ impl Workspace {
                 let target = diff.and_then(|diff| diff.files.get(file)?.target(repo.as_deref()));
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            // What the native Copy copies: the message as written or plain, a code block, a call's part as drawn.
+            Ask::Copy { id, of, rev } => {
+                use ottospace_core::transcript::Entry;
+                // The entry as the page drew it: one changed since (a reply streamed on) copies nothing.
+                let entry = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
+                let Some(entry) = entry.filter(|item| item.rev <= rev) else { return };
+                // Parsed from its own text: a kept page's rows are its file's, not the chat's parse cache.
+                let text = match (of, &entry.entry) {
+                    (CopyOf::Plain | CopyOf::Markdown, Entry::User { text, .. }) => Some(text.text().to_string()),
+                    (CopyOf::Markdown, Entry::Assistant { text, .. }) => Some(text.text().to_string()),
+                    (CopyOf::Plain, Entry::Assistant { text, .. }) => {
+                        Some(crate::markdown::plain(&crate::markdown::parse(text.text(), None)))
+                    }
+                    (CopyOf::Code(n), Entry::Assistant { text, .. }) => {
+                        let mut all = Vec::new();
+                        let blocks = crate::markdown::parse(text.text(), None);
+                        crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
+                        all.into_iter().nth(n)
+                    }
+                    // As drawn; the input cleaned as the native Copy's (`tool_part`).
+                    (CopyOf::Input | CopyOf::Output, _) => self.sent_at(host).and_then(|sent| {
+                        let call = chat_page::shown_call(sent.view.as_ref()?, id)?;
+                        match of {
+                            CopyOf::Input => call.input.as_deref().map(ottospace_core::transcript::clean),
+                            _ => call.output.clone(),
+                        }
+                    }),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    self.copy_untrusted(text, cx);
                 }
             }
             Ask::Selection(has) => {
