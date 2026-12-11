@@ -134,8 +134,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   against the card on show (its ticket, a button it shows) and dispatched as the user's.
 - **The question card** (`chat_page::AskView`, mockup §8.2) docks there too. One question: no
   tabs, no Review, Submit in place of Next. The recommended option is drawn without its
-  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone on it
-  sends nothing until the user moves (never one ↵ from a reflex). The answer still goes back with
+  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone
+  answers with it. The answer still goes back with
   the label as the agent wrote it. A click is `Ask::Question`: a row of the tab on show, a tab,
   Next/Submit or Decline all, checked against the card on show and dispatched as `TalkAsk`, the
   user's. On Other… the row is the field: letters type.
