@@ -28,6 +28,8 @@ use crate::{Mark, Workspace, mark, ui};
 const NO_FIXTURE: &str = "no microphone in a test run";
 /// Hands-free, no sound this long: it stops, the words kept.
 const SILENCE: Duration = Duration::from_secs(8);
+/// Stopped, the recogniser's last word this late: closed anyway, the words heard kept.
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 /// The real mic of a dictation, from its open to the recogniser's last word.
 pub(crate) enum Sound {
@@ -133,8 +135,11 @@ impl Workspace {
 
     /// Esc while dictating, also while it closes: drops the words (true), and the key goes no further.
     pub(crate) fn dictate_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.model.dictation.is_none() {
-            return false;
+        let Some(on) = &self.model.dictation else { return false };
+        // While it closes, Esc ends it: nothing waits for the recogniser's last word.
+        if on.press == Press::Closing {
+            self.dictate_sound.take_if(|sound| matches!(sound, Sound::Closing(_)));
+            self.dictate_ears = None;
         }
         self.dispatch(Action::DictateCancel, self.input, window, cx);
         true
@@ -191,9 +196,7 @@ impl Workspace {
                 }
                 match self.dictate_sound.take() {
                     // The recogniser's last words, then the close (`dictate_take`).
-                    Some(Sound::Open(live)) if live.id == *id => {
-                        self.dictate_sound = Some(Sound::Closing(live.close(cx)))
-                    }
+                    Some(Sound::Open(live)) if live.id == *id => self.dictate_closing(live, window, cx),
                     other => {
                         self.dictate_sound = other;
                         self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
@@ -264,7 +267,7 @@ impl Workspace {
                 self.dictate_sound = Some(Sound::Open(live));
             }
             // Closed while it opened: what it heard before, then the close.
-            Ok(live) => self.dictate_sound = Some(Sound::Closing(live.close(cx))),
+            Ok(live) => self.dictate_closing(live, window, cx),
             Err(why) => {
                 if why != dictate_live::STOPPED {
                     self.error = Some(why);
@@ -278,6 +281,25 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Closes `live`; its words wait for the recogniser's last, at most `CLOSE_WAIT`.
+    fn dictate_closing(&mut self, live: LiveMic, window: &Window, cx: &mut Context<Self>) {
+        let closing = live.close(cx);
+        let id = closing.id.clone();
+        self.dictate_sound = Some(Sound::Closing(closing));
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(CLOSE_WAIT).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Still waiting on that one: closed now, its words kept.
+                if this.dictate_sound.take_if(|sound| matches!(sound, Sound::Closing(c) if c.id == id)).is_some() {
+                    this.dictate_ears = None;
+                    this.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// What the mic and recogniser gave since the last look, on the loop's wake: the words to the

@@ -77,6 +77,8 @@ impl Model {
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
+            // Esc while it closes ends it at once: its mic's last word may never come.
+            Action::DictateCancel if press == Some(Press::Closing) => self.dictation = None,
             Action::DictateCancel => self.dictate_stop(false, effects),
             Action::DictateHeard { id, settled, volatile } => {
                 if let Some(on) = self.dictation.as_mut().filter(|on| on.id == id) {
@@ -324,6 +326,19 @@ mod tests {
         system(&mut m, closed());
         assert_eq!(line(&m), "fix");
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn esc_while_it_closes_ends_it_at_once() {
+        let mut m = composing();
+        m.update(key(true, 0));
+        m.update(key(false, dictation::HOLD_MS));
+        assert_eq!(m.dictation.as_ref().map(|on| on.press), Some(Press::Closing));
+        // The recogniser's last word never came: Esc gets out, keeping nothing.
+        assert!(m.update(Action::DictateCancel).is_empty());
+        assert!(m.dictation.is_none());
+        system(&mut m, closed());
+        assert_eq!(line(&m), "fix");
     }
 
     #[test]
