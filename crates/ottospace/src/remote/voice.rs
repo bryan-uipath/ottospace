@@ -40,7 +40,8 @@ pub(crate) fn heard(samples: &[i16], stop: &AtomicBool) -> Result<String, String
     if stop.load(Ordering::SeqCst) {
         return Err(STOPPED.into());
     }
-    crate::dictate_live::model_in(stop)?;
+    // Apple's recogniser always: a device's clip never downloads a Whisper model.
+    crate::dictate_live::model_in(stop, crate::ear::Ear::Apple)?;
     if stop.load(Ordering::SeqCst) {
         return Err(STOPPED.into());
     }

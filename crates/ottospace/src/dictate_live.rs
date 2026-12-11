@@ -1,5 +1,5 @@
-//! Dictation's real sound: the microphone (`ottospace_mac::mic`) fed to Apple's on-device
-//! recogniser (`ottospace_mac::speech`), as transcripts feed an app's sound (`listen_live.rs`).
+//! Dictation's real sound: the microphone (`ottospace_mac::mic`) fed to the recogniser the
+//! settings choose (`ear.rs`), as transcripts feed an app's sound (`listen_live.rs`).
 //! What it says and the sound's level wait here, on the audio and recogniser threads, until the
 //! shell's loop takes them (`wake::post`). Never in a test run: there the words are a fixture.
 
@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ottospace_mac::mic::Mic;
-use ottospace_mac::speech::{self, Recogniser};
+use ottospace_mac::speech;
 
-use crate::{listen_live, listen_meter};
+use crate::ear::{Ear, Recogniser};
+use crate::{listen_live, listen_meter, whisper};
 
 /// The level wakes the loop at most this often (ms); words and the end wake it at once.
 const LEVEL_EVERY_MS: u64 = 50;
@@ -60,10 +61,14 @@ fn take(taken: &Shared) -> Taken {
 /// Apple's model, in or not. Not in by its status (also one on disk, at times): the system is
 /// asked for it, and a quick answer settles it. A download under way fails at once; `stop` set
 /// meanwhile (a chord) fails as the user's own stop.
-pub(crate) fn model_in(stop: &AtomicBool) -> Result<(), String> {
+pub(crate) fn model_in(stop: &AtomicBool, ear: Ear) -> Result<(), String> {
     const DOWNLOADING: &str = "Apple's speech model is downloading: dictate again once it is in";
-    if listen_live::ready()? {
+    if listen_live::ready(ear)? {
         return Ok(());
+    }
+    // Whisper's: the user's press downloads it, on a thread of its own; this press says so.
+    if let Ear::Whisper(model) = ear {
+        return Err(whisper::fetch(model));
     }
     if speech::status(None) == speech::Status::Downloading {
         return Err(DOWNLOADING.into());
@@ -93,7 +98,7 @@ impl LiveMic {
     /// the system is asked to download it, and this start fails saying so. `stop` set meanwhile
     /// (the key let go): nothing heard after it is kept. Off the main thread: the permission's
     /// question and the recogniser wait on the system.
-    pub(crate) fn open(id: String, stop: Arc<AtomicBool>) -> Result<LiveMic, String> {
+    pub(crate) fn open(id: String, stop: Arc<AtomicBool>, ear: Ear) -> Result<LiveMic, String> {
         let taken = Shared::default();
         let fed = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
         let (into, feed) = (taken.clone(), fed.clone());
@@ -131,7 +136,7 @@ impl LiveMic {
         )
         .map_err(|why| why.to_string())?;
         // After the mic: it hears while the model is checked.
-        model_in(&stop)?;
+        model_in(&stop, ear)?;
         let into = taken.clone();
         let heard = move |said: speech::Heard| {
             if let Ok(mut taken) = into.lock() {
@@ -144,8 +149,7 @@ impl LiveMic {
             }
             ottospace_mac::wake::post();
         };
-        let recogniser =
-            Recogniser::new(None, mic.rate, heard).map_err(|why| format!("the recogniser did not start: {why}"))?;
+        let recogniser = Recogniser::new(ear, mic.rate, heard, |_| {})?;
         let recogniser = Arc::new(recogniser);
         if let Ok(mut fed) = fed.lock() {
             if let Fed::Waiting(waiting) = &*fed {

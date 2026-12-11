@@ -105,6 +105,7 @@ mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
+mod ear;
 mod editor;
 mod event_log;
 mod explorer_pane;
@@ -178,6 +179,7 @@ mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
+mod whisper;
 mod words;
 mod workbook;
 mod worktree;
@@ -1722,6 +1724,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                whisper::quit();
                 async {}
             }),
         ];
@@ -2433,6 +2436,7 @@ impl Workspace {
             ottospace_core::model::rail::DRAWER_USERS,
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::NEW_TASK_USERS,
             ottospace_core::tasks::CLEAR_USERS,
             ottospace_core::model::decisions::USERS_ALONE,
         ];
@@ -2547,8 +2551,12 @@ impl Workspace {
                     // Before the program starts: a session it writes cannot say it began earlier.
                     let at = now_ms();
                     match self.start_agent(task, start, cwd.as_deref(), brief.as_deref(), command.as_deref()) {
-                        Ok(session) => agents.push(Action::AgentStarted { task: task.clone(), session, at }),
+                        Ok(session) => {
+                            self.drawer.failed.remove(task);
+                            agents.push(Action::AgentStarted { task: task.clone(), session, at })
+                        }
                         Err(why) => {
+                            self.drawer.failed.insert(task.clone());
                             self.broke(format!("agent: {why}"));
                             agents.push(Action::AgentExited { task: task.clone() });
                         }
@@ -7086,6 +7094,14 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
+    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
+    /// reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -8688,14 +8704,14 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
-        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        // Always shown at its end: → goes to its own folder (folded or not), the new-task box open there.
         let go = {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+                this.repo_new_task(path.clone(), axis, window, cx);
             };
-            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
