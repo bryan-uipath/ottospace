@@ -603,6 +603,8 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   reply, then are in the conversation as any message is; still never logged.
 - A task's composer text on the Mac and its queued messages, which the state gives only as
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
+- Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
+  line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
   summarizer.
@@ -623,6 +625,8 @@ says its `text` beside the error, so the device keeps the words.
 | `GET machine` | `{"protocol":"dev-1","grants":{"read":true,"answer":true,"start":true,"control":false}}` |
 | `GET tasks` | The Tasks inbox in its order; `repos`, the names a new task's `repo` takes |
 | `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
+| `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
+| `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
@@ -646,6 +650,19 @@ GET cards
   "questions":[{"header":"Scope","question":"Which login?","multi":false,
     "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
  "seq":4,"epoch":"..."}
+
+GET status   (usage null while none is read; a figure not read null)
+{"working":2,"in_terminal":0,"needs_you":1,"cards":1,
+ "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
+ "seq":4,"epoch":"..."}
+
+GET prs   (`read: false`: the app holds no read of it; `prs` is then empty, not "none")
+{"repos":[{"name":"app","read":true,"prs":[
+  {"number":7,"title":"Fix the zoom","state":"open","draft":false,"branch":"fix/zoom","base":"main",
+   "checks":"pending","worktree":"app-zoom","task":1,"url":"https://github.com/o/app/pull/7"},
+  {"number":3,"title":null,"state":"merged","draft":false,"branch":"fix/zoom","base":null,
+   "checks":null,"worktree":"app-zoom","task":1,"url":null}]},
+  {"name":"web","read":false,"prs":[]}],"seq":4,"epoch":"..."}
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
@@ -703,10 +720,17 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
+- Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
+- `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
+  Mac. A device reads the load when the counts move, or on a timer of its own.
 - A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
+- Pull requests are read when the app wants them for itself, as before: `GET prs` runs no `gh` and
+  asks for no read. `read: false`: the app holds none (not read yet, the last read failed, or
+  `repos_prs` is off). Open ones carry title and
+  checks; a worktree's merged and closed ones (its branch's own read) only their state. Nothing
+  about the default branch's checks is held, so none is given.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
   its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`
   null), then its queue (a device's go there).

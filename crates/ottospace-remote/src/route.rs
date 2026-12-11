@@ -12,6 +12,8 @@ pub enum Route {
     Tasks,
     /// `GET cards`: the question cards waiting, in ⌘J's order.
     Cards,
+    /// `GET prs`: each listed repository's pull requests, as the app last read them.
+    Prs,
     /// `GET tasks/<id>/conversation`.
     Conversation(u32),
     /// `GET tasks/<id>/workspace`: its panes and their tabs, a terminal's screen in each.
@@ -32,6 +34,8 @@ pub enum Route {
     Message { task: u32 },
     /// `POST tasks` `{"text": "fix the login", "repo": "app"}`: a new task, as the new-task box files it.
     NewTask,
+    /// `GET status`: the status bar's counts, the cards waiting and the Mac's load.
+    Status,
     /// `GET tasks/<id>/brief`: its summarized name, needs line and brief.
     Brief(u32),
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
@@ -58,6 +62,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["tasks"] if method == "POST" => (Route::NewTask, true),
         ["tasks"] => (Route::Tasks, false),
         ["cards"] => (Route::Cards, false),
+        ["prs"] => (Route::Prs, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
@@ -68,6 +73,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
             (Route::Changes { since, wait_ms: wait.min(MAX_WAIT_MS), epoch }, false)
         }
         ["events"] => (Route::Events { since: number("since")?, epoch: param("epoch").map(String::from) }, false),
+        ["status"] => (Route::Status, false),
         ["cards", task, "answer"] => (Route::Answer { task: id(task)? }, true),
         ["terminals", pane, "input"] => (Route::Input { pane: id(pane)? }, true),
         ["tasks", task, "message"] => (Route::Message { task: id(task)? }, true),
@@ -105,6 +111,7 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/machine"), Ok(Route::Machine));
         assert_eq!(r("GET", "/v1/tok/tasks"), Ok(Route::Tasks));
         assert_eq!(r("GET", "/v1/tok/cards"), Ok(Route::Cards));
+        assert_eq!(r("GET", "/v1/tok/prs"), Ok(Route::Prs));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
         assert_eq!(r("GET", "/v1/tok/terminals/5"), Ok(Route::Terminal(5)));
@@ -118,6 +125,8 @@ mod tests {
             r("GET", "/v1/tok/events?since=4&epoch=e1"),
             Ok(Route::Events { since: Some(4), epoch: Some("e1".into()) })
         );
+        assert_eq!(r("GET", "/v1/tok/status"), Ok(Route::Status));
+        assert_eq!(r("POST", "/v1/tok/status"), Err(405));
         assert_eq!(r("POST", "/v1/tok/cards/3/answer"), Ok(Route::Answer { task: 3 }));
         assert_eq!(r("POST", "/v1/tok/terminals/5/input"), Ok(Route::Input { pane: 5 }));
         assert_eq!(r("POST", "/v1/tok/tasks/3/message"), Ok(Route::Message { task: 3 }));
@@ -146,6 +155,8 @@ mod tests {
         assert_eq!(route("GET", "/v1/tok/events?since=x", "tok"), Err(400));
         assert_eq!(route("GET", "/v1/tok/cards/3/answer", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/changes?since=x", "tok"), Err(400));
+        assert_eq!(route("POST", "/v1/tok/prs", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/nope/prs", "tok"), Err(404));
         assert_eq!(route("POST", "/v1/tok/tasks/3/brief", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/tasks/x/brief", "tok"), Err(404));
     }

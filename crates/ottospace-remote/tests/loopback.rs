@@ -27,6 +27,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Machine => Reply::Json(200, json!({ "grants": { "read": true, "answer": true, "control": true } })),
         Ask::Tasks => Reply::Json(200, json!({ "tasks": [{ "id": 1, "version": shell.tasks }] })),
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
+        Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
         Ask::Terminal(5) => Reply::Json(200, json!({ "pane": 5, "cols": 80, "rows": 24, "version": shell.screen })),
@@ -36,6 +37,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
+        Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
         Ask::Brief(1) => Reply::Json(200, json!({ "task": 1, "needs": "Choose: merge or wait", "summary": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
     }
@@ -81,9 +83,13 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
     let (status, machine) = client.get("machine").unwrap();
     assert_eq!((status, machine["protocol"].as_str(), machine["epoch"].as_str()), (200, Some("dev-1"), Some("e1")));
     assert_eq!(machine["grants"]["answer"], true);
-    for (path, key) in
-        [("tasks", "tasks"), ("cards", "cards"), ("tasks/1/conversation", "entries"), ("tasks/1/workspace", "panes")]
-    {
+    for (path, key) in [
+        ("tasks", "tasks"),
+        ("cards", "cards"),
+        ("prs", "repos"),
+        ("tasks/1/conversation", "entries"),
+        ("tasks/1/workspace", "panes"),
+    ] {
         let (status, body) = client.get(path).unwrap();
         assert_eq!(status, 200, "{path}");
         assert!(body.get(key).is_some() && body["seq"].is_u64(), "{path}: {body}");
@@ -240,6 +246,13 @@ fn next_of(events: &mut ottospace_remote::client::Events, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+#[test]
+fn status_is_a_read_stamped_like_the_rest() {
+    let (_server, client, _) = start();
+    assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
+    assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
 }
 
 #[test]
