@@ -2336,7 +2336,8 @@ mod tests {
         // Its controls by their native ids; another's refused.
         let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
         // A pasted image's × with them: one report, all known.
-        let both = asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
+        let both =
+            asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
         assert!(both.is_ok(), "{both:?}");
         for name in ["read:>:1", "picker:>", "pick:worktree", "compose-attach", "compose-start", "compose-folder-clear"]
         {
