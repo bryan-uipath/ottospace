@@ -129,7 +129,7 @@ impl Model {
         let Some(quick) = self.quick.clone() else { return };
         // Its ✎'s captures name it when nothing is typed, as a draft's do.
         let named = self.capture_title().filter(|_| self.draft(&line).title.is_empty());
-        let Some(id) = self.file_titled(&line, None, named) else { return };
+        let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
         let task = self.tasks.get(id).filter(|task| task.project.is_none()).map(|task| task.repo.clone());
         if let (Some(repo), Some(project)) = (task, quick.project.clone()) {

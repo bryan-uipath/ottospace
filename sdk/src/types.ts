@@ -206,7 +206,8 @@ export type Feature =
   | "suggested_reply"
   | "changes"
   | "diff_comments"
-  | "side_questions";
+  | "side_questions"
+  | "whisper";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */

@@ -1,0 +1,1036 @@
+//! Remote devices' dev transport (`remote` flag; `docs/ai/remote-devices/plan.md`, "Dev
+//! transport"): what a device on the network may do, and the plain views it reads. Pure: the
+//! shell serves them and passes each device's request in as `Origin::Remote`.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use serde::Serialize;
+
+use super::{Action, Effect, Kind, Model, Origin, Owner, PaneId};
+use crate::talk::Subject;
+use crate::tasks::{Group, State, TaskId};
+use crate::transcript::{self, Call, Entry, Notice};
+
+/// What a device may do. `read`: the views below; `answer`: a question card, or a message to a
+/// task's agent; `start`: a new task, its agent started; `control`: type into a terminal (as
+/// strong as a shell as the user).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Grants {
+    pub read: bool,
+    pub answer: bool,
+    pub start: bool,
+    pub control: bool,
+}
+
+/// Why a device's other action is refused.
+pub const REFUSED: &str = "a remote device may only read, answer a question card, message a task's agent, start a \
+                           task, or type in a terminal with control";
+/// Why a remote action from the user, a client or a timer is refused.
+pub const REMOTES_ALONE: &str = "only a remote device sends a remote action";
+
+/// The actions only a device sends.
+pub fn sent_by_devices(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::RemoteAnswer { .. }
+            | Action::RemoteInput { .. }
+            | Action::RemoteMessage { .. }
+            | Action::RemoteTask { .. }
+    )
+}
+
+/// A device sends only the remote actions its grants name; nobody else sends them.
+pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
+    match origin {
+        Origin::Remote(grants) => match action {
+            Action::RemoteAnswer { .. } | Action::RemoteMessage { .. } if grants.answer => None,
+            Action::RemoteTask { .. } if grants.start => None,
+            Action::RemoteInput { .. } if grants.control => None,
+            _ => Some(REFUSED),
+        },
+        _ if sent_by_devices(action) => Some(REMOTES_ALONE),
+        _ => None,
+    }
+}
+
+/// Why a device's answer or input does nothing, as the transport says it (404, 409, 422).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// No such task, card or terminal.
+    NotFound,
+    /// The card is no longer the one asked: answered, withdrawn, or another first.
+    Stale,
+    /// The answers do not fit the card's questions.
+    Invalid,
+    /// A message with no words.
+    Empty,
+    /// The task's conversation runs in a terminal: type there.
+    Terminal,
+    /// The task's agent cannot start here: its session is at work elsewhere, say.
+    NoAgent,
+    /// The task's agent is stopping: nothing restarts it for a device. Ask again once it has.
+    Stopping,
+    /// The task's queue has no room for it.
+    Full,
+    /// The task is done: only the user opens it again.
+    Done,
+    /// The task's agent asks nothing (`bypassPermissions`, or an armed routine's run that asks
+    /// for it): telling it what to do is as strong as a shell, a device's only with `control`.
+    Unasked,
+}
+
+/// A task as a device lists it: the inbox's row.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TaskRow {
+    pub id: TaskId,
+    pub title: String,
+    pub group: Group,
+    pub state: State,
+    pub priority: u8,
+    pub project: Option<String>,
+    pub repo: Option<String>,
+    /// Its `@agent` tag, as typed.
+    pub agent: Option<String>,
+    /// `claude`, `codex`: who runs or would run it.
+    pub runner: Option<String>,
+    /// What its native agent does now: the call it waits on, `Working`, or null while no turn runs.
+    pub doing: Option<String>,
+    /// The ticket of the question card it waits on, if one.
+    pub card: Option<u64>,
+}
+
+/// A question card, with its questions: what a device answers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Card {
+    pub task: TaskId,
+    /// Which ask of its agent's run this is; `run` says which run (`Chat::run`). An answer names both.
+    pub ticket: u64,
+    pub run: u64,
+    /// Its task's title.
+    pub title: String,
+    pub since: u64,
+    pub questions: Vec<Question>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Question {
+    pub header: String,
+    pub question: String,
+    /// Several options may be picked.
+    pub multi: bool,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Choice {
+    pub label: String,
+    pub description: String,
+}
+
+/// A task's conversation, as its drawer folds it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Conversation {
+    pub task: TaskId,
+    /// It runs in ottospace's native view: else it runs in a terminal and has no entries here.
+    pub native: bool,
+    /// Its process runs.
+    pub live: bool,
+    pub doing: Option<String>,
+    pub entries: Vec<Line>,
+    /// The composer's text on the Mac, as the user left it.
+    pub draft: String,
+    /// The messages waiting for the agent, in the order they go: one held for its start first
+    /// (`id` null), then its task's queue.
+    pub queued: Vec<Waiting>,
+    /// The queue waits for the user's ↵ (they stopped the turn, or it was read back at a restart).
+    pub held: bool,
+}
+
+/// A message waiting for its agent.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Waiting {
+    pub id: Option<u64>,
+    pub text: String,
+}
+
+/// One row of a conversation. A run of calls is one `tools` row, as the drawer groups them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Line {
+    User { text: String },
+    Assistant { text: String, streaming: bool },
+    Tool { tool: String, label: String, state: Call },
+    Tools { title: Option<String>, calls: usize, running: usize, failed: usize },
+    Note { text: String },
+    Notice { notice: Notice },
+}
+
+/// A task's workspace: its panes in reading order, each a stack of tabs (`pane_tabs`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Workspace {
+    pub task: TaskId,
+    pub name: String,
+    /// The tab with the keyboard in it, while it has one.
+    pub focused: Option<PaneId>,
+    pub panes: Vec<PaneView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PaneView {
+    /// The tab on show.
+    pub shown: PaneId,
+    pub tabs: Vec<TabView>,
+}
+
+/// One tab of a pane. The shell adds a terminal's title and screen.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TabView {
+    pub id: PaneId,
+    /// `terminal`, `conversation`, `web`, or another kind's name (`app`, `file`, ...).
+    pub kind: &'static str,
+    pub title: String,
+    /// A conversation's task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// A web page's address, its query and fragment cut (they may carry a token).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// `https://example.com/a?token=1#x` is `https://example.com/a`; `user:pass@` is cut too.
+fn bare_url(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    // `https://user:pass@host/p`: the sign-in goes too.
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host_end = rest.find('/').unwrap_or(rest.len());
+            let from = rest[..host_end].rfind('@').map_or(0, |at| at + 1);
+            format!("{scheme}://{}", &rest[from..])
+        }
+        None => url.to_string(),
+    }
+}
+
+/// A terminal cell's colour (`0xRRGGBB`) as one of the few a device draws: `default`, `dim`,
+/// `red`, `yellow`, `green`, `cyan`, `blue`, `magenta`. Greys by how light they are, the rest by hue.
+pub fn tone(rgb: u32) -> &'static str {
+    let [r, g, b] = [rgb >> 16 & 0xff, rgb >> 8 & 0xff, rgb & 0xff].map(|c| c as f32 / 255.);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    if max - min < 0.15 {
+        return if (max + min) / 2. < 0.55 { "dim" } else { "default" };
+    }
+    let hue = match max {
+        _ if max == r => 60. * ((g - b) / (max - min)).rem_euclid(6.),
+        _ if max == g => 60. * ((b - r) / (max - min) + 2.),
+        _ => 60. * ((r - g) / (max - min) + 4.),
+    };
+    match hue {
+        h if !(20. ..330.).contains(&h) => "red",
+        h if h < 75. => "yellow",
+        h if h < 155. => "green",
+        h if h < 200. => "cyan",
+        h if h < 260. => "blue",
+        _ => "magenta",
+    }
+}
+
+fn hash(value: &impl Serialize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Model {
+    /// What a native agent's turn does now: the call it waits on, else `Working`.
+    fn remote_doing(&self, task: TaskId) -> Option<String> {
+        let turn = self.chat(&Subject::Task(task))?.transcript.turn.as_ref()?;
+        Some(crate::working::waits_on(turn.tool.as_deref()).unwrap_or_else(|| "Working".into()))
+    }
+
+    /// The question card task `task` waits on: its ticket.
+    fn remote_card(&self, task: TaskId) -> Option<u64> {
+        let chat = self.chat(&Subject::Task(task))?;
+        let front = chat.transcript.cards.front()?;
+        (chat.transcript.live && chat.form().is_some()).then_some(front.ticket)
+    }
+
+    /// The names a device's new task may take as its `repo`: the listed repositories and their
+    /// worktrees, as the box's `>` picker lists them, each once.
+    pub fn remote_repos(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.repo_names().map(|(name, _)| name.to_string()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The Tasks inbox, in its order and groups.
+    pub fn remote_tasks(&self) -> Vec<TaskRow> {
+        let row = |(group, task): (Group, &crate::tasks::Task)| TaskRow {
+            id: task.id,
+            title: task.title.clone(),
+            group,
+            state: task.state,
+            priority: task.priority,
+            project: task.project.clone(),
+            repo: task.repo.clone(),
+            agent: task.agent.clone(),
+            runner: self.runner_of(&Subject::Task(task.id)).map(|runner| runner.name().to_string()),
+            doing: self.remote_doing(task.id),
+            card: self.remote_card(task.id),
+        };
+        self.task_inbox().into_iter().map(row).collect()
+    }
+
+    /// The question cards waiting on the user, in ⌘J's order, with their questions.
+    pub fn remote_cards(&self) -> Vec<Card> {
+        let card = |waiting: super::decisions::Waiting| {
+            let form = self.chat(&Subject::Task(waiting.task))?.form()?;
+            let questions = form.questions.iter().map(|q| Question {
+                header: q.header.text().to_string(),
+                question: q.question.text().to_string(),
+                multi: q.multi,
+                options: (q.options.iter())
+                    .map(|o| Choice {
+                        label: o.label.text().to_string(),
+                        description: o.description.text().to_string(),
+                    })
+                    .collect(),
+            });
+            Some(Card {
+                task: waiting.task,
+                ticket: waiting.ticket,
+                run: self.chat(&Subject::Task(waiting.task))?.run,
+                title: self.named(&Subject::Task(waiting.task)),
+                since: waiting.since,
+                questions: questions.collect(),
+            })
+        };
+        self.decision_queue().into_iter().filter_map(card).collect()
+    }
+
+    /// Task `task`'s conversation; `None`: no such task.
+    pub fn remote_conversation(&self, task: TaskId) -> Option<Conversation> {
+        self.tasks.get(task)?;
+        let Some(chat) = self.chat(&Subject::Task(task)) else {
+            let queued = self.remote_waiting(None, task);
+            // A queue read back after a restart is held (`new_chat`).
+            let (draft, held, entries) = (String::new(), !queued.is_empty(), Vec::new());
+            // Native by its view, as `remote_message_check` asks: no agent has run yet.
+            let native = self.talk_view(&Subject::Task(task)) == transcript::View::Native;
+            return Some(Conversation { task, native, live: false, doing: None, entries, draft, queued, held });
+        };
+        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        let groups = transcript::groups(&items, |_| false);
+        let mut entries = Vec::new();
+        let mut at = 0;
+        while at < items.len() {
+            if let Some(group) = groups.iter().find(|group| group.items.start == at) {
+                let count = |call: Call| group.calls.iter().filter(|c| **c == call).count();
+                let (running, failed) = (count(Call::Running), count(Call::Failed));
+                let title = group.title.clone();
+                entries.push(Line::Tools { title, calls: group.calls.len(), running, failed });
+                at = group.items.end;
+                continue;
+            }
+            let line = match &items[at].entry {
+                Entry::User { text, .. } => Some(Line::User { text: text.text().to_string() }),
+                Entry::Assistant { text, streaming } => {
+                    Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
+                }
+                // A sub-agent's own calls are its view's, not the conversation's.
+                Entry::Tool { parent: Some(_), .. } => None,
+                Entry::Tool { tool, label, state, task, .. } => {
+                    Some(Line::Tool { tool: tool.clone(), label: label.clone(), state: state.with(*task) })
+                }
+                Entry::Note { text, .. } => Some(Line::Note { text: text.text().to_string() }),
+                Entry::AutoDenied { tool, label, .. } => {
+                    Some(Line::Note { text: format!("Denied without asking: {tool} {label}") })
+                }
+                Entry::Notice(notice) => Some(Line::Notice { notice: notice.clone() }),
+            };
+            entries.extend(line);
+            at += 1;
+        }
+        let (live, doing) = (chat.transcript.live, self.remote_doing(task));
+        let (draft, held, queued) = (chat.draft.text().to_string(), chat.held, self.remote_waiting(Some(chat), task));
+        Some(Conversation { task, native: true, live, doing, entries, draft, queued, held })
+    }
+
+    /// Task `task`'s messages waiting for its agent: the one `chat` holds for its start, then its queue.
+    fn remote_waiting(&self, chat: Option<&super::chat::Chat>, task: TaskId) -> Vec<Waiting> {
+        let held = chat.and_then(|chat| chat.queued.clone()).map(|text| Waiting { id: None, text });
+        let queue = self.queue_of(&Subject::Task(task)).iter();
+        held.into_iter().chain(queue.map(|q| Waiting { id: Some(q.id), text: q.text.clone() })).collect()
+    }
+
+    /// Task `task`'s workspace: each pane of its space's tabs in reading order, with its own
+    /// tabs. `None`: no such task.
+    pub fn remote_workspace(&self, task: TaskId) -> Option<Workspace> {
+        self.tasks.get(task)?;
+        let space = self.task_space(task);
+        let at = self.space_tabs(&space);
+        let focus = |at: usize| if at == self.active { self.focused } else { self.tabs[at].focused };
+        let focused = at.iter().find(|at| **at == self.active).or(at.first()).and_then(|at| focus(*at));
+        let tab = |id: PaneId| {
+            let pane = self.pane(id)?;
+            let (task, url) = match &pane.kind {
+                Kind::Conversation { subject } => (subject.task(), None),
+                Kind::Web { url, .. } => (None, Some(bare_url(url))),
+                _ => (None, None),
+            };
+            let title = match &pane.kind {
+                Kind::Conversation { subject } => self.named(subject),
+                _ => String::new(),
+            };
+            Some(TabView { id, kind: pane.kind.name(), title, task, url })
+        };
+        let pane = |leaf: PaneId| {
+            let tabs = self.stack_shown(leaf).map_or_else(|| vec![leaf], |stack| stack.tabs.clone());
+            PaneView { shown: leaf, tabs: tabs.into_iter().filter_map(tab).collect() }
+        };
+        let panes = at.iter().flat_map(|at| self.leaves_of(*at)).map(pane).collect();
+        Some(Workspace { task, name: self.space_title(&space), focused, panes })
+    }
+
+    /// The terminals of the tasks' workspaces: what a device may watch and, with `control`, type in.
+    pub fn remote_terminals(&self) -> Vec<PaneId> {
+        let tasks = self.task_inbox().into_iter().map(|(_, task)| task.id);
+        let mut spaces: Vec<Owner> = tasks.map(|id| self.task_space(id)).collect();
+        spaces.dedup();
+        let at = spaces.iter().flat_map(|space| self.space_tabs(space));
+        let panes = at.flat_map(|at| self.with_stacked(self.leaves_of(at)));
+        let terminal = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == Kind::Terminal);
+        let mut panes: Vec<PaneId> = panes.filter(terminal).collect();
+        panes.sort_unstable();
+        panes.dedup();
+        panes
+    }
+
+    /// What a device can see change, by topic: `tasks`, `cards`, `conversation/<task>`,
+    /// `workspace/<task>`, each with a value that changes when it does. Terminals are the shell's.
+    pub fn remote_digest(&self) -> Vec<(String, u64)> {
+        let mut topics = vec![
+            ("tasks".to_string(), hash(&(self.remote_tasks(), self.remote_repos()))),
+            ("cards".into(), hash(&self.remote_cards())),
+        ];
+        for (_, task) in self.task_inbox() {
+            let chat = self.chat(&Subject::Task(task.id)).map(|chat| {
+                let t = &chat.transcript;
+                let composer = (chat.draft.text(), chat.held);
+                (t.revision(), t.live, t.cards.len(), t.turn.as_ref().map(|turn| turn.tool.clone()), composer)
+            });
+            let mut hasher = DefaultHasher::new();
+            chat.hash(&mut hasher);
+            hash(&self.remote_waiting(self.chat(&Subject::Task(task.id)), task.id)).hash(&mut hasher);
+            topics.push((format!("conversation/{}", task.id), hasher.finish()));
+            topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));
+        }
+        topics
+    }
+
+    /// Whether a device's `answers` to task `task`'s card `ticket` of its agent's run `run` would be taken.
+    pub fn remote_answer_check(
+        &self,
+        task: TaskId,
+        ticket: u64,
+        run: u64,
+        answers: &[Vec<usize>],
+    ) -> Result<(), Refused> {
+        self.tasks.live(task).ok_or(Refused::NotFound)?;
+        let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
+        let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
+        let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;
+        if form.fits(answers) { Ok(()) } else { Err(Refused::Invalid) }
+    }
+
+    /// Whether a device's message `text` to task `task`'s agent would be taken: sent, or queued
+    /// for its turn or its start.
+    pub fn remote_message_check(&self, task: TaskId, text: &str, grants: Grants) -> Result<(), Refused> {
+        if self.tasks.live(task).ok_or(Refused::NotFound)?.state == State::Done {
+            return Err(Refused::Done);
+        }
+        if text.trim().is_empty() {
+            return Err(Refused::Empty);
+        }
+        let subject = Subject::Task(task);
+        if self.talk_view(&subject) != transcript::View::Native {
+            return Err(Refused::Terminal);
+        }
+        if self.is_ending(&subject) {
+            return Err(Refused::Stopping);
+        }
+        if !self.talk_live(&subject) && self.agent_start(&subject).is_none() {
+            return Err(Refused::NoAgent);
+        }
+        if !grants.control && self.remote_unasked(task) {
+            return Err(Refused::Unasked);
+        }
+        let used: usize = self.queue_of(&subject).iter().map(|queued| queued.text.chars().count()).sum();
+        if used + text.chars().count() > super::chat::MAX_QUEUE {
+            return Err(Refused::Full);
+        }
+        Ok(())
+    }
+
+    /// Task `task`'s agent asks nothing: it runs in `bypassPermissions`, or would start so.
+    pub(super) fn remote_unasked(&self, task: TaskId) -> bool {
+        let subject = Subject::Task(task);
+        let chat = self.chat(&subject);
+        let mode = chat.and_then(|chat| chat.transcript.mode.as_deref());
+        match self.talk_live(&subject) {
+            // Started so, or switched to it since (Claude's mode, as it reports it).
+            true => chat.is_some_and(|chat| chat.unasked) || mode == Some(crate::routines::BYPASS),
+            false => self.starts_unasked(&subject),
+        }
+    }
+
+    fn starts_unasked(&self, subject: &Subject) -> bool {
+        matches!(self.agent_start(subject), Some((crate::agents::Start::New(launch), _)) if launch.bypass)
+    }
+
+    /// Task `task`'s agent started (or its session gone on with) if it does not run, as the
+    /// user's ↵ starts it, with the view left alone: no space opened, no drawer, no worktree.
+    /// One that would ask nothing starts only for a device with `control`.
+    fn remote_start(&mut self, task: TaskId, grants: Grants, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(task);
+        if self.talk_live(&subject) || self.is_ending(&subject) {
+            return;
+        }
+        self.read_before_resume(&subject, effects);
+        if self.talk_live(&subject) {
+            return;
+        }
+        if !grants.control && self.starts_unasked(&subject) {
+            return;
+        }
+        let brief = self.tasks.get(task).and_then(|task| task.materials_dir().map(str::to_string));
+        if let Some(start) = self.agent_start(&subject) {
+            self.launch(subject, start, brief, effects);
+        }
+    }
+
+    /// Whether a device may type into `pane`: a terminal of a task's workspace.
+    pub fn remote_input_check(&self, pane: PaneId) -> Result<(), Refused> {
+        if self.remote_terminals().contains(&pane) { Ok(()) } else { Err(Refused::NotFound) }
+    }
+
+    pub(super) fn remote_act(&mut self, action: Action, grants: Grants, effects: &mut Vec<Effect>) {
+        match action {
+            Action::RemoteAnswer { task, ticket, run, answers } => {
+                if self.remote_answer_check(task, ticket, run, &answers).is_err() {
+                    return;
+                }
+                let (subject, now) = (Subject::Task(task), self.now);
+                let Some(chat) = self.chat_mut(&subject) else { return };
+                let Some((_, answers)) = chat.transcript.reply_with(&answers, now) else { return };
+                effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
+                self.chat_state(&subject);
+            }
+            Action::RemoteInput { pane, text } => {
+                if self.remote_input_check(pane).is_ok() && !text.is_empty() {
+                    effects.push(Effect::RemoteInput { pane, text });
+                }
+            }
+            Action::RemoteMessage { task, text } => {
+                if self.remote_message_check(task, &text, grants).is_err() {
+                    return;
+                }
+                let subject = Subject::Task(task);
+                let before: Vec<u64> = self.queue_of(&subject).iter().map(|queued| queued.id).collect();
+                self.send_or_queue(&subject, text, effects);
+                // Queued without `control`: marked, so it is not sent once its agent asks nothing.
+                if !grants.control
+                    && let Some(queue) = self.queue_mut(&subject)
+                {
+                    queue
+                        .iter_mut()
+                        .filter(|queued| !before.contains(&queued.id))
+                        .for_each(|queued| queued.device = true);
+                }
+                self.remote_start(task, grants, effects);
+            }
+            Action::RemoteTask { line, known } => {
+                if let Some(id) = self.file_titled(&line, Some(known), None, true) {
+                    self.remote_start(id, grants, effects);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ask::{Chosen, Form};
+    use crate::transcript::Event;
+
+    const ALL: Grants = Grants { read: true, answer: true, start: true, control: true };
+    const READ: Grants = Grants { read: true, answer: false, start: false, control: false };
+
+    /// A model with task 1, its native agent asking a card of one single-select question (3
+    /// options) and one multi-select (2), ticket 7.
+    fn asking() -> Model {
+        let mut m = Model::default();
+        let id = m.tasks.add("Rebase it".into(), 1, State::Running);
+        assert_eq!(id, 1);
+        let subject = Subject::Task(id);
+        let mut chat = super::super::chat::Chat::new(subject.clone());
+        chat.transcript.live = true;
+        let q = |options: usize, multi| crate::ask::Question {
+            header: transcript::Text::new("H"),
+            question: transcript::Text::new("Which?"),
+            options: (0..options)
+                .map(|i| crate::ask::Choice {
+                    label: transcript::Text::new(&format!("o{i}")),
+                    description: transcript::Text::default(),
+                })
+                .collect(),
+            multi,
+        };
+        let form = Form::new(vec![q(3, false), q(2, true)]);
+        chat.transcript.fold(Event::Text { text: transcript::Text::new("Shall I?") }, 1);
+        chat.transcript.cards.push_back(transcript::Card {
+            ticket: 7,
+            tool: "AskUserQuestion".into(),
+            label: String::new(),
+            detail: transcript::Text::default(),
+            len: 0,
+            cut: false,
+            claim: transcript::Text::default(),
+            expanded: false,
+            ask: form,
+            asked: None,
+        });
+        m.chats.push(chat);
+        m
+    }
+
+    fn answer(answers: Vec<Vec<usize>>) -> Action {
+        Action::RemoteAnswer { task: 1, ticket: 7, run: 0, answers }
+    }
+
+    #[test]
+    fn a_device_sends_only_what_its_grants_name() {
+        let input = Action::RemoteInput { pane: 1, text: "ls\r".into() };
+        assert_eq!(refusal(&answer(vec![]), Origin::Remote(ALL)), None);
+        assert_eq!(refusal(&input, Origin::Remote(ALL)), None);
+        assert_eq!(refusal(&answer(vec![]), Origin::Remote(READ)), Some(REFUSED));
+        assert_eq!(refusal(&input, Origin::Remote(Grants { control: false, ..ALL })), Some(REFUSED));
+        let said = Action::RemoteMessage { task: 1, text: "go".into() };
+        let new = Action::RemoteTask { line: "fix it".into(), known: Default::default() };
+        assert_eq!(refusal(&said, Origin::Remote(ALL)), None);
+        assert_eq!(refusal(&new, Origin::Remote(ALL)), None);
+        assert_eq!(refusal(&said, Origin::Remote(READ)), Some(REFUSED));
+        assert_eq!(refusal(&new, Origin::Remote(Grants { start: false, ..ALL })), Some(REFUSED));
+        // Nothing else, whatever its grants: not a split, not the user's own answer.
+        assert_eq!(refusal(&Action::DecisionsOpen, Origin::Remote(ALL)), Some(REFUSED));
+        assert_eq!(
+            refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
+            Some(REFUSED)
+        );
+        // A remote action is a device's alone.
+        for origin in [Origin::User, Origin::Socket, Origin::System] {
+            assert_eq!(refusal(&answer(vec![]), origin), Some(REMOTES_ALONE));
+            assert_eq!(refusal(&input, origin), Some(REMOTES_ALONE));
+            assert_eq!(refusal(&said, origin), Some(REMOTES_ALONE));
+            assert_eq!(refusal(&new, origin), Some(REMOTES_ALONE));
+        }
+    }
+
+    #[test]
+    fn a_device_reads_the_task_its_card_and_its_conversation() {
+        let m = asking();
+        let tasks = m.remote_tasks();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!((tasks[0].id, tasks[0].card, tasks[0].title.as_str()), (1, Some(7), "Rebase it"));
+        let cards = m.remote_cards();
+        assert_eq!(cards.len(), 1);
+        assert_eq!((cards[0].task, cards[0].ticket, cards[0].questions.len()), (1, 7, 2));
+        assert_eq!(cards[0].questions[0].options[2].label, "o2");
+        assert!(cards[0].questions[1].multi);
+        let talk = m.remote_conversation(1).expect("task 1");
+        assert!(talk.native && talk.live);
+        assert_eq!(talk.entries, vec![Line::Assistant { text: "Shall I?".into(), streaming: false }]);
+        assert_eq!(m.remote_conversation(2), None);
+        let json = serde_json::to_value(&talk.entries).unwrap();
+        assert_eq!(json[0]["kind"], "assistant");
+    }
+
+    #[test]
+    fn a_device_answers_a_card_once_with_answers_that_fit() {
+        let mut m = asking();
+        // Too few answers, an option out of range, two picks on a single-select question: refused.
+        for bad in [vec![vec![0]], vec![vec![3], vec![0]], vec![vec![0, 1], vec![0]], vec![vec![0], vec![]]] {
+            assert_eq!(m.remote_answer_check(1, 7, 0, &bad), Err(Refused::Invalid));
+            assert_eq!(m.update(answer(bad).sent_by(Origin::Remote(ALL))), vec![]);
+        }
+        assert_eq!(m.remote_answer_check(1, 6, 0, &[vec![0], vec![1]]), Err(Refused::Stale));
+        assert_eq!(m.remote_answer_check(9, 7, 0, &[vec![0], vec![1]]), Err(Refused::NotFound));
+        // Without `answer`: nothing.
+        assert_eq!(m.update(answer(vec![vec![2], vec![0, 1]]).sent_by(Origin::Remote(READ))), vec![]);
+        let effects = m.update(answer(vec![vec![2], vec![0, 1]]).sent_by(Origin::Remote(ALL)));
+        let chosen = vec![Chosen { options: vec![2], other: None }, Chosen { options: vec![0, 1], other: None }];
+        assert_eq!(effects, vec![Effect::AgentAnswers { task: Subject::Task(1), ticket: 7, answers: chosen }]);
+        assert!(m.remote_cards().is_empty());
+        // Again: the card is gone.
+        assert_eq!(m.remote_answer_check(1, 7, 0, &[vec![2], vec![0, 1]]), Err(Refused::Stale));
+        assert_eq!(m.update(answer(vec![vec![2], vec![0, 1]]).sent_by(Origin::Remote(ALL))), vec![]);
+    }
+
+    #[test]
+    fn the_digest_moves_when_a_card_is_answered() {
+        let mut m = asking();
+        let before = m.remote_digest();
+        assert_eq!(
+            before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
+            ["tasks", "cards", "conversation/1", "workspace/1"]
+        );
+        assert_eq!(m.remote_digest(), before);
+        m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));
+        let after = m.remote_digest();
+        let moved: Vec<&str> = before.iter().zip(&after).filter(|(a, b)| a != b).map(|(a, _)| a.0.as_str()).collect();
+        assert_eq!(moved, ["tasks", "cards", "conversation/1"]);
+    }
+
+    #[test]
+    fn a_device_types_only_into_a_terminal_of_a_tasks_workspace() {
+        let mut m = asking();
+        // Task 1's workspace, with a terminal; a terminal on Home is none of a task's.
+        assert_eq!(m.remote_terminals(), Vec::<PaneId>::new());
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        assert_eq!(m.remote_terminals(), Vec::<PaneId>::new(), "a terminal on Home");
+        m.update(Action::TaskGo { id: Some(1) }.sent_by(Origin::User));
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        let workspace = m.remote_workspace(1).expect("task 1");
+        let terminals = m.remote_terminals();
+        let kinds: Vec<&str> = workspace.panes.iter().flat_map(|p| p.tabs.iter().map(|t| t.kind)).collect();
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(kinds.iter().filter(|k| **k == "terminal").count(), 1, "{workspace:?}");
+        assert_eq!(workspace.focused, Some(terminals[0]));
+        for pane in terminals {
+            let input = Action::RemoteInput { pane, text: "ls\r".into() };
+            assert_eq!(m.update(input.clone().sent_by(Origin::Remote(READ))), vec![]);
+            assert_eq!(
+                m.update(input.sent_by(Origin::Remote(ALL))),
+                vec![Effect::RemoteInput { pane, text: "ls\r".into() }]
+            );
+        }
+        let stray = Action::RemoteInput { pane: 999, text: "ls\r".into() };
+        assert_eq!(m.update(stray.sent_by(Origin::Remote(ALL))), vec![]);
+    }
+
+    /// The start effect, if any, and the task it starts.
+    fn starts(effects: &[Effect]) -> Vec<Subject> {
+        effects
+            .iter()
+            .filter_map(|e| if let Effect::StartAgent { task, .. } = e { Some(task.clone()) } else { None })
+            .collect()
+    }
+
+    fn message(task: TaskId, text: &str) -> Action {
+        Action::RemoteMessage { task, text: text.into() }
+    }
+
+    #[test]
+    fn a_devices_message_starts_an_idle_agent_and_waits_for_it_the_view_left_alone() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let (space, tabs) = (m.space().clone(), m.tabs.len());
+        assert_eq!(m.remote_message_check(1, "  ", ALL), Err(Refused::Empty));
+        assert_eq!(m.remote_message_check(9, "go", ALL), Err(Refused::NotFound));
+        // Without `answer`: nothing.
+        assert_eq!(m.update(message(1, "and test it").sent_by(Origin::Remote(READ))), vec![]);
+        let effects = m.update(message(1, "and test it").sent_by(Origin::Remote(ALL)));
+        assert_eq!(starts(&effects), [Subject::Task(1)], "{effects:?}");
+        // No drawer, no space, no tab: the user's view stays.
+        assert_eq!((m.talk.is_none(), m.space(), m.tabs.len()), (true, &space, tabs));
+        let view = m.remote_conversation(1).unwrap();
+        assert_eq!(view.queued.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["and test it"]);
+        assert!(view.queued[0].id.is_some() && !view.held, "in the task's queue, not the Mac's composer");
+        // Started: the task is asked first; its turn ends, then the message that waited goes.
+        let subject = Subject::Task(1);
+        let effects =
+            m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        assert_eq!(effects, vec![], "the task's own turn first");
+        let finished = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let effects = m.update(
+            Action::AgentEvents { task: subject.clone(), events: vec![finished], at: 2 }.sent_by(Origin::System),
+        );
+        assert!(effects.contains(&Effect::AgentSend { task: subject, text: "and test it".into() }), "{effects:?}");
+        assert!(m.remote_conversation(1).unwrap().queued.is_empty());
+        assert!(m.chat(&Subject::Task(1)).is_some_and(|chat| chat.draft.text().is_empty()));
+    }
+
+    #[test]
+    fn a_device_does_not_message_an_agent_that_is_stopping() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        let subject = Subject::Task(1);
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        m.ending.push(subject);
+        assert_eq!(m.remote_message_check(1, "go", ALL), Err(Refused::Stopping));
+        assert_eq!(m.update(message(1, "go").sent_by(Origin::Remote(ALL))), vec![]);
+        assert!(m.remote_conversation(1).unwrap().queued.is_empty());
+    }
+
+    #[test]
+    fn a_devices_message_goes_now_to_an_idle_agent_and_is_queued_while_a_turn_runs() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        let subject = Subject::Task(1);
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let turn = |m: &mut Model, event: Event| {
+            m.update(Action::AgentEvents { task: subject.clone(), events: vec![event], at: 2 }.sent_by(Origin::System))
+        };
+        turn(&mut m, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed });
+        let idle = m.update(message(1, "now").sent_by(Origin::Remote(ALL)));
+        assert_eq!(idle, vec![Effect::AgentSend { task: subject.clone(), text: "now".into() }]);
+        turn(&mut m, Event::TurnStarted);
+        let before = m.remote_digest();
+        assert_eq!(m.update(message(1, "later").sent_by(Origin::Remote(ALL))), vec![], "queued, not sent");
+        let view = m.remote_conversation(1).unwrap();
+        assert_eq!(view.queued.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["later"]);
+        assert!(view.queued[0].id.is_some() && !view.held);
+        let moved: Vec<String> =
+            before.iter().zip(m.remote_digest()).filter(|(a, b)| **a != *b).map(|(a, _)| a.0.clone()).collect();
+        assert!(moved.contains(&"conversation/1".to_string()), "{moved:?}");
+        // The turn ends: the queued message goes.
+        let effects = turn(&mut m, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed });
+        assert!(effects.contains(&Effect::AgentSend { task: subject, text: "later".into() }), "{effects:?}");
+        // The composer's text on the Mac is the device's to see.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "half a tho".into() } });
+        assert_eq!(m.remote_conversation(1).unwrap().draft, "half a tho");
+    }
+
+    #[test]
+    fn a_device_does_not_message_a_conversation_in_a_terminal() {
+        let mut m = Model { conversation_view: transcript::View::Terminal, ..Model::default() };
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        assert_eq!(m.remote_message_check(1, "go", ALL), Err(Refused::Terminal));
+        assert_eq!(m.update(message(1, "go").sent_by(Origin::Remote(ALL))), vec![]);
+    }
+
+    #[test]
+    fn a_device_starts_a_task_as_the_box_files_it_the_view_left_alone() {
+        let mut m = Model::default();
+        let (space, tabs) = (m.space().clone(), m.tabs.len());
+        let task = |line: &str| Action::RemoteTask { line: line.into(), known: Default::default() };
+        // Without `start`, or with no title: nothing.
+        assert_eq!(m.update(task("fix it").sent_by(Origin::Remote(Grants { start: false, ..ALL }))), vec![]);
+        assert_eq!(m.update(task("   ").sent_by(Origin::Remote(ALL))), vec![]);
+        assert!(m.tasks.list.is_empty());
+        // A spoken line too long for a title: cut, and asked whole, as the box's own.
+        let long = "word ".repeat(150);
+        let effects = m.update(task(&format!("{long} #web")).sent_by(Origin::Remote(ALL)));
+        let filed = &m.tasks.list[0];
+        assert_eq!((filed.title.chars().count(), filed.project.as_deref()), (crate::tasks::MAX_TITLE, Some("web")));
+        assert!(filed.body.as_deref().is_some_and(|body| body.starts_with("word word")), "{:?}", filed.body);
+        assert_eq!(starts(&effects), [Subject::Task(filed.id)]);
+        assert_eq!((m.talk.is_none(), m.space(), m.tabs.len()), (true, &space, tabs));
+    }
+
+    fn task(m: &mut Model) {
+        let assign = Default::default();
+        m.update(Action::TaskAdd { title: "Rebase it".into(), priority: 3, state: State::Triaged, tab: None, assign });
+    }
+
+    fn asks(m: &mut Model, ticket: u64) {
+        let ask = Event::Permission {
+            ticket,
+            tool: "AskUserQuestion".into(),
+            label: String::new(),
+            detail: transcript::Text::default(),
+            len: 0,
+            cut: false,
+            claim: transcript::Text::default(),
+            questions: vec![crate::ask::tests::question(2, false)],
+        };
+        let events = vec![Event::TurnStarted, ask];
+        m.update(Action::AgentEvents { task: Subject::Task(1), events, at: 2 }.sent_by(Origin::System));
+    }
+
+    #[test]
+    fn an_answer_names_the_run_of_the_agent_that_asked() {
+        let mut m = Model::default();
+        task(&mut m);
+        let subject = Subject::Task(1);
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        asks(&mut m, 1);
+        let first = m.remote_cards()[0].clone();
+        assert_eq!(first.ticket, 1);
+        // The agent restarts and its new process asks again, its tickets counted from the start.
+        m.update(Action::AgentExited { task: subject.clone() }.sent_by(Origin::System));
+        m.update(message(1, "go on").sent_by(Origin::Remote(ALL)));
+        m.update(Action::AgentStarted { task: subject, session: None, at: 3 }.sent_by(Origin::System));
+        asks(&mut m, 1);
+        let second = m.remote_cards()[0].clone();
+        assert_eq!(second.ticket, first.ticket);
+        assert_ne!(second.run, first.run);
+        // The answer read for the first is stale, though its ticket and picks fit the second.
+        let late = Action::RemoteAnswer { task: 1, ticket: 1, run: first.run, answers: vec![vec![0]] };
+        assert_eq!(m.remote_answer_check(1, 1, first.run, &[vec![0]]), Err(Refused::Stale));
+        assert_eq!(m.update(late.sent_by(Origin::Remote(ALL))), vec![]);
+        assert_eq!(m.remote_answer_check(1, 1, second.run, &[vec![0]]), Ok(()));
+        assert_eq!(serde_json::to_value(&second).unwrap()["run"], second.run);
+    }
+
+    #[test]
+    fn a_task_whose_agent_has_not_run_is_native_by_its_view() {
+        let mut m = Model::default();
+        task(&mut m);
+        assert!(m.chat(&Subject::Task(1)).is_none());
+        let view = m.remote_conversation(1).unwrap();
+        assert!(view.native && !view.live, "as `message` takes it");
+        assert_eq!(m.remote_message_check(1, "go", ALL), Ok(()));
+        let mut m = Model { conversation_view: transcript::View::Terminal, ..Model::default() };
+        task(&mut m);
+        assert!(!m.remote_conversation(1).unwrap().native);
+    }
+
+    /// The start effect's `bypass`, if one starts.
+    fn bypass(effects: &[Effect]) -> Option<bool> {
+        effects.iter().find_map(|e| match e {
+            Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch.bypass),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn only_a_device_with_control_tells_or_starts_an_armed_routines_run_that_asks_nothing() {
+        use crate::routines::{BYPASS, Routine, Trigger};
+        let mut m = Model::default();
+        let ci = Routine {
+            name: "ci".into(),
+            file: "ci.md".into(),
+            trigger: Trigger::Cron { pattern: "0 7 * * *".into() },
+            last_due: None,
+            next_fire: Some(9),
+            model: None,
+            agent: None,
+            permission: Some(BYPASS.into()),
+            body: "Made up.".into(),
+            hash: "h1".into(),
+        };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(true));
+        let id = m.routine_last("ci").map(|t| t.id).expect("a run");
+        let subject = Subject::Task(id);
+        m.update(Action::AgentExited { task: subject.clone() }.sent_by(Origin::System));
+        // Its next start asks nothing too: without control, no message and no start.
+        let answer_only = Grants { control: false, ..ALL };
+        assert_eq!(m.remote_message_check(id, "push it", answer_only), Err(Refused::Unasked));
+        assert_eq!(m.update(message(id, "push it").sent_by(Origin::Remote(answer_only))), vec![]);
+        assert!(m.queue_of(&subject).is_empty());
+        assert_eq!(m.remote_message_check(id, "push it", ALL), Ok(()));
+        assert_eq!(bypass(&m.update(message(id, "push it").sent_by(Origin::Remote(ALL)))), Some(true));
+        // Running so: still refused without control.
+        m.update(Action::AgentStarted { task: subject, session: None, at: 1 }.sent_by(Origin::System));
+        assert_eq!(m.remote_message_check(id, "and test", answer_only), Err(Refused::Unasked));
+        assert_eq!(m.remote_message_check(id, "and test", ALL), Ok(()));
+    }
+
+    #[test]
+    fn a_device_without_control_does_not_tell_an_agent_in_claudes_bypass_mode() {
+        let mut m = Model::default();
+        task(&mut m);
+        let subject = Subject::Task(1);
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let answer_only = Grants { control: false, ..ALL };
+        assert_eq!(m.remote_message_check(1, "go", answer_only), Ok(()));
+        // Switched to it while it runs, as the CLI reports it.
+        let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+        let idle = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let events = vec![mode, idle];
+        m.update(Action::AgentEvents { task: subject.clone(), events, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.remote_message_check(1, "go", answer_only), Err(Refused::Unasked));
+        assert_eq!(m.update(message(1, "go").sent_by(Origin::Remote(answer_only))), vec![]);
+        assert_eq!(
+            m.update(message(1, "go").sent_by(Origin::Remote(ALL))),
+            vec![Effect::AgentSend { task: subject, text: "go".into() }]
+        );
+    }
+
+    #[test]
+    fn a_message_queued_without_control_is_not_sent_once_its_agent_asks_nothing() {
+        let mut m = Model::default();
+        task(&mut m);
+        let subject = Subject::Task(1);
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let turn = |m: &mut Model, events: Vec<Event>| {
+            m.update(Action::AgentEvents { task: subject.clone(), events, at: 2 }.sent_by(Origin::System))
+        };
+        turn(&mut m, vec![Event::TurnStarted]);
+        // Queued while its turn runs, by a device without control: the agent asks then.
+        let answer_only = Grants { control: false, ..ALL };
+        assert_eq!(m.update(message(1, "push it").sent_by(Origin::Remote(answer_only))), vec![]);
+        assert!(m.queue_of(&subject)[0].device);
+        // It switches to asking nothing; its turn ends: the message waits for the user's ↵.
+        let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+        let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let effects = turn(&mut m, vec![mode, done]);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AgentSend { .. })), "{effects:?}");
+        let view = m.remote_conversation(1).unwrap();
+        assert_eq!((view.queued.len(), view.held), (1, true), "on show, held");
+        // With control, the same is sent as the turn ends.
+        let mut m = Model::default();
+        task(&mut m);
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        turn(&mut m, vec![Event::TurnStarted]);
+        m.update(message(1, "push it").sent_by(Origin::Remote(ALL)));
+        assert!(!m.queue_of(&subject)[0].device);
+        let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+        let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let effects = turn(&mut m, vec![mode, done]);
+        assert!(effects.contains(&Effect::AgentSend { task: subject.clone(), text: "push it".into() }), "{effects:?}");
+    }
+
+    #[test]
+    fn a_colour_is_one_of_a_few_tones() {
+        let tones =
+            [0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x000000, 0x7f7f7f, 0xff8700];
+        assert_eq!(
+            tones.map(tone),
+            ["red", "green", "yellow", "blue", "magenta", "cyan", "default", "dim", "dim", "yellow"]
+        );
+    }
+
+    #[test]
+    fn a_web_address_loses_its_query_and_fragment() {
+        assert_eq!(bare_url("https://example.com/a?token=1#x"), "https://example.com/a");
+        assert_eq!(bare_url("http://h/"), "http://h/");
+        assert_eq!(bare_url("https://me:pw@h.com/a@b?x"), "https://h.com/a@b");
+    }
+}

@@ -507,6 +507,8 @@ pub struct Added {
     pub folder: Option<String>,
     /// It writes a new routine: told how in its instructions (`routines::authoring`).
     pub authoring: bool,
+    /// It asks nothing (`Launch::bypass`). Not a row of the dot's list.
+    pub bypass: bool,
 }
 
 impl Added {
@@ -544,7 +546,7 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
         Via::Nowhere => None,
     };
     let (tools, skills): (&'static [&'static str], _) = (if tools { &MCP_TOOLS } else { &[] }, launch.skills.clone());
-    Added { guidance, via, tools, briefed, skills, folder, authoring: false }
+    Added { guidance, via, tools, briefed, skills, folder, authoring: false, bypass: launch.bypass }
 }
 
 /// What ottospace adds to a task's agent's run (`Launch::command`, a native start): its guidance
