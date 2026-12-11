@@ -2994,6 +2994,89 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Remote devices read pull requests as the Repos section last read them (a stand-in gh): never
+/// read for the device; a repository unread says so; the feed's `prs` moves on a read.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-remote-prs-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    git(&app, &["worktree", "add", "-q", "-b", "fix/zoom", root.join("repos/app-zoom").to_str().unwrap()]);
+    let root = root.canonicalize().unwrap();
+    let head = json!({"headRefName": "fix/zoom", "headRepository": {"name": "app"},
+        "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false});
+    let mut open = json!({"number": 7, "title": "Fix the zoom", "isDraft": false, "baseRefName": "main",
+        "statusCheckRollup": [{"name": "ci", "status": "IN_PROGRESS"}], "url": "https://github.com/o/app/pull/7"});
+    open.as_object_mut().unwrap().extend(head.as_object().unwrap().clone());
+    let mut merged = json!({"number": 3, "state": "MERGED"});
+    merged.as_object_mut().unwrap().extend(head.as_object().unwrap().clone());
+    std::fs::write(root.join("open.json"), json!([open]).to_string()).unwrap();
+    std::fs::write(root.join("head.json"), json!([merged]).to_string()).unwrap();
+    // The stand-in gh: logged in; a branch's read lists the merged one, else the open list.
+    let gh = root.join("gh");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\n[ \"$1\" = auth ] && exit 0\ncase \"$*\" in *--head*) cat '{head}';; \
+         *) cat '{open}';; esac\n",
+        log = root.join("gh.argv").display(),
+        head = root.join("head.json").display(),
+        open = root.join("open.json").display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"repos": [root.join("repos/app")], "restore_layout": false, "features": {"remote": true},
+        "remote": {"port": port}});
+    let home = user_folder("remote-prs", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("remote-prs", &env);
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+
+    // Unread: said so, and the device's read ran no gh.
+    let (status, prs) = device.get("prs").unwrap();
+    assert_eq!((status, &prs["repos"]), (200, &json!([{"name": "app", "read": false, "prs": []}])), "{prs}");
+    assert!(!root.join("gh.argv").exists(), "a device's read ran gh");
+    otto.call(json!({"cmd": "task_new", "line": "zoom >app-zoom"}));
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+
+    // The user opens Repos: read there, then the device sees it, linked to its worktree and task.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let read = otto.wait_for("the pull requests read", |_| {
+        let (_, prs) = device.get("prs").ok()?;
+        (prs["repos"][0]["read"] == true).then_some(prs)
+    });
+    eprintln!("GET prs → {read}");
+    let rows = &read["repos"][0]["prs"];
+    assert_eq!(
+        rows[0],
+        json!({"number": 7, "title": "Fix the zoom", "state": "open", "draft": false, "branch": "fix/zoom",
+            "base": "main", "checks": "pending", "worktree": "app-zoom", "task": 1,
+            "url": "https://github.com/o/app/pull/7"}),
+        "{read}"
+    );
+    assert_eq!(
+        (&rows[1]["number"], &rows[1]["state"], &rows[1]["checks"]),
+        (&json!(3), &json!("merged"), &Value::Null)
+    );
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!("prs")), "{changes}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {

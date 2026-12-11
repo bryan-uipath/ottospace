@@ -24,6 +24,8 @@ pub enum Ask {
     Machine,
     Tasks,
     Cards,
+    /// Each listed repository's pull requests, as the model holds them.
+    Prs,
     Conversation(u32),
     Workspace(u32),
     Terminal(u32),
@@ -305,6 +307,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         }
         Route::Tasks => read(Ask::Tasks),
         Route::Cards => read(Ask::Cards),
+        Route::Prs => read(Ask::Prs),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::Workspace(task) => read(Ask::Workspace(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),
