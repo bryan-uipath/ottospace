@@ -301,3 +301,21 @@
 .c8-rv .v { font-size: 13px; color: var(--fg-2); }
 .c8-rv .v i { font-style: normal; color: var(--warn); }
 .c8-rv .go { font: 11px var(--mono); color: var(--subtle); }
+.c8-menu { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 6px; margin: 0 12px 6px;
+  box-shadow: 0 16px 36px -14px rgba(0,0,0,.9), 0 0 24px -16px rgba(34,211,238,.6); }
+.c8-menu .h { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding: 4px 8px 6px; display: flex; justify-content: space-between; }
+.c8-mi { display: grid; grid-template-columns: 12px minmax(0,1fr) auto; gap: 8px; align-items: start; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.c8-mi:hover { background: var(--overlay); }
+.c8-mi.cur { background: var(--overlay); box-shadow: inset 0 0 0 1px rgba(34,211,238,.25); }
+.c8-mi .ck { font: 11px var(--mono); color: var(--brand-hi); text-shadow: 0 0 6px rgba(34,211,238,.7); margin-top: 1px; }
+.c8-mi .nm { font-size: 13px; color: var(--fg-2); }
+.c8-mi .nm small { display: block; font-size: 11.5px; color: var(--subtle); }
+.c8-mi .kk { font: 10px var(--mono); color: var(--subtle); margin-top: 3px; }
+.c8-mi .seg { display: flex; gap: 2px; margin-top: 6px; }
+.c8-mi .seg i { width: 4px; height: 8px; border-radius: 1px; background: var(--overlay); }
+.c8-mi .seg i.f { background: var(--brand); box-shadow: 0 0 4px rgba(34,211,238,.5); }
+.c8-mi.cur .seg i { background: var(--hover); }
+.c8-mi.cur .seg i.f { background: var(--brand-hi); }
+.c8-mf { border-top: 1px solid var(--border); margin-top: 4px; padding: 6px 8px 2px; font: 10.5px var(--mono); color: var(--subtle); }
+.cfoot .chip.c8-on { color: var(--brand-hi); border-color: rgba(34,211,238,.4); box-shadow: 0 0 10px -4px rgba(34,211,238,.8); }
+
