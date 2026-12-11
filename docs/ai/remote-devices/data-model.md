@@ -13,6 +13,7 @@ Task ─┬─ Card            (0 or 1: the question it waits on; id is the task
       └─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
 Repository               (a name only: what a new task's `repo` takes)
 Status                   (counts only: the status bar's agents, the cards, the Mac's load)
+Repository ── PullRequest ── worktree, Task   (where the app links them)
 ```
 
 - Every path starts `/v1/<token>/`. Every JSON reply adds `seq` and `epoch` (see Changes).
@@ -67,6 +68,29 @@ Writes:
 ## Repository
 
 `GET tasks` → `repos`: the names of the listed repositories, nothing else. Moves the `tasks` topic.
+
+## Pull request
+
+`GET prs` → `repos`, the listed repositories in the Repos section's order, each `name` (as
+`GET tasks` gives it in `repos`), `read` and `prs[]`. Topic: `prs`. Only what the app last read
+for itself (`gh`): the device's read runs nothing, and asks for no new read. `read` false: the app
+holds no read of it (not read yet, the last read failed, or `repos_prs` is off), and `prs` is
+empty, not "none". Nothing about the default branch's checks is held, so none is given.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `number` | number | |
+| `title` | string or null | Cleaned to one line, 200 characters at most. Null for a merged or closed one |
+| `state` | string | `open`, `merged`, `closed` |
+| `draft` | bool | |
+| `branch` | string or null | Its head branch |
+| `base` | string or null | The branch it merges into. Null for a merged or closed one |
+| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null for a merged or closed one: not read |
+| `worktree` | string or null | The checkout its branch is, by the name `repos` gives |
+| `task` | number or null | The live task working in that checkout |
+| `url` | string or null | Only a plain `https://github.com/<owner>/<repo>/pull/<n>` |
+
+Open ones come first, in gh's order; then a worktree's merged and closed ones, newest first.
 
 ## Card
 
@@ -171,7 +195,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `status`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`, `workspace/<task>`, `terminal/<pane>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.

@@ -80,6 +80,7 @@ fn all(client: &Client) -> Done {
     show(client, "tasks")?;
     show(client, "cards")?;
     show(client, "status")?;
+    show(client, "prs")?;
     let ids: Vec<u64> = tasks["tasks"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_u64()).collect();
     for id in ids {
         show(client, &format!("tasks/{id}/conversation"))?;

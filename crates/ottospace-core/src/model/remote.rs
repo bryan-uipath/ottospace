@@ -408,7 +408,7 @@ impl Model {
         panes
     }
 
-    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `conversation/<task>`,
+    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `prs`, `conversation/<task>`,
     /// `workspace/<task>`, each with a value that changes when it does. Terminals are the shell's.
     pub fn remote_digest(&self) -> Vec<(String, u64)> {
         let cards = self.remote_cards();
@@ -416,6 +416,7 @@ impl Model {
             ("tasks".to_string(), hash(&(self.remote_tasks(), self.remote_repos()))),
             ("cards".into(), hash(&cards)),
             ("status".into(), self.remote_status_topic(cards.len())),
+            ("prs".into(), hash(&self.remote_prs())),
         ];
         for (_, task) in self.task_inbox() {
             let chat = self.chat(&Subject::Task(task.id)).map(|chat| {
@@ -688,7 +689,7 @@ mod tests {
         let before = m.remote_digest();
         assert_eq!(
             before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
-            ["tasks", "cards", "status", "conversation/1", "workspace/1"]
+            ["tasks", "cards", "status", "prs", "conversation/1", "workspace/1"]
         );
         assert_eq!(m.remote_digest(), before);
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));

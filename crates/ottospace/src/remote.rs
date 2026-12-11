@@ -389,6 +389,8 @@ impl Workspace {
             Ask::Tasks => ok(json!({ "tasks": model.remote_tasks(), "repos": model.remote_repos() })),
             Ask::Cards => ok(json!({ "cards": model.remote_cards() })),
             Ask::Status => ok(json!(model.remote_status(&self.status_usage))),
+            // As read for the Repos section: the device's read runs no gh.
+            Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
