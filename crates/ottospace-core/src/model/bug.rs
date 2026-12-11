@@ -40,6 +40,10 @@ impl Model {
                 Kind::Slot { .. } => "slot",
                 Kind::Decision => "decision",
                 Kind::Web { .. } => "web",
+                Kind::WebTools { .. } => "web_tools",
+                Kind::Page { .. } => "page",
+                Kind::Conversation { .. } => "conversation",
+                Kind::Inspector { .. } => "inspector",
             };
             Some(word.to_string())
         };
@@ -233,6 +237,18 @@ mod tests {
     }
 
     #[test]
+    fn send_opens_no_new_task_box() {
+        let mut m = model();
+        let features = crate::features::Features::all();
+        m.update(Action::SetFeatures { features });
+        m.update(start());
+        m.update(Action::BugWhole);
+        m.update(Action::FieldEdit { edit: Edit::Insert("the box stays".into()) });
+        m.update(send());
+        assert_eq!(m.compose_line(), None, "its conversation fills its new workspace");
+    }
+
+    #[test]
     fn send_files_a_task_in_a_new_worktree_of_the_repository_with_its_brief() {
         let mut m = model();
         m.update(start());
@@ -278,6 +294,10 @@ mod tests {
             _ => None,
         });
         assert_eq!(started, Some((Some(path.into()), Some(format!("1-{WORD}")))));
+        // Its row's badge: a branch, the worktree made for it, though Repos lists no repository.
+        let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
+        let glyph = rows.into_iter().find(|r| r.id == 1).map(|r| r.glyph);
+        assert_eq!(glyph, Some(crate::tasks::Glyph::Branch));
     }
 
     #[test]

@@ -1,0 +1,16 @@
+# Routines' HTML report stopped for safety (the web bundle, `routines` flag): its helper could not
+# confirm WebRTC taken out (`OTTOSPACE_E2E_WEBRTC_STAYS`), so the report never ran. Its pane says
+# why, with the error and no Reload.
+{"env":{"OTTOSPACE_FEATURES":"routines","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WEBRTC_STAYS":"1","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT":"{ROOT}/fixtures/report.html"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"html"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"click":"routine-report:0"}
+{"settle":2500}
+{"shot":"page"}

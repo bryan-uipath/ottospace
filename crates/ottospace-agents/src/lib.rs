@@ -11,6 +11,7 @@ pub mod codex;
 pub mod driver;
 pub mod lines;
 pub mod payload;
+pub mod summarize;
 pub mod translate;
 
 use std::fmt;
@@ -353,11 +354,13 @@ pub enum Event {
     PermissionClosed {
         ticket: Ticket,
     },
-    /// Tokens in the context now, the context window and the session's cost so far, when known.
+    /// Tokens in the context now, the context window, the session's cost so far and the running
+    /// turn's output tokens so far (sub-agents' too), when known.
     Usage {
         context: Option<u64>,
         window: Option<u64>,
         cost_micro_usd: Option<u64>,
+        output: Option<u64>,
     },
     Compaction,
     TurnFinished {
@@ -382,6 +385,8 @@ pub enum Event {
         kind: String,
         retrying: bool,
     },
+    /// A steering timing race met (#525), for the event log alone.
+    Race(Race),
     /// A record no rule reads: its type if it is a name, else `unknown`.
     Unknown {
         kind: String,
@@ -430,6 +435,17 @@ pub fn is_quiet(kind: &str) -> bool {
 /// Why an input was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refused(pub &'static str);
+
+/// A steering timing race (#525). Names only: logged, never shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Race {
+    /// A stop asked before a steered message's turn started reached that turn as it started.
+    /// `between`: asked after the turn before it ended (race 1), else during it (race 3).
+    StopCarried { between: bool },
+    /// A message written while a steered message's turn may still be starting (race 2): the CLI
+    /// may fold it in. Also after a steer folded into its turn, when no turn follows.
+    QueueEarly,
+}
 
 /// What one line of output gave: events, and lines the protocol must write back at once.
 #[derive(Debug, Default, PartialEq)]
@@ -547,7 +563,7 @@ impl Ask<'_> {
         let (detail, cut) = excerpt(full);
         let len = full.len();
         ticket.full = Untrusted(full.to_string());
-        let claim = Untrusted::new(&payload::escaped(self.claim), MAX_DETAIL);
+        let claim = Untrusted::new(&ottospace_core::escape::escaped(self.claim), MAX_DETAIL);
         let (tool, label, station) = (self.tool, self.label, self.station);
         Event::Permission { ticket, tool, station, label, detail, len, cut, claim, questions: Vec::new() }
     }

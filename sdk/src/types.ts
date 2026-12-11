@@ -9,8 +9,10 @@ export interface NativeChat {
   /** Its structured process runs now. */
   native: boolean;
   transcript: {
-    /** Each entry by kind: `user`, `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
+    /** Each entry by kind: `user` (bytes; in a test run `images`, how many it carries, and `images_read`, how many are drawn), `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
+    /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, `took_ms`: its first call's start to its last's end (null while one runs or a time is unknown), and `expanded`: the user opened it. Never its title. */
+    groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
     /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
@@ -53,8 +55,6 @@ export interface NativeChat {
   editing: boolean;
   /** The draft is the message of a Deny. */
   deny: boolean;
-  /** Esc pressed once while a turn runs. */
-  armed: boolean;
   /** Scrolled up: new text does not pull the view down. */
   away: boolean;
   /** The ended agent left stderr to show (never in the state), and whether it is shown. */
@@ -65,6 +65,8 @@ export interface NativeChat {
   dial: AgentDial;
   /** The working line while a turn runs, else null. */
   working: ChatWorking | null;
+  /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
+  summary: ChatSummary | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -74,11 +76,27 @@ export interface NativeChat {
   context: { items: number; via: "server" | "system_prompt" | "nowhere"; tools: number; briefed: boolean; folder: boolean; open: boolean } | null;
 }
 
-/** The working line: the verb it shows (null: it shows the call the turn waits on), and whether it sweeps (not under Reduce Motion, nor while the agent waits on the user). */
+/** The working line: the verb it shows (null: it shows the call the turn waits on), whether it sweeps (not under Reduce Motion, nor while the agent waits on the user), and the turn's output tokens (null until a count comes). */
 export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
+  tokens: number | null;
 }
+
+/** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
+export interface ChatSummary {
+  state: "pending" | "ready" | "failed";
+  artifacts: ("pr" | "issue" | "ticket" | "url")[];
+  /** The user opened it over the transcript. */
+  open: boolean;
+  /** How many of its links are checked, on the hosts the settings allow now: drawn as links. */
+  links: number;
+  /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
+  suggestion: ChatSuggestion | null;
+}
+
+/** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
+export type ChatSuggestion = { kind: "reply" } | { kind: "choices"; count: number; recommended: number | null };
 
 /** How much of a transcript is selected, whether it has ⌘A and ⌘C, and each selectable text's key and rect. */
 export interface ChatSelection {
@@ -123,8 +141,8 @@ export type Station =
 /** The chip at the end of the tab row (the top row, for a space of one tab) while the conversation is closed. Only the user's click on it opens the conversation. */
 export interface AgentChip {
   task: Subject;
-  /** Its space's place on the top row. */
-  space: number;
+  /** Its space's place on the top row, or null: Home's, off the row. */
+  space: number | null;
   /** As the dial's `pulse`; `needs_you` also while the agent waits and its task is under Needs you. */
   state: AgentDial["pulse"];
   /** `Working · cargo test`, `Needs you · git push`, `Idle`, `Ended`, `Failed`. After the dot: the agent's label, untrusted. */
@@ -174,33 +192,22 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "apps" | "workbook" | "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "marks"
-  | "apps_section"
-  | "transcripts"
-  | "slots"
-  | "agent_mode"
-  | "multi_monitor"
-  | "decisions"
-  | "code_city"
-  | "city_live_layer"
-  | "review"
-  | "city_behind"
-  | "city_wall_names"
-  | "city_kinds"
-  | "city_goto"
   | "ax_mode"
-  | "session_waits"
-  | "projects"
-  | "terminal_tasks"
-  | "zoom_out"
-  | "decision_sources"
-  | "web_panes"
-  | "dictation"
+  | "comment_anywhere"
+  | "task_names"
+  | "pane_tabs"
+  | "task_summaries"
   | "routines"
-  | "place_box";
+  | "place_box"
+  | "skills"
+  | "suggested_reply"
+  | "web_conversation"
+  | "changes"
+  | "diff_comments"
+  | "side_questions";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -242,13 +249,15 @@ export type Focus =
   | { pane: PaneId }
   | { list: number }
   | { rail: Section }
+  /** The left rail's …, its tools folded in a short window. */
+  | "rail_more"
   | { drawer_rail: RailItem }
   | "drawer"
   | "inspector"
   | "nothing";
 
-/** The rail cell that has the keyboard (in list mode): a section, or an item of the drawer's rail. */
-export type RailFocus = { left: Section } | { right: RailItem };
+/** The rail cell that has the keyboard (in list mode): a section, the left rail's … (its tools folded), or an item of the drawer's rail. */
+export type RailFocus = { left: Section } | "more" | { right: RailItem };
 
 /** An item of the drawer's rail: the transcript (idle or on), or a task. */
 export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
@@ -257,7 +266,7 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "later" | "done_today" | "done" | "sessions";
+export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -295,18 +304,26 @@ export type PaneKind =
   | { type: "terminal" }
   /** `window`: the window-server id of the hosted window. `bundle`, `name`: whose it is. */
   | { type: "app"; window: number; title: string; bundle?: string; name: string }
-  /** A slot that waits for a window of this app (the `slots` flag). Where it is: `slots`. */
+  /** A slot that waits for a window of this app. Where it is: `slots`. */
   | { type: "slot"; name: string; bundle?: string }
   /** A file, read only (`open_file`). Its view: `state.viewers`. */
   | { type: "file"; path: string }
   /** A checkout's tree (`File Explorer`): its shape is `state.explorers`. */
   | { type: "explorer"; root: string }
-  /** A checkout's change from its base, as a list (the `review` flag): its shape is `state.reviews`. */
+  /** A checkout's change from its base, as a list: its shape is `state.reviews`. */
   | { type: "review"; root: string }
-  /** The Decisions workspace's card (the `decisions` flag). What it shows: `state.decisions`. */
+  /** The Decisions workspace's card. What it shows: `state.decisions`. */
   | { type: "decision" }
-  /** A web page (the `web_panes` flag), read-only. Never its URL. */
-  | { type: "web" };
+  /** A web page, read-only. Never its URL. */
+  | { type: "web" }
+  /** Web pane `of`'s DevTools: the user's ⌥⌘I. */
+  | { type: "web_tools"; of: number }
+  /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
+  | { type: "inspector"; of: number }
+  /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
+  | { type: "conversation"; subject: Subject }
+  /** A page of ottospace's own: a routine run's HTML report, by its task. */
+  | { type: "page"; page: { source: "report"; task: number } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -352,6 +369,25 @@ export interface Viewer {
   playing: boolean | null;
   /** Shows the file's change since the last commit, not the file (`review`): `top` is a row. */
   diff: boolean;
+  /** Rows picked to comment on (`V`, `diff_comments`): where it started and where its cursor is, from 0. */
+  select?: [number, number];
+}
+
+/** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
+export interface DiffComment {
+  id: number;
+  /** On a diff's rows, or a file's lines. */
+  diff: boolean;
+  /** Its first and last row, from 0. */
+  rows: [number, number];
+  /** Its quoted rows are no longer in the file: drawn on none, sent marked outdated. */
+  outdated: boolean;
+}
+
+/** The tray's × a moment ago: Undo brings `count` comments back until `until` (ms). */
+export interface CommentsDiscarded {
+  count: number;
+  until: number;
 }
 
 /** An explorer pane's shape: its rows, the row selected, folders open and being read, rows git marks. */
@@ -430,6 +466,8 @@ export interface ViewerDrawn {
     | null;
   /** A test run's: where the first marked line is drawn, while it shows. */
   marked_rect?: Rect | null;
+  /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
+  tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */
   rows?: number;
   hunks?: number;
@@ -460,6 +498,12 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
+/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+export interface Stack {
+  tabs: PaneId[];
+  shown: PaneId;
+}
+
 export interface Tab {
   /** Stable. Requests take the index in `tabs`, not this. */
   id: number;
@@ -468,17 +512,17 @@ export interface Tab {
   space: Owner;
 }
 
-/** Whose a space of the top row is: Home (always first; it holds no tab and no pane), a task's, a session's that is no task's, a workspace of the user's (`workbook`: the name it had). */
+/** Whose a space is: Home (the welcome screen, off the top row; it holds no tab and no pane), a task's, a session's that is no task's, a workspace of the user's (`workbook`: the name it had). */
 export type Owner =
   | { kind: "home" }
   | { kind: "task"; id: TaskId }
   | { kind: "session"; runner: string; id: string }
   | { kind: "workbook"; id: number }
-  /** Decisions (the `decisions` flag): ephemeral, never kept. */
+  /** Decisions: ephemeral, never kept. */
   | { kind: "decisions" };
 
-/** What the user's reorder drag carries: a row of the Workspaces section, or a space of the top row (never Home's). */
-export type ReorderItem = { kind: "workbook"; id: number } | { kind: "space"; of: Owner } | { kind: "repo"; path: string }
+/** What the user's reorder drag carries: a space of the top row (never Home's), or a Repos entry. */
+export type ReorderItem = { kind: "space"; of: Owner } | { kind: "repo"; path: string }
   /** A Projects row: never its path. */
   | { kind: "project" };
 
@@ -499,12 +543,10 @@ export interface SpaceRow {
   glyph: Glyph;
   /** What its item says, by a Repos checkout dot's rule: `needs_you` while a task of it needs the user, `working` while a task's agent (or a session no task has, in its worktree) works, else `idle`. */
   indicator: "idle" | "working" | "needs_you";
-  /** False for a temporary workspace (no task, no default worktree, never renamed or kept): the user's close discards it. True for every other space. */
-  kept: boolean;
 }
 
-/** A top-row item's glyph: Home's house, a task's badges, the icon of the one app pane a workspace of no task holds alone (by the app's name), or the name alone (a workspace's quiet dot). */
-export type Glyph = { kind: "home" } | { kind: "tasks" } | { kind: "app"; name: string } | { kind: "name" };
+/** A top-row item's glyph: a task's badges, the icon of the one app pane a workspace of no task holds alone (by the app's name), or the name alone (a workspace's quiet dot). */
+export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: "name" };
 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
@@ -549,6 +591,8 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
+  /** A few words for a title too long for its row (`task_names`), the summarizer's: the row draws it. Absent: none. */
+  name?: string;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
   /** What was open that the task points at (`^name`), as it was when the task was added. Nothing acts on it yet. */
@@ -556,12 +600,36 @@ export interface Task {
   /** When its agent first started, and when it was last done (milliseconds since 1970). Absent: not known. */
   started_at?: number;
   finished_at?: number;
+  /** When its agent last ended (milliseconds since 1970). Absent: not known. */
+  ended_at?: number;
   /** What its agent's sessions did, the newest last. Absent: nothing yet. */
   work?: Work[];
   /** Its identity colour: an index into the app's palette of 8, kept on the task. Absent: none yet. */
   colour?: number;
   /** The routine it is a run of, by name. Absent: no routine's. */
   routine?: string;
+  /** Filed from a new routine's line (the Routines section's +): its agent writes the file. Absent: false. */
+  routine_draft?: boolean;
+  /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
+  verdict?: Verdict;
+  /** The report its run wrote, as found when its turn last ended. Absent: none. */
+  report?: RunReport;
+}
+
+/** A routine run's report: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`. */
+export type RunReport = "html" | "markdown";
+
+/** How much a routine run's outcome needs the user; `unassessed`: no valid verdict. */
+export type VerdictLevel = "normal" | "critical" | "immediate" | "unassessed";
+
+/** A routine run's verdict, as its agent wrote `$OTTO_VERDICT` (ottobot's format). Empty fields are absent. */
+export interface Verdict {
+  level: VerdictLevel;
+  incident_key?: string;
+  headline?: string;
+  summary?: string;
+  evidence?: string[];
+  action?: string;
 }
 
 /** A bug report's mark: a box (0..1 of the picture, from its top left) or the whole app (`rect` null), and the user's comment. */
@@ -602,7 +670,8 @@ export type CaptureSource =
 export interface Material {
   /** Its number in the draft, from 1. */
   n: number;
-  pane: PaneId;
+  /** null: a window ottospace does not host (a comment's block). */
+  pane: PaneId | null;
   source: CaptureSource;
   marks: {
     shapes: Shape[];
@@ -725,8 +794,8 @@ export interface WorkspaceReply {
   }[];
   /** The app panes of every other workspace: every task may read them too. */
   elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
-  /** The `agent_mode` flag. */
-  agent_mode: boolean;
+  /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
+  agent_mode?: boolean;
 }
 
 export interface NoteReply {
@@ -951,6 +1020,158 @@ export interface MenuRow {
   matched: number[];
 }
 
+/** A page of ours (a report, the conversation) whose renderer ended (`state.page_stops`). */
+export interface PageStopped {
+  /** Its pane; null: the drawer's conversation. */
+  pane: number | null;
+  /** `webrtc`: WebRTC's removal was not confirmed, so it never ran; `crashed`: any other end. */
+  stop: "webrtc" | "crashed";
+  /** Reload is offered: after a crash, never the WebRTC stop. */
+  reload: boolean;
+  /** How the renderer ended (`exited`, `killed`, `crashed`, `out_of_memory`, `not_launched`, `other`), and its code. */
+  end: { how: string; code?: number };
+}
+
+/** The conversation's page (`drawer.page`): counts only. */
+export interface ChatPage {
+  on: boolean;
+  ready: boolean;
+  /** Answered cards' rows by verdict (`quoted`: a Deny with words; `stale`: taken back mid-turn; `declined`: a question declined); never what they asked. */
+  rows: {
+    groups: number;
+    open: number;
+    calls: number;
+    says: number;
+    /** Notes (a subtask's, the CLI's) and notices drawn on a rule (stopped, resumed). */
+    notes: number;
+    dividers: number;
+    /** Of them, a resume's. */
+    resumed: number;
+    working: boolean;
+    allowed: number;
+    denied: number;
+    answered: number;
+    declined: number;
+    quoted: number;
+    withdrawn: number;
+    stale: number;
+  } | null;
+  /** The composer it draws (slice 2), once sent: what docks on it, counted; never a word. */
+  foot: ChatPageFoot | null;
+  /** The user selected text in it: ⌘C asks it for the words. */
+  selection: boolean;
+  controls: number;
+  /** Test runs only: each key's echo, key to the frame that shows it, in ms. */
+  echo: Spread | null;
+  /** Test runs only: the last scroll's frame times, in ms. */
+  frames: Spread | null;
+  /** The task header it draws (mockup §7), once sent; never a word. */
+  head: ChatPageHead | null;
+  /** The permission card over its composer (mockup §8.1); never its words. */
+  card: ChatPageCard | null;
+  /** The question card over its composer (mockup §8.2); never its words. */
+  ask: ChatPageAsk | null;
+  /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
+  menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
+}
+
+export interface ChatPageAsk {
+  ticket: number;
+  /** Its questions' tabs (none for one question), those answered, the one on show. */
+  tabs: number;
+  answered: number;
+  tab: number;
+  review: boolean;
+  multi: boolean;
+  /** Rows drawn (Other… last; on Review one per question), the cursor's, those picked. */
+  rows: number;
+  cursor: number;
+  picked: number[];
+  /** The agent's recommended row. */
+  rec: number | null;
+  /** Review rows with no answer. */
+  missing: number;
+  /** Other…'s words while drawn: their count, and whether keys go to them. */
+  other: { chars: number; keys: boolean } | null;
+  /** `Next` or `Submit`. */
+  submit: string;
+  more: number;
+  /** Test runs only. */
+  rect: Rect | null;
+}
+
+export interface ChatPageCard {
+  ticket: number;
+  icon: string;
+  allowable: boolean;
+  cut: boolean;
+  expanded: boolean;
+  diff: boolean;
+  claim: boolean;
+  why: boolean;
+  more: number;
+  /** The Deny's words while written: their count, and whether keys go to them. */
+  note: { chars: number; keys: boolean } | null;
+  /** Test runs only. */
+  rect: Rect | null;
+}
+
+export interface ChatPageHead {
+  /** `run`, `need`, `done`, `idle` or `fail`. */
+  state: string;
+  /** The line's state and station, as `run:skills`. */
+  key: string;
+  /** The station whose icon the line shows. */
+  icon: string;
+  /** The matrix's stations lit: running, waiting on the user, used before. */
+  on: string[];
+  wait: string[];
+  used: string[];
+  /** Where the time went: stations by time in calls, the calls, the model's share in percent. */
+  spent: { rows: string[]; calls: number; model: number | null } | null;
+  /** The share of the context window used. */
+  context: number | null;
+  controls: string[];
+  /** In the side drawer: ⇤ and ⇥ show. */
+  drawer: boolean;
+  /** Sub-agent faces drawn (at most 3, only while one runs), how many more, their list open. */
+  faces: number;
+  faces_more: number;
+  switcher: boolean;
+  /** Test runs only: where its parts were drawn, in the window's points. */
+  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
+}
+
+export interface ChatPageFoot {
+  draft: boolean;
+  /** The input method's marked text, in UTF-16 units; never its words. */
+  marked: number | null;
+  /** The user's editor has the draft (⌃G). */
+  editing: boolean;
+  queued: number;
+  send_now: boolean;
+  /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
+  brief: { state: string; open: boolean; needs: boolean } | null;
+  ghost: boolean;
+  /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
+  unread: number | null;
+  unread_open: boolean;
+  chips: number;
+  /** The mic, on or off; null: none shows. */
+  mic: boolean | null;
+  /** Pasted images, and how many have their thumbnail sent. */
+  images: number;
+  thumbs: number;
+}
+
+/** Times, in ms: how many, the median, the 95th percentile, the most. */
+export interface Spread {
+  n: number;
+  p50: number;
+  p95: number;
+  max: number;
+}
+
 /** The dropdown that finishes the tag at the cursor of the new-task box. */
 export interface ComposeMenu {
   /** `#`, `>`, `@`, `$`, `/` or `^`. */
@@ -980,42 +1201,13 @@ export interface SessionRow {
   quoted_title: string | null;
   /** The model in short: `opus-4.7`, `gpt-6`. */
   model: string | null;
-  /** Why it needs you, while it runs in a terminal pane (flag `session_waits`): its runner's reason, or `turn` once quiet. */
+  /** Why it needs you, while it runs in a terminal pane: its runner's reason, or `turn` once quiet. */
   waits_for: "permission" | "question" | "input" | "turn" | null;
 }
 
-/** An app that is not running, in the Apps section. */
-export interface ClosedApp {
-  name: string;
-  /** The bundle: `/Applications/Slack.app`. */
-  path: string;
-  pinned: boolean;
-  /** Listed because the Dock has it: it can be hidden. */
-  suggested: boolean;
-}
-
-/** The Apps section below the running apps. */
-export interface AppsBar {
-  /** Pinned apps, then the Dock's, in the Dock's order. */
-  not_running: ClosedApp[];
-  /** Suggestions behind "and N more". 0: no such row. */
-  more: number;
-  more_open: boolean;
-  /** Every other installed app, whatever the filter. */
-  all_count: number;
-  all_open: boolean;
-  /** Those apps, narrowed by `filter`. None while the group is folded. */
-  all: ClosedApp[];
-  filter: string;
-  /** The filter has the keyboard. */
-  filtering: boolean;
-  /** What the line at the top offers to take back: `Pinned`, `Unpinned`, `Suggestion hidden`. */
-  undo: string | null;
-}
-
-/** The Projects section (flag `projects`). Never a project's title or path. */
+/** The Projects section. Never a project's title or path. */
 export interface ProjectsBar {
-  /** `projects_dir` is set and the flag is on. */
+  /** `projects_dir` is set. */
   on: boolean;
   /** In the section's order: those the user placed first. */
   rows: ProjectRow[];
@@ -1025,6 +1217,8 @@ export interface ProjectsBar {
 export interface RoutinesBar {
   /** There is a routines folder and the flag is on. */
   on: boolean;
+  /** Pause all: no routine fires; runs at work go on. */
+  paused: boolean;
   /** In the section's order: files that did not read first, then the soonest to fire. */
   rows: RoutineRow[];
 }
@@ -1036,8 +1230,75 @@ export interface RoutineRow {
   next_fire: number | null;
   /** It runs with `bypassPermissions`. */
   bypass: boolean;
+  /** Whether it fires by itself: `changed`, armed but its file changed since (fires nothing). */
+  armed: "off" | "on" | "changed";
+  /** Armed, its last scheduled fire passed with ottospace closed or asleep. */
+  missed: boolean;
   /** Its latest run's task, or null: none yet. */
-  run: { task: number; state: TaskState } | null;
+  run: { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } | null;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface SkillsBar {
+  /** There is a home to read and the flag is on. */
+  on: boolean;
+  /** The workspace on show has a folder: its skills are listed too. */
+  workspace: boolean;
+  /** By runner, the workspace's before the global ones, then by name. Never a name or path. */
+  rows: SkillRow[];
+}
+
+export interface SkillRow {
+  runner: "agents" | "claude" | "codex" | "plugins";
+  scope: "workspace" | "global";
+  /** Listed through a link: drawn dimmed. */
+  linked: boolean;
+  /** Its SKILL.md did not read. */
+  broken: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
+export interface ChangesBar {
+  /** The `changes` flag is on. */
+  on: boolean;
+  /** The workspace on show has a checkout Repos lists. */
+  checkout: boolean;
+  /** Its branch has a pull request. */
+  pr: boolean;
+  /** The branch's change from its base: null with no checkout. */
+  branch: "reading" | "read" | "no_base" | "unread" | null;
+  /** Staged, unstaged, untracked, then the branch's in reading order. Never a path. */
+  rows: ChangeRow[];
+  /** The branch group's base. */
+  base: ChangesBase;
+  /** A stacked pull request's strip, root first; empty unless its pull request has one. Never a name. */
+  stack: StackChip[];
+}
+
+export interface ChangesBase {
+  /** The user picked one: not the default. */
+  picked: boolean;
+  /** The base picked went (its parent merged): back to the default, said in the section. */
+  gone: boolean;
+  /** How many bases its menu offers. */
+  choices: number;
+  /** Where its button was drawn, while the section shows it. */
+  button: Rect | null;
+}
+
+export interface StackChip {
+  place: "root" | "parent" | "me" | "child";
+  /** Where it was drawn, while the strip shows. */
+  rect: Rect | null;
+}
+
+export interface ChangeRow {
+  area: "staged" | "unstaged" | "untracked" | "branch";
+  status: ChangeStatus;
+  /** Opened since the section read it. */
+  read: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
 }
@@ -1133,8 +1394,12 @@ export interface TaskRow {
   group: Group;
   /** Its tabs are the ones on show. */
   current: boolean;
-  /** The one fact at its right: how long it has run, waited or been done (`3h`). Null for needs you. */
+  /** The one fact at its right: how long it has run, waited or been done (`3h`). Null for needs you, and while `pr` is drawn there. */
   fact: string | null;
+  /** Its checkout's open pull request, drawn at its right in place of `fact`; null if none. */
+  pr: PullRequest | null;
+  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `folder` (a repository's own checkout, or none). */
+  glyph: "pr" | "branch" | "folder";
   /** What its session does now (`shell · cargo test`), while it works. */
   live: string | null;
   /** Running, with no call running: its turn's start (ms since 1970), from which the verb drawn in place of `live` is picked. */
@@ -1147,6 +1412,17 @@ export interface TaskRow {
   pending: ({ kind: "question"; shown: number; of: number } | { kind: "permission" })[];
   /** The waiting cards past those lines (`+N more`). */
   more: number;
+  /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
+  needs: boolean;
+  /** The fold row under it: its routine's open runs past five (`and 3 more`); `open`, unfolded. Absent on any other row. */
+  fold?: RunFold;
+}
+
+/** A routine's open runs past the five listed, as the row after its last shown run says them. */
+export interface RunFold {
+  routine: string;
+  more: number;
+  open: boolean;
 }
 
 /** A project's tasks by state: its bar's segments, in this order. */
@@ -1207,11 +1483,11 @@ export interface TaskSection {
   collapsed: boolean;
   /** None while collapsed. */
   rows: TaskRow[];
-  /** The terminal sessions under it, after its tasks (flag `terminal_tasks`). None while collapsed. */
+  /** The terminal sessions under it, after its tasks. None while collapsed. */
   cards: SessionCard[];
 }
 
-/** A live terminal session listed with the tasks (flag `terminal_tasks`): not a task; nothing can be sent to it. */
+/** A live terminal session listed with the tasks: not a task; nothing can be sent to it. */
 export interface SessionCard extends SessionRow {
   /** `needs_you` or `running`; `ended`: a read showed it ended, a few minutes ago, counted nowhere. */
   state: "needs_you" | "running" | "ended";
@@ -1238,9 +1514,11 @@ export interface Worktree {
   name: string;
   path: string;
   branch: string | null;
+  /** `git worktree lock`ed: git refuses to remove it, so Delete worktree… says why instead. */
+  locked: boolean;
 }
 
-export interface Repo extends Worktree {
+export interface Repo extends Omit<Worktree, "locked"> {
   worktrees: Worktree[];
 }
 
@@ -1255,6 +1533,8 @@ export interface RepoDirs {
 
 export type PickItem =
   | { type: "terminal" }
+  /** "Web page": a web pane, its address to type. */
+  | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
@@ -1272,8 +1552,8 @@ export type PickItem =
 
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
-  /** Whose it is: the new-task line, the picker's or the Apps section's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "apps" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot";
+  /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
+  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -1477,26 +1757,25 @@ export interface Confirm {
 
 /** A draft quitting would lose. `place`: a conversation's name, a capture's app or pane; "" for the new-task box. */
 export interface Unsent {
-  kind: "message" | "answer" | "btw" | "new_task" | "capture" | "editor";
+  kind: "message" | "answer" | "btw" | "new_task" | "capture" | "editor" | "comments";
   place: string;
 }
 
 /**
- * The open conversation's Snooze (while its agent runs) and ✓ Done, and whether the quiet "Got what you
- * needed? Snooze · ✓ Done" shows under its last reply (`offered`), with where each was drawn.
+ * The open conversation's Snooze (while its agent runs) and ✓ Done in its header, with where each was drawn.
  * Only the user's click or key acts on them.
  */
 export interface Finish {
   done: boolean;
   snooze: boolean;
-  offered: boolean;
+  /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
+  restart: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
-    offer_done: Rect | null;
-    offer_snooze: Rect | null;
+    offer_restart: Rect | null;
   };
 }
 
@@ -1506,88 +1785,56 @@ export type MarkInput =
   | { type: "jump" }
   | { type: "rename"; mark: number; text: string }
   | { type: "set_key"; mark: number }
-  /** A workspace's name is being typed in its row; with `tab`, the title of that tab of it. */
-  | { type: "workbook"; workbook: number; tab?: number; text: string }
+  /** A workspace's name is being typed in its row. */
+  | { type: "workbook"; workbook: number; text: string }
   /** An open tab's name is being typed in the tab (`tab`: its id; the user's alone). */
   | { type: "tab"; tab: number; text: string }
   /** A new worktree's branch is being typed in the rows of the repository at `repo` (the user's alone). */
-  | { type: "worktree"; repo: string; text: string };
-
-/** A pane of a workspace's saved tab. `app`: an app pane's app, by name. A terminal's `lines` and
- * `has_command` count the history it kept; the text is never in the state. */
-export interface WorkbookPane {
-  kind: "terminal" | "app" | "empty" | "file" | "explorer";
-  app?: string;
-  lines?: number;
-  has_command?: boolean;
-}
-
-/** One saved tab of a workspace. */
-export interface WorkbookTab {
-  title: string;
-  /** What it holds, in reading order. */
-  panes: WorkbookPane[];
-  /** e.g. "2 terminals · Chrome". */
-  summary: string;
-  /** It is open now: `tab` is that tab's `id`. */
-  open: boolean;
-  tab: number | null;
-  /** Where the Workspaces section drew its row (while unfolded), or null; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { menu: Rect | null };
-}
+  | { type: "worktree"; repo: string; text: string }
+  /** A comment on viewer `pane`'s selection is being typed (`diff_comments`), `comment`'s if it writes one again. Never its words. */
+  | { type: "comment"; pane: PaneId; comment: number | null };
 
 /** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
-  /** The workspace whose row it is of; `tab`: that tab's row, by place. */
+  /** The workspace whose item on the top row it is of. */
   workbook: number | null;
-  tab: number | null;
-  /** The workspace's item on the top row's (Rename; a temporary one's also Keep), not its row's. */
+  /** The workspace's item on the top row's (Rename). */
   space: boolean;
   /** The transcript header's: Pause, or Resume while paused. */
   transcript: boolean;
   /** A linked worktree's row of the Repos section, by path (a right click opened it). */
   worktree: string | null;
-  /** An app pane's or a slot's ⋯ (`slots` on), by pane: Create slot…, or Edit slot… and Clear slot. */
+  /** An app pane's or a slot's ⋯, by pane: Create slot…, or Edit slot… and Clear slot. */
   pane: PaneId | null;
-  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Fold out (`multi_monitor` on), Close. */
+  /** A tab of the tab row, by its `id` (a right click opened it): Rename, Close. */
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
+  /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks, the transcript (tabs in panes). */
+  rail_tools: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
-  /** `why`: the item does nothing now, and why (drawn dimmed). */
+  /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "delete" | "remove" | "keep" | "pause" | "resume" | "delete_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
-      | "close" | "fold_out" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model";
+      | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "skills" | "calendar" | "marks" | "transcript";
     label: string;
     why: string | null;
     rect: Rect | null;
   }[];
 }
 
-/** A workspace of the user's (the user reads "workspace"; the state keeps `workbook`): a named set of saved tabs, none in a new one. No directory is listed: `panes` names kinds only. */
+/** A workspace of the user's (the user reads "workspace"; the state keeps `workbook`). Open at quit, it comes back at the next start. No directory is listed. */
 export interface Workbook {
   /** This run's id for it. */
   id: number;
   name: string;
-  /** What its tabs hold, tab by tab, in reading order. */
-  panes: WorkbookPane[];
-  /** e.g. "3 tabs · 4 terminals · Chrome, Slack"; one tab: "2 terminals · Chrome, Slack". */
-  summary: string;
-  /** Its space is on the top row, or one of its tabs is open now: `tab` is the first open one's `id`. */
+  /** Its space is on the top row. */
   open: boolean;
-  tab: number | null;
-  tabs: WorkbookTab[];
-  /** Its tabs are listed under its row. */
-  unfolded: boolean;
   /** The task it is bound to (started in it by the user's ↵): its space on the top row is that task's, until the task is dismissed. Null: none. */
   task: number | null;
-  /** Where the Workspaces section drew its row, or null; `fold`: its ▸; `menu`: its …, while it shows (the pointer on the row, list mode's selection, or its menu open). */
-  row: Rect | null;
-  buttons: { fold: Rect | null; menu: Rect | null };
 }
 
 /** A mark: a named, saved way back to a pane or a tab. */
@@ -1631,6 +1878,8 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
+  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
   layout: Layout | null;
@@ -1666,7 +1915,7 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
-  /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown (Home at 0). Only the user drags one. */
+  /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;
   /** "Copied 3 lines", while it shows. */
   clip: Clip | null;
@@ -1682,8 +1931,6 @@ export interface Model {
   capture: Draft | null;
   /** The app pane the capture key took the keyboard from, while the way back is offered. */
   back_to: PaneId | null;
-  /** The task whose brief the right bar shows. */
-  brief: TaskId | null;
   /**
    * The conversation the right drawer is on, or null. `open` false: closed.
    * `keys`: the keyboard is in it, and keys go to its agent.
@@ -1691,6 +1938,10 @@ export interface Model {
   talk: { task: Subject; open: boolean; keys: boolean } | null;
   /** The drawer's width in points. */
   talk_width: number;
+  /** The sidebar's width in points, as dragged. */
+  sidebar_width: number;
+  /** The sidebar is pinned beside the panes, which make room for it. */
+  sidebar_pinned: boolean;
   /** The drawer is widened to half the window. */
   talk_wide: boolean;
   /** The conversations whose agent runs in the drawer. */
@@ -1699,7 +1950,7 @@ export interface Model {
   features: Feature[];
   /** The transcript on, or null. Times only: never what was heard. Only the user starts or stops one. */
   listen: Listen | null;
-  /** The dictation on (the `dictation` flag), or null. Never its words: they are the user's once
+  /** The dictation on, or null. Never its words: they are the user's once
    * inserted, as typed. Only the user starts or stops one. */
   dictation: Dictation | null;
   /** The command card over a terminal after words kept at its shell prompt: its pane and stage
@@ -1715,6 +1966,11 @@ export interface Model {
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
+  /**
+   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * frame in global points and role, never its text) and whether the window's tree is being read.
+   */
+  comment: Comment | null;
   /**
    * Each slot, by its pane's id, filled or not. Never what it selects or a window's title. A slot
    * is the user's: a client cannot make, fill, clear, close, move or swap one.
@@ -1734,11 +1990,15 @@ export interface Model {
   slot_dialog: SlotDialog | null;
   /** Each file viewer's view, by pane id. */
   viewers: Record<string, Viewer>;
-  /** The Decisions workspace while it is open (the `decisions` flag), else null. */
+  /** Comments on viewers' rows, every workspace's. */
+  diff_comments: DiffComment[];
+  /** Each workspace's tray × a moment ago, while Undo can bring them back. */
+  comments_discarded: CommentsDiscarded[];
+  /** The Decisions workspace while it is open, else null. */
   decisions: Decisions | null;
   /** The week's focus editor while the user has it open (`decision_sources`): rows, ticks, cursor; never a name. */
   focus_edit: FocusEdit | null;
-  /** Zoomed out (the `zoom_out` flag): the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
+  /** Zoomed out: the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
   zoom: Zoom | null;
 }
 
@@ -1852,12 +2112,20 @@ export interface AgentGrant {
 }
 
 export interface AgentMode {
-  /** By pane id: its level for every task: the user's pick, else the default (Off while the flag is off). */
+  /** By pane id: its level for every task: the user's pick, else the default. */
   panes: Record<string, AgentGrant>;
   /** The level of a pane the user did not pick one for (`agent_mode` in the settings). */
   default: AgentLevel;
   /** The robot's open menu: its pane, the item the keys are on. */
   menu: { pane: PaneId; selected: number | null } | null;
+}
+
+/** Comment mode, while on. */
+export interface Comment {
+  outline: { window: number; frame: Frame; role: string } | null;
+  reading: boolean;
+  /** The window under the pointer is of an app building its full accessibility tree. */
+  building: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -1875,7 +2143,7 @@ export interface AxModeApp {
   /** ottospace's write filled the tree: it grew within the settle time. */
   filled: boolean;
   /** Why it is on: the user's sneak mode on one of its panes. */
-  reasons: "sneak"[];
+  reasons: ("sneak" | "comment")[];
 }
 
 /** A transcript of an app pane's sound: its status, source and times. */
@@ -1965,30 +2233,6 @@ export interface Display {
   scale: number;
   /** The main window is on it. */
   main: boolean;
-}
-
-/** A tab folded out to its own window on another display. */
-export interface TabOut {
-  tab: number;
-  display: number;
-}
-
-/** An ottospace window: the main one (`main`), or a tab out's. */
-export interface AppWindow {
-  main: boolean;
-  /** The tab it shows; null for Home in the main window. */
-  tab: number | null;
-  /** Its display's place in `displays`, if known. */
-  display: number | null;
-  /** The keyboard is there. */
-  key: boolean;
-  /** It fills its display: the main one's `fill_display`, or a tab out's own. */
-  fill: boolean;
-  /** A tab out's window, once open: its frame and the frames it drew. Absent for the main one. */
-  frame?: Rect | null;
-  frames?: number | null;
-  /** Its window number, for `screencapture -l`. */
-  number?: number | null;
 }
 
 /** A display `displaysSet` makes up, in a test run. */
@@ -2116,10 +2360,10 @@ export interface Home {
   counts: Record<Group, number>;
 }
 
-/** Where a city is: the main window's empty tab, an empty pane, or a folded-out tab. */
-export type CityOn = "tab" | { pane: number } | { out: number };
+/** Where a city is: the empty tab on show, or an empty pane. */
+export type CityOn = "tab" | { pane: number };
 
-/** The code city of the first empty place on show that draws one (`code_city`): a picture
+/** The code city of the first empty place on show that draws one: a picture
  * rendered on the GPU. Counts and rectangles, no name. */
 export interface CityDrawn {
   on: CityOn;
@@ -2159,7 +2403,7 @@ export interface CityDrawn {
   lower: number | null;
   /** How many `city_folder_colors` the picture's colours had: null with none. */
   folder_colors: number | null;
-  /** How many buildings drawn each kind's roof cap (`city_kinds`): null with it off. */
+  /** How many buildings drawn each kind's roof cap: null before a picture. */
   kinds: CityKinds | null;
   /** The changes layer (`review`): null with none. */
   changes: CityChanges | null;
@@ -2397,7 +2641,7 @@ export interface HomeDrawn {
   panel: Rect;
   /** Each node's click target, by task id. */
   nodes: Record<string, Rect>;
-  /** The heading over the key caps: "Home" on Home, null in a workspace's empty tab. */
+  /** The heading over the key caps: "Welcome" on Home, null in a workspace's empty tab. */
   heading: string | null;
   /** How often lattice lines were built and painted. */
   lattice_builds: number;
@@ -2476,7 +2720,7 @@ export interface Snapshot {
   overlays: { sidebar: Rect | null; drawer: Rect | null; box: Rect | null };
   /** The Tasks rail cell's needs-you dot, whichever section is open (null: no task needs you). */
   tasks_dot: Rect | null;
-  /** Zoomed out, or zooming back in (the `zoom_out` flag): each tile as drawn, by tab id; else null. */
+  /** Zoomed out, or zooming back in: each tile as drawn, by tab id; else null. */
   zoom_tiles: Record<string, Rect> | null;
   /** While a pane is dragged: where a drop would land, both null over anything else. */
   drag: { target: PaneId | null; zone: Zone | null } | null;
@@ -2490,10 +2734,6 @@ export interface Snapshot {
   window_active: boolean;
   /** The displays, left to right: by place, never a uid or a name. */
   displays: Display[];
-  /** Each tab folded out to another display: its id, and its display's place in `displays`. */
-  out: TabOut[];
-  /** The main window first, then each tab out's. */
-  windows: AppWindow[];
   /** Where parked windows go: `[x, y]`. */
   parking: [number, number];
   return_key: string | null;
@@ -2522,6 +2762,8 @@ export interface Snapshot {
   crop: Record<string, number>;
   /** By pane id. */
   terminals: Record<string, Terminal>;
+  /** Each page of ours whose renderer ended: never its address. */
+  page_stops: PageStopped[];
   /** Each file viewer as drawn, by pane id. */
   viewers: Record<string, ViewerDrawn>;
   /** Each explorer pane's shape, by pane id: never a name (a test run's adds `paths`). */
@@ -2554,6 +2796,8 @@ export interface Snapshot {
   compose_centred: boolean;
   /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
   compose_placed: boolean;
+  /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
+  compose_routine: boolean;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */
@@ -2596,9 +2840,11 @@ export interface Snapshot {
   repos_bar: ReposGroup[];
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
-  /** Decisions filed from any source (`decision_sources`), null with the flag off. */
+  skills_bar: SkillsBar;
+  changes_bar: ChangesBar;
+  /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
-  /** The week's focus (`decision_sources`), null with the flag off: never an area's name. */
+  /** The week's focus: never an area's name. Null only from an older build. */
   week_focus: WeekFocusState | null;
   /** Null while the tab on show has a pane. */
   home: Home | null;
@@ -2607,9 +2853,6 @@ export interface Snapshot {
   city: CityDrawn | null;
   /** Null outside a test run: the Developer command's timed typing (`typing_time`). */
   typing: TypingState | null;
-  /** Names of `apps_bar.not_running`. */
-  closed_apps: string[];
-  apps_bar: AppsBar;
   apps: AppEntry[];
   ax_overlay: AxOverlay | null;
   /** Null unless `mode` is `sneak`. */
@@ -2648,12 +2891,12 @@ export interface Snapshot {
   mark_removed: string | null;
   /** Restored or rebuilt panes still empty: why, and where its "Open <App>" is drawn (null: none). */
   unfilled: Array<{ pane: PaneId; why: string; open: Rect | null }>;
-  /** The user's workspaces, by name. Only the user makes, saves, opens, renames or deletes one. */
+  /** The user's workspaces, by name. Only the user makes, opens or renames one. */
   workbooks: Workbook[];
-  /** Temporary workspaces the user closed, each with its own Undo (the user's alone) until its time is up. */
-  workbooks_closing: Array<{ id: number; name: string; undo: Rect | null }>;
+  /** Workspaces the user closed, until their time is up. The toast's Undo (the user's alone) brings back the last. */
+  workbooks_closing: Array<{ id: number; name: string }>;
   /** What the toast offers to take back (`kind` `undo`), while it offers. */
-  workbook_offer: "deleted" | "updated" | "closed" | null;
+  workbook_offer: "closed" | null;
   /** The open menu of a row of the bar, or null. */
   row_menu: RowMenu | null;
   /** Each scroll area whose content does not fit, by id (`tasks`, `picker`, `keys`, `terminal:1`). */
@@ -2661,7 +2904,7 @@ export interface Snapshot {
   /** Test runs only: each scroll area laid out (not a terminal), also one that fits, and which edges fade:
    * `top`, `bottom` down a list, `left`, `right` across the tab row. Else null. */
   overflow: Record<string, Record<string, boolean>> | null;
-  /** The capture key, and what was drawn of the draft or the brief in the right bar. */
+  /** The capture key, and what was drawn of the draft in the right bar. */
   capture: {
     /** The registered capture key, or null. */
     key: string | null;
@@ -2674,7 +2917,6 @@ export interface Snapshot {
     encoded: number[];
     /** The draft's folder, or null when nothing is kept on disk. */
     dir: string | null;
-    brief: { task: TaskId; dir: string | null } | null;
   };
   /** The bug button and the report being made over a frozen picture of the window. */
   bug: {
@@ -2689,7 +2931,7 @@ export interface Snapshot {
     controls: Record<string, Rect> | null;
   };
   /** The right drawer: where its conversation is drawn, each agent by task id (a session's: `<runner>:<id>`), and why no agent runs for the conversation on show. */
-  /** The top row's spaces in order, hidden ones too: Home first, with no tabs. */
+  /** The top row's spaces in order, hidden ones too. Not Home: it is off the row. */
   spaces: SpaceRow[];
   /** Each live task's badge letters, by task id: the same on the bar, its panes, its row and the rail. */
   badges: Record<string, string>;
@@ -2698,7 +2940,7 @@ export interface Snapshot {
     /**
      * The drawer's rail, top to bottom: this workspace's tasks, the most urgent first (`section`
      * `workspace`), then below a divider the transcript, idle or on (`section` `everywhere`), while
-     * the `transcripts` flag is on and something could be heard. `selected`: what the drawer shows
+     * something could be heard. `selected`: what the drawer shows
      * (only the user changes it); `rect`: where it was drawn, or null. Never what was heard.
      */
     rail: {
@@ -2712,6 +2954,8 @@ export interface Snapshot {
     width: number;
     /** Collapsed into its rail, which always shows: nothing in its place. Only the user collapses or opens it (⌘⇧R, its → and ←). */
     collapsed: boolean;
+    /** With tabs in panes (`pane_tabs`): the transcript shown over the panes from the left rail. */
+    transcript_left: boolean;
     agents: Record<string, { model: string; ended: boolean; cols: number; rows: number; lines: string[] }>;
     /**
      * Native conversations, by task id (a session's: `<runner>:<id>`): their view, structure,
@@ -2720,6 +2964,14 @@ export interface Snapshot {
      * kinds of link the user opened (a test run opens none).
      */
     native: { chats: Record<string, NativeChat>; opened: ("web" | "file")[] };
+    /**
+     * The transcript as a page (`web_conversation`, the web build): `on` (the flag on, Chromium
+     * running), `ready` (the page loaded), its rows' counts once sent, and how many controls it
+     * reported. Never a word.
+     */
+    page: ChatPage;
+    /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
+    kept_pages: (ChatPage & { pane: number })[];
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the
@@ -2735,7 +2987,7 @@ export interface Snapshot {
   /**
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
-   * title); the agents of every workspace; with `system_usage`, the Mac's load (`usage`: its text,
+   * title); the agents of every workspace; the Mac's load (`usage`: its text,
    * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
    * steps a narrow window shortened them (0 to 4).
    */
@@ -2938,6 +3190,12 @@ export interface TaskPopReply {
   task: Task | null;
   /** False: the view could not change. */
   opened: boolean;
+}
+
+/** `input_method`'s reply: where the candidate window goes, `[x, y, w, h]` in the window's points. */
+export interface InputMethodReply {
+  ok: true;
+  candidate: Rect | null;
 }
 
 export interface CaptureReply {

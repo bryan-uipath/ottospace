@@ -8,17 +8,13 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
     MenuItem::action(name, action)
 }
 
-/// The menu bar. A feature that is off has no item: Marks' go with `marks`.
+/// The menu bar. A feature that is off has no item.
 pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
-    let marks = features.on(ottospace_core::features::Feature::Marks);
-    let web = features.on(ottospace_core::features::Feature::WebPanes);
-    let transcripts = features.on(ottospace_core::features::Feature::Transcripts);
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
         item("Pause or Resume Transcribing", listen::PauseTranscribing),
     ];
-    let agents = features.on(ottospace_core::features::Feature::AgentMode);
     let agent = [
         MenuItem::separator(),
         item("Agent Mode…", agent_mode::AgentMenuKey),
@@ -27,12 +23,10 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let displays = features.on(ottospace_core::features::Feature::MultiMonitor);
-    let decisions = features.on(ottospace_core::features::Feature::Decisions);
-    let sources = features.on(ottospace_core::features::Feature::DecisionSources);
-    let zoom_out = features.on(ottospace_core::features::Feature::ZoomOut);
-    let city = features.on(ottospace_core::features::Feature::CodeCity);
-    let review = features.on(ottospace_core::features::Feature::Review);
+    let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
+    let routines = features.on(ottospace_core::features::Feature::Routines);
+    let changes = features.on(ottospace_core::features::Feature::Changes);
+    let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -56,10 +50,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("New Tab", NewTab),
                 item("Rename Tab", crate::commands::RenameTab),
                 item("Move Tab to…", MoveTabToTask),
-                item("Save Tab as Workspace", SaveWorkbook),
-                item("Add Tab to Workspace…", AddTabToWorkbook),
-                item("Save All Tabs as Workspace", SaveAllWorkbook),
-                item("Keep Workspace", KeepWorkbook),
                 MenuItem::separator(),
                 item("Add Folder to Repos", AddToRepos),
                 MenuItem::separator(),
@@ -87,32 +77,36 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "View".into(),
             items: [
                 item("Open or Collapse the Sidebar", SidebarToggle),
+                item("Pin or Float the Sidebar", SidebarPin),
                 item("Drive the Bar with the Keyboard", ListMode),
                 item("Label the Controls", SneakMode),
                 item("Fill the Whole Display", FillDisplay),
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
-            ]
-            .into_iter()
-            .chain(review.then(|| item("Review Changes", commands::ReviewChanges)))
-            .chain([
+                item("Review Changes", commands::ReviewChanges),
                 MenuItem::separator(),
                 item("Previous Day in Calendar", commands::CalendarBack),
                 item("Next Day in Calendar", commands::CalendarForward),
                 item("Today in Calendar", commands::CalendarToday),
-            ])
-            .chain(mark_tab.into_iter().filter(|_| marks))
-            .chain(transcribe.into_iter().filter(|_| transcripts))
-            .chain(agent.into_iter().filter(|_| agents))
-            .chain([MenuItem::separator(), item("Next Tab", NextTab), item("Previous Tab", PrevTab)])
-            .chain(displays.then(|| item("Fold Tab Out or In", FoldTab)))
-            .chain(zoom_out.then(|| item("Zoom Out or In", zoom::ZoomToggle)))
+            ]
+            .into_iter()
+            .chain(mark_tab)
+            .chain(transcribe)
+            .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
+            .chain(changes.then(|| item("Show Changes", commands::ShowChanges)))
+            .chain(agent)
             .chain([
                 MenuItem::separator(),
-                item("Go to Home", GoHome),
-                item("Next Tab Group", NextSpace),
-                item("Previous Tab Group", PrevSpace),
+                item("Next Tab", NextTab),
+                item("Previous Tab", PrevTab),
+                item("Zoom Out or In", zoom::ZoomToggle),
+            ])
+            .chain([MenuItem::separator(), item("Go to Welcome", GoHome)])
+            // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
+            .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
+            .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))
+            .chain([
                 item("Next in the Drawer's Rail", NextChat),
                 item("Previous in the Drawer's Rail", PrevChat),
                 item("Hide", HideSpace),
@@ -128,8 +122,13 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("New Pane Below…", PickPaneDown),
             ]
             .into_iter()
-            .chain(web.then(|| item("New Web Page", crate::commands::NewWebPage)))
-            .chain(marks.then(|| item("Mark Pane", MarkPane)))
+            .chain([
+                item("New Web Page", crate::commands::NewWebPage),
+                item("New Web Page Below", crate::commands::NewWebPageBelow),
+                item("Inspect Page", crate::commands::WebTools),
+                item("Inspect Page Below", crate::commands::WebToolsBelow),
+                item("Mark Pane", MarkPane),
+            ])
             .chain([
                 MenuItem::separator(),
                 item("Focus Left", FocusLeft),
@@ -157,11 +156,14 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             name: "Tasks".into(),
             items: [item("New Task", NewTask), item("Next Task", NextTask)]
                 .into_iter()
-                .chain([item("Quick Note", QuickNote)])
-                .chain(decisions.then(|| item("Decisions", OpenDecisions)))
-                .chain(sources.then(|| item("This Week's Focus…", crate::week_focus::WeekFocus)))
                 .chain([
+                    item("Quick Note", QuickNote),
+                    item("Decisions", OpenDecisions),
+                    item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
+                ])
+                .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
+                .chain([
                     MenuItem::separator(),
                     // The conversation in the drawer.
                     item("Type in the Conversation", TalkFocus),
@@ -174,22 +176,18 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         },
         Menu {
             name: "Developer".into(),
-            items: [
+            items: vec![
                 item("Accessibility Overlay", AxOverlay),
                 item("Accessibility Inspector", commands::AxInspector),
                 item("Filter the Accessibility Inspector", commands::InspectorFilter),
                 item("Read the Inspected App Again", commands::InspectorRefresh),
                 item("Copy State as JSON", commands::CopyState),
-            ]
-            .into_iter()
-            .chain(city.then(|| item("Spin the City and Time Its Frames", commands::CitySpin)))
-            .chain([
+                item("Spin the City and Time Its Frames", commands::CitySpin),
                 item("Time Typing in This Terminal", commands::TypingTime),
                 item("Open the Settings File", commands::OpenSettings),
                 item("Open the ottospace Folder", commands::OpenFolder),
                 item("Bring All Windows Back", commands::BringBack),
-            ])
-            .collect(),
+            ],
         },
         // Named "Window": AppKit lists the open windows in it.
         Menu { name: "Window".into(), items: vec![item("Zoom", ZoomWindow)] },

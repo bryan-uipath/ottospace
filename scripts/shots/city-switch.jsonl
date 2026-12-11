@@ -1,7 +1,6 @@
-# Going between two workspaces, each a repository's code city on its live layer
-# (`city_live_layer`): recorded, so a frame between the two cities (the lattice, or the desktop
+# Going between two workspaces, each a repository's code city on its live layer:
+# recorded, so a frame between the two cities (the lattice, or the desktop
 # through the window) shows. Two made-up trees of 400 files.
-{"env":{"OTTOSPACE_FEATURES":"code_city,city_live_layer"}}
 {"tree":"repos/app","files":400}
 {"tree":"repos/lib","files":300}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
@@ -17,10 +16,10 @@
 {"until":"city.picture"}
 {"settle":1500}
 {"record":"start"}
-{"click":"space:1"}
-{"sleep_ms":900}
-{"click":"space:2"}
+{"click":"space:0"}
 {"sleep_ms":900}
 {"click":"space:1"}
+{"sleep_ms":900}
+{"click":"space:0"}
 {"sleep_ms":900}
 {"shot":"after"}

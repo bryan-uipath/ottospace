@@ -438,6 +438,19 @@ each held by code named here:
   text reply), the line ran as a turn of its own after the `result` (`init`, reply, `result`). No
   `priority` needed. The wire (`claude.rs`) counts what runs: a `result` clears it, a turn's first
   output sets it, so an interrupt reaches whichever turn runs.
+- **Stop while a steer waits (#525).** Probe 2026-12-07 (2.1.337, same flags, `--model haiku`,
+  a temp folder): an interrupt with a steered line not yet run ends the turn (`result`
+  `error_during_execution`, `aborted_tools` mid-`sleep`, `aborted_streaming` mid-reply), then the
+  CLI runs the line as a turn of its own (`init`, reply, `result`): mid-`sleep` it ran the
+  `sleep` again. An interrupt written just after a `result`, before the steer's turn says
+  anything, stops that turn. A line written there (`send_queued`'s moment) got a turn of its
+  own, not folded (one run). So the wire holds a stop asked while a steer waits, during the turn
+  (race 3) or after its `result` (race 1), and sends it as the steer's turn starts (its `init`
+  or first output), unless a message was sent after the stop. A message written after a steered
+  turn's `result`, before the next turn, counts as a steer too. Logged (`event_log`, ids only): `steer_stop_carried` (`race`
+  1 or 3) when a held stop is sent; `steer_queue_early` (race 2) when a message is written after
+  a steered turn's `result` before another turn starts: the moment a fold could happen, also
+  after a steer that folded in.
 - **A session no task owns** keeps no queue: while its turn runs ↵ sends into the turn; where
   it cannot (a card waits, the agent stops) the words stay in the box.
 - **Switch.** Chat → Terminal is refused while a turn runs or a card waits; Terminal → Chat at
@@ -539,8 +552,8 @@ builders; the binary was read, never run), and fixed in
 
 | Line | Fields read | Row |
 |---|---|---|
-| `system.task_started` | `tool_use_id`, `description` | none when its sub-agent call has a row (the `Agent` row reads "Started a subtask: <description>"); else "Started a subtask: <description>" (a background shell, say) |
-| `system.task_notification` | `status` (`completed`, `failed`, `stopped`/`killed`), `summary`, `tool_use_id` | "Subtask done: <summary>" (failed, stopped, ended); the task runs while one started by `tool_use_id` has not ended |
+| `system.task_started` | `tool_use_id`, `description` | none when its call has a row (a sub-agent's, a background shell's): that row runs until the task ends; else "Started a subtask: <description>" |
+| `system.task_notification` | `status` (`completed`, `failed`, `stopped`/`killed`), `summary`, `tool_use_id` | when its call has a row, the row is done, or failed, and only a completed one says nothing; else, and for a failure or a stop, "Subtask done: <summary>" (failed, stopped, ended). A task still running when its process ends: failed. The task runs while one started by `tool_use_id` has not ended |
 | `system.permission_denied` | `tool_name`, `decision_reason_type` | "Denied: <tool> by your settings" (`rule`, `subcommandResults`), "by the permission mode", "by auto mode", "by a hook", …; none for `permissionPromptTool` (the user's own Deny here, already a notice) |
 | `system.permission_check_status` | none | none: its `status` is `checking` or `done`, a check under way; what it decided comes as `permission_denied` or as a `can_use_tool` request (the card, then "You allowed/denied …") |
 | `system.notification` | `text` | "Claude Code: <text>" |
@@ -577,6 +590,20 @@ two sub-agents at once, their calls interleave. The state has the gist's shape a
 `expanded`; a watched session gets the same rows from its file (`Cursor::with_edits` carries the
 gist and the output, as it carries an edit's change). Not built: Codex gists, ↵ on a focused row
 (the drawer has no row focus: a click or a sneak label opens it).
+
+A run of two or more of the agent's own calls, with only calls between, is one group
+(`transcript::groups`): a sub-agent's calls inside a run go with its call. A resumed sub-agent's
+(SendMessage), its call not in the run, count as the agent's own: a run of them is a group, titled
+by its sub-agent's description when its call is earlier in the transcript. Its head: the first call's description (`Gist::description`: a command's
+note, a sub-agent's description), else `<n> calls`; a braille dot a call (`transcript::dots`, eight
+to a cell), done ones green, failed ones their own red cells and `<n> failed`, and a spinner
+(`transcript::SPINNER`, a frame each 100 ms on the working line's frames, `counts.shimmer_frames`;
+still while the working line is: Reduce Motion, waiting on the user, no turn) while one runs. A call's own mark is the same cell: `⠿` dim green
+done, red failed, the spinner running. Closed until the user's click or its sneak label
+(`chat-group:<key>:<first row's id>`) opens it, never by itself, a failure included; a row the user opened before the next call made it a group keeps it open, and closing a group closes its rows. Drawn as a raised card, its rows under a rule. The state's
+`transcript.groups`: each one's `at`, `entries`, `calls`, `running`, `failed` and `expanded`,
+never its title. Not built: icons for a call's kind, a group's duration (the transcript keeps no
+call times).
 
 Lines no rule reads (`Unknown`), and what becomes of them:
 

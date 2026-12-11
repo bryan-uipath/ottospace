@@ -3,6 +3,7 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -33,6 +34,11 @@ impl Model {
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
+                // Comments': `V`, a selection's keys, `]n`, `[n`.
+                || self.viewer_comment_takes(view, key)
+                || (self.features.on(Feature::DiffComments)
+                    && view.selectable()
+                    && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
 
@@ -41,12 +47,13 @@ impl Model {
         let view = self.viewer(self.keyboard_viewer()?)?;
         match view.bracket {
             Some(forward) => Some(if forward { "]" } else { "[" }.into()),
+            None if view.delete => Some("d".into()),
             None => view.pending.pending(),
         }
     }
 
     /// The viewer that `from` opened to be reused, in `from`'s tab.
-    fn reusable(&self, from: PaneId) -> Option<PaneId> {
+    pub(super) fn reusable(&self, from: PaneId) -> Option<PaneId> {
         let tab = self.tab_of(from)?;
         let mine = |(id, view): (&PaneId, &Viewer)| {
             (view.opener == Some(from) && self.tab_of(*id) == Some(tab)).then_some(*id)
@@ -188,15 +195,23 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
+        let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.diff {
+        // `d` waits for `c` alone: any other key drops it.
+        view.delete &= key == "c";
+        if view.diff || (comments && view.selectable()) {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
                     return;
                 }
+                // The next or previous comment, selected.
+                (Some(forward), "n") if comments => {
+                    effects.extend(self.comment_step(id, forward));
+                    return;
+                }
                 // The next hunk below the top, or the last above it, at the top.
-                (Some(forward), "c") => {
+                (Some(forward), "c") if view.diff => {
                     let at = match &view.read {
                         Read::Diff { hunks, .. } => crate::review::step(hunks, view.top, forward),
                         _ => None,
@@ -210,7 +225,7 @@ impl Model {
                     return;
                 }
                 // The next or previous file of the review list that opened it, from the one on show.
-                (Some(forward), "f") => {
+                (Some(forward), "f") if view.diff => {
                     let list = view.opener.filter(|opener| self.reviews.contains_key(opener));
                     let shown = view.base.as_ref().map(|base| base.root.clone());
                     if let Some(list) = list {
@@ -234,6 +249,11 @@ impl Model {
                 _ => {}
             }
         }
+        if comments && let Some(more) = self.viewer_comment_key(id, key) {
+            effects.extend(more);
+            return;
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
@@ -333,15 +353,6 @@ impl Model {
             })
             .collect();
         self.viewers.retain(|id, _| files.iter().any(|(file, _)| file == id));
-        // `review` turned off: a diff view shows its file.
-        if !self.features.on(crate::features::Feature::Review) {
-            for (id, view) in self.viewers.iter_mut().filter(|(_, view)| view.diff) {
-                if let Some((_, path)) = files.iter().find(|(file, _)| file == id) {
-                    *view = Viewer::new(path, 0, view.opener);
-                    effects.push(Effect::ViewFile { pane: *id });
-                }
-            }
-        }
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
                 self.viewers.insert(*id, Viewer::new(path, 0, None));
@@ -352,7 +363,7 @@ impl Model {
         for (id, view) in &mut self.viewers {
             view.opener = view.opener.filter(|opener| panes.contains(opener));
             if keyboard != Some(*id) {
-                (view.pending, view.bracket) = (vim::Keys::default(), None);
+                (view.pending, view.bracket, view.delete) = (vim::Keys::default(), None, false);
             }
         }
     }
@@ -683,12 +694,9 @@ mod tests {
             at: Lines::new(40, 40),
         });
         assert_eq!((m.panes.len(), m.viewer(id).map(|v| (v.diff, v.marked))), (panes + 1, Some((true, None))));
-        // A diff view is kept as its file at the top; `review` turned off, it shows its file.
+        // A diff view is kept as its file at the top.
         m.update(Action::ViewerScrolled { pane: id, top: 30, most: 40, page: 20 }.sent_by(Origin::System));
         let kept = m.layout_file(&[], &[], 0);
         assert!(format!("{kept:?}").contains(&format!("File {{ path: \"{SRC}\", top: 0 }}")), "{kept:?}");
-        let effects = m.update(Action::SetFeatures { features: crate::features::Features::default() });
-        assert!(effects.contains(&Effect::ViewFile { pane: id }));
-        assert_eq!(m.viewer(id).map(|v| (v.diff, v.top)), Some((false, 0)));
     }
 }

@@ -552,12 +552,13 @@ fn link(texts: &[&str]) -> Option<String> {
     meeting.or(found.first()).map(|url| url.to_string())
 }
 
-/// The `https://` links in a text, each up to a space, a quote or a bracket.
-fn urls(text: &str) -> impl Iterator<Item = &str> {
+/// The `https://` links in a text, each up to a space, a quote or a bracket; Markdown's emphasis
+/// after it (`**https://x**`) is not the link's.
+pub(crate) fn urls(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices("https://").map(move |(at, _)| {
         let rest = &text[at..];
         let end = rest.find(|c: char| c.is_whitespace() || "\"'<>()[]{}`\\|^".contains(c)).unwrap_or(rest.len());
-        rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~'])
     })
 }
 

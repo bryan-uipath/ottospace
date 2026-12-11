@@ -1,11 +1,10 @@
-//! Web panes (`web_panes`): Chromium (CEF) renders each page offscreen and the pane draws its
+//! Web panes: Chromium (CEF) renders each page offscreen and the pane draws its
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
 use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
 #[cfg(not(feature = "web"))]
 use gpui::{Keystroke, Modifiers, Pixels, Point};
-#[cfg(not(feature = "web"))]
 use ottospace_core::model::PaneId;
 
 use crate::theme;
@@ -45,6 +44,14 @@ pub(crate) enum WebEdit {
     Redo,
 }
 
+/// Where a conversation page is drawn: the shown conversation's place (the drawer, or its pane), or
+/// another conversation pane on show (`pane_tabs`), each its own page.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum ChatHost {
+    Talk,
+    Pane(PaneId),
+}
+
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
@@ -74,7 +81,13 @@ impl Pages {
 
     pub(crate) fn start(&mut self) {}
 
-    pub(crate) fn sync(&mut self, _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {}
+    pub(crate) fn sync(
+        &mut self,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+        _tools: Vec<Tools>,
+        _local: Vec<Local>,
+    ) {
+    }
 
     pub(crate) fn profiles(&self) -> Vec<String> {
         Vec::new()
@@ -119,10 +132,132 @@ impl Pages {
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
+
+    pub(crate) fn chat_sync(&mut self, _host: ChatHost, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
+
+    pub(crate) fn chat_close(&self, _host: ChatHost) {}
+
+    pub(crate) fn chat_swap(&self, _a: ChatHost, _b: ChatHost) {}
+
+    pub(crate) fn chat_run(&self, _host: ChatHost, _script: &str) {}
+
+    pub(crate) fn chat_take(&self, _host: ChatHost) -> Vec<(String, std::time::Instant)> {
+        Vec::new()
+    }
+
+    pub(crate) fn chat_body(&self, _host: ChatHost) -> Option<AnyElement> {
+        None
+    }
+
+    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<ottospace_core::model::web::PageStop> {
+        None
+    }
+
+    pub(crate) fn stopped(&self, _pane: PaneId) -> Option<ottospace_core::model::web::PageStop> {
+        None
+    }
+
+    pub(crate) fn reopen(&mut self, _pane: PaneId) {}
+
+    pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
+
+    pub(crate) fn chat_cursor(&self, _host: ChatHost) -> gpui::CursorStyle {
+        gpui::CursorStyle::Arrow
+    }
+
+    pub(crate) fn chat_painted(&self, _host: ChatHost) -> Option<std::time::Instant> {
+        None
+    }
+
+    pub(crate) fn chat_seq(&self, _host: ChatHost) -> u64 {
+        0
+    }
+
+    pub(crate) fn chat_frame(&self, _host: ChatHost) {}
+
+    pub(crate) fn chat_repaint(&self, _host: ChatHost) {}
+
+    pub(crate) fn chat_moving(&self, _host: ChatHost, _on: bool) {}
+
+    pub(crate) fn chat_open(&self, _host: ChatHost) -> bool {
+        false
+    }
+
+    pub(crate) fn chat_fits(&self, _host: ChatHost) -> bool {
+        false
+    }
 }
 
 #[cfg(feature = "web")]
 pub(crate) use cef_pages::Pages;
+
+/// A DevTools pane: its pane, the web pane it inspects, on show, focused.
+pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
+
+/// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
+/// address it loads; None: its file is not there), on show, focused.
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
+
+/// Where `local_url` puts a page's file.
+const LOCAL: &str = "ottospace://local";
+
+/// `path` as the `ottospace:` URL its page loads (`cef_pages::Served`), as Chromium writes it: each
+/// byte but letters, digits, `-._~/` escaped (`/a b/r.html` → `ottospace://local/a%20b/r.html`).
+pub(crate) fn local_url(path: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut url = String::from(LOCAL);
+    for &b in path.as_os_str().as_bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => url.push(b as char),
+            _ => url.push_str(&format!("%{b:02X}")),
+        }
+    }
+    url
+}
+
+/// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
+/// else, so a report reaches no network and no other file.
+// Read by Chromium's side, a build with `--features web`, alone; and the tests.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
+    let own = url.split('#').next() == Some(allowed);
+    own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+/// Whether a report page may load `url`: `local_allows`, or, as a `part` of it (an image, a font, a
+/// stylesheet, a video: never a script, fetch, beacon, prefetch or frame), `https:` on port 443 from
+/// a public host. Never plain `http:`, nor a host of this machine or its network
+/// (`https://127.0.0.1/`, `https://router.local/`), which untrusted markup copied into a report
+/// could otherwise reach. A public name that resolves to a private address still passes.
+// As `local_allows`.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn report_loads(allowed: &str, url: &str, part: bool) -> bool {
+    local_allows(allowed, url)
+        || part
+            && url::Url::parse(url).is_ok_and(|url| {
+                url.scheme() == "https"
+                    && url.port_or_known_default() == Some(443)
+                    && url.host().is_some_and(public_host)
+            })
+}
+
+/// A host outside this machine and its network: a name of two labels or more but a local suffix's,
+/// or a public address (`calendar::public_address`). The parser reads `2130706433` and `0x7f.1` as
+/// 127.0.0.1.
+fn public_host(host: url::Host<&str>) -> bool {
+    use ottospace_core::calendar::public_address;
+    match host {
+        url::Host::Domain(name) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            let local = [".localhost", ".local", ".home.arpa", ".internal", ".lan", ".localdomain"]
+                .iter()
+                .any(|end| name.ends_with(end));
+            name.contains('.') && !local
+        }
+        url::Host::Ipv4(ip) => public_address(ip.into()),
+        url::Host::Ipv6(ip) => public_address(ip.into()),
+    }
+}
 
 /// A DevTools method's result, as JSON, once the page answers; None: it failed.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
@@ -139,8 +274,21 @@ mod cef_pages {
         canvas, div, prelude::*, px, surface,
     };
     use ottospace_core::model::PaneId;
+    use ottospace_core::model::web::{PageStop, RendererEnd};
 
-    use super::{Pointer, WebEdit, unavailable};
+    use super::{ChatHost, Pointer, WebEdit, unavailable};
+
+    /// How Chromium says a renderer ended, as the core reads it (`PageStop`).
+    fn renderer_end(status: TerminationStatus, code: i32) -> RendererEnd {
+        match status {
+            TerminationStatus::ABNORMAL_TERMINATION => RendererEnd::exited(code),
+            TerminationStatus::PROCESS_WAS_KILLED => RendererEnd::Killed(RendererEnd::signal(code)),
+            TerminationStatus::PROCESS_CRASHED => RendererEnd::Crashed(RendererEnd::signal(code)),
+            TerminationStatus::PROCESS_OOM => RendererEnd::OutOfMemory,
+            TerminationStatus::LAUNCH_FAILED => RendererEnd::NotLaunched,
+            _ => RendererEnd::Other(code),
+        }
+    }
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
@@ -148,8 +296,7 @@ mod cef_pages {
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
         origin: Point<Pixels>,
-        /// The `NSView` of the window that draws it (the main one, or a tab out's): a right-click's
-        /// menu opens there.
+        /// The `NSView` of the window that draws it: a right-click's menu opens there.
         view: *mut std::ffi::c_void,
         /// The wheel's fraction of a point not yet sent: a slow trackpad's 0.3s add up.
         wheel: (f32, f32),
@@ -162,10 +309,30 @@ mod cef_pages {
         drag: Option<Dragging>,
         /// Where the page went since the workspace last looked (`Pages::take_went`).
         went: Option<String>,
+        /// The conversation page's messages not yet taken (`Pages::chat_take`).
+        posted: Vec<(String, std::time::Instant)>,
 
         scale: f32,
         /// Chromium's newest IOSurface, wrapped, not copied.
         surface: Option<CVPixelBuffer>,
+        /// When it came: an echo is timed to the first frame after the page drew it.
+        painted: Option<std::time::Instant>,
+        /// Its paints so far, and whether it is the conversation's page (`chat_trace`).
+        seq: u64,
+        chat: bool,
+        /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
+        /// one a refresh, while a change settles; something on it moves (its own word); the last sent.
+        train: u32,
+        moving: bool,
+        begun: Option<std::time::Instant>,
+        /// Begin frames sent since a change no paint has followed yet: sent on, a refresh apart,
+        /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
+        /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
+        waiting: Option<u32>,
+        /// `size` is its place's, laid out: not the size it opened at.
+        laid: bool,
+        /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
+        stopped: Option<PageStop>,
     }
 
     struct Dragging {
@@ -191,11 +358,35 @@ mod cef_pages {
         tools: Option<Live<Registration>>,
         /// Its DevTools asks not answered yet, by id: dropped with the page, which wakes their askers.
         asked: Vec<i32>,
+        /// A DevTools pane's: the browser of the page it inspects, by its identifier. It closes with it.
+        inspects: Option<i32>,
+        /// A page of ottospace's own (`Kind::Page`): the one address it loads.
+        local: Option<String>,
+        /// A DevTools pane's tie to that page (`devtools_bridge`), its connection last heard, and its
+        /// listener there: the page's events and this link's answers, to its DevTools.
+        relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
+    }
+
+    impl Frame {
+        /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
+        fn fits(&self) -> bool {
+            let Some(surface) = self.surface.as_ref() else { return false };
+            // As `view_rect` gives it: one point at least.
+            let want = |points: i32| (points.max(1) as f32 * self.scale).round() as i64;
+            let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
+            near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
+        }
+    }
+
+    /// Chromium reads the page's size and scale again (`view_rect`, `screen_info`).
+    fn resync(host: &BrowserHost) {
+        host.notify_screen_info_changed();
+        host.was_resized();
     }
 
     #[derive(Default)]
     pub(crate) enum Pages {
-        /// Not started: `web_panes` was off as the app started.
+        /// Not started yet.
         #[default]
         Idle,
         /// Why no page is drawn: a test run, or no framework beside the app.
@@ -212,6 +403,10 @@ mod cef_pages {
         impl App {
             fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
                 Some(self.pumper.clone())
+            }
+
+            fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+                crate::web_scheme::register(registrar);
             }
 
             fn on_before_command_line_processing(
@@ -246,13 +441,136 @@ mod cef_pages {
     }
 
     wrap_request_context_handler! {
-        struct Ready { host: Host }
+        struct Ready { host: Host, local: bool }
 
         impl RequestContextHandler {
             // A new profile's folder is made after its context: a page opens only then, at the
             // next draw this asks for (`sync` tries again).
-            fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
+            fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+                if self.local && let Some(context) = request_context {
+                    shut(context);
+                }
                 super::PAINTED.ring();
+            }
+        }
+    }
+
+    /// The most a page of ours reads of its file.
+    const MAX_PAGE: u64 = 16 << 20;
+
+    /// Our pages' context shut (`shut`): no page of ours opens before.
+    static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Our pages' context: WebRTC sends no UDP, Chromium preconnects nowhere, and every connection
+    /// (WebRTC's TCP, WebSocket) goes through a proxy that is not there, so it reaches nothing;
+    /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). But `https:` on 443,
+    /// so a report's public images load (`super::report_loads` refuses the rest). WebRTC's TCP would
+    /// pass there too, so a page of ours has no WebRTC (`web_scheme::OURS`).
+    fn shut(context: &RequestContext) {
+        let policy = value_create();
+        let proxy = value_create();
+        let predict = value_create();
+        let dead = dictionary_value_create();
+        let (Some(policy), Some(proxy), Some(predict), Some(mut dead)) = (policy, proxy, predict, dead) else {
+            return;
+        };
+        policy.set_string(Some(&"disable_non_proxied_udp".into()));
+        // 2: never (a report's `<link rel=preconnect>` and Chromium's own guesses).
+        predict.set_int(2);
+        dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
+        dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>;https://*:443".into()));
+        proxy.set_dictionary(Some(&mut dead));
+        let prefs =
+            [("webrtc.ip_handling_policy", policy), ("proxy", proxy), ("net.network_prediction_options", predict)];
+        let set = prefs.into_iter().all(|(name, mut value)| {
+            // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
+            let mut error = CefString::from(" ");
+            context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 1
+        });
+        NETWORK_SHUT.store(set, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of each page of ours open, by its URL (`super::local_url`), read once as it opens:
+    /// a file changed or swapped after is not seen.
+    static SERVED: std::sync::Mutex<Option<HashMap<String, std::sync::Arc<[u8]>>>> = std::sync::Mutex::new(None);
+
+    wrap_scheme_handler_factory! {
+        struct Served;
+
+        impl SchemeHandlerFactory {
+            // An `ottospace:` request in our pages' context, on Chromium's IO thread: a page's bytes,
+            // or nothing.
+            fn create(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _scheme_name: Option<&CefString>,
+                request: Option<&mut Request>,
+            ) -> Option<ResourceHandler> {
+                let url = request.map(|request| CefString::from(&request.url()).to_string())?;
+                let own = url.split('#').next().unwrap_or_default();
+                let bytes = SERVED.lock().ok()?.as_ref()?.get(own)?.clone();
+                Some(Report::new(bytes, Default::default()))
+            }
+        }
+    }
+
+    wrap_resource_handler! {
+        struct Report { bytes: std::sync::Arc<[u8]>, at: std::sync::Arc<std::sync::atomic::AtomicUsize> }
+
+        impl ResourceHandler {
+            fn open(
+                &self,
+                _request: Option<&mut Request>,
+                handle_request: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut Callback>,
+            ) -> ::std::os::raw::c_int {
+                if let Some(handle) = handle_request {
+                    *handle = 1;
+                }
+                1
+            }
+
+            // A page of ours connects nowhere: no WebSocket, fetch or EventSource, which pass no
+            // request handler of ours.
+            fn response_headers(
+                &self,
+                response: Option<&mut Response>,
+                response_length: Option<&mut i64>,
+                _redirect_url: Option<&mut CefString>,
+            ) {
+                if let Some(response) = response {
+                    response.set_status(200);
+                    response.set_mime_type(Some(&"text/html".into()));
+                    response.set_header_by_name(
+                        Some(&"Content-Security-Policy".into()),
+                        Some(&"connect-src 'none'".into()),
+                        1,
+                    );
+                }
+                if let Some(length) = response_length {
+                    *length = self.bytes.len() as i64;
+                }
+            }
+
+            #[allow(clippy::not_unsafe_ptr_arg_deref)]
+            fn read(
+                &self,
+                data_out: *mut u8,
+                bytes_to_read: ::std::os::raw::c_int,
+                bytes_read: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut ResourceReadCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(read) = bytes_read else { return 0 };
+                let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                let rest = &self.bytes[at.min(self.bytes.len())..];
+                let n = rest.len().min(usize::try_from(bytes_to_read).unwrap_or(0));
+                // Safety: Chromium hands `bytes_to_read` bytes at `data_out`.
+                unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), data_out, n) };
+                self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
+                *read = n as ::std::os::raw::c_int;
+                (n > 0).into()
             }
         }
     }
@@ -333,7 +651,7 @@ mod cef_pages {
             // A GPU frame: Chromium's IOSurface (BGRA), drawn by GPUI's surface as is.
             fn on_accelerated_paint(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 type_: PaintElementType,
                 _dirty_rects: Option<&[Rect]>,
                 info: Option<&AcceleratedPaintInfo>,
@@ -358,17 +676,45 @@ mod cef_pages {
                 let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) => frame.surface = buffer,
+                    (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
+                frame.seq += 1;
+                // Stale (a size or scale change Chromium dropped mid-frame, e.g. 2x to 1x): ask again,
+                // or nothing repaints it.
+                let stale = !popup && frame.laid && !frame.fits();
+                let host = browser.filter(|_| stale).and_then(|browser| browser.host());
+                if frame.chat {
+                    let seq = frame.seq;
+                    crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
+                    // A paint may have more behind it (a rAF, an image decoded): two more frames.
+                    frame.train = frame.train.max(2);
+                    // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
+                    frame.waiting = stale.then_some(0);
+                    // The next as soon as this one is done, a refresh after it began at the soonest: a
+                    // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
+                    let wait = hold(&frame, REFRESH);
+                    drop(frame);
+                    pace_at(wait);
+                    if let Some(host) = &host {
+                        resync(host);
+                    }
+                    return super::PAINTED.ring();
+                }
                 drop(frame);
+                if let Some(host) = &host {
+                    resync(host);
+                }
                 super::PAINTED.ring();
             }
         }
     }
 
     thread_local! {
+        /// The window's scale, as a page last drew: a new page's first paint is at it, not a 2x
+        /// one repainted at 1x (a 1x display's).
+        static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(2.) };
         /// Every browser made and not yet closed, popups too: a quit closes them and waits.
         static BROWSERS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
         /// A quit is held until then, or until every browser closed (`quitting`).
@@ -377,6 +723,12 @@ mod cef_pages {
         static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Chromium has shut down: a release of one of its objects would reach freed state.
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
+        static BRIDGE: RefCell<Option<crate::devtools_bridge::Bridge>> = const { RefCell::new(None) };
+        /// A DevTools page's message ids as sent to the page it inspects, each to its link, its
+        /// connection and its own id: a page's DevTools number one sequence for every sender (agent
+        /// mode's asks too).
+        static RELAYED: RefCell<HashMap<i64, (crate::devtools_bridge::Link, u64, String)>> = RefCell::new(HashMap::new());
     }
 
     /// One of Chromium's objects, let go only while Chromium runs: GPUI drops the workspace (its
@@ -406,7 +758,7 @@ mod cef_pages {
     }
 
     wrap_life_span_handler! {
-        struct Lives { host: Host }
+        struct Lives { host: Host, tools: bool, local: bool }
 
         impl LifeSpanHandler {
             // A page's new window (`target=_blank`, `window.open`) opens in its pane instead: a
@@ -420,7 +772,7 @@ mod cef_pages {
                 target_url: Option<&CefString>,
                 _target_frame_name: Option<&CefString>,
                 target_disposition: WindowOpenDisposition,
-                _user_gesture: ::std::os::raw::c_int,
+                user_gesture: ::std::os::raw::c_int,
                 _popup_features: Option<&PopupFeatures>,
                 _window_info: Option<&mut WindowInfo>,
                 _client: Option<&mut Option<Client>>,
@@ -428,8 +780,20 @@ mod cef_pages {
                 _extra_info: Option<&mut Option<DictionaryValue>>,
                 _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
+                // DevTools' own links (a source's site) open nothing.
+                if self.tools {
+                    return 1;
+                }
                 let url = target_url.map(|url| url.to_string()).unwrap_or_default();
                 let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
+                // A page of ours loads nothing more: its links open in the browser, on a click only
+                // (a script's `window.open` carries nothing out).
+                if self.local {
+                    if web && user_gesture != 0 {
+                        drop(ottospace_mac::meeting::open_url(&url));
+                    }
+                    return 1;
+                }
                 let background = *target_disposition.as_ref() == sys::cef_window_open_disposition_t::CEF_WOD_NEW_BACKGROUND_TAB;
                 if web && !background && let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
                     frame.load_url(Some(&url.as_str().into()));
@@ -451,8 +815,11 @@ mod cef_pages {
         }
     }
 
+    /// What the conversation page writes before each message to the app (`chat_page`).
+    const POSTED: &str = "ottospace-chat:";
+
     wrap_display_handler! {
-        struct Shapes { painter: Painter }
+        struct Shapes { painter: Painter, chat: bool }
 
         impl DisplayHandler {
             // The page went somewhere (a link, its history): its main frame's address, for the
@@ -469,6 +836,35 @@ mod cef_pages {
                     self.painter.frame.borrow_mut().went = Some(url.to_string());
                     super::PAINTED.ring();
                 }
+            }
+
+            // The conversation page's messages, its console lines with our mark: from that page
+            // alone, never a web pane's (`chat` is false there). Its other lines are left to log.
+            fn on_console_message(
+                &self,
+                _browser: Option<&mut Browser>,
+                _level: LogSeverity,
+                message: Option<&CefString>,
+                _source: Option<&CefString>,
+                _line: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let Some(message) = message.map(|m| m.to_string()).filter(|_| self.chat) else { return 0 };
+                if let Some(traced) = message.strip_prefix("ottospace-trace:") {
+                    crate::chat_trace::page(traced);
+                    return 1;
+                }
+                let Some(message) = message.strip_prefix(POSTED) else { return 0 };
+                crate::chat_trace::mark("console_in", || {
+                    serde_json::json!({ "head": message.chars().take(16).collect::<String>() })
+                });
+                let mut frame = self.painter.frame.borrow_mut();
+                // A page that never stops posting cannot grow this without end.
+                if frame.posted.len() < 256 {
+                    frame.posted.push((message.to_string(), std::time::Instant::now()));
+                }
+                drop(frame);
+                super::PAINTED.ring();
+                1
             }
 
             // The page's pointer shape, drawn by the pane (GPUI sets the pointer over it).
@@ -619,6 +1015,78 @@ mod cef_pages {
         }
     }
 
+    /// The first id a DevTools page's message is sent as: far above agent mode's (`ASK`).
+    static RELAY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1 << 30);
+
+    /// What a DevTools page may have left on in the page's one DevTools session: a paused script,
+    /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
+    /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
+    /// Agent mode's asks need none of it on.
+    const LEFT_ON: [(&str, &str); 14] = [
+        ("Debugger.disable", "{}"),
+        ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
+        ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
+        ("Overlay.hideHighlight", "{}"),
+        ("Overlay.disable", "{}"),
+        ("Network.setCacheDisabled", r#"{"cacheDisabled":false}"#),
+        ("Network.setBlockedURLs", r#"{"urls":[]}"#),
+        (
+            "Network.emulateNetworkConditions",
+            r#"{"offline":false,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}"#,
+        ),
+        ("Fetch.disable", "{}"),
+        ("Emulation.clearDeviceMetricsOverride", "{}"),
+        ("Emulation.setCPUThrottlingRate", r#"{"rate":1}"#),
+        ("CSS.disable", "{}"),
+        ("DOM.disable", "{}"),
+        ("Runtime.disable", "{}"),
+    ];
+
+    /// `LEFT_ON` to the page `host` holds.
+    fn left_off(host: &BrowserHost) {
+        for (method, params) in LEFT_ON {
+            let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let message = format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
+    }
+
+    wrap_dev_tools_message_observer! {
+        struct Relay { link: crate::devtools_bridge::Link }
+
+        impl DevToolsMessageObserver {
+            // The page's every DevTools message: its events and this link's answers, to its DevTools.
+            fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> ::std::os::raw::c_int {
+                let Some(mut text) = message.and_then(|m| std::str::from_utf8(m).ok()).map(str::to_string) else {
+                    return 0;
+                };
+                let mut to = None;
+                if let Some((at, id)) = crate::devtools_bridge::top_id(&text) {
+                    let own = RELAYED.with_borrow_mut(|relayed| match relayed.get(&id) {
+                        Some((link, ..)) if *link == self.link => relayed.remove(&id),
+                        _ => None,
+                    });
+                    // Another sender's answer.
+                    let Some((_, number, own)) = own else { return 0 };
+                    text.replace_range(at, &own);
+                    to = Some(number);
+                }
+                bridge(false, |bridge| bridge.send(self.link, to, text));
+                1
+            }
+        }
+    }
+
+    /// `f` on the bridge; `start`: started if it is not (it may have failed before).
+    fn bridge<T>(start: bool, f: impl FnOnce(&crate::devtools_bridge::Bridge) -> T) -> Option<T> {
+        BRIDGE.with_borrow_mut(|bridge| {
+            if start && bridge.is_none() {
+                *bridge = crate::devtools_bridge::Bridge::start(|| super::PAINTED.ring());
+            }
+            bridge.as_ref().map(f)
+        })
+    }
+
     wrap_keyboard_handler! {
         struct Keys { host: Host }
 
@@ -632,6 +1100,94 @@ mod cef_pages {
         }
     }
 
+    /// What a report may load from the network: images, fonts, stylesheets and media.
+    const REPORT_PARTS: [ResourceType; 4] =
+        [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
+
+    wrap_resource_request_handler! {
+        struct Shut { allowed: String, report: bool }
+
+        impl ResourceRequestHandler {
+            // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
+            // a report's also loads its parts (`REPORT_PARTS`) over `https:` from public hosts
+            // (`super::report_loads`). A redirect's target comes here again.
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                _callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                let Some(request) = request else { return ReturnValue::CANCEL };
+                let url = CefString::from(&request.url()).to_string();
+                let allows = if self.report {
+                    super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
+                } else {
+                    super::local_allows(&self.allowed, &url)
+                };
+                if allows { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
+            }
+        }
+    }
+
+    wrap_request_handler! {
+        struct Local { allowed: String, report: bool, painter: Painter }
+
+        impl RequestHandler {
+            // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
+            // (`bin/web_helper.rs`, `WEBRTC_EXIT`). The page says why from then on, never shown again.
+            fn on_render_process_terminated(
+                &self,
+                _browser: Option<&mut Browser>,
+                status: TerminationStatus,
+                error_code: ::std::os::raw::c_int,
+                _error_string: Option<&CefString>,
+            ) {
+                let stop = PageStop { end: renderer_end(status, error_code) };
+                self.painter.frame.borrow_mut().stopped = Some(stop);
+                // Names and numbers only: never the page's address or content.
+                let page = if self.report { "report" } else { "conversation" };
+                let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
+                crate::event_log::event("page_stopped", fields);
+                // No paint follows: the workspace draws the stop now.
+                super::PAINTED.ring();
+            }
+
+            // A link the user followed out of a page of ours opens in the browser; the page stays.
+            fn on_before_browse(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                user_gesture: ::std::os::raw::c_int,
+                _is_redirect: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
+                if super::local_allows(&self.allowed, &url) {
+                    return 0;
+                }
+                let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
+                if web && user_gesture != 0 {
+                    drop(ottospace_mac::meeting::open_url(&url));
+                }
+                1
+            }
+
+            fn resource_request_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _request: Option<&mut Request>,
+                _is_navigation: ::std::os::raw::c_int,
+                _is_download: ::std::os::raw::c_int,
+                _request_initiator: Option<&CefString>,
+                _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+            ) -> Option<ResourceRequestHandler> {
+                Some(Shut::new(self.allowed.clone(), self.report))
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -639,6 +1195,7 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
+            request_handler: Option<RequestHandler>,
         }
 
         impl Client {
@@ -660,6 +1217,10 @@ mod cef_pages {
 
             fn keyboard_handler(&self) -> Option<KeyboardHandler> {
                 Some(self.keyboard_handler.clone())
+            }
+
+            fn request_handler(&self) -> Option<RequestHandler> {
+                self.request_handler.clone()
             }
         }
     }
@@ -731,10 +1292,26 @@ mod cef_pages {
         /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
-        pub(crate) fn sync(&mut self, panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>) {
+        /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
+        pub(crate) fn sync(
+            &mut self,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+            tools: Vec<super::Tools>,
+            local: Vec<super::Local>,
+        ) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
-                let kept = panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref());
+                // A DevTools page is judged below, once the pages it inspects are.
+                if page.inspects.is_some() {
+                    return true;
+                }
+                // A page of ours: kept while its pane is there on the same file.
+                let kept = match &page.local {
+                    Some(url) => local
+                        .iter()
+                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url)),
+                    None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
+                };
                 if !kept && let Some(host) = page.browser.host() {
                     host.close_browser(1);
                 }
@@ -743,17 +1320,105 @@ mod cef_pages {
                 }
                 kept
             });
-            for (pane, url, profile, shown, focused) in panes {
+            // A page of ours closed: its bytes go (opened again, it reads its file again).
+            if let Ok(mut served) = SERVED.lock()
+                && let Some(served) = served.as_mut()
+            {
+                served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
+            }
+            for (pane, url, profile, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site.
-                if !pages.contains_key(&pane)
+                if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && shown
-                    && let Some(page) = open(url, profile)
+                    && *shown
+                    && let Some(page) = open(url, *profile, false)
                 {
-                    pages.insert(pane, page);
+                    pages.insert(*pane, page);
                 }
+            }
+            for (pane, url, shown, _) in &local {
+                if !pages.contains_key(pane)
+                    && *shown
+                    && let Some(path) = url
+                    && let Some(page) = open_local(path)
+                {
+                    pages.insert(*pane, page);
+                }
+            }
+            // Each page's browser, by pane: DevTools are kept while the one they inspect is open.
+            let inspected: HashMap<PaneId, (i32, Option<BrowserHost>)> = pages
+                .iter()
+                .filter(|(_, p)| p.inspects.is_none())
+                .map(|(id, p)| (*id, (p.browser.identifier(), p.browser.host())))
+                .collect();
+            let host_of =
+                |inspects: i32| inspected.values().find(|(id, _)| *id == inspects).and_then(|(_, h)| h.clone());
+            pages.retain(|pane, page| {
+                let Some(inspects) = page.inspects else { return true };
+                let kept = tools
+                    .iter()
+                    .any(|(id, of, ..)| id == pane && inspected.get(of).map(|(id, _)| *id) == Some(inspects));
+                if kept {
+                    return true;
+                }
+                if let Some(host) = page.browser.host() {
+                    host.close_browser(1);
+                }
+                if let Some((link, ..)) = page.relay.take() {
+                    bridge(false, |bridge| bridge.forget(link));
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
+                }
+                // Its page lives on: what DevTools turned on goes off.
+                if let Some(host) = host_of(inspects) {
+                    left_off(&host);
+                }
+                false
+            });
+            // DevTools on show, its page open: Chromium's DevTools page, linked to it.
+            for (pane, of, shown, _) in &tools {
+                if !*shown || pages.contains_key(pane) || QUIT.get().is_some() {
+                    continue;
+                }
+                let Some((inspects, Some(host))) = inspected.get(of).cloned() else { continue };
+                let Some(Some((link, address))) = bridge(true, |bridge| bridge.link()) else { continue };
+                let url = format!("devtools://devtools/bundled/devtools_app.html?ws={address}");
+                let Some(mut page) = open(&url, None, true) else {
+                    bridge(false, |bridge| bridge.forget(link));
+                    continue;
+                };
+                page.inspects = Some(inspects);
+                let listener = host.add_dev_tools_message_observer(Some(&mut Relay::new(link))).map(Live::new);
+                page.relay = Some((link, 0, listener));
+                pages.insert(*pane, page);
+            }
+            // What each DevTools page sent: to the page it inspects while still linked, its id one of ours.
+            for (link, number, mut text) in bridge(false, |bridge| bridge.take()).unwrap_or_default() {
+                let page = pages.values_mut().find(|p| p.relay.as_ref().is_some_and(|(of, ..)| *of == link));
+                let Some(page) = page else { continue };
+                let Some(host) = page.inspects.and_then(host_of) else { continue };
+                // A new connection (DevTools reloaded): the session as if none had been, and the
+                // older one's answers dropped.
+                if let Some((_, heard, _)) = page.relay.as_mut()
+                    && *heard != number
+                {
+                    *heard = number;
+                    left_off(&host);
+                    RELAYED.with_borrow_mut(|relayed| relayed.retain(|_, (of, ..)| *of != link));
+                }
+                let Some((at, _)) = crate::devtools_bridge::top_id(&text) else { continue };
+                let id = RELAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                RELAYED
+                    .with_borrow_mut(|relayed| relayed.insert(id.into(), (link, number, text[at.clone()].to_string())));
+                text.replace_range(at, &id.to_string());
+                host.send_dev_tools_message(Some(text.as_bytes()));
+            }
+            let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)));
+            for (pane, shown, focused) in
+                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
+            {
                 if let Some(page) = pages.get_mut(&pane)
                     && page.hidden == shown
                     && let Some(host) = page.browser.host()
@@ -774,48 +1439,343 @@ mod cef_pages {
         /// The pointer over pane `pane`, at `at` in the window, to its page.
         pub(crate) fn pointer(&self, pane: PaneId, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
             let Pages::Running(pages) = self else { return };
-            let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
-                return;
-            };
-            let at = at - page.frame.borrow().origin;
-            let held = match pointer {
-                Pointer::Move(button) => button,
-                _ => None,
-            };
-            let event = MouseEvent {
-                x: f32::from(at.x) as i32,
-                y: f32::from(at.y) as i32,
-                modifiers: flags(modifiers) | held.map_or(0, button_flag),
-            };
-            if page.frame.borrow().drag.is_some() {
-                return drag(&page.frame, &host, pointer, &event);
-            }
-            let button = |button| {
-                MouseButtonType::from(match button {
-                    MouseButton::Right => sys::cef_mouse_button_type_t::MBT_RIGHT,
-                    MouseButton::Middle => sys::cef_mouse_button_type_t::MBT_MIDDLE,
-                    _ => sys::cef_mouse_button_type_t::MBT_LEFT,
-                })
-            };
-            match pointer {
-                Pointer::Press { button: b, clicks } => {
-                    host.send_mouse_click_event(Some(&event), button(b), 0, clicks as i32)
-                }
-                Pointer::Release { button: b, clicks } => {
-                    host.send_mouse_click_event(Some(&event), button(b), 1, clicks as i32)
-                }
-                Pointer::Move(_) => host.send_mouse_move_event(Some(&event), 0),
-                Pointer::Leave => host.send_mouse_move_event(Some(&event), 1),
-                Pointer::Wheel { x, y } => {
-                    let mut frame = page.frame.borrow_mut();
-                    let (x, y) = (frame.wheel.0 + x, frame.wheel.1 + y);
-                    frame.wheel = (x.fract(), y.fract());
-                    drop(frame);
-                    host.send_mouse_wheel_event(Some(&event), x.trunc() as i32, y.trunc() as i32)
-                }
+            if let Some(page) = pages.get(&pane) {
+                press(page, at, pointer, modifiers);
             }
         }
 
+        /// The conversation page at `host` (`chat_page`): opened once `open` (the flag on; the shown
+        /// conversation's before any shows, kept warm); hidden while not `shown`: Chromium paints
+        /// nothing for it meanwhile.
+        /// `size`: its place's size until it is laid out there.
+        pub(crate) fn chat_sync(&mut self, host: ChatHost, open: bool, shown: bool, size: Option<(i32, i32)>) {
+            if !self.running() {
+                return;
+            }
+            CHAT.with_borrow_mut(|chat| {
+                if !chat.contains_key(&host) && open {
+                    crate::chat_trace::mark("page_open", || serde_json::json!({}));
+                    if let Some(page) = open_ours(crate::chat_page::url(), true) {
+                        chat.insert(host, page);
+                    }
+                    crate::chat_trace::mark("page_opened", || serde_json::json!({}));
+                }
+                let Some(page) = chat.get_mut(&host) else { return };
+                let mut frame = page.frame.borrow_mut();
+                let resized = size.filter(|size| !frame.laid && frame.size != *size);
+                if let Some(size) = resized {
+                    frame.size = size;
+                }
+                drop(frame);
+                if resized.is_some()
+                    && let Some(host) = page.browser.host()
+                {
+                    host.was_resized();
+                }
+                // Never hidden from Chromium (a hidden page drops its tiles and takes ~60 ms to show
+                // again): off show it is sent no begin frames, so it paints nothing (`pace`). Its
+                // first paint, warming its renderer and raster, happens off show.
+                if page.hidden == shown {
+                    page.hidden = !shown;
+                    crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
+                    if let Some(main) = page.browser.main_frame() {
+                        main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
+                    }
+                    if shown {
+                        begin(page);
+                    }
+                }
+            });
+        }
+
+        /// The conversation page at `host` closes: its pane shows it no more.
+        pub(crate) fn chat_close(&self, host: ChatHost) {
+            let page = CHAT.with_borrow_mut(|chat| chat.remove(&host));
+            if let Some(browser) = page.as_ref().and_then(|page| page.browser.host()) {
+                browser.close_browser(1);
+            }
+        }
+
+        /// The pages at `a` and `b` change places (one may be none: the other moves): a
+        /// conversation's page goes with it to its new host, drawn already.
+        pub(crate) fn chat_swap(&self, a: ChatHost, b: ChatHost) {
+            CHAT.with_borrow_mut(|chat| {
+                let (at_a, at_b) = (chat.remove(&a), chat.remove(&b));
+                for (host, page) in [(b, at_a), (a, at_b)] {
+                    if let Some(page) = page {
+                        chat.insert(host, page);
+                    }
+                }
+            });
+        }
+
+        /// `script` run in the conversation page at `host`.
+        pub(crate) fn chat_run(&self, host: ChatHost, script: &str) {
+            CHAT.with_borrow(|chat| {
+                if let Some(frame) = chat.get(&host).and_then(|page| page.browser.main_frame()) {
+                    frame.execute_java_script(Some(&script.into()), None, 0);
+                }
+            });
+        }
+
+        /// The messages of the conversation page at `host` since the last take.
+        pub(crate) fn chat_take(&self, host: ChatHost) -> Vec<(String, std::time::Instant)> {
+            CHAT.with_borrow(|chat| chat.get(&host).map(|page| std::mem::take(&mut page.frame.borrow_mut().posted)))
+                .unwrap_or_default()
+        }
+
+        /// The conversation page at `host`, following its place's size; None while it is not open, or
+        /// once its renderer quit (`chat_stopped`).
+        pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
+            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
+        }
+
+        /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it
+        /// did not.
+        pub(crate) fn chat_stopped(&self, host: ChatHost) -> Option<PageStop> {
+            CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().stopped))
+        }
+
+        /// Why pane `pane`'s page of ours is not shown: its renderer ended (`Local`).
+        pub(crate) fn stopped(&self, pane: PaneId) -> Option<PageStop> {
+            let Pages::Running(pages) = self else { return None };
+            pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
+        }
+
+        /// Pane `pane`'s stopped page goes, so the next `sync` opens it again (a reload after a crash).
+        pub(crate) fn reopen(&mut self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            if !pages.get(&pane).is_some_and(|page| page.frame.borrow().stopped.is_some()) {
+                return;
+            }
+            if let Some(host) = pages.remove(&pane).and_then(|page| page.browser.host()) {
+                host.close_browser(1);
+            }
+        }
+
+        /// The pointer over the conversation page at `host`, at `at` in the window.
+        pub(crate) fn chat_pointer(&self, host: ChatHost, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+            CHAT.with_borrow(|chat| {
+                if let Some(page) = chat.get(&host) {
+                    press(page, at, pointer, modifiers);
+                    begin(page);
+                }
+            });
+        }
+
+        /// The pointer's shape over the conversation page at `host`, as it asks.
+        pub(crate) fn chat_cursor(&self, host: ChatHost) -> gpui::CursorStyle {
+            CHAT.with_borrow(|chat| chat.get(&host).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
+        }
+
+        /// When the conversation page at `host` last painted a frame.
+        pub(crate) fn chat_painted(&self, host: ChatHost) -> Option<std::time::Instant> {
+            CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().painted))
+        }
+
+        /// The paints so far of the conversation page at `host` (`chat_trace`).
+        pub(crate) fn chat_seq(&self, host: ChatHost) -> u64 {
+            CHAT.with_borrow(|chat| chat.get(&host).map_or(0, |page| page.frame.borrow().seq))
+        }
+
+        /// The conversation page at `host` is open (loading, or warm), its renderer not quit.
+        pub(crate) fn chat_open(&self, host: ChatHost) -> bool {
+            CHAT.with_borrow(|chat| chat.get(&host).is_some_and(|page| page.frame.borrow().stopped.is_none()))
+        }
+
+        /// The newest paint of the conversation page at `host` is of its size: drawn, it is not stretched.
+        pub(crate) fn chat_fits(&self, host: ChatHost) -> bool {
+            CHAT.with_borrow(|chat| {
+                chat.get(&host).is_some_and(|page| {
+                    let frame = page.frame.borrow();
+                    frame.laid && frame.fits()
+                })
+            })
+        }
+
+        /// A change on the conversation page at `host` (a push, a message it sent): its frame begins now.
+        pub(crate) fn chat_frame(&self, host: ChatHost) {
+            CHAT.with_borrow(|chat| {
+                if let Some(page) = chat.get(&host) {
+                    begin(page);
+                }
+            });
+        }
+
+        /// A whole new frame of the conversation page at `host`, though nothing in it changed: its
+        /// paint shows what it drew.
+        pub(crate) fn chat_repaint(&self, host: ChatHost) {
+            CHAT.with_borrow(|chat| {
+                if let Some((page, browser)) = chat.get(&host).and_then(|page| Some((page, page.browser.host()?))) {
+                    browser.invalidate(PaintElementType::default());
+                    begin(page);
+                }
+            });
+        }
+
+        /// Something on the conversation page at `host` moves (`on`), or nothing does any more: its
+        /// frames begin at the display's rate meanwhile, while it shows.
+        pub(crate) fn chat_moving(&self, host: ChatHost, on: bool) {
+            CHAT.with_borrow(|chat| {
+                if let Some(page) = chat.get(&host) {
+                    page.frame.borrow_mut().moving = on;
+                    pace_at(0.);
+                }
+            });
+        }
+    }
+
+    /// A refresh, in seconds: the page's frame rate (`windowless_frame_rate`).
+    const REFRESH: f64 = 1. / 60.;
+    /// Begin frames sent after a change, one a refresh: its frame can reach the display after it
+    /// drew without it (the renderer late, the script still running), or ask for another (a rAF).
+    const TRAIN: u32 = 4;
+    /// The most begin frames sent after a change while no paint follows (half a second): the
+    /// change drew nothing.
+    const WAIT: u32 = 30;
+    /// The least time between a change's begin frame and the last, in seconds: a burst is one.
+    const GAP: f64 = 0.004;
+
+    /// A change on the conversation's `page`: a frame begins now (or once the last is done, `hold`, has
+    /// passed), and the next few, one a refresh (`paced`).
+    fn begin(page: &Page) {
+        let warming = page.frame.borrow().seq == 0;
+        if let Some(host) = page.browser.host().filter(|_| !page.hidden || warming) {
+            begin_on(&page.frame, &host);
+        }
+    }
+
+    fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
+        let mut f = frame.borrow_mut();
+        f.train = f.train.max(TRAIN);
+        f.waiting = Some(0);
+        let wait = hold(&f, GAP);
+        drop(f);
+        if wait > 0. {
+            return pace_at(wait);
+        }
+        send_begin(frame, host);
+        pace_at(REFRESH);
+    }
+
+    /// Seconds until the next begin frame may go: `least` after the last (a change's at once, the
+    /// paced ones a refresh apart).
+    fn hold(f: &Frame, least: f64) -> f64 {
+        let since = f.begun.map_or(f64::MAX, |at| at.elapsed().as_secs_f64());
+        if since < least { least - since } else { 0. }
+    }
+
+    fn send_begin(frame: &RefCell<Frame>, host: &BrowserHost) {
+        frame.borrow_mut().begun = Some(std::time::Instant::now());
+        crate::chat_trace::mark("bf", || serde_json::json!({}));
+        host.send_external_begin_frame();
+    }
+
+    /// The conversation page's frame timer (`pace_at`), made at its first ask.
+    static PACE: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    /// The timer's turn: each conversation page a begin frame while a change settles
+    /// (`Frame::train`) or, on show, something moves; then the next a refresh on. Nothing to do: it
+    /// waits for the next ask.
+    extern "C" fn paced(_timer: core_foundation::runloop::CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
+        let next = CHAT.with_borrow(|chat| chat.values().filter_map(pace).reduce(f64::min));
+        if let Some(next) = next {
+            pace_at(next);
+        }
+    }
+
+    /// `page`'s turn of the timer: in how many seconds it needs it again; None, not till asked.
+    fn pace(page: &Page) -> Option<f64> {
+        let host = page.browser.host()?;
+        let mut frame = page.frame.borrow_mut();
+        let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
+        // Off show nothing is painted, but its first paint.
+        let off = page.hidden && frame.seq > 0;
+        if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
+            return None;
+        }
+        let wait = hold(&frame, REFRESH);
+        if wait > 0. {
+            return Some(wait);
+        }
+        frame.train = frame.train.saturating_sub(1);
+        frame.waiting = frame.waiting.map(|sent| sent + 1);
+        drop(frame);
+        send_begin(&page.frame, &host);
+        Some(REFRESH)
+    }
+
+    /// The conversation page's timer fires in `delay` seconds, if that is sooner than it would.
+    /// Main thread.
+    fn pace_at(delay: f64) {
+        use core_foundation::{base::TCFType, date::CFDate, runloop::*};
+        let mut timer = PACE.load(std::sync::atomic::Ordering::Acquire);
+        if timer.is_null() {
+            // Its own dates only (`CFRunLoopTimerSetNextFireDate`): an interval of a day.
+            let made =
+                CFRunLoopTimer::new(CFDate::now().abs_time() + 86400., 86400., 0, 0, paced, std::ptr::null_mut());
+            // SAFETY: a constant of CoreFoundation's.
+            CFRunLoop::get_main().add_timer(&made, unsafe { kCFRunLoopDefaultMode });
+            timer = made.as_concrete_TypeRef().cast();
+            PACE.store(timer, std::sync::atomic::Ordering::Release);
+            // Never released: the run loop holds it for the app's life.
+            std::mem::forget(made);
+        }
+        let now = CFDate::now().abs_time();
+        let at = now + delay.max(0.);
+        // SAFETY: the run loop holds the timer for the app's life.
+        unsafe {
+            let next = CFRunLoopTimerGetNextFireDate(timer.cast());
+            if at < next || next <= now {
+                CFRunLoopTimerSetNextFireDate(timer.cast(), at);
+            }
+        }
+    }
+
+    /// The pointer at `at` in the window, to `page`.
+    fn press(page: &Page, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+        let Some(host) = page.browser.host() else { return };
+        let at = at - page.frame.borrow().origin;
+        let held = match pointer {
+            Pointer::Move(button) => button,
+            _ => None,
+        };
+        let event = MouseEvent {
+            x: f32::from(at.x) as i32,
+            y: f32::from(at.y) as i32,
+            modifiers: flags(modifiers) | held.map_or(0, button_flag),
+        };
+        if page.frame.borrow().drag.is_some() {
+            return drag(&page.frame, &host, pointer, &event);
+        }
+        let button = |button| {
+            MouseButtonType::from(match button {
+                MouseButton::Right => sys::cef_mouse_button_type_t::MBT_RIGHT,
+                MouseButton::Middle => sys::cef_mouse_button_type_t::MBT_MIDDLE,
+                _ => sys::cef_mouse_button_type_t::MBT_LEFT,
+            })
+        };
+        match pointer {
+            Pointer::Press { button: b, clicks } => {
+                host.send_mouse_click_event(Some(&event), button(b), 0, clicks as i32)
+            }
+            Pointer::Release { button: b, clicks } => {
+                host.send_mouse_click_event(Some(&event), button(b), 1, clicks as i32)
+            }
+            Pointer::Move(_) => host.send_mouse_move_event(Some(&event), 0),
+            Pointer::Leave => host.send_mouse_move_event(Some(&event), 1),
+            Pointer::Wheel { x, y } => {
+                let mut frame = page.frame.borrow_mut();
+                let (x, y) = (frame.wheel.0 + x, frame.wheel.1 + y);
+                frame.wheel = (x.fract(), y.fract());
+                drop(frame);
+                host.send_mouse_wheel_event(Some(&event), x.trunc() as i32, y.trunc() as i32)
+            }
+        }
+    }
+
+    impl Pages {
         /// Pane `pane`'s page goes to `url` (the user's address).
         pub(crate) fn load(&self, pane: PaneId, url: &str) {
             let Pages::Running(pages) = self else { return };
@@ -897,7 +1857,11 @@ mod cef_pages {
         /// Where each page went since the last look.
         pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            pages.iter().filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?))).collect()
+            pages
+                .iter()
+                .filter(|(_, page)| page.inspects.is_none())
+                .filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?)))
+                .collect()
         }
 
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
@@ -1021,59 +1985,74 @@ mod cef_pages {
                 }
                 return unavailable("Chromium did not open the page", url);
             };
-            let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-            let surface_now = page.frame.borrow().surface.clone();
-            let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
-            div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                // Tracks the pane's size and scale: a change and Chromium asks `view_rect` again.
-                .child(
-                    canvas(
-                        move |bounds, window, _| {
-                            let size = (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
-                            {
-                                let mut frame = frame.borrow_mut();
-                                frame.origin = bounds.origin;
-                                frame.view = ns_view(window);
-                            }
-                            let scale = window.scale_factor();
-                            let changed = {
-                                let mut frame = frame.borrow_mut();
-                                let changed = (frame.size, frame.scale) != (size, scale);
-                                (frame.size, frame.scale) = (size, scale);
-                                changed
-                            };
-                            // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
-                            if changed && let Some(host) = &host {
-                                host.notify_screen_info_changed();
-                                host.was_resized();
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .size_full(),
-                )
-                .when_some(surface_now, |d, buffer| {
-                    d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
-                })
-                // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
-                // through the page's: Chromium knows where it is.
-                .when_some(popup, |d, (rect, buffer)| {
-                    let (x, y, w, h) = (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(x))
-                            .top(px(y))
-                            .w(px(w))
-                            .h(px(h))
-                            .child(surface(buffer).size_full().object_fit(ObjectFit::Fill)),
-                    )
-                })
-                .into_any_element()
+            draw(page)
         }
+    }
+
+    /// `page`'s newest frame; it follows its place's size.
+    fn draw(page: &Page) -> AnyElement {
+        let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
+        let surface_now = page.frame.borrow().surface.clone();
+        let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            // Tracks the pane's size and scale: a change and Chromium asks `view_rect` again.
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let size = (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
+                        {
+                            let mut frame = frame.borrow_mut();
+                            frame.origin = bounds.origin;
+                            frame.view = ns_view(window);
+                        }
+                        let scale = window.scale_factor();
+                        // The conversation's page off show (the drawer sliding out) keeps its size:
+                        // a reopen then shows its last frame at once, not a repaint.
+                        let hidden = |page: &Page| Rc::ptr_eq(&page.frame, &frame) && page.hidden;
+                        if frame.borrow().chat && CHAT.with_borrow(|chat| chat.values().any(hidden)) {
+                            return;
+                        }
+                        SCALE.set(scale);
+                        let changed = {
+                            let mut frame = frame.borrow_mut();
+                            let changed = (frame.size, frame.scale) != (size, scale);
+                            (frame.size, frame.scale, frame.laid) = (size, scale, true);
+                            changed
+                        };
+                        // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
+                        if changed && let Some(host) = &host {
+                            resync(host);
+                            // The conversation's page lays out again on a frame of the app's (`pace`).
+                            if frame.borrow().chat {
+                                begin_on(&frame, host);
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+            .when_some(surface_now, |d, buffer| {
+                d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
+            })
+            // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
+            // through the page's: Chromium knows where it is.
+            .when_some(popup, |d, (rect, buffer)| {
+                let (x, y, w, h) = (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(w))
+                        .h(px(h))
+                        .child(surface(buffer).size_full().object_fit(ObjectFit::Fill)),
+                )
+            })
+            .into_any_element()
     }
 
     /// The main run loop's timer that does Chromium's work, made once Chromium started.
@@ -1284,6 +2263,11 @@ mod cef_pages {
     thread_local! {
         /// Each profile's request context (its cookies and storage), made once.
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
+        /// The context of ottospace's own pages, in memory, made once.
+        static LOCAL: RefCell<Option<Live<RequestContext>>> = const { RefCell::new(None) };
+        /// The conversation pages (`chat_page`), by where each is drawn: the shown conversation's,
+        /// opened warm with the flag on, and one for each other conversation pane on show.
+        static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
     }
 
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
@@ -1298,20 +2282,77 @@ mod cef_pages {
             cache_path: path.to_string_lossy().as_ref().into(),
             ..Default::default()
         };
-        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host)))?;
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
         CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
         Some(made)
     }
 
-    fn open(url: &str, profile: Option<&str>) -> Option<Page> {
+    /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
+    /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
+    /// (not through a symlink), and served from memory (`Served`).
+    fn open_local(path: &std::path::Path) -> Option<Page> {
+        let context = local_context()?;
+        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let url = super::local_url(path);
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
+        open_in(&url, Some(context), None, Opened::Local(url.clone()))
+    }
+
+    /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
+    fn open_ours(url: &str, chat: bool) -> Option<Page> {
+        let context = local_context()?;
+        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
+        open_in(url, Some(context), None, opened)
+    }
+
+    /// Our pages' context, made once; None until its network is shut (`Ready` rings then; the caller
+    /// tries again at the next draw).
+    fn local_context() -> Option<RequestContext> {
+        let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
+            Some(made) => made,
+            None => {
+                let settings = RequestContextSettings {
+                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+                    ..Default::default()
+                };
+                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, true)))?;
+                made.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
+                LOCAL.with_borrow_mut(|local| *local = Some(Live::new(Clone::clone(&made))));
+                made
+            }
+        };
+        NETWORK_SHUT.load(std::sync::atomic::Ordering::Relaxed).then_some(context)
+    }
+
+    /// What a page is opened as.
+    enum Opened {
+        /// A web page; `true`: a DevTools pane's, whose links open nothing.
+        Web(bool),
+        /// A page of ours, loading its URL alone.
+        Local(String),
+        /// The conversation's page: a page of ours that speaks to the app.
+        Chat(String),
+    }
+
+    /// A page of `url`; `tools`: a DevTools pane's, whose links open nothing.
+    fn open(url: &str, profile: Option<&str>, tools: bool) -> Option<Page> {
+        // A profile's own context, or no page: never the default one's logins under its name.
+        let context = match profile {
+            Some(name) => Some(context(name)?),
+            None => None,
+        };
+        open_in(url, context, profile, Opened::Web(tools))
+    }
+
+    fn open_in(url: &str, mut context: Option<RequestContext>, profile: Option<&str>, opened: Opened) -> Option<Page> {
         // Quitting: no new page.
         if QUIT.get().is_some() {
             return None;
         }
-        // A profile's own context, or no page: never the default one's logins under its name.
-        let mut context = match profile {
-            Some(name) => Some(context(name)?),
-            None => None,
+        let (tools, local, chat) = match opened {
+            Opened::Web(tools) => (tools, None, false),
+            Opened::Local(url) => (false, Some(url), false),
+            Opened::Chat(url) => (false, Some(url), true),
         };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
@@ -1322,26 +2363,52 @@ mod cef_pages {
             popup: None,
             drag: None,
             went: None,
-            scale: 2.,
+            posted: Vec::new(),
+            painted: None,
+            scale: SCALE.get(),
             surface: None,
+            seq: 0,
+            chat,
+            train: 0,
+            moving: false,
+            begun: None,
+            waiting: None,
+            laid: false,
+            stopped: None,
         }));
-        let window_info =
-            WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: 1, ..Default::default() };
+        // The conversation's page begins a frame when the app says (`pace`): at once after a change,
+        // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            shared_texture_enabled: 1,
+            external_begin_frame_enabled: chat.into(),
+            ..Default::default()
+        };
         let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
-            Lives::new(Host),
-            Shapes::new(painter.clone()),
-            Menus::new(painter),
+            Lives::new(Host, tools, local.is_some()),
+            Shapes::new(painter.clone(), chat),
+            Menus::new(painter.clone()),
             Keys::new(Host),
+            local.clone().map(|url| Local::new(url, !chat, painter)),
         );
+        // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
+        // Unmarked, its renderer would leave WebRTC in: no page instead.
+        let mut ours = match &local {
+            Some(_) => Some(dictionary_value_create()?),
+            None => None,
+        };
+        if ours.as_ref().is_some_and(|ours| ours.set_bool(Some(&crate::web_scheme::OURS.into()), 1) == 0) {
+            return None;
+        }
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
             Some(&url.into()),
             Some(&settings),
-            None,
+            ours.as_mut(),
             // A profile's own; none: the default one (the browser's folder).
             context.as_mut(),
         )?;
@@ -1354,6 +2421,143 @@ mod cef_pages {
             profile,
             tools: None,
             asked: Vec::new(),
+            inspects: None,
+            relay: None,
+            local,
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_report_loads_images_fonts_styles_and_media_alone() {
+            let parts =
+                [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
+            assert!(parts.iter().all(|kind| REPORT_PARTS.contains(kind)));
+            let others = [
+                ResourceType::MAIN_FRAME,
+                ResourceType::SUB_FRAME,
+                ResourceType::SCRIPT,
+                ResourceType::SUB_RESOURCE,
+                ResourceType::OBJECT,
+                ResourceType::WORKER,
+                ResourceType::SHARED_WORKER,
+                ResourceType::PREFETCH,
+                ResourceType::FAVICON,
+                ResourceType::XHR,
+                ResourceType::PING,
+                ResourceType::SERVICE_WORKER,
+                ResourceType::CSP_REPORT,
+                ResourceType::PLUGIN_RESOURCE,
+                ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME,
+                ResourceType::NAVIGATION_PRELOAD_SUB_FRAME,
+            ];
+            assert!(others.iter().all(|kind| !REPORT_PARTS.contains(kind)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_page_loads_its_own_file_and_data_alone() {
+        let path = std::path::Path::new("/Users/me/My Notes/runs/3-1/réport.html");
+        let own = local_url(path);
+        assert_eq!(own, "ottospace://local/Users/me/My%20Notes/runs/3-1/r%C3%A9port.html");
+        assert!(local_allows(&own, &own));
+        assert!(local_allows(&own, &format!("{own}#section")));
+        assert!(local_allows(&own, "data:image/png;base64,AAAA"));
+        for refused in ["https://example.com/x.png", "file:///etc/passwd", &format!("{own}?x=1"), "javascript:1"] {
+            assert!(!local_allows(&own, refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_report_loads_its_parts_over_https_from_public_hosts_alone() {
+        let own = local_url(std::path::Path::new("/r/report.html"));
+        let allowed = [
+            own.as_str(),
+            "data:image/png;base64,AAAA",
+            "https://rust-lang.org/logos/rust-logo-128x128.png",
+            "HTTPS://Example.COM./a.css",
+            "https://cdn.example.com:443/font.woff2",
+            "https://8.8.8.8/x.png",
+            "https://172.32.0.1/x.png",
+            "https://100.128.0.1/x.png",
+            "https://[2606:4700::1111]/x.png",
+            "https://[::ffff:8.8.8.8]/x.png",
+        ];
+        for url in allowed {
+            assert!(report_loads(&own, url, true), "{url}");
+        }
+        // Not a part (a script, fetch, beacon, prefetch, frame): its own file and `data:` alone.
+        for url in &allowed[2..] {
+            assert!(!report_loads(&own, url, false), "{url}");
+        }
+        assert!(report_loads(&own, &own, false) && report_loads(&own, "data:text/css,a{}", false));
+        let refused = [
+            "http://example.com/x.png",
+            "ws://example.com/",
+            "wss://example.com/",
+            "ftp://example.com/x",
+            "file:///etc/passwd",
+            "ottospace://local/r/other.html",
+            "javascript:alert(1)",
+            "blob:https://example.com/1",
+            "https://localhost/x.png",
+            "https://LOCALHOST./x.png",
+            "https://app.localhost/x.png",
+            "https://printer.local/x.png",
+            "https://printer.local./x.png",
+            "https://intranet/x.png",
+            "https://router.home.arpa/x.png",
+            "https://nas.lan/x.png",
+            "https://host.internal/x.png",
+            "https://box.localdomain/x.png",
+            "https://example.com:8443/x.png",
+            "https://example.com:80/x.png",
+            "https://192.0.2.1/x.png",
+            "https://[2002:7f00:1::]/x.png",
+            "https://[2001::1]/x.png",
+            "https://./x.png",
+            "https://127.0.0.1:47886/x.png",
+            "https://127.1/x.png",
+            "https://2130706433/x.png",
+            "https://0x7f.1/x.png",
+            "https://0177.0.0.1/x.png",
+            "https://127.0.0.1./x.png",
+            "https://a@127.0.0.1/x.png",
+            "https://example.com@127.0.0.1/x.png",
+            "https:\\\\127.0.0.1\\x.png",
+            "https://0.0.0.0/x.png",
+            "https://0/x.png",
+            "https://10.1.2.3/x.png",
+            "https://172.16.0.1/x.png",
+            "https://172.31.255.255/x.png",
+            "https://192.168.1.1/x.png",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://100.64.0.1/x.png",
+            "https://100.127.255.255/x.png",
+            "https://224.0.0.1/x.png",
+            "https://255.255.255.255/x.png",
+            "https://[::1]/x.png",
+            "https://[::]/x.png",
+            "https://[0:0:0:0:0:0:0:1]/x.png",
+            "https://[::ffff:127.0.0.1]/x.png",
+            "https://[::ffff:7f00:1]/x.png",
+            "https://[::ffff:192.168.0.1]/x.png",
+            "https://[fc00::1]/x.png",
+            "https://[fd12:3456::1]/x.png",
+            "https://[fe80::1]/x.png",
+            "https://[ff02::1]/x.png",
+            "not a url",
+        ];
+        for url in refused {
+            assert!(!report_loads(&own, url, true), "{url}");
+        }
     }
 }

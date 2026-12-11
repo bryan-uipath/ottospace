@@ -39,8 +39,19 @@ enum Job {
 /// The worker's answers, taken each tick as the system's. `wrote`: the write on was made (its
 /// record kept first), so moves of its windows may turn it off around them.
 enum Answer {
-    Checked { pid: i32, check: u64, already: bool },
-    Filled { pid: i32, filled: bool, wrote: bool },
+    Checked {
+        pid: i32,
+        check: u64,
+        already: bool,
+    },
+    /// `nodes`: its main window's before the write and at the watch's end; `ms`: the watch's length.
+    Filled {
+        pid: i32,
+        filled: bool,
+        wrote: bool,
+        nodes: [usize; 2],
+        ms: u64,
+    },
 }
 
 /// The worker, its queue and its answers; the test run's fixtures and the writes asked for.
@@ -124,7 +135,7 @@ fn run(job: Job, next: &dyn Fn() -> bool, unwritten: &Mutex<HashSet<i32>>) -> Op
             Some(Answer::Checked { pid, check, already: mac::already(pid, attribute, full_nodes, count) })
         }
         Job::Write { pid, on: true, fixture: Some(fixture), .. } => {
-            Some(Answer::Filled { pid, filled: fixture.filled, wrote: true })
+            Some(Answer::Filled { pid, filled: fixture.filled, wrote: true, nodes: [0, 0], ms: 0 })
         }
         Job::Write { fixture: Some(_), .. } => None,
         Job::Write { pid, attribute, on: true, settle_ms, fixture: None } => {
@@ -133,22 +144,25 @@ fn run(job: Job, next: &dyn Fn() -> bool, unwritten: &Mutex<HashSet<i32>>) -> Op
                 if let Ok(mut unwritten) = unwritten.lock() {
                     unwritten.insert(pid);
                 }
-                return Some(Answer::Filled { pid, filled: false, wrote: false });
+                return Some(Answer::Filled { pid, filled: false, wrote: false, nodes: [before, before], ms: 0 });
             }
+            let started = std::time::Instant::now();
             let _ = mac::write(pid, attribute, true);
             // Watched in short steps: a quit or the next job ends the wait.
-            let mut filled = false;
+            let (mut filled, mut now) = (false, before);
             for _ in 0..settle_ms.div_ceil(250).max(1) {
                 if next() {
                     break;
                 }
-                if mac::nodes(pid).is_some_and(|(now, _)| ax_mode::filled(before, now)) {
+                now = mac::nodes(pid).map_or(now, |(count, _)| count);
+                if ax_mode::filled(before, now) {
                     filled = true;
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            Some(Answer::Filled { pid, filled, wrote: true })
+            let ms = started.elapsed().as_millis() as u64;
+            Some(Answer::Filled { pid, filled, wrote: true, nodes: [before, now], ms })
         }
         Job::Write { pid, attribute, on: false, fixture: None, .. } => {
             write_off(pid, attribute, unwritten);
@@ -254,11 +268,18 @@ impl Workspace {
         self.ax_modes.send(Job::Check { pid, check, attribute, full_nodes, count, fixture });
     }
 
-    /// The accessibility writes among `effects` (from outside `dispatch`: a flag turned off).
+    /// The accessibility checks and writes among `effects` (from outside `dispatch`: a flag turned
+    /// on or off).
     pub(crate) fn ax_mode_effects(&mut self, effects: &[Effect]) {
         for effect in effects {
-            if let Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } = effect {
-                self.ax_mode_write(*pid, *attribute, *on, *settle_ms, *animates_moves);
+            match *effect {
+                Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
+                    self.ax_mode_write(pid, attribute, on, settle_ms, animates_moves)
+                }
+                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
+                    self.ax_mode_check(pid, check, attribute, full_nodes, count)
+                }
+                _ => {}
             }
         }
     }
@@ -297,7 +318,13 @@ impl Workspace {
         while let Ok(answer) = self.ax_modes.answers.try_recv() {
             let action = match answer {
                 Answer::Checked { pid, check, already } => Action::AxModeChecked { pid, check, already },
-                Answer::Filled { pid, filled, wrote } => {
+                Answer::Filled { pid, filled, wrote, nodes: [before, after], ms } => {
+                    // Only a write made was watched.
+                    if wrote {
+                        let fields =
+                            serde_json::json!({ "filled": filled, "before": before, "after": after, "ms": ms });
+                        crate::event_log::event("ax_mode_fill", fields);
+                    }
                     // Made and recorded: from now its moves bracket it, if asked and still on.
                     if let Some(attribute) = self.ax_modes.moves_asked.get(&pid).copied().filter(|_| wrote) {
                         self.set_ax_moves(pid, Some(attribute));
@@ -306,7 +333,8 @@ impl Workspace {
                 }
             };
             self.dispatch(action, Origin::System, window, cx);
-            cx.notify();
+            // Comment mode's panel says whether the app builds.
+            self.comment_drawn(cx);
         }
     }
 
@@ -340,6 +368,12 @@ impl Workspace {
         let frameworks = vec![ax_mode::ELECTRON_FRAMEWORK.to_string()];
         self.dispatch(Action::AxFacts { pane, pid, frameworks }, Origin::System, window, cx);
         Ok(serde_json::json!({ "ok": true, "pid": pid }))
+    }
+
+    /// A test run's made-up process `pid` (`comment_fixture`): its mode off, its tree filling
+    /// after the write; nothing is written to it.
+    pub(crate) fn ax_mode_fake(&mut self, pid: i32) {
+        self.ax_modes.fixtures.insert(pid, Fixture { already: false, filled: true });
     }
 
     /// The accessibility icon in an app pane's header, while its app's mode is on: ottospace's

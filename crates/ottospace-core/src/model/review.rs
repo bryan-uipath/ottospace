@@ -1,11 +1,10 @@
-//! The review list pane in the model (`Kind::Review { root }`, `review` flag): a checkout's
+//! The review list pane in the model (`Kind::Review { root }`): a checkout's
 //! change from its base, in reading order (`crate::review`), its keys, clicks and ticks. The
 //! shell reads the change asked (`Model::changes_asked`) and opens each file's diff from the same base;
 //! never a path in the state.
 
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::review::{Base, File, Listing, Pick, Review, bases};
 
@@ -64,8 +63,12 @@ impl Model {
         files: Option<Vec<File>>,
         cut: bool,
     ) {
-        let Some(change) = self.changes.get_mut(&root).filter(|change| change.asked == asked) else { return };
         let base = base.filter(|base| asked.contains(base));
+        // The Changes section's own read, from the base the user picked.
+        let own = self.changes_bar.own.as_mut().filter(|own| own.asked == asked);
+        let own = own.filter(|_| self.changes_bar.root.as_deref() == Some(root.as_str()));
+        let shared = self.changes.get_mut(&root).filter(|change| change.asked == asked);
+        let Some(change) = own.or(shared) else { return };
         let listing = match (base, files) {
             (None, _) => Listing::NoBase,
             (Some(_), None) => Listing::Unread,
@@ -158,24 +161,27 @@ impl Model {
     /// Each change asked, by its checkout, with its bases and its ask's number: the shell reads one
     /// again when the number moves.
     pub fn changes_asked(&self) -> Vec<(&str, &[String], u64)> {
-        self.changes.iter().map(|(root, change)| (root.as_str(), change.asked.as_slice(), change.asking)).collect()
+        let own = self.changes_bar.root.as_deref().zip(self.changes_bar.own.as_deref());
+        let all = self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(own);
+        all.map(|(root, change)| (root, change.asked.as_slice(), change.asking)).collect()
     }
 
-    /// The checkouts whose change is wanted: each review list's, and with the code city each
-    /// city's on show (its changes layer). Only while the flag is on and Repos lists it.
+    /// The checkouts whose change is wanted: each review list's, with the code city each city's on
+    /// show (its changes layer), and the Changes section's. Only while Repos lists it.
     fn changes_wanted(&self) -> Vec<String> {
-        if !self.features.on(Feature::Review) {
-            return Vec::new();
-        }
         let lists = self.panes.iter().filter_map(|pane| match &pane.kind {
             Kind::Review { root } => Some(root.clone()),
             _ => None,
         });
-        let city = self.features.on(Feature::CodeCity);
-        let places = (self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab))).filter(|_| city);
+        let places = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
         let cities = places.filter_map(|at| self.empty_folder(at).map(String::from)).collect::<Vec<_>>();
-        let mut wanted: Vec<String> =
-            lists.chain(cities).filter(|root| crate::viewer::sound(root) && self.repo_listed(root)).collect();
+        // The Changes section's checkout: its branch group and the rail's count.
+        let section = self.changes_root().filter(|_| self.features.on(crate::features::Feature::Changes));
+        let mut wanted: Vec<String> = lists
+            .chain(cities)
+            .chain(section.map(String::from))
+            .filter(|root| crate::viewer::sound(root) && self.repo_listed(root))
+            .collect();
         wanted.sort();
         wanted.dedup();
         wanted
@@ -186,6 +192,7 @@ impl Model {
     /// (`Model::changes_asked`); one review for each review
     /// pane, holding its checkout's change, its cursor on a file of it.
     pub(super) fn settle_reviews(&mut self) {
+        self.settle_changes_base();
         let wanted = self.changes_wanted();
         self.changes.retain(|root, _| wanted.contains(root));
         for root in wanted {
@@ -213,7 +220,7 @@ impl Model {
         for (id, root) in panes {
             let focused = self.focused == Some(id);
             let review = self.reviews.entry(id).or_default();
-            // None read (its checkout off Repos, the flag off): one unlisted, kept as it is.
+            // None read (its checkout off Repos): one unlisted, kept as it is.
             let change = match self.changes.get(&root) {
                 Some(change) => change.clone(),
                 None if review.change.listing == Listing::Unlisted => review.change.clone(),
@@ -293,13 +300,6 @@ mod tests {
         let mut home = Model::default();
         let said = home.update(Action::ReviewOpen { root: None });
         assert_eq!((said, home.panes.len()), (vec![Effect::Notice { text: NO_CHECKOUT.into() }], 0));
-        // Off: nothing.
-        let mut off = Model::default();
-        off.update(Action::SetFeatures { features: crate::features::Features::default() });
-        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: None, worktrees: vec![] };
-        off.update(Action::SetRepos { repos: vec![repo] });
-        off.update(Action::ReviewOpen { root: Some(ROOT.into()) });
-        assert!(off.panes.is_empty());
     }
 
     /// ↓ skips the heading, ↵ ticks the file and opens its diff from the list's base beside,
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(m.review(id).map(|r| r.change.listing.clone()), Some(Listing::NoBase));
     }
 
-    /// Ticks stay while the checkout's change is away a while (the flag off and on) and while it
+    /// Ticks stay while the checkout's change is away a while (off Repos and back) and while it
     /// is read again; a new answer keeps only those of files still in it.
     #[test]
     fn ticks_outlive_a_read_again_and_follow_its_answer() {
@@ -402,8 +402,9 @@ mod tests {
         m.update(Action::ReviewKey { key: "enter".into() });
         let ticks = |m: &Model| m.review(id).map(|r| r.read.len());
         assert_eq!(ticks(&m), Some(2));
-        m.update(Action::SetFeatures { features: crate::features::Features::default() });
-        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![] });
+        m.update(Action::SetRepos { repos: vec![repo] });
         assert_eq!(ticks(&m), Some(2), "kept while it is read again");
         let (asked, at) = m.changes_asked().first().map(|(_, b, n)| (b.to_vec(), *n)).unwrap_or_default();
         assert!(at > 1, "asked under a new number");

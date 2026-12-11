@@ -50,7 +50,40 @@ pub struct PathFound {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Names {
     pub agents: Vec<String>,
-    pub skills: Vec<String>,
+    pub skills: Vec<SkillName>,
+}
+
+/// A skill read, with its folders' group: which runners load it (`skills::loads`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkillName {
+    pub name: String,
+    pub runner: crate::skills::Group,
+}
+
+/// A test's skill: Claude's, the default runner's.
+#[cfg(test)]
+impl From<&str> for SkillName {
+    fn from(name: &str) -> Self {
+        SkillName { name: name.to_string(), runner: crate::skills::Group::Claude }
+    }
+}
+
+impl Names {
+    /// These names, with only the skills `runner` loads, each once.
+    pub fn loaded(&self, runner: Option<crate::runner::RunnerId>) -> Names {
+        let mut skills: Vec<SkillName> = Vec::new();
+        for skill in &self.skills {
+            if crate::skills::loads(runner, skill.runner) && !skills.iter().any(|seen| seen.name == skill.name) {
+                skills.push(skill.clone());
+            }
+        }
+        Names { agents: self.agents.clone(), skills }
+    }
+
+    /// The skill `typed` names, as spelled where it was read.
+    pub fn skill(&self, typed: &str) -> Option<&String> {
+        self.skills.iter().map(|skill| &skill.name).find(|name| name.eq_ignore_ascii_case(typed))
+    }
 }
 
 /// What the shell last read for a line. The core reads no disk: a tag counts only if its name
@@ -337,7 +370,7 @@ fn knows<'a>(
             && match mark {
                 '>' => repo(name),
                 '@' => agent(&known.names, name).is_some(),
-                '$' => spelled(&known.names.skills, name).is_some(),
+                '$' => known.names.skill(name).is_some(),
                 '^' => pointed(name),
                 _ => known.paths.iter().any(|path| path.typed == name),
             }
@@ -351,7 +384,7 @@ pub fn read(line: &str, repo: impl Fn(&str) -> bool, pointed: impl Fn(&str) -> b
     let mut draft = parse(line, knows(repo, pointed, known));
     draft.agent = draft.agent.and_then(|typed| agent(&known.names, &typed));
     let mut skills: Vec<String> = Vec::new();
-    for skill in draft.skills.iter().filter_map(|typed| spelled(&known.names.skills, typed)) {
+    for skill in draft.skills.iter().filter_map(|typed| known.names.skill(typed)) {
         if !skills.contains(skill) {
             skills.push(skill.clone());
         }
@@ -380,7 +413,7 @@ pub fn read_body_start(
 /// outright (the socket's `task_add`): such a task is refused, as `task_new` leaves the word in the title.
 pub fn unknown<'a>(names: &Names, agent: Option<&'a str>, skills: &'a [String]) -> Option<&'a str> {
     let agent = agent.filter(|typed| self::agent(names, typed).is_none());
-    agent.or_else(|| skills.iter().map(String::as_str).find(|skill| spelled(&names.skills, skill).is_none()))
+    agent.or_else(|| skills.iter().map(String::as_str).find(|skill| names.skill(skill).is_none()))
 }
 
 /// The tag being typed at the end of the line, as (mark, what is typed of the name).
@@ -641,7 +674,7 @@ mod tests {
         let found = |typed: &str, resolved: &str| PathFound { typed: typed.into(), resolved: resolved.into() };
         let long = format!("/{}", "x".repeat(MAX_TAG));
         let known = Known {
-            names: Names { agents: names(&["claude", "codex"]), skills: names(&["code-review", "deploy"]) },
+            names: Names { agents: names(&["claude", "codex"]), skills: vec!["code-review".into(), "deploy".into()] },
             paths: vec![found("/src/export", "/code/app/src/export"), found(&long, &long)],
             entries: Vec::new(),
         };
@@ -815,7 +848,7 @@ mod tests {
         check(anew == draft, format!("{draft:?} written as {again:?} reads as {anew:?}"))?;
         // `read` finds no tag `parse` would not, and never panics on what it is told is known.
         let lists = Known {
-            names: Names { agents: names.to_vec(), skills: names.to_vec() },
+            names: Names { agents: names.to_vec(), skills: names.iter().map(|name| name.as_str().into()).collect() },
             paths: names.iter().map(|name| PathFound { typed: name.clone(), resolved: format!("/r{name}") }).collect(),
             entries: Vec::new(),
         };

@@ -34,15 +34,28 @@ impl Workspace {
     /// transcript, the new-task box, the conversation or a brief. Nothing: the drawer is collapsed,
     /// the rail alone. With the width drawn, and the body to draw over the panes as an overlay.
     pub(crate) fn render_right(&self, width: f32, cx: &mut Context<Self>) -> (AnyElement, f32, Option<AnyElement>) {
-        let body = self.drawer_body((width - WIDTH).max(0.), cx);
+        let body = self.drawer_body((width - self.drawer_rail_width()).max(0.), cx);
+        // With tabs in panes no rail: the body alone, over the panes.
+        if self.model.tools_left() {
+            return (div().into_any_element(), 0., body);
+        }
         // The rail alone in its place, the body drawn over the panes.
         (div().flex_none().h_full().flex().child(self.drawer_rail(cx)).into_any_element(), WIDTH, body)
     }
 
     /// What the core says is in the drawer's place, `inner` wide: none while it is collapsed.
     pub(crate) fn drawer_body(&self, inner: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let body = self.render_inspector(inner, cx).or_else(|| self.render_draft(cx));
-        body.or_else(|| self.render_listen_view(inner, cx)).or_else(|| self.render_drawer(inner, cx))
+        // In its pane with tabs in panes (`Kind::Inspector`), not here.
+        let inspector = (!self.model.tools_left()).then(|| self.render_inspector(inner, cx)).flatten();
+        let body = inspector.or_else(|| self.render_draft(cx));
+        // Over the left rail, the transcript is not the drawer's (`overlays_drawn`).
+        let listen = |cx: &mut Context<Self>| (!self.model.tools_left()).then(|| self.render_listen_view(inner, cx))?;
+        body.or_else(|| listen(cx)).or_else(|| self.render_drawer(inner, cx))
+    }
+
+    /// The drawer rail's width: none with tabs in panes.
+    pub(crate) fn drawer_rail_width(&self) -> f32 {
+        if self.model.tools_left() { 0. } else { WIDTH }
     }
 
     /// The column: the tasks and + scroll; at the foot a divider, then the transcript, always in view.
@@ -79,7 +92,7 @@ impl Workspace {
         // The item the keys or the selection moved to, scrolled into view once: a wheel may move it out again.
         // A space's own: drawn anew, or another space's, it starts at the top.
         // Keyed and selected apart: the keys entering the rail on the selected item scroll to it too.
-        let key = (self.model.shown_space().clone(), keyed, selected);
+        let key = (self.model.space().clone(), keyed, selected);
         let (frame, last) = self.rail_scrolled.replace((self.renders, Some(key.clone())));
         let anew = frame + 1 != self.renders;
         if anew || last.as_ref().map(|(space, ..)| space) != Some(&key.0) {
@@ -168,22 +181,13 @@ impl Workspace {
                 let recording = status == Some(Status::On);
                 let colour = if status.is_some() { theme::PRIMARY } else { theme::MUTED };
                 let wave = svg().path("icons/waveform.svg").size(px(20.)).text_color(rgb(colour));
-                let dot = div()
-                    .absolute()
-                    .top(px(3.))
-                    .right(px(3.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(rgb(theme::RECORDING))
-                    .border_1()
-                    .border_color(rgb(theme::BACKGROUND));
                 let face = div()
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(wave)
-                    .when(recording, |d| d.child(dot));
+                    .when(recording, |d| d.child(recording_dot()));
                 let tip = match status {
                     None => "Transcript: not listening",
                     Some(Status::On) => "Transcript: recording",
@@ -221,6 +225,39 @@ impl Workspace {
             .child(self.controls.mark(control(item)))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_click(item, window, cx)))
+    }
+
+    /// The left rail's foot, under a divider: the tool sections (`tools`), then with tabs in panes
+    /// the transcript, its face as the drawer rail's was; a click shows it over the panes, again
+    /// hides it (`tools_left`).
+    pub(crate) fn rail_tools(&self, tools: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
+        // Folded, the transcript is in the …'s list (`rail_folded`).
+        let transcript = (self.model.rail_transcript() && !self.model.rail_folded())
+            .then(|| self.rail_face(RailItem::Transcript))
+            .flatten()
+            .map(|(face, tip)| {
+                let shown = self.model.transcript_left();
+                let accent = shown.then_some(theme::PRIMARY);
+                ui::rail_cell("rail-transcript", ui::Side::Left, accent, ui::State::Rest)
+                    .child(face)
+                    .child(self.controls.mark("rail:transcript"))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                    .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx)))
+            });
+        let line = div().w(px(20.)).h(px(1.)).bg(rgb(theme::BORDER));
+        let divider = div().flex_none().w_full().py(px(8.)).flex().justify_center().border_r_1();
+        let divider = divider.border_color(rgb(theme::BORDER)).child(line);
+        div().flex_none().flex().flex_col().child(divider).children(tools).children(transcript)
+    }
+
+    /// The left rail's transcript, clicked or its sneak label: shown, or hidden again.
+    pub(crate) fn rail_transcript(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let show = Action::ListenShow { on: !self.model.listen.shown };
+        if let Some(why) = self.model.refusal(&show, self.input) {
+            self.error = Some(why.into());
+            return cx.notify();
+        }
+        self.dispatch(show, self.input, window, cx);
     }
 
     /// A click on an item, or its sneak label: shown, as whoever acts (a client's is refused).
@@ -277,4 +314,18 @@ impl Workspace {
 /// A stretch of the rail with its line toward the drawer, centred: under the cells, the divider, the foot.
 fn edged() -> Div {
     div().flex_none().w_full().flex().flex_col().items_center().border_l_1().border_color(rgb(theme::BORDER))
+}
+
+/// The red dot at a cell's corner while the transcript records: the transcript's, or the left
+/// rail's … with it folded.
+pub(crate) fn recording_dot() -> Div {
+    div()
+        .absolute()
+        .top(px(3.))
+        .right(px(3.))
+        .size(px(7.))
+        .rounded_full()
+        .bg(rgb(theme::RECORDING))
+        .border_1()
+        .border_color(rgb(theme::BACKGROUND))
 }

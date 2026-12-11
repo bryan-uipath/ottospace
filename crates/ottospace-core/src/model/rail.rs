@@ -21,7 +21,7 @@ pub enum Folded {
     Transcript,
     /// The new-task box: the user's line, put aside, or a fresh start's (`Model::welcome`).
     Box,
-    /// A conversation, a brief or the inspector.
+    /// A conversation or the inspector.
     Rest,
 }
 
@@ -58,11 +58,20 @@ impl Model {
     /// running, later, on hold; done ones left out but the one in front), then the transcript
     /// while it can be had (`listen_item`).
     pub fn rail(&self) -> Vec<RailItem> {
-        self.rail_of(self.shown_space())
+        self.rail_of(self.space())
     }
 
-    /// The rail of space `of`: a tab out's window draws its own.
+    /// The rail of space `of`. With tabs in panes there is none: tasks are panes, the transcript
+    /// is at the left rail's foot (`transcript_left`).
     pub fn rail_of(&self, of: &Owner) -> Vec<RailItem> {
+        if self.tools_left() {
+            return Vec::new();
+        }
+        self.rail_items_of(of)
+    }
+
+    /// What the rail holds, drawn or not: ⌘⇧R and ⌘⌥] / ⌘⌥[ pick from it with tabs in panes too.
+    fn rail_items_of(&self, of: &Owner) -> Vec<RailItem> {
         let front = self.front(of);
         let done = |id: &TaskId| self.tasks.get(*id).is_some_and(|task| task.state == State::Done);
         let shown = |id: &TaskId| (Some(*id) == front || !done(id)) && !self.put_away(*id);
@@ -74,21 +83,35 @@ impl Model {
     /// The item the drawer shows, while there is a rail: the transcript while it is shown, else
     /// the task in front.
     pub fn rail_selected(&self) -> Option<RailItem> {
-        let rail = self.rail();
+        let rail = self.rail_items_of(self.space());
         let shown = match self.listen.shown {
             true => Some(RailItem::Transcript),
-            false => self.front(self.shown_space()).map(|id| RailItem::Task { id }),
+            false => self.front(self.space()).map(|id| RailItem::Task { id }),
         };
         shown.filter(|item| rail.contains(item))
     }
 
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
-    /// conversation, the new-task box, a brief, a capture's draft nor the inspector.
+    /// conversation, the new-task box, a capture's draft nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
+        // A conversation in its pane, the transcript over the left rail (`pane_tabs`): not in the drawer.
+        let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
+        let listen = self.listen.shown && !self.transcript_left();
         let boxed = self.compose.is_some() || self.welcome_shown();
-        let elsewhere = self.inspector.is_some() || self.bar_draft().is_some() || self.brief.is_some();
-        !(self.listen.shown || talk || boxed || elsewhere)
+        // The inspector in its pane (`tools_left`): not in the drawer.
+        let elsewhere = (self.inspector.is_some() && !self.tools_left()) || self.bar_draft().is_some();
+        !(listen || talk || boxed || elsewhere)
+    }
+
+    /// With tabs in panes the transcript is a tool of the left rail, drawn over the panes from it
+    /// as a section is: one or the other.
+    pub fn tools_left(&self) -> bool {
+        self.features.on(crate::features::Feature::PaneTabs)
+    }
+
+    /// The transcript is shown over the panes from the left rail (`tools_left`).
+    pub fn transcript_left(&self) -> bool {
+        self.tools_left() && self.listen.shown
     }
 
     /// The selected item while the drawer's place shows it: not while collapsed, nor while the
@@ -110,8 +133,9 @@ impl Model {
     }
 
     /// The fresh start's new-task box is in the drawer: nothing is open yet and the user did not collapse it.
+    /// Tabs in panes: no drawer, so none.
     pub fn welcome_shown(&self) -> bool {
-        self.welcome() && self.folded.is_none()
+        self.welcome() && self.folded.is_none() && !self.tools_left()
     }
 
     /// The user's choice of an item: the drawer shows it, open. The transcript is shown here,
@@ -119,10 +143,13 @@ impl Model {
     /// The inspector closes and the new-task box's line is kept: they were in its place. A
     /// capture's draft stays until kept or discarded. An item not on the rail: nothing.
     pub(super) fn rail_select(&mut self, item: RailItem, effects: &mut Vec<Effect>) {
-        if !self.rail().contains(&item) {
+        if !self.rail_items_of(self.space()).contains(&item) {
             return;
         }
-        self.inspector = None;
+        // In a pane (`pane_tabs`) the inspector was in no item's place.
+        if !self.tools_left() {
+            self.inspector = None;
+        }
         if self.compose_host() == Some(super::Host::Drawer) {
             self.put_compose_aside();
         }
@@ -145,7 +172,7 @@ impl Model {
     /// The next (positive) or previous item of the rail, from the one selected. It wraps. None
     /// selected (a session's space: no task in front): from the top, or the foot.
     pub(super) fn rail_cycle(&mut self, delta: i32, effects: &mut Vec<Effect>) {
-        let rail = self.rail();
+        let rail = self.rail_items_of(self.space());
         let from = match self.rail_selected().and_then(|item| rail.iter().position(|it| *it == item)) {
             Some(at) => at as i64,
             // Just above the top, or on it: a step lands on the first, or wraps to the last.
@@ -201,6 +228,39 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_in_panes_no_right_rail_and_the_transcript_and_a_section_take_turns_over_the_left() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::ListenFixture.sent_by(Origin::System));
+        assert_eq!((m.rail(), m.tools_left()), (vec![], true));
+        m.update(Action::ListenShow { on: true });
+        assert!(m.transcript_left() && m.sidebar.is_none());
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        m.update(Action::ListenShow { on: true });
+        assert_eq!((m.sidebar, m.listen.shown), (None, true));
+        m.update(Action::OverlayDismiss);
+        assert!(!m.listen.shown);
+        // Pinned, still one at a time.
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(Action::ListenShow { on: true });
+        assert_eq!((m.sidebar, m.listen.shown, m.sidebar_pinned), (None, true, true));
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        m.update(Action::SidebarPin);
+        m.update(Action::CloseSidebar);
+        // ⌘⇧R and ⌘⌥] keep their meaning without the rail drawn: the transcript, the next task.
+        m.talk = None;
+        m.update(Action::TalkToggle);
+        assert!(m.transcript_left());
+        m.update(Action::TalkCycle { delta: 1 });
+        assert_eq!((m.listen.shown, m.rail_selected()), (false, Some(task(1))));
+    }
+
+    #[test]
     fn the_rail_is_the_tasks_by_urgency_then_the_transcript_always() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -220,9 +280,6 @@ mod tests {
         assert_eq!((m.rail(), m.rail_selected()), (vec![task(1), RailItem::Transcript], Some(RailItem::Transcript)));
         m.update(Action::ListenStop { at: 2_000 });
         assert_eq!((m.rail(), m.rail_selected()), (vec![task(1), RailItem::Transcript], Some(RailItem::Transcript)));
-        // The flag off: the transcript goes, and the drawer leaves it.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
-        assert_eq!((m.rail(), m.listen.shown), (vec![task(1)], false));
         // Tasks by urgency: needs you, running, then the rest; done ones go, but the one in front.
         let mut m = three();
         set(&mut m, 1, State::Captured);
@@ -339,11 +396,6 @@ mod tests {
             (m.rail_shown(), m.compose_kept.as_ref().map(|kept| kept.line.text())),
             (Some(task(1)), Some("later"))
         );
-        // Over its brief: the click leaves the drawer open.
-        m.tasks.list.iter_mut().for_each(|task| task.materials = vec!["shot.png".into()]);
-        m.update(Action::BriefShow { id: 1 });
-        m.update(Action::RailSelect { item: task(1) });
-        assert!(!m.drawer_collapsed());
     }
 
     /// The owner: reopening shows what was collapsed. The transcript collapsed beside a
@@ -439,8 +491,7 @@ mod tests {
         assert_eq!((m.compose.is_none(), m.rail_selected()), (true, Some(RailItem::Transcript)));
         assert!(m.compose_kept.as_ref().is_some_and(|kept| kept.line.text() == "later"));
         // Review: ⌘⇧R collapses the drawer whatever is in its place (the box, typed in, keeps it), and lifts nothing.
-        m.tasks.list.iter_mut().for_each(|task| task.materials = vec!["shot.png".into()]);
-        for open in [Action::InspectorOpen { pane: 1, app: "Notes".into() }, Action::BriefShow { id: 1 }] {
+        for open in [Action::InspectorOpen { pane: 1, app: "Notes".into() }] {
             m.update(Action::RailSelect { item: task(1) });
             m.update(Action::TalkToggle);
             m.update(open.clone());
@@ -472,9 +523,10 @@ mod tests {
         m.update(Action::CloseSidebar);
         assert_eq!(m.sidebar_toggled(), Section::Tasks);
         // A section no longer on the rail: its first.
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() });
+        m.update(Action::ToggleSection { section: Section::Routines });
         m.update(Action::CloseSidebar);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Marks, false) });
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::Routines, false) });
         assert_eq!(m.sidebar_toggled(), Section::Repos);
     }
 
@@ -554,13 +606,6 @@ mod tests {
         assert_eq!(m.focus_target(), Target::Inspector);
         m.update(Action::FocusDir { dir: Dir::Right });
         assert!(matches!(m.focus_target(), Target::DrawerRail(_)), "{:?}", m.focus_target());
-        m.update(Action::InspectorClose);
-        m.update(Action::Focus { pane: 1 });
-        // Its item gone (the flag off, the transcript with it): the keys leave it.
-        m.update(Action::RailSelect { item: RailItem::Transcript });
-        m.update(Action::FocusDir { dir: Dir::Right });
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Transcripts, false) });
-        assert_ne!(m.focus_target(), Target::DrawerRail(RailItem::Transcript));
     }
 
     /// Review: a conversation whose agent does not run takes no keys, so → past the panes went

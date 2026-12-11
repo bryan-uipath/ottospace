@@ -1,0 +1,21 @@
+# Routines' incident keys (`routines` flag): two runs of a made-up routine whose stand-in agent
+# writes the same `critical` verdict and key. Tasks lists one alert, the earlier run done.
+{"env":{"OTTOSPACE_FEATURES":"routines","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.state","is":"needs_you"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"click":"routine-stop:0"}
+{"settle":500}
+{"click":"routine-run:0"}
+{"until":"state.tasks.list","len":2}
+{"until":"routines_bar.rows.0.run.level","is":"critical"}
+{"settle":500}
+{"section":"tasks"}
+{"settle":800}
+{"shot":"tasks"}

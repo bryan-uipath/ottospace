@@ -353,14 +353,32 @@ impl Boxes {
     }
 }
 
+/// Why the GPU did not open: its stage (`adapter`, `device`, `panic`, `test`), wgpu's words, and
+/// the adapter found, if one was.
+#[derive(Debug)]
+pub(crate) struct NoGpu {
+    pub(crate) stage: &'static str,
+    pub(crate) error: String,
+    pub(crate) adapter: Option<wgpu::AdapterInfo>,
+}
+
+impl std::fmt::Display for NoGpu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.stage {
+            "adapter" | "device" => write!(f, "no {}: {}", self.stage, self.error),
+            _ => f.write_str(&self.error),
+        }
+    }
+}
+
 impl Gpu {
     /// The platform's GPU, or why there is none.
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, NoGpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .map_err(|e| format!("no adapter: {e}"))?;
+            .map_err(|e| NoGpu { stage: "adapter", error: e.to_string(), adapter: None })?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .map_err(|e| format!("no device: {e}"))?;
+            .map_err(|e| NoGpu { stage: "device", error: e.to_string(), adapter: Some(adapter.get_info()) })?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("city"),
             source: wgpu::ShaderSource::Wgsl(
@@ -578,6 +596,11 @@ impl Gpu {
         }
         text.glyphs.forget();
         (under, (data.len() / city_text::QUAD) as u32 - under)
+    }
+
+    /// Calls `lost` when the device is lost: a driver's reset, or its own drop (`Destroyed`).
+    pub(crate) fn on_lost(&self, lost: impl Fn(wgpu::DeviceLostReason, String) + Send + 'static) {
+        self.device.set_device_lost_callback(lost);
     }
 
     /// One draw of a one-box city at 16×16, its picture dropped: the first picture shown pays no

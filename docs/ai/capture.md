@@ -34,8 +34,8 @@ agent with the brief (see Next).
    terminal"), so key, circle, ↵, ↵ is enough. Never by the app's, the window's or the
    directory's name: a title is the ask, and the brief says "(no title typed)" for it. × or
    Esc cancels; with captures it asks first (↵ discards, Esc keeps). ⌘Q asks too.
-7. The task has a **brief**. Its row says "2 materials"; opening the task shows the brief in the
-   right bar. A terminal opened in a task's tab has `OTTOSPACE_TASK`, and
+7. The task has a **brief**. Its row says "2 materials". A terminal opened in a task's tab has
+   `OTTOSPACE_TASK`, and
    `{"cmd":"task_brief"}` returns the brief.
 
 ## From the box: ✎
@@ -208,7 +208,6 @@ brief has a largest size (a unit test builds it), and `brief.json` is not read b
 | The picture's size | The bar opens first; the pane is frozen at the size it has beside it |
 | No title | The task is "Capture from an app" or "Capture from a terminal": fixed words, nothing captured |
 | Apps that expose no text | The picture is the material; no accessibility mode is switched on, and no OCR for now |
-| Opening a task with captures | Its brief shows in the right bar, read-only: how to fetch it, each annotated picture, the text of `brief.md` |
 
 ## Next
 

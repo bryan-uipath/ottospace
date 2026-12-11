@@ -3,14 +3,13 @@
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
-use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
 impl Model {
     /// After every step: every app pane has a grant, for every task. Its level is the one the
     /// user picked for it (on the robot, or kept from a run before once the same app's window
-    /// fills it), else the default; Off while the flag is off. A closed or emptied pane forgets it.
+    /// fills it), else the default. A closed or emptied pane forgets it.
     pub(super) fn settle_agent(&mut self) {
         let apps: Vec<PaneId> = self
             .tab_panes()
@@ -37,14 +36,7 @@ impl Model {
         self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
-        // The flag off hides the robot and grants nothing; the picks are kept.
-        let on = self.features.on(Feature::AgentMode);
-        if !on {
-            self.agent.menu = None;
-        }
-        let level = |pane: &PaneId| {
-            if on { self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default) } else { Level::Off }
-        };
+        let level = |pane: &PaneId| self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
         self.agent.panes = apps.iter().map(|pane| (*pane, Grant { level: level(pane) })).collect();
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
@@ -78,23 +70,15 @@ impl Model {
         }
     }
 
-    /// A tab mark of `pane`'s tab keeps the level the user has picked for it now. Its pane by
-    /// place, while the tab has as many as the mark and the pane there records the same app (a
-    /// swap since leaves the mark as it was). Marks off: they stay as stored (seed 7205).
+    /// A tab mark of `pane`'s tab keeps the level the user has picked for it now, on the record
+    /// `pane` is (`Mark::panes`, a swap since too), while it records the same app.
     fn mark_level(&mut self, pane: PaneId) {
-        if !self.features.on(Feature::Marks) {
-            return;
-        }
-        let Some(at) = self.tabs.iter().position(|tab| Some(tab.id) == self.tab_of(pane)) else { return };
-        let (tab, leaves) = (self.tabs[at].id, self.tab_panes().swap_remove(at));
-        let Some(place) = leaves.iter().position(|id| *id == pane) else { return };
+        let Some(tab) = self.tab_of(pane) else { return };
         let Some(live) = self.pane(pane).map(|open| open.kind.clone()) else { return };
         let kept = self.agent.kept(pane).and_then(|kept| serde_json::to_value(kept).ok());
-        for record in self.marks.tab_records(tab) {
-            if record.panes.len() != leaves.len() {
-                continue;
-            }
-            let Some(kept_pane) = record.panes.get_mut(place) else { continue };
+        for (panes, record) in self.marks.tab_records(tab) {
+            let Some(id) = panes.iter().find(|(_, now)| *now == pane).map(|(id, _)| *id) else { continue };
+            let Some(kept_pane) = record.panes.iter_mut().find(|recorded| recorded.id == id) else { continue };
             if matches!(kept_pane.kind, crate::marks::RecordKind::App { .. }) && kept_pane.kind.is(&live) {
                 match &kept {
                     Some(kept) => drop(kept_pane.extra.insert(agent_mode::KEY.into(), kept.clone())),
@@ -104,17 +88,44 @@ impl Model {
         }
     }
 
-    /// The panes `panes` rebuilt from `record` (in `shown` order): each empty or slot pane whose record
-    /// keeps a level waits for its window, to take it (`settle_agent`).
-    pub(crate) fn wait_for_kept(&mut self, panes: &[PaneId], record: &crate::marks::TabRecord) {
-        for (pane, kept) in panes.iter().zip(record.shown()) {
-            let picked = kept.extra.get(agent_mode::KEY).cloned();
-            let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
-            if let (Some(picked), crate::marks::RecordKind::App { bundle, name, .. }) = (picked, &kept.kind)
-                && self.waits_for_window(*pane)
-            {
-                let waiting = agent_mode::Waiting { level: picked.level, bundle: bundle.clone(), name: name.clone() };
-                self.agent.restored.insert(*pane, waiting);
+    /// Each pane rebuilt from its record: an empty or slot pane whose record keeps a level waits
+    /// for its window, to take it (`settle_agent`). Any free window of an app may fill any empty
+    /// pane waiting for it (a title is only a hint, `pick_window`), so those all take the strictest
+    /// level among them, earlier waits too; a slot's own selector picks its window (#820).
+    pub(crate) fn wait_for_kept(&mut self, rebuilt: &[(PaneId, &crate::marks::PaneRecord)]) {
+        let slot = |model: &Model, pane: PaneId| matches!(model.pane(pane).map(|p| &p.kind), Some(Kind::Slot { .. }));
+        // (pane, its wait at its own level, picked by the user).
+        let mut waits: Vec<(PaneId, agent_mode::Waiting, bool)> = (rebuilt.iter())
+            .filter(|(pane, _)| self.waits_for_window(*pane))
+            .filter_map(|(pane, kept)| {
+                let crate::marks::RecordKind::App { bundle, name, .. } = &kept.kind else { return None };
+                let picked = kept.extra.get(agent_mode::KEY).cloned();
+                let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
+                let level = picked.map_or(self.agent.default, |picked| picked.level);
+                Some((
+                    *pane,
+                    agent_mode::Waiting { level, bundle: bundle.clone(), name: name.clone() },
+                    picked.is_some(),
+                ))
+            })
+            .collect();
+        let earlier = self.agent.restored.iter().filter(|(pane, _)| !slot(self, **pane));
+        waits.extend(earlier.map(|(pane, waiting)| (*pane, waiting.clone(), true)).collect::<Vec<_>>());
+        for (pane, waiting, picked) in &waits {
+            if slot(self, *pane) {
+                if *picked {
+                    self.agent.restored.insert(*pane, waiting.clone());
+                }
+                continue;
+            }
+            let app = (waiting.bundle.as_deref(), waiting.name.as_str());
+            let alike = |(other, w, _): &&(PaneId, agent_mode::Waiting, bool)| {
+                !slot(self, *other) && crate::marks::same_app(app, (w.bundle.as_deref(), &w.name))
+            };
+            let level = waits.iter().filter(alike).map(|(_, w, _)| w.level).min().unwrap_or(waiting.level);
+            // An unpicked pane waits only if another's pick could land on it.
+            if *picked || waits.iter().filter(alike).any(|(other, _, picked)| other != pane && *picked) {
+                self.agent.restored.insert(*pane, agent_mode::Waiting { level, ..waiting.clone() });
             }
         }
     }
@@ -123,9 +134,6 @@ impl Model {
     /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
     /// and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
-        if !self.features.on(Feature::AgentMode) {
-            return Err(Feature::AgentMode.off().into());
-        }
         let task = match caller {
             Caller::Anyone => return Err(agent_mode::NO_PASS.into()),
             Caller::Unknown => return Err(STALE_PASS.into()),
@@ -198,7 +206,7 @@ impl Model {
         let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
         let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
         let elsewhere = apps.filter_map(view).collect();
-        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: self.features.on(Feature::AgentMode) })
+        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true })
     }
 
     /// The pane the menu, a level or the key is for: the one named, else the focused one.
