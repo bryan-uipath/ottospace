@@ -273,7 +273,7 @@ whether the regression is real and accepted.
   run's summary in its body.
 - `.github/workflows/e2e-web.yml`, on pull requests with the label `pr-e2e-web`: builds the web bundle
   and runs the e2e tests that need it, `OTTOSPACE_E2E_WEB_BIN` naming its binary (the conversation's
-  page, `web_conversation`). `cargo e2e` is the lite build: there they skip. Locally:
+  page). `cargo e2e` is the lite build: there they skip. Locally:
   `scripts/web-bundle`, then `OTTOSPACE_E2E_WEB_BIN=$PWD/target/web/ottospace.app/Contents/MacOS/ottospace
   scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
   on a clean checkout it selects none: add the label instead).

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
+mod changes;
 mod say;
 mod voice;
 
@@ -37,6 +38,8 @@ pub(crate) struct Listener {
     read: Option<(Instant, Vec<SocketAddr>)>,
     /// New tasks waiting on the tags reader (`Ask::NewTask`): its call number, and the device's call.
     filing: Vec<(u64, Call)>,
+    /// The tasks whose changes a device read (`changes`).
+    changes: changes::Watch,
 }
 
 struct Running {
@@ -175,6 +178,7 @@ impl Listener {
         let Some(remote) = wanted else {
             (self.running, self.failed, self.read) = (None, None, None);
             self.filing.clear();
+            self.changes = Default::default();
             return;
         };
         let stale = self.read.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY);
@@ -321,6 +325,7 @@ impl Workspace {
         for call in calls.into_iter().filter(|call| !call.expired()) {
             match call.ask {
                 Ask::NewTask { .. } => self.remote_file(call),
+                Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => self.remote_changes(call),
                 Ask::Say { .. } => self.remote_say(call, window, cx),
                 ask => {
                     let reply = self.remote_reply(ask, window, cx);
@@ -441,6 +446,7 @@ impl Workspace {
             }
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
+            Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => said(500, "changes are read by `remote_changes`"),
             Ask::Say { .. } => said(500, "words are routed by `remote_say`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
             Ask::Brief(task) => {
@@ -474,6 +480,7 @@ impl Workspace {
     /// The model's topics and each watched terminal's: its output and size.
     fn remote_digest(&self) -> Vec<(String, u64)> {
         let mut digest = self.model.remote_digest();
+        digest.extend(self.remote_changes_digest());
         for pane in self.model.remote_terminals() {
             let Some(terminal) = self.terminals.get(&pane) else { continue };
             let mut hasher = DefaultHasher::new();

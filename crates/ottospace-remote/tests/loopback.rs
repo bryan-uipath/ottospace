@@ -139,6 +139,17 @@ fn a_message_and_a_new_task_reach_the_shell() {
 }
 
 #[test]
+fn a_tasks_changes_and_a_files_diff_reach_the_shell_its_path_decoded() {
+    let (_server, client, shell) = start();
+    assert_eq!(client.get("tasks/1/changes").unwrap().0, 404, "the made-up shell has none");
+    assert_eq!(client.get("tasks/1/changes/file?path=src%2Fa%20b.rs").unwrap().0, 404);
+    assert_eq!(client.get("tasks/1/changes/file").unwrap().0, 400);
+    let sent = shell.lock().unwrap().sent.clone();
+    assert!(sent.contains(&Ask::TaskChanges(1)));
+    assert!(sent.contains(&Ask::TaskChangesFile { task: 1, path: "src/a b.rs".into() }));
+}
+
+#[test]
 fn a_spoken_clip_is_heard_on_the_mac_then_sent_or_filed() {
     use ottospace_remote::wav;
     let (_server, client, shell) = start();

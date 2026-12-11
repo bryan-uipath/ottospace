@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The conversation drawer's latency, native and as the web page (`web_conversation`), stage by
+"""The conversation drawer's latency as the web page, stage by
 stage: a click on a group, a key's echo in the composer, the drawer's first open and a warm reopen.
 Needs a web bundle (`scripts/web-bundle --release`); the app and the page append each stage to a
 file (`OTTOSPACE_CHAT_TRACE`). See docs/ai/web-conversation.md.
@@ -8,10 +8,10 @@ file (`OTTOSPACE_CHAT_TRACE`). See docs/ai/web-conversation.md.
 
 A private instance (scripts/shot's `Instance`) runs the chat-page scenario's turn, ended (idle) or
 running (--busy). The user's clicks on group --group's head, opening and closing it in turn, every
---gap ms: first on the native drawer, then with the flag on, on the page; then --keys keys typed into
-each composer, one at a time (the app times each key to the frame that shows its echo:
+--gap ms, on the page; then --keys keys typed into
+its composer, one at a time (the app times each key to the frame that shows its echo:
 `drawer.page.echo`); then --reopens closes and opens the drawer again. --first launches that many
-instances with the flag on from the start, each timing the conversation's first show: the user's
+instances, each timing the conversation's first show: the user's
 Start in its drawer to the first frame that draws the page (and the frames without its rows before
 it). Prints p50 / p95 per stage; --out keeps the raw trace, --json the numbers. --record films the
 window (ScreenCaptureKit, `record_start`, at most 60 frames a second) over the clicks and keys, and
@@ -193,19 +193,6 @@ def click_stages(events, ups, until):
     return rows
 
 
-def native_stages(events, toggles, until):
-    rows = []
-    for n, tog in enumerate(toggles):
-        end = toggles[n + 1]["us"] if n + 1 < len(toggles) else until
-        span = [e for e in events if tog["us"] <= e["us"] < end]
-        render = first(span, tog["us"], "render")
-        fp = render and first(span, render["us"], "frame_paint")
-        if fp:
-            rows.append({"_open": False, "GPUI frame painted": (fp["us"] - tog["us"]) / 1000,
-                         "CLICK → ON SCREEN": (on_screen(events, fp["us"]) - tog["us"]) / 1000})
-    return rows
-
-
 def key_stages(events, keys, until):
     """Per key into the page's composer, each stage (ms from GPUI's key handler)."""
     rows = []
@@ -222,18 +209,6 @@ def key_stages(events, keys, until):
         rows.append({"push sent": (ps["us"] - t0) / 1000, "page: DOM done": (pc["dom"] - t0) / 1000,
                      "page: rAF": (pc["raf"] - t0) / 1000, "paint (IOSurface)": (cef["us"] - t0) / 1000,
                      "GPUI frame painted": (fp["us"] - t0) / 1000, "KEY → ON SCREEN": (screen - t0) / 1000})
-    return rows
-
-
-def native_key_stages(events, keys, until):
-    """Per key into the native field: to its frame painted, and on screen."""
-    rows = []
-    for n, key in enumerate(keys):
-        end = keys[n + 1]["us"] if n + 1 < len(keys) else until
-        fp = first(events, key["us"], "frame_paint", before=end)
-        if fp:
-            rows.append({"GPUI frame painted": (fp["us"] - key["us"]) / 1000,
-                         "KEY → ON SCREEN": (on_screen(events, fp["us"]) - key["us"]) / 1000})
     return rows
 
 
@@ -325,12 +300,7 @@ def env_of(args, root_trace=True):
     return env
 
 
-def flag_on(inst):
-    settings = os.path.join(inst.root, "home", "settings.json")
-    with open(settings + ".new", "w") as f:
-        json.dump({"repos": [os.path.join(inst.root, "repos/app")], "conversation_view": "native",
-                   "restore_layout": False, "features": {"web_conversation": True}}, f)
-    os.replace(settings + ".new", settings)
+def page_ready(inst):
     inst.wait("the page", lambda: shot.path_get(inst.state(), "drawer.page.ready") is True)
     inst.wait("its rows", lambda: (shot.path_get(inst.state(), "drawer.page.rows.groups") or 0) >= 2)
 
@@ -375,7 +345,7 @@ def measured(events, frames_dir, spans):
 
 
 def session(args, result):
-    """Clicks, keys and reopens in one instance: native first, then the page."""
+    """Clicks, keys and reopens on the page, in one instance."""
     inst = shot.Instance(args.bin, "chat-page", env_of(args))
     trace = os.path.join(inst.root, "trace.jsonl")
     frames_dir = os.path.join(inst.root, "recording")
@@ -386,17 +356,7 @@ def session(args, result):
         if record:
             inst.ok({"cmd": "record_start", "dir": frames_dir})
             inst.wait("the recording's first frame", lambda: bool(recorded(frames_dir)), timeout=10)
-        mark(trace, "x_native")
-        clicks(inst, args)
-        if args.keys:
-            click(inst, *inst.control("talk", [0.5, 0.5]))
-            time.sleep(0.3)
-            mark(trace, "x_nkeys")
-            result["keys_native"] = type_keys(inst, args.keys, args.key_gap)
-            mark(trace, "x_nkeys_end")
-            inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
-        mark(trace, "x_flag")
-        flag_on(inst)
+        page_ready(inst)
         inst.settle(1500)
         mark(trace, "x_page")
         clicks(inst, args)
@@ -433,14 +393,11 @@ def session(args, result):
         if record:
             w = lambda a, b: window(events, a, b)
             result["filmed"] = measured(events, frames_dir, [
-                ("Native drawer: click", "toggle", *w("x_native", "x_flag")),
-                ("Native field: key", "key", *w("x_nkeys", "x_nkeys_end")),
                 ("Page: click", "up", *w("x_page", "x_page_end")),
                 ("Page: key", "key", *w("x_keys", "x_keys_end")),
             ])
-        for side in ("keys_native", "keys_page"):
-            if side in result:
-                print(f"  echo, {side} (the app's, key to the frame that shows it): {result[side]}")
+        if "keys_page" in result:
+            print(f"  echo, keys_page (the app's, key to the frame that shows it): {result['keys_page']}")
     finally:
         if args.out and os.path.exists(trace):
             shutil.copy(trace, args.out)
@@ -455,19 +412,12 @@ def window(events, a, b):
 def analyze(events, args):
     result = {"offset_pm_ms": to_app_clock(events)}
     print(f"page clock offset ± {result['offset_pm_ms']:.2f} ms")
-    native_from, flag = window(events, "x_native", "x_flag")
     page_from, page_to = window(events, "x_page", "x_page_end")
-    toggles = [e for e in events if e["ev"] == "toggle" and native_from <= e["us"] < flag]
-    result["native"] = table("Native drawer: click", native_stages(events, toggles, flag))
     ups = [e for e in events if e["ev"] == "up" and page_from <= e["us"] < page_to]
     rows = click_stages(events, ups, page_to)
     result["page"] = table("Page: click", rows)
     result["page_open"] = table("Page: click, opens", [r for r in rows if r["_open"]])
     result["page_close"] = table("Page: click, closes", [r for r in rows if not r["_open"]])
-    nkeys_from, nkeys_to = window(events, "x_nkeys", "x_nkeys_end")
-    if nkeys_from:
-        keys = [e for e in events if e["ev"] == "key" and nkeys_from <= e["us"] < nkeys_to]
-        result["native_keys"] = table("Native field: key", native_key_stages(events, keys, nkeys_to), "keys")
     keys_from, keys_to = window(events, "x_keys", "x_keys_end")
     if keys_from:
         keys = [e for e in events if e["ev"] == "key" and keys_from <= e["us"] < keys_to]
@@ -507,14 +457,12 @@ def reopen_stages(events, opens):
 
 
 def first_open(args, result):
-    """The conversation's first show, each in a new instance with the flag on from its start: the
+    """The conversation's first show, each in a new instance: the
     user's Start in its drawer to the first frame that draws the page, and the frames the page's
     body drew before its rows."""
     rows = []
     for n in range(args.first):
-        env = env_of(args)
-        env["OTTOSPACE_FEATURES"] = "web_conversation"
-        inst = shot.Instance(args.bin, "chat-page", env)
+        inst = shot.Instance(args.bin, "chat-page", env_of(args))
         trace = os.path.join(inst.root, "trace.jsonl")
         try:
             setup(inst, args, start=False)

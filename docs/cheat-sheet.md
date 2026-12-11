@@ -52,7 +52,7 @@ ottospace            # opens on the Repos list
 | Switch task or workspace | ⌘P, or its row in Tasks. With `pane_tabs` off, the top row: ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
 | Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
 | Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
-| Conversation as a page (web build; on by default; `"features": { "web_conversation": false }` to draw it natively) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
+| Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
 | Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
 | New workspace | + on the top row |
 | Hide the task on show (a workspace: close it) | ⌘⌃W, or (`pane_tabs` off) its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |

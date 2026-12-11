@@ -5031,6 +5031,7 @@ pub mod rail;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
+pub mod remote_changes;
 pub mod remote_prs;
 pub mod remote_say;
 pub mod spaces;
@@ -21333,11 +21334,6 @@ mod tests {
         m.update(read.sent_by(Origin::System));
         assert!(m.kept_transcript(&astray).is_some());
         assert_eq!(faces(&m, &astray), None, "never another's");
-        // No page to draw it without `web_conversation`: nothing read.
-        let off = Features::all().with(Feature::PlaceBox, false).with(Feature::WebConversation, false);
-        m.update(Action::SetFeatures { features: off });
-        assert_eq!(m.talks_kept_read(), []);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         // Native: its own transcript, none read from its file.
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
         assert_eq!(m.talks_kept_read(), []);

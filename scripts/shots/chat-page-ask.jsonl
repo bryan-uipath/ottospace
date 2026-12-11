@@ -1,4 +1,4 @@
-# The question card in the page (`web_conversation`, the web bundle: `--bin
+# The question card in the page (the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.2: two questions asked, the cursor
 # on the recommendation (`asked`); the second's picks and Other… typed (`multi`); Review (`review`);
 # sent, folded into a row (`answered`). The stand-in `claude` replays chat-page-ask/fixtures.

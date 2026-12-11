@@ -34,6 +34,12 @@ pub enum Ask {
     Workspace(u32),
     Terminal(u32),
     Status,
+    /// A task's changed files; one of them's diff, by its path from the checkout's top.
+    TaskChanges(u32),
+    TaskChangesFile {
+        task: u32,
+        path: String,
+    },
     /// A question card's answers: each question's options, by index. `run`: which run of its
     /// agent asked it (a ticket is counted again in each).
     Answer {
@@ -429,6 +435,8 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Workspace(task) => read(Ask::Workspace(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),
         Route::Status => read(Ask::Status),
+        Route::TaskChanges(task) => read(Ask::TaskChanges(task)),
+        Route::TaskChangesFile { task, path } => read(Ask::TaskChangesFile { task, path }),
         Route::Changes { since, wait_ms, epoch } => changes(since, wait_ms, epoch, shared),
         Route::Answer { task } => match json.as_ref().and_then(|v| answer(task, v)) {
             Some(ask) => read(ask),
