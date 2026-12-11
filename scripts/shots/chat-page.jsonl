@@ -1,7 +1,6 @@
-# The conversation's transcript, native and as the page (`web_conversation`, the web bundle:
-# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): the same made-up turn, still running,
-# drawn natively (`native`), then with the flag turned on in its settings (`page`); the last group
-# opened by the user's click (`page-open`). The stand-in `claude` replays chat-page/fixtures.
+# The conversation's transcript as the page (the web bundle:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a made-up turn, still running
+# (`page`); the last group opened by the user's click (`page-open`). The stand-in `claude` replays chat-page/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"record the task fill >app"}
@@ -10,8 +9,6 @@
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.transcript.groups.1.calls","is":4}
 {"settle":1500}
-{"shot":"native"}
-{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"web_conversation\": true}}"}
 {"until":"drawer.page.ready","is":true}
 {"until":"drawer.page.rows.groups","is":2}
 {"settle":1500}

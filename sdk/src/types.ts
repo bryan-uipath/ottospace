@@ -204,7 +204,6 @@ export type Feature =
   | "place_box"
   | "skills"
   | "suggested_reply"
-  | "web_conversation"
   | "changes"
   | "diff_comments"
   | "side_questions";
@@ -2965,7 +2964,7 @@ export interface Snapshot {
      */
     native: { chats: Record<string, NativeChat>; opened: ("web" | "file")[] };
     /**
-     * The transcript as a page (`web_conversation`, the web build): `on` (the flag on, Chromium
+     * The transcript as a page (the web build): `on` (Chromium
      * running), `ready` (the page loaded), its rows' counts once sent, and how many controls it
      * reported. Never a word.
      */

@@ -428,7 +428,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
-- `scripts/chat-latency --bin <web bundle>` times the conversation page against the native drawer
+- `scripts/chat-latency --bin <web bundle>` times the conversation page
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`
   request's events, as real input. See `docs/ai/web-conversation.md`.

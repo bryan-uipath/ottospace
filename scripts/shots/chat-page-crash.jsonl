@@ -1,6 +1,6 @@
-# The conversation's page crashed (the web bundle, `web_conversation`): its renderer killed once the
+# The conversation's page crashed (the web bundle): its renderer killed once the
 # page drew. The drawer says "This page crashed" in place of the conversation, with the error and Reload.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"record the task fill >app"}
 {"cmd":"section","section":"tasks"}

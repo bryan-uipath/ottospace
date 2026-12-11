@@ -1,4 +1,4 @@
-//! The conversation drawer's transcript as a page of ottospace's own (`web_conversation` flag, web
+//! The conversation drawer's transcript as a page of ottospace's own (the web
 //! build): the core's view of it (`ottospace_core::chat_page`), replies' markdown as the native
 //! drawer parses it, pushed to the page as it changes, row by row; and what the page asks back.
 //! The page is built into the app (`assets/conversation`), loads nothing, and speaks only through
@@ -334,10 +334,6 @@ impl Workspace {
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
     pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
-        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
-        // The conversation itself goes on: its transcript is the page's alone.
-        let hint = (stop.webrtc() && conversation)
-            .then_some("Turn off the web_conversation feature to read this transcript in the native view.");
         let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
@@ -356,7 +352,6 @@ impl Workspace {
             .bg(rgb(theme::BACKGROUND))
             .child(line(stop.title().into(), theme::TEXT).font_weight(FontWeight::SEMIBOLD))
             .child(line(stop.summary().into(), theme::MUTED))
-            .children(hint.map(|hint| line(hint.into(), theme::MUTED)))
             .child(
                 div()
                     .text_xs()
@@ -430,9 +425,9 @@ impl Workspace {
         Value::Array(panes.into_iter().map(page).collect())
     }
 
-    /// The transcript is the page: the flag is on and Chromium runs (the web build).
+    /// The transcript is the page: Chromium runs (the web build).
     pub(crate) fn chat_page_on(&self) -> bool {
-        self.on(Feature::WebConversation) && self.web.running()
+        self.web.running()
     }
 
     /// The conversation the drawer draws natively now, if the page should show it.

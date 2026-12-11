@@ -14409,14 +14409,13 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `row_fixtures`' turn in a conversation, with `web_conversation` on: launched from `bin`, or this
+/// `row_fixtures`' turn in a conversation: launched from `bin`, or this
 /// build's. Its state's chat once the turn ended, and its root to remove.
 fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf) {
     let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let repo = root.join("repos/app");
     let extra: &[(&str, &str)] = if web { &[("OTTOSPACE_E2E_WEB", "1")] } else { &[] };
-    let (root, _, env) =
-        native_setup(name, &row_fixtures(&repo), &[&[("OTTOSPACE_FEATURES", "web_conversation")], extra].concat());
+    let (root, _, env) = native_setup(name, &row_fixtures(&repo), extra);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let env = [&[("OTTOSPACE_SHELL", "/bin/sh")], env.as_slice()].concat();
     let otto = match bin {
@@ -14463,8 +14462,8 @@ fn drawn_by_id(o: &Otto, kind: &str) -> Vec<(String, [f64; 4])> {
     ids
 }
 
-/// `web_conversation` in a build with no Chromium (this one: `cargo e2e`'s is the lite build): the
-/// drawer is drawn natively, as with the flag off. The page is off, and says so.
+/// A build with no Chromium (this one: `cargo e2e`'s is the lite build): the drawer is drawn
+/// natively. The page is off, and says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn web_conversation_without_chromium_keeps_the_native_drawer() {
@@ -14478,7 +14477,7 @@ fn web_conversation_without_chromium_keeps_the_native_drawer() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// With `web_conversation` on, the web bundle (`OTTOSPACE_E2E_WEB_BIN`: `scripts/web-bundle`'s
+/// The web bundle (`OTTOSPACE_E2E_WEB_BIN`: `scripts/web-bundle`'s
 /// binary; without it, skipped) draws the transcript as its page: a run of calls one group, each
 /// head a control with the native id, reported by the page. The user's click on one reaches the
 /// page, which asks; the group opens as the native click opens it, its rows drawn. The state has
@@ -14652,13 +14651,13 @@ fn a_resumed_sub_agents_calls_are_one_closed_group() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page (`web_conversation`, `OTTOSPACE_E2E_WEB_BIN`) groups a resumed sub-agent's calls as
+/// The page (`OTTOSPACE_E2E_WEB_BIN`) groups a resumed sub-agent's calls as
 /// the native drawer does: one closed group, no row of them.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
     let Some(bin) = web_bin() else { return };
-    let (otto, root, _) = web_chat("page-resumed", &bin, &resumed_fixtures(), "web_conversation", &[]);
+    let (otto, root, _) = web_chat("page-resumed", &bin, &resumed_fixtures(), "", &[]);
     let rows = otto.wait_for("the page's rows", |o| {
         let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
         let heads = drawn_by_id(o, "chat-group:1:").len();
@@ -14713,7 +14712,7 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let Some(bin) = web_bin() else { return };
     const STEPS: u64 = 20;
     let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
-    let (otto, root, _) = web_started("page-stick", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, _) = web_started("page-stick", Some(&bin), &fixtures, "", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let lone = |o: &Otto| page(o)["rows"]["calls"].as_u64().unwrap_or(0);
     let num = |id: &str| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
@@ -14809,11 +14808,22 @@ fn web_bin() -> Option<PathBuf> {
     bin
 }
 
-/// A conversation in the web bundle `bin`, `features` on (`web_conversation` among them, or not),
+/// A conversation in the web bundle `bin`, `features` on,
 /// its stand-in agent fed `fixtures`: its first reply in. Its root and the agent's record.
 fn web_chat(
     name: &str,
     bin: &Path,
+    fixtures: &[(&str, String)],
+    features: &str,
+    extra: &[(String, String)],
+) -> (Otto, PathBuf, PathBuf) {
+    chat_replied(name, Some(bin), fixtures, features, extra)
+}
+
+/// As `web_chat`, launched from `bin`, or with None this build's (lite: drawn natively).
+fn chat_replied(
+    name: &str,
+    bin: Option<&Path>,
     fixtures: &[(&str, String)],
     features: &str,
     extra: &[(String, String)],
@@ -14826,10 +14836,10 @@ fn web_chat(
     (otto, root, record)
 }
 
-/// As `web_chat`, its agent started: not waiting for its turn's end.
+/// As `chat_replied`, its agent started: not waiting for its turn's end.
 fn web_started(
     name: &str,
-    bin: &Path,
+    bin: Option<&Path>,
     fixtures: &[(&str, String)],
     features: &str,
     extra: &[(String, String)],
@@ -14839,7 +14849,10 @@ fn web_started(
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     env.extend(extra.iter().cloned());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(bin, name, &env);
+    let otto = match bin {
+        Some(bin) => launch_web(bin, name, &env),
+        None => Otto::launch_with(name, &env),
+    };
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -14897,7 +14910,6 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
         ("turn2-interrupted.jsonl", interrupted),
     ];
     let (root, record, mut env) = native_setup("page-card", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-card", &env);
@@ -15025,7 +15037,6 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
         ("turn4-denied.jsonl", done),
     ];
     let (root, record, mut env) = native_setup("page-ask", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_FEATURES".into(), "web_conversation".into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-ask", &env);
@@ -15148,7 +15159,7 @@ fn the_page_model_menu_switches_from_the_next_turn() {
         ("turn1.jsonl", format!("{init}\n{}", said("Planned."))),
         ("turn2.jsonl", format!("{{\"_sleep\":4}}\n{}", said("Done."))),
     ];
-    let (otto, root, record) = web_chat("page-model", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, record) = web_chat("page-model", &bin, &fixtures, "", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let menu = |o: &Otto| Some(page(o)["menu"].clone()).filter(Value::is_object);
     let sets = || {
@@ -15215,7 +15226,7 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     let root = support::temp(&format!("ottospace-e2e-page-parts-{}", std::process::id()));
     let sessions = root.join("sessions/claude");
     let extra = [("FAKE_SESSIONS".to_string(), sessions.to_str().unwrap().to_string())];
-    let (otto, home, record) = web_chat("page-parts", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, home, record) = web_chat("page-parts", &bin, &fixtures, "", &extra);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
 
@@ -15333,7 +15344,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
-    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "web_conversation,side_questions", &extra);
+    let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "side_questions", &extra);
     let stop = otto.wait_for("the drawer's page stopped", talk_stop);
     assert_eq!(stop["stop"], "webrtc", "{stop}");
     assert_eq!(stop["reload"], false, "{stop}");
@@ -15361,7 +15372,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
 fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = web_chat("page-crash", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, _) = web_chat("page-crash", &bin, &fixtures, "", &[]);
     let ready = |o: &Otto| (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"] == true).then_some(());
     otto.wait_for("the page loaded", ready);
     assert!(talk_stop(&otto).is_none());
@@ -15392,7 +15403,7 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page's composer (`web_conversation`, mockup §3): the user's keys type into it; mid-turn ↵
+/// The page's composer (mockup §3): the user's keys type into it; mid-turn ↵
 /// queues, docked in it; ↑ on an empty composer edits the last queued, ✎ any, × removes one and
 /// Send now sends the rest into the turn. A client's click does none of it; the state counts, never words.
 #[test]
@@ -15410,7 +15421,7 @@ fn the_page_composer_types_queues_and_sends_now() {
         // A long turn: what is typed meanwhile waits.
         ("turn2.jsonl", format!("{working}\n{{\"_sleep\":20}}\n{}", said("Two done."))),
     ];
-    let (otto, root, record) = web_chat("page-queue", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, record) = web_chat("page-queue", &bin, &fixtures, "", &[]);
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     page_field(&otto);
@@ -15481,7 +15492,7 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     let ctl = scratch.join("editor");
     let editor = stand_in_editor(&ctl);
     let extra = [("VISUAL".to_string(), editor.to_str().unwrap().to_string())];
-    let (otto, root, record) = web_chat("page-keys", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, record) = web_chat("page-keys", &bin, &fixtures, "", &extra);
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let chat = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"].clone();
@@ -15591,7 +15602,7 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
     let extra = [("OTTOSPACE_TASK_SUMMARY".to_string(), brief.to_str().unwrap().to_string())];
-    let features = "web_conversation,task_summaries,suggested_reply";
+    let features = "task_summaries,suggested_reply";
     let (otto, chat_root, _) = web_chat("page-brief", &bin, &fixtures, features, &extra);
     let now = |o: &Otto| o.call(json!({"cmd": "state"}));
     let draft = |o: &Otto| now(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
@@ -15652,7 +15663,7 @@ fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
     std::fs::write(&words, DICTATE_FIXTURE).unwrap();
     let extra = [("OTTOSPACE_DICTATE_FIXTURE".to_string(), words.to_str().unwrap().to_string())];
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = web_chat("page-dictate", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, _) = web_chat("page-dictate", &bin, &fixtures, "", &extra);
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     page_field(&otto);
     otto.user_key("f i x");
@@ -15702,7 +15713,7 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
         format!(r#"{{"type":"assistant",{S},"message":{{"content":[{opening}]}}}}"#),
         said(reply),
     ];
-    let (otto, root, _) = web_chat("page-copy", &bin, &[("turn1.jsonl", turn.join("\n"))], "web_conversation", &[]);
+    let (otto, root, _) = web_chat("page-copy", &bin, &[("turn1.jsonl", turn.join("\n"))], "", &[]);
     let copied = |o: &Otto| o.call(json!({"cmd": "state"}))["copied"].as_str().map(str::to_string);
     // The replies' ids, by their code blocks: the one that opens with code, then the last.
     let reply_of = |id: &str| id.split(':').nth(2).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
@@ -15755,7 +15766,7 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
 fn the_user_selects_across_the_pages_messages_and_copies_them() {
     let Some(bin) = web_bin() else { return };
     let fixtures = vec![("turn1.jsonl", said("Made-up first paragraph.\n\nMade-up second paragraph."))];
-    let (otto, root, _) = web_chat("page-select", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, _) = web_chat("page-select", &bin, &fixtures, "", &[]);
     page_field(&otto);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     // From the transcript's top to just over the composer: every message between.
@@ -15776,11 +15787,12 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
 }
 
 /// Each key typed one at a time, its echo's time (key to the frame that shows it) by the app's
-/// own measure (`drawer.page.echo`): the page's composer, or with the flag off the native one.
+/// own measure (`drawer.page.echo`): the web bundle `bin`'s page composer, or this (lite) build's
+/// native one.
 fn echo_times(bin: &Path, web: bool) -> Value {
     let name = if web { "echo-page" } else { "echo-native" };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = web_chat(name, bin, &fixtures, if web { "web_conversation" } else { "" }, &[]);
+    let (otto, root, _) = chat_replied(name, Some(bin).filter(|_| web), &fixtures, "", &[]);
     if web {
         page_field(&otto);
     } else {
@@ -15854,7 +15866,7 @@ fn long_turn(n: usize) -> String {
 /// settles (300 ms still): a slow machine's pause between wheels splits one, so up to three goes.
 fn scroll_frames(bin: &Path, name: &str, replies: usize) -> Value {
     let fixtures = vec![("turn1.jsonl", long_turn(replies))];
-    let (otto, root, _) = web_chat(name, bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, _) = web_chat(name, bin, &fixtures, "", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     // The page keeps the latest 400 entries drawn.
     let kept = replies.min(400) as u64;
@@ -15936,7 +15948,7 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
         .collect();
     turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
     let fixtures = vec![("turn1.jsonl", turn.join("\n"))];
-    let (otto, root, _) = web_chat("page-copy-big", &bin, &fixtures, "web_conversation", &[]);
+    let (otto, root, _) = web_chat("page-copy-big", &bin, &fixtures, "", &[]);
     page_field(&otto);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     otto.wait_for("the replies drawn", |o| (page(o)["rows"]["says"] == 2).then_some(()));
@@ -15986,7 +15998,7 @@ fn an_image_pasted_into_the_page_composer_shows_its_thumbnail() {
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png"), &png).unwrap();
     let extra = [("OTTOSPACE_CLIPBOARD_IMAGE".to_string(), png.to_str().unwrap().to_string())];
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = web_chat("page-thumb", &bin, &fixtures, "web_conversation", &extra);
+    let (otto, root, _) = web_chat("page-thumb", &bin, &fixtures, "", &extra);
     page_field(&otto);
     otto.user_key("cmd-v");
     let foot = otto.wait_for("its thumbnail", |o| Some(page_foot(o)).filter(|f| f["thumbs"] == 1));
@@ -16038,7 +16050,7 @@ fn page_head(o: &Otto) -> Value {
     o.call(json!({"cmd": "state"}))["drawer"]["page"]["head"].clone()
 }
 
-/// The task header as the page draws it (`web_conversation`, mockup §7): running, the skill's dot
+/// The task header as the page draws it (mockup §7): running, the skill's dot
 /// lit, its station on the line, the stations used before dim, Stop and Done; the native header
 /// not drawn over it. The user's hover on the matrix shows where the time went, by station; a
 /// question turns it to needing you (You's dot amber). Its ⇥ folds the drawer as the native one
@@ -16050,7 +16062,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     let (root, _record, env) = native_setup(
         "page-head",
         &[("turn1.jsonl", header_turn(6.))],
-        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "web_conversation"), ("OTTOSPACE_SHELL", "/bin/sh")],
+        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_SHELL", "/bin/sh")],
     );
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-head", &env);
@@ -16120,7 +16132,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page's header while sub-agents run (`web_conversation`): three faces and "+2", as the native
+/// The page's header while sub-agents run: three faces and "+2", as the native
 /// row, in the page's header (no native one over it). A client's click opens nothing; the user's
 /// shows that sub-agent's own calls, Esc goes back; "+2" opens the list, and a row drills in too.
 /// The state has no word of them.
@@ -16151,7 +16163,7 @@ fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
     let (root, _record, env) = native_setup(
         "page-faces",
         &[("turn1.jsonl", lines.join("\n"))],
-        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "web_conversation"), ("OTTOSPACE_SHELL", "/bin/sh")],
+        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_SHELL", "/bin/sh")],
     );
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-faces", &env);
@@ -16224,11 +16236,8 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
     }
     let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
     let home = user_folder("page-panes", &settings.to_string());
-    let env = [
-        ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_E2E_WEB", "1"),
-        ("OTTOSPACE_FEATURES", "web_conversation,pane_tabs"),
-    ];
+    let env =
+        [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "pane_tabs")];
     let otto = launch_web(&bin, "page-panes", &env);
     // Each session in an empty pane of its own, beside the last.
     let pane_of = |o: &Otto, id: &str| {
@@ -16323,7 +16332,7 @@ fn web_conversation_kept_in_terminal_view_draws_a_page_and_shows_its_terminal_wh
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("OTTOSPACE_AGENTS_DIR", agents.to_str().unwrap()),
         ("OTTOSPACE_E2E_WEB", "1"),
-        ("OTTOSPACE_FEATURES", "web_conversation,pane_tabs"),
+        ("OTTOSPACE_FEATURES", "pane_tabs"),
     ];
     let otto = launch_web(&bin, "page-terminal", &env);
     let pane_of = |o: &Otto, id: &str| {
@@ -19135,11 +19144,7 @@ fn the_page_draws_no_empty_composer_for_a_watched_session() {
     std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
     let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
     let home = user_folder("watch-page", &settings.to_string());
-    let env = [
-        ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_E2E_WEB", "1"),
-        ("OTTOSPACE_FEATURES", "web_conversation"),
-    ];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
     let otto = launch_web(&bin, "watch-page", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));

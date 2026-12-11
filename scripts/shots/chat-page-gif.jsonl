@@ -1,4 +1,4 @@
-# A finished turn whose reply shows an animated GIF, on the page (`web_conversation`, the web bundle:
+# A finished turn whose reply shows an animated GIF, on the page (the web bundle:
 # `--bin target/web/ottospace.app/Contents/MacOS/ottospace`), nothing typed. Record it (`--record`):
 # the GIF plays on its own. The stand-in `claude` replays its fixtures.
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}

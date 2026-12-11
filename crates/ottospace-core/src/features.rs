@@ -38,14 +38,13 @@ pub enum Feature {
     TaskSummaries,
     Skills,
     SuggestedReply,
-    WebConversation,
     Changes,
     DiffComments,
     SideQuestions,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 12] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -55,7 +54,6 @@ pub const ALL: [Feature; 13] = [
     Feature::TaskSummaries,
     Feature::Skills,
     Feature::SuggestedReply,
-    Feature::WebConversation,
     Feature::Changes,
     Feature::DiffComments,
     Feature::SideQuestions,
@@ -85,6 +83,7 @@ pub const RETIRED: &[&str] = &[
     "city_wall_names",
     "city_kinds",
     "city_goto",
+    "web_conversation",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -106,7 +105,6 @@ impl Feature {
             Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
             Feature::SuggestedReply => "suggested_reply",
-            Feature::WebConversation => "web_conversation",
             Feature::Changes => "changes",
             Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
@@ -125,7 +123,7 @@ impl Feature {
             | Feature::Changes
             | Feature::DiffComments
             | Feature::SideQuestions => Stage::Experimental,
-            Feature::PlaceBox | Feature::PaneTabs | Feature::WebConversation => Stage::Preview,
+            Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
         }
     }
 
@@ -146,7 +144,6 @@ impl Feature {
             Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
             Feature::SuggestedReply => "Suggested reply",
-            Feature::WebConversation => "Conversation in a web view",
             Feature::Changes => "Changes",
             Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
@@ -188,9 +185,6 @@ impl Feature {
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
-            Feature::WebConversation => {
-                "In the web build, a native conversation is drawn by a page of ottospace's own (bundled, no network): its transcript, header, composer and cards. The lite build draws it natively"
-            }
             Feature::Changes => {
                 "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
             }
@@ -219,7 +213,6 @@ impl Feature {
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
             Feature::SuggestedReply => "feature off: suggested_reply",
-            Feature::WebConversation => "feature off: web_conversation",
             Feature::Changes => "feature off: changes",
             Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
@@ -337,11 +330,7 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(
-            Features::default(),
-            Features(vec![Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation]),
-            "the previews today"
-        );
+        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs]), "the previews today");
     }
 
     #[test]
@@ -349,15 +338,14 @@ mod tests {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
             Features::from_settings(&set(&[("routines", true)])),
-            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs, Feature::WebConversation])
+            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs])
         );
         assert_eq!(
             Features::from_settings(&set(&[
                 ("routines", false),
                 ("ax_mode", true),
                 ("place_box", false),
-                ("pane_tabs", false),
-                ("web_conversation", false)
+                ("pane_tabs", false)
             ]))
             .0,
             [Feature::AxMode]
@@ -373,7 +361,6 @@ mod tests {
                 Feature::TaskSummaries,
                 Feature::Skills,
                 Feature::SuggestedReply,
-                Feature::WebConversation,
                 Feature::Changes,
                 Feature::DiffComments,
                 Feature::SideQuestions
@@ -390,13 +377,12 @@ mod tests {
                 .with(Feature::CommentAnywhere, true)
                 .with(Feature::Skills, true)
                 .with(Feature::SuggestedReply, true)
-                .with(Feature::WebConversation, true)
                 .with(Feature::Changes, true)
                 .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true),
             Features::all()
         );
-        let list = " side_questions,diff_comments,changes,web_conversation,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -443,7 +429,6 @@ mod tests {
                     ("task_summaries", false),
                     ("skills", false),
                     ("suggested_reply", false),
-                    ("web_conversation", true),
                     ("changes", false),
                     ("diff_comments", false),
                     ("side_questions", false)
@@ -471,7 +456,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
