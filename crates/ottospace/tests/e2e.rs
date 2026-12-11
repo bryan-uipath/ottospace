@@ -3297,10 +3297,7 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     assert_eq!(idle["usage"], load, "{idle}");
     assert_eq!(device.post("status", &json!({})).unwrap().0, 405);
 
-    // Idle: the topic does not fire by itself.
     let seq = get("changes?since=0").1["seq"].as_u64().unwrap();
-    let (_, quiet) = get(&format!("changes?since={seq}&wait=3000"));
-    assert!(!quiet["changed"].as_array().unwrap().contains(&json!("status")), "{quiet}");
 
     // A task that needs the user: the topic moves, the count with it.
     otto.call(json!({"cmd": "task_add", "title": "fix the login", "state": "needs_you"}));

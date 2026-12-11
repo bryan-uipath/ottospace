@@ -465,7 +465,6 @@ impl Workspace {
     /// The model's topics and each watched terminal's: its output and size.
     fn remote_digest(&self) -> Vec<(String, u64)> {
         let mut digest = self.model.remote_digest();
-        digest.push(self.model.remote_status_topic());
         for pane in self.model.remote_terminals() {
             let Some(terminal) = self.terminals.get(&pane) else { continue };
             let mut hasher = DefaultHasher::new();
