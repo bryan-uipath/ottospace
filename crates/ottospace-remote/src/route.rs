@@ -115,7 +115,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
 
 /// `%xx` decoded, as UTF-8; `+` a space, as a form encoder writes one (a `+` is `%2B`). `None`: a
 /// broken escape, or not UTF-8.
-fn decode(text: &str) -> Option<String> {
+pub(crate) fn decode(text: &str) -> Option<String> {
     let (raw, mut bytes, mut at) = (text.as_bytes(), Vec::new(), 0);
     while at < raw.len() {
         if raw[at] == b'%' {

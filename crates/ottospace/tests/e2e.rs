@@ -3648,7 +3648,9 @@ esac
     assert_eq!((status, &filed["did"], &filed["created"]), (200, &json!("new_task"), &json!(true)), "{filed}");
     assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
     let task = filed["task"].as_u64().unwrap();
-    otto.wait_for("the agent asked the task", |_| stdin().contains("fix the login form").then_some(()));
+    otto.wait_for("the agent asked the task", |_| {
+        (stdin().contains("fix the login") && !stdin().contains("login form")).then_some(())
+    });
     let row = tasks().into_iter().find(|t| t["id"] == task).unwrap();
     assert_eq!((&row["title"], &row["priority"]), (&json!("Fix the login"), &json!(2)), "{row}");
     assert!(row["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{row}");

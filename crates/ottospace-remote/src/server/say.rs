@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Ask, Reply, Shared, heard, is_wav, message, new_task, said, stamped};
+use super::{Ask, Reply, Shared, heard, is_wav, new_task, said, stamped};
 use crate::http;
 
 /// The longest a device waits for the router: past it, the shell runs none for that call.
@@ -24,29 +24,12 @@ pub struct SayContext {
     pub note: Option<String>,
 }
 
-/// A query's value, `%XX` and `+` decoded. `None`: not UTF-8, or a `%` cut short.
-fn decoded(value: &str) -> Option<String> {
-    let mut bytes = Vec::new();
-    let mut at = value.bytes();
-    while let Some(b) = at.next() {
-        bytes.push(match b {
-            b'+' => b' ',
-            b'%' => {
-                let hex = [at.next()?, at.next()?];
-                u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
-            }
-            b => b,
-        });
-    }
-    String::from_utf8(bytes).ok()
-}
-
 /// A clip's context, from the target's query.
 fn from_query(target: &str) -> Option<SayContext> {
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let mut context = SayContext::default();
     for (key, value) in query.split('&').filter_map(|kv| kv.split_once('=')) {
-        let value = decoded(value)?;
+        let value = crate::route::decode(value)?;
         match key {
             "task" => context.task = Some(value.parse().ok()?),
             "pane" => context.pane = Some(value.parse().ok()?),
@@ -79,9 +62,10 @@ fn from_json(body: &Value) -> Option<(String, SayContext)> {
     Some((text, context))
 }
 
-/// `body` with the words beside it, so the device keeps them.
-fn with_text(status: u16, mut body: Value, text: &str) -> Vec<u8> {
-    body["text"] = text.into();
+/// `body` with the words beside it, so the device keeps them: as the shell's gate gave them back
+/// (`echo`), a pass or the token in them hidden.
+fn with_text(status: u16, mut body: Value, echo: &Value) -> Vec<u8> {
+    body["text"] = echo.clone();
     http::response(status, &body.to_string())
 }
 
@@ -113,25 +97,32 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
     }
     let seq = shared.seq();
     let routed = shared.ask_for(Ask::Say { text: text.clone(), context, propose }, ROUTE_TIMEOUT);
-    let (decision, line, apply) = match routed {
-        Some(Reply::Json(200, body)) => {
-            (body["decision"].clone(), body["line"].as_str().map(str::to_string), body["apply"] == true)
-        }
-        Some(Reply::Json(status, body)) => return with_text(status, body, &text),
-        _ => return with_text(503, json!({ "error": "the router did not answer" }), &text),
+    let (decision, line, apply, echo) = match routed {
+        Some(Reply::Json(200, body)) => (
+            body["decision"].clone(),
+            body["line"].as_str().map(str::to_string),
+            body["apply"] == true,
+            body["text"].clone(),
+        ),
+        // The shell's own reply, its words already beside it.
+        Some(Reply::Json(status, body)) => return http::response(status, &body.to_string()),
+        // No gate saw the words: none are given back.
+        _ => return said(503, "the router did not answer"),
     };
     let done = |did: &str, task: Value, created: bool| {
-        let body = json!({ "text": text, "did": did, "task": task, "created": created, "decision": decision });
+        let body = json!({ "text": echo, "did": did, "task": task, "created": created, "decision": decision });
         stamped(200, body, seq, &shared.epoch)
     };
     if propose {
-        return stamped(200, json!({ "text": text, "decision": decision }), seq, &shared.epoch);
+        return stamped(200, json!({ "text": echo, "decision": decision }), seq, &shared.epoch);
     }
     // Carried out as the device's own request would be: the same checks, again. One the Mac does
     // not carry out (a message to a task not looked at) is the device's to confirm.
     let ask = match decision["do"].as_str().filter(|_| apply) {
+        // The words as said, not as the gate gave them back: a message is the user's own.
         Some("message") => {
-            decision["task"].as_u64().and_then(|t| u32::try_from(t).ok()).and_then(|t| message(t, &decision))
+            let task = decision["task"].as_u64().and_then(|t| u32::try_from(t).ok());
+            task.map(|task| Ask::Message { task, text: text.clone() })
         }
         Some("new_task") => line.and_then(|line| new_task(&json!({ "text": line, "repo": decision["repo"] }))),
         _ => None,
@@ -145,9 +136,9 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
         }
         Some(Reply::Json(status, mut body)) => {
             body["decision"] = decision;
-            with_text(status, body, &text)
+            with_text(status, body, &echo)
         }
-        _ => with_text(503, json!({ "error": http::reason(503), "decision": decision }), &text),
+        _ => with_text(503, json!({ "error": http::reason(503), "decision": decision }), &echo),
     }
 }
 
@@ -169,7 +160,7 @@ mod tests {
         assert_eq!(from_query("/v1/t/say?task=x"), None);
         assert_eq!(from_query("/v1/t/say?note=%e2%8"), None);
         assert_eq!(from_query("/v1/t/say?note=%ff"), None, "not UTF-8");
-        assert_eq!(decoded("caf%C3%A9"), Some("café".into()));
+        assert_eq!(from_query("/v1/t/say?note=%+A"), None, "a broken escape");
     }
 
     #[test]

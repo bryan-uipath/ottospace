@@ -57,7 +57,8 @@ impl Client {
 
     fn connect(&self) -> io::Result<TcpStream> {
         let stream = TcpStream::connect(&self.host)?;
-        stream.set_read_timeout(Some(Duration::from_secs(40)))?;
+        // Past `say`'s clip and router together.
+        stream.set_read_timeout(Some(Duration::from_secs(70)))?;
         Ok(stream)
     }
 

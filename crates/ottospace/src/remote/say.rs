@@ -40,6 +40,14 @@ fn route(input: &str) -> Result<String, String> {
     no_tools_answer(argv, input, "ottospace-say")
 }
 
+/// `reply` with the words beside it, so the device keeps them: added before the gate, never after.
+fn with_words(mut reply: Reply, words: &str) -> Reply {
+    if let Reply::Json(_, body) = &mut reply {
+        body["text"] = words.into();
+    }
+    reply
+}
+
 impl Workspace {
     /// `Ask::Say`: the router asked off the main thread; its checked decision is the reply.
     pub(super) fn remote_say(&mut self, call: Call, window: &Window, cx: &mut Context<Self>) {
@@ -49,7 +57,9 @@ impl Workspace {
         }
         if ROUTING.compare_exchange(false, true, SeqCst, SeqCst).is_err() {
             let busy = json!({ "error": "the router is busy with another say: send it again" });
-            return self.remote.answer(&call.reply, Reply::Json(503, busy));
+            // A clip's words are kept: heard once, said again without it.
+            let words = if let Ask::Say { text, .. } = &call.ask { text.as_str() } else { "" };
+            return self.remote.answer(&call.reply, with_words(Reply::Json(503, busy), words));
         }
         let routing = Routing;
         // The device stops waiting then; a router started later would answer no one.
@@ -75,7 +85,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, _, _| {
                 // Through the replies' one gate: the words may hold a live pass.
                 let routed = this.remote_routed(answer, &text, &context, propose);
-                this.remote.answer(&reply, routed);
+                this.remote.answer(&reply, with_words(routed, &text));
             });
         })
         .detach();

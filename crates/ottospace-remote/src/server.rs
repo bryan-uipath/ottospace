@@ -331,7 +331,9 @@ fn serve(stream: TcpStream, shared: &Shared) {
     let mut reader = BufReader::new(Timed { stream, until: Some(Instant::now() + READ_TIMEOUT) });
     // A spoken clip's body may be a minute of sound; any other, a little JSON.
     let most = |request: &http::Request| match route(&request.method, &request.target, &shared.token) {
-        Ok(Route::Voice { .. } | Route::Say { .. }) => wav::MAX_BYTES,
+        // `say`'s JSON is a little JSON too.
+        Ok(Route::Voice { .. }) => wav::MAX_BYTES,
+        Ok(Route::Say { .. }) if is_wav(request) => wav::MAX_BYTES,
         _ => http::MAX_BODY,
     };
     let request = match http::read(&mut reader, most) {

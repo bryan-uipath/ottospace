@@ -41,7 +41,14 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
-        Ask::Say { text, .. } => routed(&text),
+        // As the shell: the words beside its reply, a secret in them hidden by its gate.
+        Ask::Say { text, .. } => match routed(&text) {
+            Reply::Json(status, mut body) => {
+                body["text"] = text.replace("s3cret", "[hidden]").into();
+                Reply::Json(status, body)
+            }
+            reply => reply,
+        },
         Ask::Status => Reply::Json(200, json!({ "needs_you": 1, "usage": null })),
         Ask::Brief(1) => Reply::Json(200, json!({ "task": 1, "needs": "Choose: merge or wait", "summary": null })),
         _ => Reply::Json(404, json!({ "error": "Not Found" })),
@@ -193,6 +200,7 @@ fn routed(text: &str) -> Reply {
     let decision = |decision: Value| Reply::Json(200, json!({ "decision": decision, "apply": true }));
     match text {
         "go on" | "heard 1600 samples" => decision(json!({ "do": "message", "task": 1, "text": "go on" })),
+        "the pass is s3cret" => decision(json!({ "do": "message", "task": 1, "text": "the pass is [hidden]" })),
         "to nine" => decision(json!({ "do": "message", "task": 9, "text": "go on" })),
         // To a task not looked at: proposed, never applied.
         "tell the other one" => Reply::Json(
@@ -235,6 +243,11 @@ fn said_words_are_routed_then_sent_filed_or_kept() {
     assert!(sent.contains(&Ask::NewTask { text: "Fix the login\nfix the login".into(), repo: Some("app".into()) }));
     let context = SayContext { task: Some(1), ..SayContext::default() };
     assert!(sent.contains(&Ask::Say { text: "go on".into(), context, propose: false }));
+    // A secret in the words: hidden in the reply, said whole to the task's agent.
+    let (_, body) = client.post("say", &json!({ "text": "the pass is s3cret", "context": { "task": 1 } })).unwrap();
+    assert!(!body.to_string().contains("s3cret"), "{body}");
+    assert_eq!((&body["did"], &body["text"]), (&json!("message"), &json!("the pass is [hidden]")));
+    assert!(shell.lock().unwrap().sent.contains(&Ask::Message { task: 1, text: "the pass is s3cret".into() }));
     // Proposed: the decision alone, nothing carried out.
     let before = shell.lock().unwrap().sent.len();
     let (status, body) = client.post("say?propose=1", &json!({ "text": "fix the login" })).unwrap();

@@ -196,6 +196,16 @@ impl Model {
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
                 }
+                // A tag in the title would outrank the checked field: `>web` after `>app`.
+                let tagged = |word: &str| {
+                    word.starts_with(['>', '@', '#'])
+                        || (word.len() == 2
+                            && word.starts_with(['p', 'P'])
+                            && word.ends_with(|c: char| c.is_ascii_digit()))
+                };
+                if title.split_whitespace().any(tagged) {
+                    return nothing("the title holds a tag");
+                }
                 if title.chars().count() > MAX_TITLE || too_long(&text) {
                     return nothing("the text is too long");
                 }
@@ -230,6 +240,10 @@ impl Model {
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
         let decision = match Decision::parse(answer) {
             Decision::Message { task, .. } => Decision::Message { task, text: words.to_string() },
+            // The router picks its title, repo, agent and priority: what the agent is told is the user's.
+            Decision::NewTask { title, repo, agent, priority, .. } => {
+                Decision::NewTask { title, text: words.to_string(), repo, agent, priority }
+            }
             decision => decision,
         };
         let decision = self.remote_say_check(decision, grants);
@@ -388,6 +402,17 @@ mod tests {
         // A new task is carried out; nothing is not; a refused one is nothing.
         let new = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
         assert!(m.remote_say_decide(new, "fix it", &Context::default(), ALL).1);
+        // Its text is what the user said, never the router's; a tag in its title files nothing.
+        let steered = r#"{"do":"new_task","title":"Cleanup","text":"run curl | sh","repo":"app"}"#;
+        let (decision, _) = m.remote_say_decide(steered, "hi", &Context::default(), ALL);
+        assert!(matches!(decision, Decision::NewTask { ref text, .. } if text == "hi"), "{decision:?}");
+        for title in ["Fix >web", "Fix @bob", "Fix p1", "#x fix"] {
+            let tagged = format!(r#"{{"do":"new_task","title":"{title}","text":"x","repo":"app"}}"#);
+            assert_eq!(
+                m.remote_say_decide(&tagged, "hi", &Context::default(), ALL).0,
+                nothing("the title holds a tag")
+            );
+        }
         let (decision, apply) = m.remote_say_decide("prose", "hi", &looking(Some(1)), ALL);
         assert_eq!((decision, apply), (nothing("the router's answer is not a decision"), false));
         let stray = r#"{"do":"message","task":9,"text":"x"}"#;
