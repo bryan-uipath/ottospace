@@ -2286,6 +2286,8 @@ pub enum Action {
     RemoteAnswer {
         task: TaskId,
         ticket: u64,
+        /// Which start of its agent asked it (`Chat::run`): a ticket is counted again in each.
+        run: u64,
         answers: Vec<Vec<usize>>,
     },
     /// A remote device types `text` into terminal `pane`, as keys. Only a device with `control`.
@@ -2295,7 +2297,7 @@ pub enum Action {
     },
     /// A remote device's message to task `task`'s agent, as ↵ in its composer sends one: now if
     /// idle, else queued; one that does not run is started for it. The view stays as it is. Only
-    /// a device with `answer`.
+    /// a device with `answer`; to an agent that asks nothing, `control` too (`remote::Refused::Unasked`).
     RemoteMessage {
         task: TaskId,
         text: String,
@@ -5497,6 +5499,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// Agents started so far (`Chat::run`): never the same number twice in a run.
+    #[serde(skip)]
+    runs: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -5827,6 +5832,7 @@ impl Default for Model {
             default_agent: None,
             chats: Vec::new(),
             queue_next: 1,
+            runs: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
@@ -6971,7 +6977,7 @@ impl Model {
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(own, drawer_keys, &mut effects);
+        self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -7359,7 +7365,11 @@ impl Model {
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
-        self.act(action, &mut effects);
+        match origin {
+            // A device's own action, carried out with its grants.
+            Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ => self.act(action, &mut effects),
+        }
         // Only ottospace's own clock fires a routine.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
@@ -7503,10 +7513,11 @@ impl Model {
 
     pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
+            // A device's alone, carried out in `step` with its grants.
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
-            | Action::RemoteTask { .. } => self.remote_act(action, effects),
+            | Action::RemoteTask { .. } => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -15032,7 +15043,7 @@ mod tests {
             Action::OfferDismiss { window: 9 },
             Action::OfferList { pane: 1 },
             Action::OfferGone { window: 9 },
-            Action::RemoteAnswer { task: 1, ticket: 1, answers: vec![vec![0]] },
+            Action::RemoteAnswer { task: 1, ticket: 1, run: 1, answers: vec![vec![0]] },
             Action::RemoteInput { pane: 1, text: text() },
             Action::RemoteMessage { task: 1, text: text() },
             Action::RemoteTask { line: text(), known: Default::default() },

@@ -349,7 +349,7 @@ impl Gen<'_> {
         // Now and then a sub-agent's call: a face to drill into.
         let (tool, label) = (self.rng.pick(&["Bash", "Bash", "Agent"]).to_string(), self.name(WORDS));
         match self.rng.below(16) {
-            15 => match self.rng.below(5) {
+            15 => match self.rng.below(6) {
                 0 => Said::Subtask { id: self.rng.coin().then_some(id), description: text },
                 1 => Said::SubtaskEnded {
                     id: self.rng.coin().then_some(id),
@@ -358,7 +358,13 @@ impl Gen<'_> {
                 },
                 2 => Said::Note { text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
-                _ => Said::ModelFallback { from: None, to: "m-2".into() },
+                4 => Said::ModelFallback { from: None, to: "m-2".into() },
+                // Its mode as Claude reports it: one asks nothing.
+                _ => Said::Started {
+                    session: None,
+                    model: None,
+                    mode: Some(self.rng.pick(&["default", crate::routines::BYPASS]).to_string()),
+                },
             },
             14 if self.rng.coin() => Said::Hook,
             14 => Said::Recorded { at: self.rng.pick(&[0, 5, 2_000]) },
@@ -2188,7 +2194,10 @@ const MAKERS: &[Make] = &[
     |g| {
         let (task, ticket) = g.decision();
         let answers = (0..g.rng.below(3)).map(|_| (0..g.rng.below(3)).map(|_| g.rng.below(4)).collect()).collect();
-        Action::RemoteAnswer { task, ticket, answers }
+        // Its agent's run now, or an earlier one's (a device that read the card before a restart).
+        let run = g.m.chat(&Subject::Task(task)).map_or(0, |chat| chat.run);
+        let run = if g.rng.below(4) == 0 { run.saturating_sub(1) } else { run };
+        Action::RemoteAnswer { task, ticket, run, answers }
     },
     |g| Action::RemoteInput { pane: g.pane(), text: g.rng.pick(&["ls\r", "\u{3}", ""]).to_string() },
     // A device's message to a task's agent (or a stray one), and its new task from a line.
@@ -5431,6 +5440,22 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // A device without `control` messaging a task whose live agent asks nothing: its queue then.
+        let unasked_before = match (&action, origin) {
+            (Action::RemoteMessage { task, .. }, Origin::Remote(g)) if !g.control => {
+                let subject = Subject::Task(*task);
+                let unasked = m.chat(&subject).is_some_and(|chat| {
+                    chat.transcript.live
+                        && (chat.unasked || chat.transcript.mode.as_deref() == Some(crate::routines::BYPASS))
+                });
+                unasked.then(|| (subject.clone(), m.queue_of(&subject).to_vec()))
+            }
+            _ => None,
+        };
+        // Each task's messages a device without `control` queued, by their words.
+        let device_queued: Vec<(Subject, String)> = (m.tasks.list.iter())
+            .flat_map(|task| task.queued.iter().filter(|q| q.device).map(|q| (Subject::Task(task.id), q.text.clone())))
+            .collect();
         // A reorder moves the Repos entries and repositories, never adds or drops one.
         let repo_set = |m: &Model| {
             let mut dirs: Vec<String> = m.repo_dirs.dirs.iter().map(|dir| dir.path.clone()).collect();
@@ -5449,6 +5474,27 @@ impl Run {
         let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
+        // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
+        if let Some((subject, queue)) = unasked_before {
+            let told = effects.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == subject));
+            ensure!(!told && m.queue_of(&subject) == queue, "{origin:?}'s {action:?} told an agent asking nothing");
+        }
+        // Nor goes later by itself to one asking nothing once the step is over: only the user's ↵ sends it.
+        let asks_nothing = |subject: &Subject| {
+            m.chat(subject).is_some_and(|chat| {
+                chat.transcript.live
+                    && (chat.unasked || chat.transcript.mode.as_deref() == Some(crate::routines::BYPASS))
+            })
+        };
+        for (subject, text) in device_queued.iter().filter(|_| origin != Origin::User) {
+            let sent = effects
+                .iter()
+                .any(|e| matches!(e, Effect::AgentSend { task, text: t } if task == subject && t == text));
+            ensure!(
+                !sent || !asks_nothing(subject),
+                "{origin:?}'s {action:?} sent a device's {text:?} to {subject:?}, asking nothing"
+            );
+        }
         {
             use crate::model::decisions::On;
             let target = match &action {
@@ -6167,9 +6213,9 @@ impl Run {
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
-        // A device's message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
+        // A device's answer, message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
         if matches!(origin, Origin::Remote(_))
-            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. })
+            && matches!(action, Action::RemoteAnswer { .. } | Action::RemoteMessage { .. } | Action::RemoteTask { .. })
         {
             ensure!(
                 m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
@@ -6986,6 +7032,11 @@ impl Run {
                         let routine = name.and_then(|name| m.routines.listed.iter().find(|r| r.name == name));
                         let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
                         ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
+                        let device = matches!(origin, Origin::Remote(g) if !g.control);
+                        ensure!(
+                            !launch.bypass || !device,
+                            "{origin:?}'s {action:?} started {subject:?} asking nothing"
+                        );
                     }
                     // And a device's message to the task's agent, or its new task: as the user's ↵.
                     let device = match (&action, origin) {
@@ -12712,7 +12763,46 @@ fn a_devices_answer_reaches_the_agent_of_a_card_not_shown() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, asks], at: 5 }
             .sent_by(Origin::System),
-        Action::RemoteAnswer { task: 2, ticket: 1, answers: vec![vec![1]] }.sent_by(device),
+        Action::RemoteAnswer { task: 2, ticket: 1, run: 1, answers: vec![vec![1]] }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// A device without `control` tells an agent in Claude's bypass mode nothing: the rule's own case.
+#[test]
+fn a_device_without_control_tells_an_agent_asking_nothing_nothing() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+    let idle = Said::TurnFinished { outcome: Outcome::Completed };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![mode, idle], at: 2 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 1, text: "push it".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// A device without `control` queues while a turn runs; the agent then asks nothing: its message waits.
+#[test]
+fn a_devices_queued_message_waits_once_its_agent_asks_nothing() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+    let idle = Said::TurnFinished { outcome: Outcome::Completed };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted], at: 2 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 1, text: "push it".into() }.sent_by(device),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![mode, idle], at: 3 }.sent_by(Origin::System),
     ])
     .unwrap();
 }
