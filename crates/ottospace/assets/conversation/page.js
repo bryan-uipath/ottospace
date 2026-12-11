@@ -966,10 +966,13 @@
 
   const atFoot = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
   // At the foot, it stays there as the view or its rows change size outside a push (the dock or
-  // window shrinks, a narrower page rewraps): only a scroll moves it off.
-  let stuck = true;
-  scroll.addEventListener("scroll", () => { stuck = atFoot(); }, { passive: true });
-  const restick = new ResizeObserver(() => { if (stuck && !anchor) scroll.scrollTop = scroll.scrollHeight; });
+  // window shrinks, a narrower page rewraps): only a scroll moves it off. `stuckAt`: where it was
+  // then; a scroll elsewhere (the user's) decides again, our own scroll to it does not.
+  let stuck = true, stuckAt = 0;
+  const stick = at => { stuck = at; stuckAt = scroll.scrollTop; };
+  const unmoved = () => stuck && scroll.scrollTop === stuckAt;
+  scroll.addEventListener("scroll", () => { if (scroll.scrollTop !== stuckAt) stick(atFoot()); }, { passive: true });
+  const restick = new ResizeObserver(() => { if (unmoved() && !anchor) { scroll.scrollTop = scroll.scrollHeight; stick(true); } });
   restick.observe(scroll);
   restick.observe(stream);
 
@@ -980,7 +983,8 @@
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
-    const follow = atFoot() && !anchor;
+    // The view shrunk since (no scroll): still following.
+    const follow = (atFoot() || unmoved()) && !anchor;
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; }
@@ -1031,10 +1035,12 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if (kept && rows.get(anchor.id)) scroll.scrollTop += rows.get(anchor.id).el.getBoundingClientRect().top - was;
+    const anchored = kept && rows.get(anchor.id);
+    if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
     anchor = null;
-    stuck = atFoot();
+    // A row the user opened stays put: stuck only if it left the view at its very foot.
+    stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
