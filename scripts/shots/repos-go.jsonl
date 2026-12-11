@@ -1,0 +1,6 @@
+# A repository's → in the Repos section: its own folder's workspace, the new-task box open there.
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.2"}
+{"click":"repo-go:{ROOT}/repos/canvas-app"}
+{"settle":500}
+{"shot":"after-arrow"}

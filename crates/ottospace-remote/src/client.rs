@@ -8,6 +8,35 @@ use serde_json::Value;
 
 use crate::ws::{self, Message};
 
+/// The most bytes of a reply's body: a workspace of several screens fits.
+pub const MAX_REPLY: usize = 16 << 20;
+
+/// A reply's status line and headers, `http::MAX_HEAD` bytes at most: its status and `Content-Length`.
+fn reply_head(reader: &mut impl BufRead) -> io::Result<(u16, usize)> {
+    let mut lines = reader.take(crate::http::MAX_HEAD as u64);
+    let mut line = || -> io::Result<String> {
+        let mut line = String::new();
+        if lines.read_line(&mut line)? == 0 || !line.ends_with('\n') {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "a reply's head cut short or too long"));
+        }
+        Ok(line.trim_end().to_string())
+    };
+    let status = line()?;
+    let code = status.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let mut length = 0;
+    loop {
+        let line = line()?;
+        if line.is_empty() {
+            return Ok((code, length));
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+}
+
 /// A Mac's transport, from `http://<host>:<port>/v1/<token>`.
 #[derive(Clone, Debug)]
 pub struct Client {
@@ -61,48 +90,29 @@ impl Client {
         stream.write_all(head.as_bytes())?;
         stream.write_all(body)?;
         let mut reader = BufReader::new(stream);
-        let mut status = String::new();
-        reader.read_line(&mut status)?;
-        let code = status.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-        let mut length = 0;
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line)?;
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':')
-                && name.eq_ignore_ascii_case("content-length")
-            {
-                length = value.trim().parse().unwrap_or(0);
-            }
+        let (code, length) = reply_head(&mut reader)?;
+        // Bounded before anything is made of the size the peer declared.
+        if length > MAX_REPLY {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "a reply too large"));
         }
         let mut bytes = vec![0; length];
         reader.read_exact(&mut bytes)?;
         Ok((code, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
     }
 
-    /// The `events` WebSocket.
-    pub fn events(&self) -> io::Result<Events> {
+    /// The `events` WebSocket; `query` its `since=<seq>&epoch=<epoch>`, or empty.
+    pub fn events(&self, query: &str) -> io::Result<Events> {
         let mut stream = self.connect()?;
+        let query = if query.is_empty() { String::new() } else { format!("?{query}") };
         let head = format!(
-            "GET {}/events HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            "GET {}/events{query} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
             self.base, self.host
         );
         stream.write_all(head.as_bytes())?;
         let mut reader = BufReader::new(stream.try_clone()?);
-        let mut status = String::new();
-        reader.read_line(&mut status)?;
-        if !status.starts_with("HTTP/1.1 101") {
-            return Err(io::Error::other(format!("no upgrade: {}", status.trim_end())));
-        }
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line)?;
-            if line.trim_end().is_empty() {
-                break;
-            }
+        let (code, _) = reply_head(&mut reader)?;
+        if code != 101 {
+            return Err(io::Error::other(format!("no upgrade: {code}")));
         }
         Ok(Events { reader: ws::Reader::new(reader), writer: stream, next_mask: 0x1234_5678 })
     }

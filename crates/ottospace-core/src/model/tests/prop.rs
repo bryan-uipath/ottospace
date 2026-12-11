@@ -349,7 +349,7 @@ impl Gen<'_> {
         // Now and then a sub-agent's call: a face to drill into.
         let (tool, label) = (self.rng.pick(&["Bash", "Bash", "Agent"]).to_string(), self.name(WORDS));
         match self.rng.below(16) {
-            15 => match self.rng.below(5) {
+            15 => match self.rng.below(6) {
                 0 => Said::Subtask { id: self.rng.coin().then_some(id), description: text },
                 1 => Said::SubtaskEnded {
                     id: self.rng.coin().then_some(id),
@@ -358,7 +358,13 @@ impl Gen<'_> {
                 },
                 2 => Said::Note { text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
-                _ => Said::ModelFallback { from: None, to: "m-2".into() },
+                4 => Said::ModelFallback { from: None, to: "m-2".into() },
+                // Its mode as Claude reports it: one asks nothing.
+                _ => Said::Started {
+                    session: None,
+                    model: None,
+                    mode: Some(self.rng.pick(&["default", crate::routines::BYPASS]).to_string()),
+                },
             },
             14 if self.rng.coin() => Said::Hook,
             14 => Said::Recorded { at: self.rng.pick(&[0, 5, 2_000]) },
@@ -1397,6 +1403,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
+    |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -2188,7 +2195,10 @@ const MAKERS: &[Make] = &[
     |g| {
         let (task, ticket) = g.decision();
         let answers = (0..g.rng.below(3)).map(|_| (0..g.rng.below(3)).map(|_| g.rng.below(4)).collect()).collect();
-        Action::RemoteAnswer { task, ticket, answers }
+        // Its agent's run now, or an earlier one's (a device that read the card before a restart).
+        let run = g.m.chat(&Subject::Task(task)).map_or(0, |chat| chat.run);
+        let run = if g.rng.below(4) == 0 { run.saturating_sub(1) } else { run };
+        Action::RemoteAnswer { task, ticket, run, answers }
     },
     |g| Action::RemoteInput { pane: g.pane(), text: g.rng.pick(&["ls\r", "\u{3}", ""]).to_string() },
     // A device's message to a task's agent (or a stray one), and its new task from a line.
@@ -2945,6 +2955,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskFromLine { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
             | Action::OpenFile { .. }
@@ -2985,6 +2996,28 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
     )
+}
+
+/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
+/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
+fn check_readout(m: &Model) -> Result<(), String> {
+    let Some(readout) = m.compose_readout() else { return Ok(()) };
+    let plan = m.compose_plan().ok_or("a readout with no plan")?;
+    for row in &readout.rows {
+        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
+        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
+        let named = row.options.iter().filter(|o| o.name.is_some()).count();
+        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
+        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
+        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
+            ('@', Some(Some(name))) => {
+                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
+            }
+            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
@@ -3452,6 +3485,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
+    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -5171,6 +5205,7 @@ impl Run {
         // The default worktree of the workspace a task started now would join, and the box's folder.
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
+        let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
@@ -5433,6 +5468,22 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // A device without `control` messaging a task whose live agent asks nothing: its queue then.
+        let unasked_before = match (&action, origin) {
+            (Action::RemoteMessage { task, .. }, Origin::Remote(g)) if !g.control => {
+                let subject = Subject::Task(*task);
+                let unasked = m.chat(&subject).is_some_and(|chat| {
+                    chat.transcript.live
+                        && (chat.unasked || chat.transcript.mode.as_deref() == Some(crate::routines::BYPASS))
+                });
+                unasked.then(|| (subject.clone(), m.queue_of(&subject).to_vec()))
+            }
+            _ => None,
+        };
+        // Each task's messages a device without `control` queued, by their words.
+        let device_queued: Vec<(Subject, String)> = (m.tasks.list.iter())
+            .flat_map(|task| task.queued.iter().filter(|q| q.device).map(|q| (Subject::Task(task.id), q.text.clone())))
+            .collect();
         // A reorder moves the Repos entries and repositories, never adds or drops one.
         let repo_set = |m: &Model| {
             let mut dirs: Vec<String> = m.repo_dirs.dirs.iter().map(|dir| dir.path.clone()).collect();
@@ -5451,6 +5502,27 @@ impl Run {
         let setting_before_card = m.setting_asks.pending.clone();
         let effects = m.update(sent);
         check(m)?;
+        // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
+        if let Some((subject, queue)) = unasked_before {
+            let told = effects.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == subject));
+            ensure!(!told && m.queue_of(&subject) == queue, "{origin:?}'s {action:?} told an agent asking nothing");
+        }
+        // Nor goes later by itself to one asking nothing once the step is over: only the user's ↵ sends it.
+        let asks_nothing = |subject: &Subject| {
+            m.chat(subject).is_some_and(|chat| {
+                chat.transcript.live
+                    && (chat.unasked || chat.transcript.mode.as_deref() == Some(crate::routines::BYPASS))
+            })
+        };
+        for (subject, text) in device_queued.iter().filter(|_| origin != Origin::User) {
+            let sent = effects
+                .iter()
+                .any(|e| matches!(e, Effect::AgentSend { task, text: t } if task == subject && t == text));
+            ensure!(
+                !sent || !asks_nothing(subject),
+                "{origin:?}'s {action:?} sent a device's {text:?} to {subject:?}, asking nothing"
+            );
+        }
         {
             use crate::model::decisions::On;
             let target = match &action {
@@ -5482,8 +5554,9 @@ impl Run {
                 sidebar_was || restored || m.sidebar.is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421).
-            let undrawn = tabs_were && !m.tools_left() && m.welcome_shown();
+            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421), and
+            // so is the transcript off the left rail (seed 1981).
+            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen.shown);
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -5726,6 +5799,7 @@ impl Run {
                 action,
                 Action::OpenRepo { .. }
                     | Action::RepoClick { .. }
+                    | Action::RepoNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
@@ -6169,9 +6243,15 @@ impl Run {
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
-        // A device's message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
+        // A device's answer, message or new task leaves what the Mac shows alone: its drawer, tab and tabs.
         if matches!(origin, Origin::Remote(_))
-            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. } | Action::RemoteCity { .. })
+            && matches!(
+                action,
+                Action::RemoteAnswer { .. }
+                    | Action::RemoteMessage { .. }
+                    | Action::RemoteTask { .. }
+                    | Action::RemoteCity { .. }
+            )
         {
             ensure!(
                 m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
@@ -6238,9 +6318,12 @@ impl Run {
                 ensure!(joins && calendar::joinable(url), "{origin:?}'s {action:?} opened {url:?}");
             }
         }
-        // A resume waits on a read only when the user asked for it.
+        // A resume waits on a read only when the user asked for it, or a device messaged or
+        // started a task (its grant starts that task's agent).
         let waits_more = m.awaiting.iter().any(|subject| !awaiting.contains(subject));
-        ensure!(origin == Origin::User || !waits_more, "{origin:?}'s {action:?} asked for a resume");
+        let devices = matches!(origin, Origin::Remote(_))
+            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
+        ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
             ensure!(
@@ -6550,14 +6633,19 @@ impl Run {
                 // Started in a workspace with a default, naming no folder: it works there.
                 let joined =
                     m.task_space(task.id) != Owner::Task { id: task.id } || m.workbooks.bound_to(task.id).is_some();
-                if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none()) {
-                    let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
+                let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
+                // "no repository" chosen, none named: the home folder, not the workspace's.
+                if box_no_repo && !named && box_folder.is_none() {
+                    ensure!(task.dir().is_none(), "{task:?}: no repository chosen, yet it took a folder");
+                }
+                if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none() && !box_no_repo)
+                {
                     ensure!(named || task.dir() == Some(default), "{task:?} joined a workspace of default {default:?}");
                 }
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined;
+                let shares = repo.is_none() && joined && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
@@ -6988,6 +7076,11 @@ impl Run {
                         let routine = name.and_then(|name| m.routines.listed.iter().find(|r| r.name == name));
                         let honoured = routine.is_some_and(|r| m.routines.armed(r) == Armed::On && r.bypasses());
                         ensure!(!launch.bypass || honoured, "{action:?} started {subject:?} asking nothing");
+                        let device = matches!(origin, Origin::Remote(g) if !g.control);
+                        ensure!(
+                            !launch.bypass || !device,
+                            "{origin:?}'s {action:?} started {subject:?} asking nothing"
+                        );
                     }
                     // And a device's message to the task's agent, or its new task: as the user's ↵.
                     let device = match (&action, origin) {
@@ -7048,8 +7141,12 @@ impl Run {
                         .iter()
                         .any(|t| m.session_of(&Subject::Task(*t)) == Some((runner.clone(), id.clone())));
                     let ticked = origin == Origin::System && matches!(action, Action::Tick { .. }) && left;
+                    // Or a device's message or new task, which starts that task's agent.
+                    let asked = user
+                        || (matches!(origin, Origin::Remote(_))
+                            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }));
                     ensure!(
-                        (user && waits && !listed) || ticked,
+                        (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
@@ -8810,6 +8907,39 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// `pane_tabs` turned off while the transcript showed over the left rail: the step folded the
+/// drawer it moved into, the rail's selection gone (seed 1981). It stays shown there, as a
+/// conversation leaving its pane does.
+#[test]
+fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
+    let mut m = Model::default();
+    for action in [
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
+        set_features(&["pane_tabs"]).into(),
+        Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 1 }.into(),
+    ] {
+        m.update(action);
+    }
+    assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
+    m.update(set_features(&[]).sent_by(Origin::System));
+    assert_eq!((m.listen.shown, m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
+}
+
+/// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
+/// another kind (seed 931). A page is not marked.
+#[test]
+fn a_report_page_is_not_marked() {
+    let task =
+        r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
+    replay(&[
+        restore_tasks(task, 1).sent_by(Origin::Socket),
+        Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
+        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
 /// the focus went back to the card, visual mode left on the terminal (seed 224).
@@ -12714,7 +12844,61 @@ fn a_devices_answer_reaches_the_agent_of_a_card_not_shown() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, asks], at: 5 }
             .sent_by(Origin::System),
-        Action::RemoteAnswer { task: 2, ticket: 1, answers: vec![vec![1]] }.sent_by(device),
+        Action::RemoteAnswer { task: 2, ticket: 1, run: 1, answers: vec![vec![1]] }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// A device without `control` tells an agent in Claude's bypass mode nothing: the rule's own case.
+#[test]
+fn a_device_without_control_tells_an_agent_asking_nothing_nothing() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+    let idle = Said::TurnFinished { outcome: Outcome::Completed };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![mode, idle], at: 2 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 1, text: "push it".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// A device's message to a task whose session is read before it resumes: the read is the device's ask.
+#[test]
+fn a_devices_message_may_wait_on_the_read_its_tasks_resume_needs() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: true });
+    replay(&[
+        restore_tasks(
+            r#"[{"id":55,"title":"flicker","state":"needs_you","priority":0,"snoozed_until":null,"dismissed":false,"project":null,"repo":null,"agent":"Claude Code","paths":["/tmp","/code/canvas"],"resolved":["/code/app-2","/Users/me/My Notes"],"skills":["code-review"],"created":1,"session":{"runner":"claude","id":"8f14e45f-ceea-467f-a8d3-0242ac130004","state":"running"},"title_generated":false,"materials":[],"note":"1-k3f9a2c41b7d","refs":[],"work":[{"runner":"claude","session":"s1","clock":{"ms":0,"last":null,"day":0,"day_ms":0},"tokens":[],"context":null,"window":null}],"routine":"routine-1","routine_draft":true,"verdict":{"level":"critical","headline":"no valid verdict: look at its run"},"tabs":[1]}]"#,
+            1000000000,
+        )
+        .sent_by(Origin::System),
+        Action::RemoteMessage { task: 55, text: "rebase it".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// A device without `control` queues while a turn runs; the agent then asks nothing: its message waits.
+#[test]
+fn a_devices_queued_message_waits_once_its_agent_asks_nothing() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+    let idle = Said::TurnFinished { outcome: Outcome::Completed };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted], at: 2 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 1, text: "push it".into() }.sent_by(device),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![mode, idle], at: 3 }.sent_by(Origin::System),
     ])
     .unwrap();
 }

@@ -2995,6 +2995,29 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
+/// and Edit as new task puts the line back in the box. Not before a start failed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_start_failed_shows_its_line_and_puts_it_back_in_the_box() {
+    let otto = Otto::launch("refile");
+    otto.call(json!({"cmd": "task_new", "line": "write the notes"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
+    assert!(otto.control_opt("talk:talk-refile").is_none(), "not started yet: nothing failed");
+    otto.user_start();
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    let reply = otto.user_click(at(button, 0.5, 0.5));
+    assert_eq!(reply["state"]["compose"], "write the notes", "{}", reply["state"]);
+    // A task filed with no line (`task_add`): its title.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "task_add", "title": "fix the zoom"}));
+    otto.claim(2);
+    let button = otto.wait_for("Edit as new task drawn", |o| o.control_opt("talk:talk-refile"));
+    assert_eq!(otto.user_click(at(button, 0.5, 0.5))["state"]["compose"], "fix the zoom");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
@@ -3219,7 +3242,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     assert!(text.contains("remote-42"), "{screen}");
 
     // Over the socket: typed there, the screen is pushed.
-    let mut events = device.events().unwrap();
+    let mut events = device.events("").unwrap();
     events.set_timeout(Some(Duration::from_secs(20))).unwrap();
     assert_eq!(events.receive().unwrap()["type"], "hello");
     events.send(&json!({"op": "input", "id": 1, "pane": pane, "text": "echo socket-$((6*7))\r"})).unwrap();
@@ -3235,7 +3258,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     }
 
     // No such card: 409, never a dispatch. A pane that is no task's terminal: 404.
-    assert_eq!(device.post("cards/1/answer", &json!({"ticket": 1, "answers": [[0]]})).unwrap().0, 409);
+    assert_eq!(device.post("cards/1/answer", &json!({"ticket": 1, "run": 1, "answers": [[0]]})).unwrap().0, 409);
     assert_eq!(device.post("terminals/999/input", &json!({"text": "x"})).unwrap().0, 404);
     // Without the token: nothing there.
     let stranger = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", "0".repeat(64))).unwrap();
@@ -9570,7 +9593,8 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
 }
 
 /// The owner: "an arrow at the repo's header … opens the workspace of the default worktree".
-/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click.
+/// The user's click on →, with the repository folded: its own folder's workspace, as its row's click,
+/// and the new-task box open there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_repos_arrow_goes_to_its_own_folders_workspace() {
@@ -9592,6 +9616,9 @@ fn a_repos_arrow_goes_to_its_own_folders_workspace() {
     assert!(otto.control_opt(&format!("repo:{}", path("app"))).is_none(), "not folded");
     let went = otto.user_click(at(otto.control(&format!("repo-go:{}", path("app"))), 0.5, 0.5));
     assert_eq!(space(&went)["worktree"], json!(path("app")), "{}", space(&went));
+    // The new-task box is open there, its line with the keys, for this repository.
+    assert_eq!(went["mode"], json!("compose"), "{went}");
+    assert_eq!(went["compose_worktree"]["repo"], json!("app"), "{}", went["compose_worktree"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -16070,6 +16097,9 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 
 /// The median frame of a page drawn at 60 Hz, a little slack.
 const SMOOTH: f64 = 17.5;
+/// The 95th percentile of one missed refresh at most: halfway to two missed (a missed one is 33 ms,
+/// give or take a few: 34 failed 2 of 42 local runs on that jitter alone).
+const ONE_MISSED: f64 = 2.5 * 1000. / 60.;
 
 /// Made-up stream-json: `n` replies, each a paragraph and code.
 fn long_turn(n: usize) -> String {
@@ -16147,7 +16177,7 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
     let frames = scroll_frames(&bin, "page-scroll", 600);
     eprintln!("scroll frame ms: {frames}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
-    let (p50, p95) = slow.map_or((SMOOTH, 34.), |short| (at(&short, "p50") * 2., at(&short, "p95") * 2.));
+    let (p50, p95) = slow.map_or((SMOOTH, ONE_MISSED), |short| (at(&short, "p50") * 2., at(&short, "p95") * 2.));
     assert!(frames["n"].as_u64() >= Some(30), "{frames}");
     assert!(at(&frames, "p50") <= p50, "{frames}, limit {p50:.1}");
     assert!(at(&frames, "p95") <= p95, "{frames}, limit {p95:.1}");
@@ -19345,6 +19375,52 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     });
     assert_edit_card(&seen);
     assert!(seen["transcript"]["turn"].is_null() && seen["transcript"]["cards"] == json!([]), "{seen}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The page over a watched session draws no composer: nothing can be written there (before: an empty
+/// box with the model's chip).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_draws_no_empty_composer_for_a_watched_session() {
+    let Some(bin) = web_bin() else { return };
+    let root = support::temp(&format!("ottospace-e2e-watch-page-{}", std::process::id()));
+    let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let live = json!({"pid": std::process::id(), "sessionId": id, "status": "busy"});
+    std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
+    let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
+    let home = user_folder("watch-page", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WEB", "1"),
+        ("OTTOSPACE_FEATURES", "web_conversation"),
+    ];
+    let otto = launch_web(&bin, "watch-page", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    let row = format!("session:claude:{id}");
+    otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
+    otto.user_click(at(otto.control(&row), 0.3, 0.3));
+    // The page on show: the prompt's Copy is the page's own, and from the same read, no composer.
+    let drawn = otto.wait_for("the page's transcript", |o| {
+        let drawn = o.controls();
+        drawn.iter().any(|(id, _)| id.starts_with("chat-copy:")).then_some(drawn)
+    });
+    assert!(drawn.iter().any(|(id, _)| id == "talk:talk-watching"), "the watched banner");
+    assert!(!drawn.iter().any(|(id, _)| id == "talk:composer"), "no composer drawn");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
