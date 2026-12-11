@@ -14443,7 +14443,12 @@ fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf
 fn launch_web(bin: &Path, name: &str, env: &[(&str, &str)]) -> Otto {
     let socket = support::temp(&format!("ottospace-e2e-{name}-{}.sock", std::process::id()));
     let scrubbed = ["OTTOSPACE_HOST_ONLY", "OTTOSPACE_CAPTURE_KEY", "OTTOSPACE_REPOS", "OTTOSPACE_HOME"];
-    let scrubbed = scrubbed.into_iter().chain(["OTTOSPACE_FEATURES", "OTTOSPACE_SKILLS_HOME", "OTTOSPACE_SHELL"]);
+    let scrubbed = scrubbed.into_iter().chain([
+        "OTTOSPACE_FEATURES",
+        "OTTOSPACE_SKILLS_HOME",
+        "OTTOSPACE_SHELL",
+        "OTTOSPACE_E2E_WEB",
+    ]);
     let mut command = Command::new(bin);
     command.env("OTTOSPACE_E2E", "1").env("OTTOSPACE_SOCKET", &socket);
     for name in scrubbed {
@@ -14716,7 +14721,7 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let Some(bin) = web_bin() else { return };
     const STEPS: u64 = 20;
     let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
-    let (otto, root, _) = web_started("page-stick", Some(&bin), &fixtures, "", &[]);
+    let (otto, root, _) = web_started("page-stick", &bin, true, &fixtures, "", &[]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let lone = |o: &Otto| page(o)["rows"]["calls"].as_u64().unwrap_or(0);
     let num = |id: &str| id.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
@@ -14821,18 +14826,19 @@ fn web_chat(
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
-    chat_replied(name, Some(bin), fixtures, features, extra)
+    chat_replied(name, bin, true, fixtures, features, extra)
 }
 
-/// As `web_chat`, launched from `bin`, or with None this build's (lite: drawn natively).
+/// As `web_chat`; with `web` false, Chromium is not started (`OTTOSPACE_E2E_WEB` unset): drawn natively.
 fn chat_replied(
     name: &str,
-    bin: Option<&Path>,
+    bin: &Path,
+    web: bool,
     fixtures: &[(&str, String)],
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
-    let (otto, root, record) = web_started(name, bin, fixtures, features, extra);
+    let (otto, root, record) = web_started(name, bin, web, fixtures, features, extra);
     otto.wait_for("the first reply", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
         (chat["transcript"]["turn"].is_null() && !chat["replies"].as_array()?.is_empty()).then_some(())
@@ -14843,20 +14849,19 @@ fn chat_replied(
 /// As `chat_replied`, its agent started: not waiting for its turn's end.
 fn web_started(
     name: &str,
-    bin: Option<&Path>,
+    bin: &Path,
+    web: bool,
     fixtures: &[(&str, String)],
     features: &str,
     extra: &[(String, String)],
 ) -> (Otto, PathBuf, PathBuf) {
-    let (root, record, mut env) = native_setup(name, fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    let web: &[(&str, &str)] = if web { &[("OTTOSPACE_E2E_WEB", "1")] } else { &[] };
+    let (root, record, mut env) = native_setup(name, fixtures, web);
     env.push(("OTTOSPACE_FEATURES".into(), features.into()));
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     env.extend(extra.iter().cloned());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = match bin {
-        Some(bin) => launch_web(bin, name, &env),
-        None => Otto::launch_with(name, &env),
-    };
+    let otto = launch_web(bin, name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -15791,17 +15796,19 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
 }
 
 /// Each key typed one at a time, its echo's time (key to the frame that shows it) by the app's
-/// own measure (`drawer.page.echo`): the web bundle `bin`'s page composer, or this (lite) build's
-/// native one.
+/// own measure (`drawer.page.echo`): the web bundle `bin`'s page composer, or with Chromium not
+/// started its native one.
 fn echo_times(bin: &Path, web: bool) -> Value {
     let name = if web { "echo-page" } else { "echo-native" };
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = chat_replied(name, Some(bin).filter(|_| web), &fixtures, "", &[]);
+    let (otto, root, _) = chat_replied(name, bin, web, &fixtures, "", &[]);
     if web {
         page_field(&otto);
     } else {
         otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     }
+    let on = otto.call(json!({"cmd": "state"}))["drawer"]["page"]["on"].clone();
+    assert_eq!(on, web, "the page on only in the web leg");
     let echo = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["echo"].clone();
     for key in "the quick brown fox jumps over the lazy dog".chars() {
         let before = echo(&otto)["n"].as_u64().unwrap_or(0);

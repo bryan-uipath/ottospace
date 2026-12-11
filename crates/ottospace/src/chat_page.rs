@@ -334,6 +334,10 @@ impl Workspace {
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
     pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
+        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
+        // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
+        let hint = (stop.webrtc() && conversation)
+            .then_some("Choose Terminal in the header to read this conversation in its CLI's own view.");
         let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
@@ -352,6 +356,7 @@ impl Workspace {
             .bg(rgb(theme::BACKGROUND))
             .child(line(stop.title().into(), theme::TEXT).font_weight(FontWeight::SEMIBOLD))
             .child(line(stop.summary().into(), theme::MUTED))
+            .children(hint.map(|hint| line(hint.into(), theme::MUTED)))
             .child(
                 div()
                     .text_xs()
