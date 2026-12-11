@@ -43,6 +43,7 @@ impl Model {
     /// What lies over the workspace gives way: the key reference, the picker, the palette, a picture.
     pub(super) fn clear_overlays(&mut self) {
         (self.keys, self.picker, self.palette, self.quick_look) = (false, None, None, None);
+        self.keys_over_talk = None;
     }
 
     pub(super) fn quick_look(&mut self, action: Action, effects: &mut Vec<Effect>) {

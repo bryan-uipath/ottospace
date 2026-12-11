@@ -73,7 +73,9 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, _| {
-                drop(reply.send(this.remote_routed(answer, &text, &context, propose)));
+                // Through the replies' one gate: the words may hold a live pass.
+                let routed = this.remote_routed(answer, &text, &context, propose);
+                this.remote.answer(&reply, routed);
             });
         })
         .detach();

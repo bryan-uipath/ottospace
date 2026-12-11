@@ -64,6 +64,8 @@ pub struct Drawer {
     pub opened: Vec<&'static str>,
     /// Agents stopped for a switch of view, until their process is gone (`Stopping`).
     pub stopping: Vec<(Subject, crate::conversation::Stopping)>,
+    /// Conversations whose last start failed (nothing ran): Edit as new task offers their line.
+    pub failed: std::collections::HashSet<Subject>,
     /// The watched session's file being followed (`Model::watch_target`).
     pub watch: Option<crate::conversation::Watch>,
     /// The sessions a code city on show follows by their files (`Model::city_follows`), by
@@ -433,6 +435,11 @@ impl Workspace {
             }
             return true;
         }
+        // The page's Jump to latest, as its press: the page scrolls to the newest.
+        if (kind, name) == ("talk", "chat-latest") && shown.as_ref().is_some_and(|s| self.chat_page_footed(s)) {
+            self.web.chat_run(crate::web::ChatHost::Talk, "window.chatLatest()");
+            return true;
+        }
         // The summary row's, as their clicks.
         let brief = |does| task.map(|id| Action::Brief { id, does });
         let briefed = match (kind, name) {
@@ -458,6 +465,10 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-start", _) => Action::TalkStart,
+            ("talk", "talk-refile", _) => match shown.as_ref().and_then(|subject| self.refile_line(subject)) {
+                Some(text) => Action::OpenCompose { text },
+                None => return true,
+            },
             ("talk", "talk-stop", _) => match shown {
                 Some(id) => Action::TaskStop { id },
                 None => return true,
@@ -506,6 +517,14 @@ impl Workspace {
                 }
             }
             ("talk", "chat-deny-note", _) => Action::TalkDenyNote,
+            // The page's ↵ in a Deny's words: the Deny, with them; never a send of the composer.
+            ("talk", "chat-deny-send", _) => {
+                let chat = self.model.shown_chat().filter(|chat| chat.deny);
+                let Some(ticket) = chat.and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket) else {
+                    return true;
+                };
+                Action::TalkAnswer { allow: false, ticket }
+            }
             // The Decisions card's Skip and Later, as their clicks.
             ("decision", "skip" | "later", _) => {
                 let Some((task, ticket)) = self.model.decision_card() else {
@@ -640,7 +659,7 @@ impl Workspace {
         true
     }
 
-    /// A task's badge as drawn everywhere: its letters (`Model::badges`), its identity colour,
+    /// A task's badge with its letters (`Model::badges`), its identity colour,
     /// its state's dot. `None`: no such task, or it is dismissed.
     pub(crate) fn task_badge(&self, id: TaskId, size: f32) -> Option<Div> {
         self.task_badge_of(id, size, true)
@@ -674,7 +693,9 @@ impl Workspace {
             (Activity::Working, None) => dot = Some(theme::task(Group::Running)),
             (Activity::Idle, _) => {}
         }
-        Some(badge_in(&self.mono(id)?, border, dot, size))
+        // Where it works, as its rail row's badge (`task_glyph`).
+        let (pr, glyph) = self.model.task_where(task);
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -691,16 +712,7 @@ impl Workspace {
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
-        use ottospace_core::prs::Look;
-        let (path, colour) = match (row.glyph, row.pr.map(|pr| pr.look)) {
-            (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
-            (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
-            (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
-            (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
-            (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
-            (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
-        };
-        let icon = svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element();
+        let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
         let state = task.group().map(theme::task);
         badge_with(icon, rgb(theme::identity(task.colour)), state, size)
     }
@@ -713,7 +725,7 @@ impl Workspace {
 }
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
-/// its corner. The one look of a task on the top row, its row and the drawer.
+/// its corner. A task's look in the drawer; the top row and its row draw where it works (`where_icon`).
 pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }
@@ -722,6 +734,21 @@ pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> D
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
     badge_with(text.into_any_element(), border, state, size)
+}
+
+/// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
+/// branch, a folder (`Model::task_where`).
+fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) -> AnyElement {
+    use ottospace_core::prs::Look;
+    let (path, colour) = match (glyph, look) {
+        (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
+        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
+        (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
+        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
+        (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
+        (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
+    };
+    svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element()
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
@@ -866,14 +893,14 @@ impl Workspace {
                 .rounded_sm()
                 .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
                 .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-                .child(format!("{model} ▾"))
+                .child(format!("{} ▾", self.model.model_chip(subject, &model)))
                 .child(self.controls.mark("talk:talk-model"))
                 // The press must not reach the drawer, which takes the keyboard on a press.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
                 }))
-                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the agent's next step".into()))));
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
         Some(div().child(row))
     }
@@ -1114,6 +1141,13 @@ impl Workspace {
 
     /// The conversation: the agent's terminal as it is drawn in a pane. Stage 1 of the one seam
     /// (`docs/ai/task-conversation.md`): later stages draw the session natively here.
+    /// A task whose start failed, never run: its line, else its title, to read and file again.
+    fn refile_line(&self, subject: &Subject) -> Option<String> {
+        let task = subject.task().and_then(|id| self.model.tasks.get(id))?;
+        (self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false))
+            .then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
+    }
+
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
@@ -1147,8 +1181,21 @@ impl Workspace {
             // Nothing either while its session is read for a resume.
             let none = self.model.talk_note().is_none() && !self.model.talk_live(subject);
             // A task with a session (a conversation shown again at start, say) is gone on with by the user only.
-            let why =
-                none.then(|| muted("Not running.".into()).child(div().pt_1().flex().children(self.start_button(cx))));
+            let line = self.refile_line(subject);
+            let again = line.clone().map(|text| {
+                let tip = "Put this task's line in the new-task box, to pick where it works";
+                self.talk_button("talk-refile", "Edit as new task", tip).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        drop(this.dispatch(Action::OpenCompose { text: text.clone() }, this.input, window, cx))
+                    },
+                ))
+            });
+            let why = none.then(|| {
+                // Buttons above the line: a long one never pushes them out of reach.
+                muted("Not running.".into())
+                    .child(div().pt_1().flex().children(self.start_button(cx)).children(again))
+                    .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
+            });
             return div().relative().flex_1().child(record).children(why).into_any_element();
         };
         let (screen, cell) = (agent.terminal.screen(), self.cell);

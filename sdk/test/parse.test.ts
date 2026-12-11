@@ -269,7 +269,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       page: {
         on: true,
         ready: true,
-        rows: { groups: 2, open: 1, calls: 1, says: 2, working: true },
+        rows: { groups: 2, open: 1, calls: 1, says: 2, notes: 0, dividers: 0, resumed: 0, working: true, allowed: 1, denied: 1, answered: 1, declined: 0, quoted: 1, withdrawn: 0, stale: 1 },
         foot: {
           draft: true,
           marked: null,
@@ -278,6 +278,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           send_now: true,
           brief: { state: "ready", open: false, needs: true },
           ghost: false,
+          unread: null,
+          unread_open: false,
           chips: 0,
           mic: false,
           images: 1,
@@ -288,6 +290,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         echo: { n: 3, p50: 20, p95: 25, max: 26 },
         frames: null,
         head: null,
+        card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
+        ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
+        menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
       },
       kept_pages: [],
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
@@ -426,9 +431,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "web_conversation"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "web_conversation", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "web_conversation"]);
+  assert.deepEqual(parsed.state.features, ["routines", "web_conversation", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {

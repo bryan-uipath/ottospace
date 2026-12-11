@@ -31,8 +31,8 @@ const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct Listener {
     running: Option<Running>,
-    /// What last failed to start (a port in use): not tried again until the settings change.
-    failed: Option<Wanted>,
+    /// The addresses it last failed to start on (loopback's port in use): tried again at the next read.
+    failed: Option<Vec<SocketAddr>>,
     /// The addresses wanted, and when they were read.
     read: Option<(Instant, Vec<SocketAddr>)>,
     /// New tasks waiting on the tags reader (`Ask::NewTask`): its call number, and the device's call.
@@ -42,13 +42,11 @@ pub(crate) struct Listener {
 struct Running {
     server: Server,
     calls: Receiver<Call>,
-    wanted: Wanted,
-}
-
-/// What the settings ask for, the addresses read.
-#[derive(Clone, PartialEq)]
-struct Wanted {
+    /// Its token: never in a reply.
+    token: String,
+    /// The addresses wanted, and whether one of them did not bind (tried again at each read).
     addrs: Vec<SocketAddr>,
+    missing: bool,
     control: bool,
 }
 
@@ -73,13 +71,22 @@ pub(crate) fn token(home: &Path) -> io::Result<String> {
     let dir = path.parent().unwrap_or(home);
     fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    // A file there is broken (read failed): it goes.
+    // A file there is broken (no token in it): it goes, unless one was linked in since. A token
+    // is only ever linked in whole, so a valid one is never replaced.
     if path.exists() {
-        fs::remove_file(&path)?;
+        if let Some(token) = read() {
+            return Ok(token);
+        }
+        match fs::remove_file(&path) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
     }
     // Written whole beside it, then linked in: never a half-written token to read.
     let token = random_hex(32)?;
-    let draft = dir.join(format!(".token.{}.tmp", std::process::id()));
+    static DRAFTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = DRAFTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let draft = dir.join(format!(".token.{}.{n}.tmp", std::process::id()));
     let _ = fs::remove_file(&draft);
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
     file.write_all(format!("{token}\n").as_bytes())?;
@@ -161,7 +168,9 @@ pub(crate) fn print_info() -> i32 {
 }
 
 impl Listener {
-    /// Starts, moves or stops the listener to match `wanted` (`None`: the flag is off).
+    /// Starts, moves or stops the listener to match `wanted` (`None`: the flag is off). An address
+    /// that moved is bound again, the others left as they are; one that failed is tried again at
+    /// the next read of the addresses.
     fn keep_to(&mut self, wanted: Option<&settings::Remote>) {
         let Some(remote) = wanted else {
             (self.running, self.failed, self.read) = (None, None, None);
@@ -173,49 +182,66 @@ impl Listener {
             self.read = Some((Instant::now(), addresses(remote)));
         }
         let addrs = self.read.as_ref().map(|(_, addrs)| addrs.clone()).unwrap_or_default();
-        let wanted = Wanted { addrs, control: remote.control.unwrap_or(false) };
-        if self.running.as_ref().is_some_and(|running| running.wanted == wanted)
-            || self.failed.as_ref() == Some(&wanted)
-        {
+        let control = remote.control.unwrap_or(false);
+        if let Some(running) = self.running.as_mut() {
+            let moved = running.addrs != addrs || (stale && running.missing);
+            if moved {
+                let failed = running.server.rebind(&addrs);
+                (running.addrs, running.missing) = (addrs, !failed.is_empty());
+                logged(running, &failed, remote.port());
+            }
+            running.control = control;
             return;
         }
-        // Stopped first: its port is free for the new one.
-        self.running = None;
+        if !stale && self.failed.as_ref() == Some(&addrs) {
+            return;
+        }
         let Some(home) = config::get().home.as_deref() else { return };
-        match self.start(home, wanted.clone()) {
-            Ok(running) => {
-                let (addresses, port) = (running.server.addrs().len(), remote.port());
-                event_log::event(
-                    "remote_listening",
-                    json!({ "addresses": addresses, "port": port, "control": wanted.control }),
-                );
+        match Self::start(home, addrs.clone(), control) {
+            Ok((running, failed)) => {
+                logged(&running, &failed, remote.port());
                 (self.running, self.failed) = (Some(running), None);
             }
             Err(err) => {
                 eprintln!("remote: not listening: {err}");
                 event_log::event("remote_failed", json!({ "error": format!("{:?}", err.kind()) }));
-                self.failed = Some(wanted);
+                self.failed = Some(addrs);
             }
         }
     }
 
-    fn start(&self, home: &Path, wanted: Wanted) -> io::Result<Running> {
+    /// On loopback first (`addresses` gives it first), then the rest as they bind.
+    fn start(
+        home: &Path,
+        addrs: Vec<SocketAddr>,
+        control: bool,
+    ) -> io::Result<(Running, Vec<(SocketAddr, io::Error)>)> {
+        let token = token(home)?;
         let config = Config {
-            addrs: wanted.addrs.clone(),
-            token: token(home)?,
+            addrs: addrs.iter().take(1).copied().collect(),
+            token: token.clone(),
             epoch: random_hex(8)?,
             transcribe: voice::transcriber(),
         };
         let (calls, received) = channel();
         // The ticker's look for changes is routine: it must not keep the loop at full rate.
         let wake = |routine| if routine { ottospace_mac::wake::nudge() } else { ottospace_mac::wake::post() };
-        let server = Server::start(config, calls, wake)?;
-        Ok(Running { server, calls: received, wanted })
+        let mut server = Server::start(config, calls, wake)?;
+        let failed = server.rebind(&addrs);
+        let missing = !failed.is_empty();
+        Ok((Running { server, calls: received, token, addrs, missing, control }, failed))
     }
 
     fn grants(&self) -> Grants {
-        let control = self.running.as_ref().is_some_and(|running| running.wanted.control);
+        let control = self.running.as_ref().is_some_and(|running| running.control);
         Grants { read: true, answer: true, start: true, control }
+    }
+
+    /// `reply` to a device, through the one gate every reply and pushed screen passes: no live
+    /// pass (`pass::hide`, as the control socket's) and never the token.
+    fn answer(&self, to: &Sender<Reply>, reply: Reply) {
+        let token = self.running.as_ref().map_or("", |running| running.token.as_str());
+        let _ = to.send(sealed(reply, token));
     }
 
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
@@ -228,6 +254,35 @@ impl Listener {
         let at = self.filing.iter().position(|(number, _)| *number == call)?;
         Some(self.filing.remove(at).1)
     }
+}
+
+/// The listener's addresses in the event log: how many, the port, and how many did not bind.
+fn logged(running: &Running, failed: &[(SocketAddr, io::Error)], port: u16) {
+    let (addresses, control) = (running.server.addrs().len(), running.control);
+    let missing = failed.len();
+    event_log::event(
+        "remote_listening",
+        json!({ "addresses": addresses, "port": port, "control": control, "missing": missing }),
+    );
+    for (_, err) in failed {
+        eprintln!("remote: an address did not bind: {err}");
+    }
+}
+
+/// `reply` with every live pass and `token` as `HIDDEN`: in a conversation, a title, a draft, a screen.
+fn sealed(reply: Reply, token: &str) -> Reply {
+    let Reply::Json(status, body) = reply else { return reply };
+    let text = body.to_string();
+    let hidden = crate::pass::hide(&text);
+    let hidden = match token.is_empty() {
+        true => hidden.into_owned(),
+        false => hidden.replace(token, crate::pass::HIDDEN),
+    };
+    if hidden == text {
+        return Reply::Json(status, body);
+    }
+    // Hex in, `[hidden]` out: the JSON stays JSON.
+    Reply::Json(status, serde_json::from_str(&hidden).unwrap_or_else(|_| json!({ "error": "hidden" })))
 }
 
 fn ok(body: Value) -> Reply {
@@ -249,6 +304,9 @@ fn refused(why: Refused) -> Reply {
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),
+        Refused::Unasked => {
+            said(403, "its agent asks nothing: only a device with control tells it what to do (remote.control)")
+        }
     }
 }
 
@@ -264,7 +322,10 @@ impl Workspace {
             match call.ask {
                 Ask::NewTask { .. } => self.remote_file(call),
                 Ask::Say { .. } => self.remote_say(call, window, cx),
-                ask => drop(call.reply.send(self.remote_reply(ask, window, cx))),
+                ask => {
+                    let reply = self.remote_reply(ask, window, cx);
+                    self.remote.answer(&call.reply, reply);
+                }
             }
         }
     }
@@ -278,7 +339,6 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let repos = self.model.remote_repos();
         let refusal = match (&repo, &self.tags) {
-            _ if !self.remote.grants().start => Some(said(403, "starting tasks is off")),
             _ if text.trim().is_empty() => Some(said(400, "no text")),
             (Some(name), _) if !repos.iter().any(|n| n.eq_ignore_ascii_case(name)) => {
                 Some(said(422, "no repository of that name: `GET tasks` lists them under `repos`"))
@@ -287,7 +347,7 @@ impl Workspace {
             _ => None,
         };
         if let Some(refusal) = refusal {
-            return drop(call.reply.send(refusal));
+            return self.remote.answer(&call.reply, refusal);
         }
         let line = match repo {
             Some(name) => format!(">{} {text}", compose::escape(&name)),
@@ -313,10 +373,11 @@ impl Workspace {
     ) {
         let before = self.model.tasks.list.len();
         self.dispatch(Action::RemoteTask { line, known }, Origin::Remote(self.remote.grants()), window, cx);
-        let _ = reply.send(match self.model.tasks.list.get(before) {
+        let filed = match self.model.tasks.list.get(before) {
             Some(task) => ok(json!({ "task": task.id })),
             None => said(422, "the text has no title"),
-        });
+        };
+        self.remote.answer(&reply, filed);
     }
 
     fn remote_reply(&mut self, ask: Ask, window: &Window, cx: &mut Context<Self>) -> Reply {
@@ -341,13 +402,13 @@ impl Workspace {
                 }
                 None => refused(Refused::NotFound),
             },
-            Ask::Answer { task, ticket, answers } => {
-                if let Err(why) = model.remote_answer_check(task, ticket, &answers) {
+            Ask::Answer { task, ticket, run, answers } => {
+                if let Err(why) = model.remote_answer_check(task, ticket, run, &answers) {
                     return refused(why);
                 }
                 // Checked again as it is carried out (a tick may come first): what it did is the reply.
-                let effects =
-                    self.dispatch(Action::RemoteAnswer { task, ticket, answers }, Origin::Remote(grants), window, cx);
+                let answer = Action::RemoteAnswer { task, ticket, run, answers };
+                let effects = self.dispatch(answer, Origin::Remote(grants), window, cx);
                 match effects.iter().any(|effect| matches!(effect, Effect::AgentAnswers { .. })) {
                     true => ok(json!({ "answered": true })),
                     false => refused(Refused::Stale),
@@ -368,7 +429,7 @@ impl Workspace {
                 }
             }
             Ask::Message { task, text } => {
-                if let Err(why) = model.remote_message_check(task, &text) {
+                if let Err(why) = model.remote_message_check(task, &text, grants) {
                     return refused(why);
                 }
                 self.dispatch(Action::RemoteMessage { task, text }, Origin::Remote(grants), window, cx);
@@ -391,7 +452,11 @@ impl Workspace {
         {
             let id = tab["id"].as_u64().and_then(|id| u32::try_from(id).ok());
             let Some(pane) = id.and_then(|id| self.model.pane(id)) else { continue };
-            tab["title"] = self.pane_label(pane).to_string().into();
+            tab["title"] = match tab["url"].as_str() {
+                // A web tab's is its address's host, from the address already cut (`bare_url`).
+                Some(url) => host(url).into(),
+                None => self.pane_label(pane).to_string().into(),
+            };
             if let Some(terminal) = id.and_then(|id| self.terminals.get(&id)) {
                 tab["screen"] = terminal.remote_screen();
             }
@@ -412,10 +477,62 @@ impl Workspace {
     }
 }
 
+/// `https://me:pw@host:8080/a?x#y`'s `host`: no sign-in, port, path, query or fragment.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    match host.strip_prefix('[') {
+        // `[::1]:8080`: the brackets' address.
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+
+    #[test]
+    fn a_web_tabs_title_is_its_host() {
+        assert_eq!(host("https://me:pw@host/a?x#y"), "host");
+        assert_eq!(host("https://example.com:8443/a"), "example.com");
+        assert_eq!(host("http://[::1]:80/"), "::1");
+        assert_eq!(host("https://h?q@x"), "h");
+    }
+
+    #[test]
+    fn a_reply_hides_every_live_pass_and_the_token() {
+        let dir = crate::pass::minted_dir("remote-sealed");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let (pass, token) = (live.pass().hex(), "ab".repeat(32));
+        let conversation = json!({ "task": 1, "entries": [
+            { "kind": "assistant", "text": format!("Your pass is {pass}."), "streaming": false },
+            { "kind": "user", "text": format!("open http://h:7878/v1/{token}/tasks") },
+        ], "draft": pass });
+        let Reply::Json(status, body) = sealed(Reply::Json(200, conversation), &token) else { panic!() };
+        let text = body.to_string();
+        assert!(status == 200 && !text.contains(&pass) && !text.contains(&token), "{text}");
+        assert_eq!(body["entries"][0]["text"], format!("Your pass is {}.", crate::pass::HIDDEN));
+        assert_eq!(body["draft"], crate::pass::HIDDEN);
+        // Nothing to hide: as it was.
+        let plain = json!({ "tasks": [] });
+        assert_eq!(sealed(Reply::Json(200, plain.clone()), &token), Reply::Json(200, plain));
+    }
+
+    #[test]
+    fn the_app_and_the_command_make_one_token_between_them() {
+        for round in 0..20 {
+            let home = Scratch::dir(&format!("ottospace-remote-race-{round}"));
+            let made: Vec<String> = std::thread::scope(|scope| {
+                let racers: Vec<_> = (0..4).map(|_| scope.spawn(|| token(&home).unwrap())).collect();
+                racers.into_iter().map(|racer| racer.join().unwrap()).collect()
+            });
+            assert!(made.iter().all(|t| *t == made[0]), "round {round}: {made:?}");
+            assert_eq!(token(&home).unwrap(), made[0], "the one linked in stays");
+        }
+    }
 
     #[test]
     fn the_token_is_made_once_and_the_owners_alone() {

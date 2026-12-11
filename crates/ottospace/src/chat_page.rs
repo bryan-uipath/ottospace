@@ -13,7 +13,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, Reach, Row, View};
+use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
@@ -55,9 +55,18 @@ pub(crate) fn url() -> &'static str {
     })
 }
 
-/// The header's parts the page reports for the drawer and tests, never controls (no sneak label):
-/// the header, the matrix, the open hover, the room for the native strip.
-const PARTS: [&str; 4] = ["talk:head", "talk:matrix", "talk:spent", "talk:strip"];
+/// The parts the page reports for the drawer and tests, never controls (no sneak label): the
+/// header, the matrix, the open hover, the room for the native strip; a card, its request, a Deny's words.
+const PARTS: [&str; 8] = [
+    "talk:head",
+    "talk:matrix",
+    "talk:spent",
+    "talk:strip",
+    "talk:chat-card",
+    "talk:chat-card-payload",
+    "talk:deny-note",
+    "talk:chat-ask",
+];
 
 /// What the page was last sent, and what it said back.
 #[derive(Default)]
@@ -80,6 +89,8 @@ pub(crate) struct Sent {
     foot: String,
     /// The header's JSON as sent (`Head`).
     head: String,
+    /// The permission card's JSON as sent (`CardView`).
+    card: String,
     view: Option<View>,
     /// Each reply's links, in the order its page lists them, as of each of the last pushes (by
     /// revision): a click reads the ones the page drew, though the reply grew since.
@@ -246,7 +257,7 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 fn row_id(row: &Row) -> u64 {
     match row {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
-        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } => *id,
+        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
     }
 }
@@ -436,11 +447,10 @@ impl Workspace {
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
-    /// The page holds `subject`'s composer too: no card waits (a card, and the composer under it,
-    /// stay native until slice 3). From its first push, so its layout is the same once it shows.
+    /// The page holds `subject`'s composer too, and the card waiting over it. From its first push,
+    /// so its layout is the same once it shows.
     fn chat_page_foots(&self, subject: &Subject) -> bool {
-        let chat = self.model.chat(subject).filter(|chat| chat.transcript.cards.is_empty());
-        chat.is_some() && self.chat_page_held().as_ref() == Some(subject)
+        self.model.chat(subject).is_some() && self.chat_page_held().as_ref() == Some(subject)
     }
 
     /// The drawer lays `subject` out as the page with its composer: the page loaded and holds it,
@@ -736,20 +746,16 @@ impl Workspace {
         }
         let chat = self.model.chat(subject)?;
         let t = &chat.transcript;
-        let (placeholder, hint, ghost) = self.composer_words(subject, chat);
+        let (mut placeholder, mut hint, ghost) = self.composer_words(subject, chat);
+        // The Deny's words are the card's: the composer says nothing of them.
+        if chat.deny {
+            (placeholder, hint) = ("".into(), "");
+        }
         let editing = self.model.edits(subject).then(|| self.editing_words());
         let open = t.live || self.model.shown_draft_chat().is_some();
-        let draft = (open && editing.is_none()).then(|| {
-            let field = &chat.draft;
-            let (sel, u) = (field.selection(), |byte| field.utf16(byte));
-            chat_page::Draft {
-                text: field.text().to_string(),
-                sel: [u(sel.start), u(sel.end)],
-                caret: u(field.cursor()),
-                marked: field.marked().map(|m| [u(m.start), u(m.end)]),
-                keys: self.model.field().is_some_and(|(of, _)| of == "talk"),
-            }
-        });
+        // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
+        let draft =
+            (open && editing.is_none()).then(|| self.page_draft(&chat.draft, !chat.deny && !chat.answers_other()));
         let task = subject.task();
         let chips = match task.and_then(|id| self.model.suggestion(id)) {
             Some(Suggestion::Choices(choices, lit)) => choices
@@ -789,17 +795,39 @@ impl Workspace {
             queue: chat_page::queue(&self.model, chat),
             brief,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
-            model: fact("Model"),
+            model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
-            btw: self.model.btw_offered(subject) && chat.btw.is_none(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
             unread_open,
         })
+    }
+
+    /// `field` as the page draws it; `keyed`: it may have the keyboard (the `talk` field has it).
+    fn page_draft(&self, field: &ottospace_core::edit::Field, keyed: bool) -> chat_page::Draft {
+        let (sel, u) = (field.selection(), |byte| field.utf16(byte));
+        chat_page::Draft {
+            text: field.text().to_string(),
+            sel: [u(sel.start), u(sel.end)],
+            caret: u(field.cursor()),
+            marked: field.marked().map(|m| [u(m.start), u(m.end)]),
+            keys: keyed && self.model.field().is_some_and(|(of, _)| of == "talk"),
+        }
+    }
+
+    /// The permission card the page draws over `subject`'s composer: only with its composer.
+    fn chat_page_card(&self, subject: &Subject, foot: bool) -> Option<chat_page::CardView> {
+        let chat = self.model.chat(subject).filter(|_| foot)?;
+        let front = chat.transcript.cards.front()?;
+        // The whole request only once shown whole: a cut one's preview needs none.
+        let ticket = front.ticket;
+        let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
+        let note = chat.deny.then(|| self.page_draft(&chat.note, true));
+        chat_page::card(chat, full.as_deref(), note, self.repo_of(subject).as_deref())
     }
 
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,
@@ -851,8 +879,19 @@ impl Workspace {
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
+        let card = self.chat_page_card(subject, foot.is_some());
+        let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
+        let ask = self
+            .model
+            .chat(subject)
+            .filter(|_| foot.is_some())
+            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)));
+        let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
+        let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
+        let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{clear}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -879,6 +918,9 @@ impl Workspace {
         );
         view.foot = foot;
         view.head = head;
+        view.card = card;
+        view.ask = ask;
+        view.menu = menu;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -887,6 +929,7 @@ impl Workspace {
             sent.links.clear();
             sent.foot.clear();
             sent.head.clear();
+            sent.card.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
         }
@@ -956,6 +999,12 @@ impl Workspace {
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
+        }
+        if sent.card != card_text {
+            patch["card"] = card_json;
+            patch["ask"] = ask_json;
+            patch["menu"] = menu_json;
+            sent.card = card_text;
         }
         if sent.foot != foot_text {
             let draft = foot_json["draft"].to_string();
@@ -1419,7 +1468,6 @@ impl Workspace {
             }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
-            Ask::Btw => drop(self.dispatch(Action::BtwOpen, Origin::User, window, cx)),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer(_) => {}
@@ -1454,6 +1502,39 @@ impl Workspace {
                 let target = diff.and_then(|diff| diff.files.get(file)?.target(repo.as_deref()));
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            // What the native Copy copies: the message as written or plain, a code block, a call's part as drawn.
+            Ask::Copy { id, of, rev } => {
+                use ottospace_core::transcript::Entry;
+                // The entry as the page drew it: one changed since (a reply streamed on) copies nothing.
+                let entry = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
+                let Some(entry) = entry.filter(|item| item.rev <= rev) else { return };
+                // Parsed from its own text: a kept page's rows are its file's, not the chat's parse cache.
+                let text = match (of, &entry.entry) {
+                    (CopyOf::Plain | CopyOf::Markdown, Entry::User { text, .. }) => Some(text.text().to_string()),
+                    (CopyOf::Markdown, Entry::Assistant { text, .. }) => Some(text.text().to_string()),
+                    (CopyOf::Plain, Entry::Assistant { text, .. }) => {
+                        Some(crate::markdown::plain(&crate::markdown::parse(text.text(), None)))
+                    }
+                    (CopyOf::Code(n), Entry::Assistant { text, .. }) => {
+                        let mut all = Vec::new();
+                        let blocks = crate::markdown::parse(text.text(), None);
+                        crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
+                        all.into_iter().nth(n)
+                    }
+                    // As drawn; the input cleaned as the native Copy's (`tool_part`).
+                    (CopyOf::Input | CopyOf::Output, _) => self.sent_at(host).and_then(|sent| {
+                        let call = chat_page::shown_call(sent.view.as_ref()?, id)?;
+                        match of {
+                            CopyOf::Input => call.input.as_deref().map(ottospace_core::transcript::clean),
+                            _ => call.output.clone(),
+                        }
+                    }),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    self.copy_untrusted(text, cx);
                 }
             }
             Ask::Selection(has) => {
@@ -1518,6 +1599,28 @@ impl Workspace {
             }
             Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
+            // A card's button as its key: the core refuses it if another card is first by then.
+            Ask::Card { ticket, act } => {
+                let action = match act {
+                    CardAct::Allow => Action::TalkAnswer { allow: true, ticket },
+                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { allow: false, ticket },
+                    CardAct::All => Action::TalkExpand { ticket },
+                    CardAct::Note => {
+                        // Its words are typed: the keyboard to the drawer first.
+                        self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                        Action::TalkDenyNote
+                    }
+                };
+                drop(self.dispatch(action, Origin::User, window, cx));
+            }
+            // A question card's control as its key: the core refuses it if another card is first.
+            Ask::Question { ticket, act } => {
+                // Its "Other…" words are typed: the keyboard to the drawer first.
+                self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                drop(self.dispatch(Action::TalkAsk { ticket, act }, Origin::User, window, cx));
+            }
+            // The model menu's row, as the native menu's click.
+            Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
@@ -1548,7 +1651,19 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "open": count(|row| matches!(row, Row::Group { open: true, .. })),
             "calls": count(|row| matches!(row, Row::Call(_))),
             "says": count(|row| matches!(row, Row::Say { .. })),
+            // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
+            "notes": count(|row| matches!(row, Row::Note { .. })),
+            "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
+            "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
+            // Answered cards' rows by verdict, a stale one apart; never what they asked.
+            "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
+            "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
+            "answered": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Answered, .. })),
+            "declined": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Declined, .. })),
+            "quoted": count(|row| matches!(row, Row::Answer { message: Some(_), .. })),
+            "withdrawn": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Withdrawn, stale: false, .. })),
+            "stale": count(|row| matches!(row, Row::Answer { stale: true, .. })),
         })
     });
     let foot = sent.view.as_ref().and_then(|view| view.foot.as_ref()).map(|foot| {
@@ -1561,6 +1676,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
             "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
             "ghost": foot.ghost,
+            "unread": foot.unread.as_ref().map(|(n, _)| *n),
+            "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
             "images": foot.images.len(),
@@ -1606,6 +1723,53 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "rects": rects,
         })
     });
+    // The permission card over the composer: its state, where it is; never its words.
+    let card = sent.view.as_ref().and_then(|view| view.card.as_ref()).map(|card| {
+        json!({
+            "ticket": card.ticket,
+            "icon": card.icon,
+            "allowable": card.allowable,
+            "cut": card.cut.is_some(),
+            "expanded": card.expanded,
+            "diff": card.diff.is_some(),
+            "claim": card.claim.is_some(),
+            "why": card.why.is_some(),
+            "more": card.more,
+            "note": card.note.as_ref().map(|note| json!({ "chars": note.text.chars().count(), "keys": note.keys })),
+            "rect": if test { rect("talk:chat-card") } else { None },
+        })
+    });
+    // The question card over the composer: its shape, where it is; never its words.
+    let ask = sent.view.as_ref().and_then(|view| view.ask.as_ref()).map(|ask| {
+        let other = ask.rows.last().and_then(|row| row.other.as_ref());
+        json!({
+            "ticket": ask.ticket,
+            "tabs": ask.tabs.len(),
+            "answered": ask.answers,
+            "tab": ask.tab,
+            "review": ask.review,
+            "multi": ask.multi,
+            "rows": ask.rows.len(),
+            "cursor": ask.cursor,
+            "picked": ask.rows.iter().enumerate().filter(|(_, row)| row.picked).map(|(n, _)| n).collect::<Vec<_>>(),
+            "rec": ask.rows.iter().position(|row| row.rec),
+            "missing": ask.rows.iter().filter(|row| row.missing).count(),
+            "other": other.map(|other| json!({ "chars": other.text.chars().count(), "keys": other.keys })),
+            "submit": ask.submit,
+            "more": ask.more,
+            "rect": if test { rect("talk:chat-ask") } else { None },
+        })
+    });
+    // The model menu it draws: how many rows, which is on, picked for next, the keys' row; never a name.
+    let menu = sent.view.as_ref().and_then(|view| view.menu.as_ref()).map(|menu| {
+        json!({
+            "rows": menu.rows.len(),
+            "on": menu.rows.iter().position(|row| row.on),
+            "next": menu.rows.iter().position(|row| row.next),
+            "selected": menu.selected,
+            "turn": menu.foot == "From the next turn",
+        })
+    });
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "on": on,
@@ -1613,6 +1777,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         "rows": rows,
         "foot": foot,
         "head": head,
+        "card": card,
+        "ask": ask,
+        "menu": menu,
         "selection": sent.selection,
         "controls": sent.rects.len(),
         "echo": if test { spread(&sent.echoes) } else { Value::Null },
