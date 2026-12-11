@@ -3189,6 +3189,187 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     assert_eq!((&state["state"]["active"], state["mode"].as_str()), (&json!(1), Some("compose")));
 }
 
+/// Remote devices (`remote` flag): with it on, a device that holds the token reads the tasks, a
+/// task's workspace and its terminal's screen, types into that terminal, and waits for changes;
+/// one without the token is told nothing is there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings =
+        json!({"restore_layout": false, "features": {"remote": true}, "remote": {"port": port, "control": true}});
+    let home = user_folder("remote", &settings.to_string());
+    let otto = Otto::launch_with("remote", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "task_add", "title": "fix the login", "state": "needs_you"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
+    let split = otto.call(json!({"cmd": "split", "axis": "right"}));
+    let pane = split["state"]["focused"].as_u64().unwrap();
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    assert_eq!(std::fs::metadata(&token_file).unwrap().permissions().mode() & 0o777, 0o600);
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let get = |path: &str| device.get(path).unwrap();
+
+    let (status, machine) = get("machine");
+    assert_eq!((status, &machine["grants"]["control"], &machine["protocol"]), (200, &json!(true), &json!("dev-1")));
+    let (_, tasks) = get("tasks");
+    assert_eq!(tasks["tasks"][0]["title"], "fix the login", "{tasks}");
+    let (_, workspace) = get("tasks/1/workspace");
+    let tabs: Vec<Value> =
+        workspace["panes"].as_array().unwrap().iter().flat_map(|p| p["tabs"].as_array().unwrap().clone()).collect();
+    let tab = tabs.iter().find(|tab| tab["id"] == pane).unwrap_or_else(|| panic!("{workspace}"));
+    assert_eq!(tab["kind"], "terminal");
+    assert!(tab["screen"]["cols"].as_u64() > Some(0), "{tab}");
+
+    // Typed by the device, it runs; the screen shows it, and the change feed moved.
+    let seq = get("changes?since=0").1["seq"].as_u64().unwrap();
+    let typed = device.post(&format!("terminals/{pane}/input"), &json!({"text": "echo remote-$((6*7))\r"})).unwrap();
+    assert_eq!(typed.0, 200, "{typed:?}");
+    otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^remote-42$", "timeout_ms": 40000}));
+    let (_, changes) = get(&format!("changes?since={seq}&wait=10000"));
+    let topics = changes["changed"].as_array().unwrap();
+    assert!(topics.contains(&json!(format!("terminal/{pane}"))), "{changes}");
+    let (_, screen) = get(&format!("terminals/{pane}"));
+    let text: String = screen["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap().clone())
+        .filter_map(|run| run["text"].as_str().map(str::to_string))
+        .collect();
+    assert!(text.contains("remote-42"), "{screen}");
+
+    // Over the socket: typed there, the screen is pushed.
+    let mut events = device.events("").unwrap();
+    events.set_timeout(Some(Duration::from_secs(20))).unwrap();
+    assert_eq!(events.receive().unwrap()["type"], "hello");
+    events.send(&json!({"op": "input", "id": 1, "pane": pane, "text": "echo socket-$((6*7))\r"})).unwrap();
+    let pushed = |message: &Value| {
+        let rows = message["screen"]["lines"].as_array().into_iter().flatten().flat_map(|row| row.as_array()).flatten();
+        message["type"] == "terminal" && rows.filter_map(|run| run["text"].as_str()).any(|t| t.contains("socket-42"))
+    };
+    let (mut replied, mut seen) = (false, false);
+    while !(replied && seen) {
+        let message = events.receive().unwrap();
+        replied |= message["type"] == "reply" && message["status"] == 200;
+        seen |= pushed(&message);
+    }
+
+    // No such card: 409, never a dispatch. A pane that is no task's terminal: 404.
+    assert_eq!(device.post("cards/1/answer", &json!({"ticket": 1, "run": 1, "answers": [[0]]})).unwrap().0, 409);
+    assert_eq!(device.post("terminals/999/input", &json!({"text": "x"})).unwrap().0, 404);
+    // Without the token: nothing there.
+    let stranger = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", "0".repeat(64))).unwrap();
+    assert_eq!(stranger.get("tasks").unwrap().0, 404);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
+/// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
+/// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or
+/// without a task a new one.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
+    use ottospace_remote::{client::Client, wav};
+    let mut turn2 = r#"{"_sleep":3}"#.to_string();
+    turn2.push('\n');
+    turn2.push_str(&said("Noted."));
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", turn2), ("turn3.jsonl", said("Queued one done."))];
+    let (root, record, mut env) = native_setup("remote-voice", &fixtures, &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let words = root.join("words.txt");
+    std::fs::write(&words, "check the logs\n").unwrap();
+    env.push(("OTTOSPACE_VOICE_FIXTURE".into(), words.to_str().unwrap().into()));
+    let otto = launch_env("remote-voice", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let conversation = |task: u64| device.get(&format!("tasks/{task}/conversation")).unwrap().1;
+    let users = |c: &Value| -> Vec<String> {
+        let entries = c["entries"].as_array().cloned().unwrap_or_default();
+        entries.iter().filter(|e| e["kind"] == "user").filter_map(|e| e["text"].as_str().map(String::from)).collect()
+    };
+
+    // A new task in the repository the device names: its agent starts, and the Mac's view stays.
+    let (_, tasks) = device.get("tasks").unwrap();
+    assert_eq!(tasks["repos"], json!(["app"]), "{tasks}");
+    let view = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["talk"].clone(), state["state"]["active"].clone(), state["state"]["tabs"].clone())
+    };
+    let before = view(&otto);
+    let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    otto.wait_for("the agent asked the task", |_| stdin().contains("fix the login").then_some(()));
+    assert_eq!(view(&otto), before, "no drawer, tab or space of the device's");
+    let row = &device.get("tasks").unwrap().1["tasks"][0];
+    assert!(row["title"] == "fix the login" && row["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{row}");
+
+    // A message once the turn ended: it goes now; a second while that turn runs is queued.
+    otto.wait_for("the first turn's end", |_| {
+        let c = conversation(task);
+        let replied = c["entries"].as_array()?.iter().any(|e| e["text"] == "On it.");
+        (replied && c["live"] == true && c["doing"].is_null()).then_some(())
+    });
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    let (status, sent) = device.post(&format!("tasks/{task}/message"), &json!({"text": "and the tests"})).unwrap();
+    assert_eq!((status, &sent["sent"]), (200, &json!(true)), "{sent}");
+    let (status, _) = device.post(&format!("tasks/{task}/message"), &json!({"text": "then push"})).unwrap();
+    assert_eq!(status, 200);
+    let waiting = conversation(task);
+    assert_eq!(
+        waiting["queued"].as_array().map(|q| q.iter().map(|m| m["text"].clone()).collect::<Vec<_>>()),
+        Some(vec![json!("then push")]),
+        "{waiting}"
+    );
+    let (_, changes) = device.get(&format!("changes?since={seq}&wait=10000")).unwrap();
+    assert!(changes["changed"].as_array().unwrap().contains(&json!(format!("conversation/{task}"))), "{changes}");
+    // The turn ends: the queued one goes, in order.
+    otto.wait_for("the queued message sent", |_| stdin().contains("then push").then_some(()));
+    let said_now = stdin();
+    assert!(said_now.find("and the tests") < said_now.find("then push"));
+
+    // A clip to the task: heard on the Mac, sent as a message, its words back.
+    let clip = wav::file(&vec![300; 16_000]);
+    let (status, heard) = device.post_bytes(&format!("voice?task={task}"), "audio/wav", &clip).unwrap();
+    assert_eq!(
+        (status, &heard["text"], &heard["task"], &heard["created"]),
+        (200, &json!("check the logs"), &json!(task), &json!(false)),
+        "{heard}"
+    );
+    otto.wait_for("the spoken message in the conversation", |_| {
+        users(&conversation(task)).contains(&"check the logs".to_string()).then_some(())
+    });
+    // A clip with no task: a new one of its words.
+    let (_, heard) = device.post_bytes("voice", "audio/wav", &clip).unwrap();
+    let spoken = heard["task"].as_u64().unwrap();
+    assert!(heard["created"] == true && spoken != task, "{heard}");
+    let titles: Vec<Value> =
+        device.get("tasks").unwrap().1["tasks"].as_array().unwrap().iter().map(|t| t["title"].clone()).collect();
+    assert!(titles.contains(&json!("check the logs")), "{titles:?}");
+
+    // Refused: no such task, no words, a clip of another format, not WAV at all.
+    assert_eq!(device.post("tasks/999/message", &json!({"text": "hi"})).unwrap().0, 404);
+    assert_eq!(device.post(&format!("tasks/{task}/message"), &json!({"text": "  "})).unwrap().0, 400);
+    assert_eq!(device.post("tasks", &json!({"text": "x", "repo": "nope"})).unwrap().0, 422);
+    let mut stereo = clip.clone();
+    stereo[22] = 2;
+    assert_eq!(device.post_bytes("voice", "audio/wav", &stereo).unwrap().0, 422);
+    assert_eq!(device.post_bytes("voice", "text/plain", b"hello").unwrap().0, 415);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A done task's row offers Clear alone: the user's click takes it off the list and Undo puts it
 /// back; a client's is refused. Each heading's fold mark, name and count share one middle.
 #[test]
