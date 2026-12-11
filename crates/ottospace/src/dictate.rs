@@ -135,13 +135,15 @@ impl Workspace {
 
     /// Esc while dictating, also while it closes: drops the words (true), and the key goes no further.
     pub(crate) fn dictate_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(on) = &self.model.dictation else { return false };
-        // While it closes, Esc ends it: nothing waits for the recogniser's last word.
-        if on.press == Press::Closing {
+        if self.model.dictation.is_none() {
+            return false;
+        }
+        self.dispatch(Action::DictateCancel, self.input, window, cx);
+        // Ended while it closed (a client's Esc is refused): nothing waits for the recogniser's last word.
+        if self.model.dictation.is_none() {
             self.dictate_sound.take_if(|sound| matches!(sound, Sound::Closing(_)));
             self.dictate_ears = None;
         }
-        self.dispatch(Action::DictateCancel, self.input, window, cx);
         true
     }
 
@@ -291,9 +293,15 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(CLOSE_WAIT).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // Still waiting on that one: closed now, its words kept.
-                if this.dictate_sound.take_if(|sound| matches!(sound, Sound::Closing(c) if c.id == id)).is_some() {
+                // Still waiting on that one: closed now, the words heard so far kept.
+                if let Some(Sound::Closing(closing)) =
+                    this.dictate_sound.take_if(|sound| matches!(sound, Sound::Closing(c) if c.id == id))
+                {
                     this.dictate_ears = None;
+                    for (settled, volatile) in closing.take().said {
+                        let heard = Action::DictateHeard { id: id.clone(), settled, volatile };
+                        this.dispatch(heard, Origin::System, window, cx);
+                    }
                     this.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
                     cx.notify();
                 }
