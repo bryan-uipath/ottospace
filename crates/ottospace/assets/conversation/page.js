@@ -1080,6 +1080,26 @@
   restick.observe(scroll);
   restick.observe(stream);
 
+  // ↓ Jump to latest: over the stream's foot while scrolled away from the newest; nothing moves.
+  const latestEl = ctl(el("span", "act latest", "↓ Jump to latest"), "talk:chat-latest");
+  latestEl.title = "Back to the newest message";
+  latestEl.hidden = true;
+  foot.parentElement.appendChild(latestEl);
+  // Shown with a composer (the app knows the control then), never under an open menu or list.
+  function latest() {
+    const away = !atFoot() && rows.size > 0 && !!composer && !menu && !document.querySelector(".fswitch");
+    latestEl.hidden = !away;
+    if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
+  }
+  const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
+  // Its sneak label, as its press.
+  window.chatLatest = toLatest;
+  latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
+  // A wheel over it scrolls the transcript under it.
+  latestEl.addEventListener("wheel", e => { e.preventDefault(); scroll.scrollTop += e.deltaY; }, { passive: false });
+  // A resize, or the foot growing, may leave the newest out of view without a scroll.
+  new ResizeObserver(() => latest()).observe(scroll);
+
   // What the app pushes: rows changed (by id) and the order of all of them, the working line, the
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   // The push waiting for its frame to say it drew; each group's open, as drawn.
@@ -1147,6 +1167,7 @@
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
+    latest();
     report();
     const serial = patch.serial;
     if (patch.foot !== undefined) footSerial = serial;
@@ -1191,8 +1212,8 @@
       caret();
     });
   }
-  scroll.addEventListener("scroll", report, { passive: true });
-  addEventListener("resize", report);
+  scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
+  addEventListener("resize", () => { latest(); report(); });
 
   // ---- The user's hand ----
 

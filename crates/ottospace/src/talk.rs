@@ -433,6 +433,11 @@ impl Workspace {
             }
             return true;
         }
+        // The page's Jump to latest, as its press: the page scrolls to the newest.
+        if (kind, name) == ("talk", "chat-latest") && shown.as_ref().is_some_and(|s| self.chat_page_footed(s)) {
+            self.web.chat_run(crate::web::ChatHost::Talk, "window.chatLatest()");
+            return true;
+        }
         // The summary row's, as their clicks.
         let brief = |does| task.map(|id| Action::Brief { id, does });
         let briefed = match (kind, name) {

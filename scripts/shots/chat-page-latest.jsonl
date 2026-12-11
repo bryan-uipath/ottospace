@@ -1,0 +1,14 @@
+# "↓ Jump to latest" over the page's stream (`web_conversation`, the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): scrolled up by the user's wheel (`away`).
+# The stand-in `claude` replays chat-page-latest/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache to the login service >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"wheel":"talk:composer","at":[0.5,-3],"dy":5}
+{"settle":800}
+{"shot":"away"}

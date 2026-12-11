@@ -1651,6 +1651,10 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "open": count(|row| matches!(row, Row::Group { open: true, .. })),
             "calls": count(|row| matches!(row, Row::Call(_))),
             "says": count(|row| matches!(row, Row::Say { .. })),
+            // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
+            "notes": count(|row| matches!(row, Row::Note { .. })),
+            "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
+            "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
@@ -1672,6 +1676,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
             "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
             "ghost": foot.ghost,
+            "unread": foot.unread.as_ref().map(|(n, _)| *n),
+            "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
             "images": foot.images.len(),
