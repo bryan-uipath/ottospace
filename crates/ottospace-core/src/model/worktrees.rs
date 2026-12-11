@@ -72,7 +72,7 @@ pub(crate) struct Deleting {
 }
 
 /// A repository's checkouts: its own folder, then its worktrees.
-fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
+pub(super) fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
     std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|worktree| worktree.path.as_str()))
 }
 
@@ -237,7 +237,7 @@ impl Model {
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {
             Some(path) => path,
-            None => match self.shared_place() {
+            None => match self.box_shared_place() {
                 (Some(repo), None) => repo,
                 _ => return None,
             },

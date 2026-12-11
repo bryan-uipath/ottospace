@@ -28,6 +28,31 @@ pub struct Choices {
 /// The kind of a list's first row, the one that takes the choice back.
 pub(super) const NONE: &str = "none";
 
+/// The open box's choices as rows of options to click (design C, `docs/ai/web-new-task.md`):
+/// WHERE (`>`), WHO (`@`), and PROJECT (`#`) while some task has one. A click is `ComposePick`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Readout {
+    pub rows: Vec<ReadRow>,
+}
+
+/// One row: its picker's mark, the options shown, and whether its list (`more ▾`) has others.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReadRow {
+    pub mark: char,
+    pub options: Vec<ReadOption>,
+    pub more: bool,
+}
+
+/// An option: a name, or `None` for "no repository" / "no project". `lit`: ↵ uses it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReadOption {
+    pub name: Option<String>,
+    pub lit: bool,
+}
+
+/// How many named options a row shows; the rest are in its list.
+pub const READ_SHOWN: usize = 4;
+
 impl Model {
     /// The pickers the open box shows, in Tab's order. The quick note's is its project's alone.
     pub fn compose_pickers(&self) -> &'static [char] {
@@ -51,6 +76,48 @@ impl Model {
         });
         let default = plan.agent.eq_ignore_ascii_case(self.default_agent());
         Some(Choices { project: draft.project, place, agent: plan.agent, default })
+    }
+
+    /// The open box's rows of options, while it has its three pickers (not the quick note's).
+    pub fn compose_readout(&self) -> Option<Readout> {
+        if self.compose_pickers().len() < 3 {
+            return None;
+        }
+        let draft = self.compose_draft()?;
+        let plan = self.compose_plan()?;
+        // WHERE lights the repository ↵ starts in; none at all: the home folder. A folder from
+        // the dropdown, a routine's, or the workspace's that no listed repository holds: nothing lit.
+        let where_lit = match (self.compose_folder(), self.compose_routine) {
+            (None, false) => self.starts_in(draft.repo.as_deref()),
+            _ => None,
+        };
+        // Each list's names, as `more ▾` opens it (its none row left out).
+        let listed = |mark| -> Vec<String> {
+            self.picker_rows(mark).into_iter().filter(|row| row.kind != NONE).map(|row| row.name).collect()
+        };
+        let mut rows = vec![row('>', self.compose_picks().wheres, &listed('>'), where_lit, true)];
+        let whos = listed('@');
+        let lit = whos.iter().find(|name| name.eq_ignore_ascii_case(&plan.agent)).cloned();
+        rows.push(row('@', whos.clone(), &whos, Some(lit), false));
+        // PROJECT only once some task has a project (a typed new one alone is no row).
+        if !self.candidates('#').is_empty() {
+            let projects = listed('#');
+            rows.push(row('#', projects.clone(), &projects, Some(draft.project), true));
+        }
+        Some(Readout { rows })
+    }
+
+    /// The listed repository ↵ would start in, by its name (a worktree's gives its repository's):
+    /// the line's or picker's, else the workspace's checkout's. `Some(None)`: the home folder;
+    /// `None`: a folder no listed repository holds.
+    fn starts_in(&self, named: Option<&str>) -> Option<Option<String>> {
+        let path = match (named.and_then(|name| self.repo_named(name)), self.box_shared_place()) {
+            (Some(path), _) | (None, (Some(path), _)) => path,
+            (None, (None, Some(_))) => return None,
+            (None, (None, None)) => return Some(None),
+        };
+        let owner = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|at| at == path))?;
+        Some(Some(owner.name.clone()))
     }
 
     /// The name a picker's list has highlighted at first: the line's own (`""` for its none row).
@@ -193,4 +260,35 @@ impl Model {
             effects.push(Effect::SaveDefaultAgent { agent });
         }
     }
+}
+
+/// A row of `names`: the first `READ_SHOWN`, each name once, the lit one always among them (in the
+/// last's place), then the none option where the row has one; `more` while `listed` has a name not
+/// shown. `lit`: `None`, nothing lit; `Some(None)`, the none.
+fn row(mark: char, names: Vec<String>, listed: &[String], lit: Option<Option<String>>, none: bool) -> ReadRow {
+    // By name, once: a click picks by name, so two repositories of one name are one option.
+    let mut shown: Vec<String> = Vec::new();
+    for name in names {
+        if shown.len() < READ_SHOWN && !shown.iter().any(|seen| seen.eq_ignore_ascii_case(&name)) {
+            shown.push(name);
+        }
+    }
+    if let Some(Some(name)) = &lit
+        && !shown.iter().any(|shown| shown.eq_ignore_ascii_case(name))
+    {
+        shown.truncate(READ_SHOWN - 1);
+        shown.push(name.clone());
+    }
+    let is_lit = |name: Option<&String>| match (&lit, name) {
+        (Some(Some(lit)), Some(name)) => lit.eq_ignore_ascii_case(name),
+        (Some(None), None) => true,
+        _ => false,
+    };
+    let mut options: Vec<ReadOption> =
+        shown.iter().map(|name| ReadOption { name: Some(name.clone()), lit: is_lit(Some(name)) }).collect();
+    if none {
+        options.push(ReadOption { name: None, lit: is_lit(None) });
+    }
+    let more = listed.iter().any(|name| !shown.iter().any(|seen| seen.eq_ignore_ascii_case(name)));
+    ReadRow { mark, options, more }
 }
