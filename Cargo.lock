@@ -4386,6 +4386,7 @@ dependencies = [
  "ottospace-agents",
  "ottospace-core",
  "ottospace-mac",
+ "ottospace-remote",
  "ottospace-routines",
  "ottospace-sessions",
  "pollster 1.0.3",
