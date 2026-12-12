@@ -35,6 +35,15 @@ Source (Bryan, 2026-12-11):
 > Keep timed snooze returning early on questions, yes to resume-after-limit as a second exception,
 > and pause spare-usage runs at the window reset.
 
+> 1a. For 2 - let's just have one concurrent job for each runner. We can make that configurable.
+> For 3 - I'd like to support _both_ A and B - there might be cases I want a routine that I don't
+> check in. So I guess that is C. 4b is reasonable - i'd anticipate most would actually end up in C
+> (running overnight). I've been keeping my mac awake to keep jobs running
+
+> Yes, on by default - i've been using a super-caffeinate helper instead but it'd be useful for
+> ottospace to do this (and, perhaps have settings - different if pluged into power vs not, for
+> example)
+
 Why this answers Later's removal: `done.md` dropped Later on 2026-11-29 because "it did not say how
 long, or whether it comes back". A Later with a When says both.
 
@@ -66,7 +75,7 @@ In the core: `Task::later: Option<Later { when: When, then: Then }>`.
 - **Consent to start or resume unattended is not in the task file.** A task file is data anyone
   with the folder can write; an agent could write one that starts itself. As routines' arms
   (`routines.md`), the person's act (`Origin::User`) records an arm beside the tasks: the task id
-  and a hash of what will run (title, body, place, agent). A When whose arm is missing or does
+  and a hash of what will run (title, body, place, agent, skills and attachments). A When whose arm is missing or does
   not match only comes back into view; it starts nothing.
 
 ## The clock
@@ -132,11 +141,28 @@ running dot.
 - **Schedule**: a time view of what starts, returns or resumes by itself, routines and Later tasks
   alike. What happened above a line for now, what is to come below it. Ownership does not move: a
   Later task is in Tasks, a routine is its file; this is a second view, as Tasks' project view is.
-- **All routines**: the routine files, under **Global** (`~/.ottospace/routines`) and one heading
-  per workspace's repository that has its own (`<repository>/.ottospace/routines`, new). Each row:
-  its trigger, and armed, not armed or changed since armed. A routine's identity (its arm, fire
-  history and runs) is its source and name, never its name alone: a byte-identical copy in another
-  repository does not inherit an arm (today arms match by name and hash, `routines.rs`).
+- **All routines**: the routine files, under **Global** and one heading per listed repository
+  with routines of its own. A repository's come from two places (the owner, 2026-12-11), both
+  listed under its heading, each row marked:
+  - `repo`: checked in, `<repository>/.ottospace/routines` (new). Shared, reviewed in pull
+    requests. Read from the listed repository's own folder only; copies in its worktrees are not
+    read, so a branch's edit counts once it is in that folder.
+  - `mine`: kept out of the repository, a file in `~/.ottospace/routines` whose frontmatter names
+    it (`repository: ottospace`, new; a listed repository's name or path). It is listed under that
+    repository instead of Global. A name no listed repository has, or one more than one has:
+    listed under Global, broken, saying why (a path always resolves). The routines crate reads the
+    field; the core matches it.
+
+  `repo` and `mine` run in the listed repository's folder, as a Global routine runs in the routines
+  folder today, for a fire, a manual run and a resume alike.
+
+  Each row: its trigger, `repo` or `mine`, and armed, not armed or changed since armed. A routine's
+  identity (its arm, fire history and runs) is its source and name, never its name alone. The
+  source is `global`, `repo(<repository path>)` or `mine(<repository path>)`, the path the
+  resolved one: names are unique per source, so a `repo` and a `mine` of one name are two
+  routines, a byte-identical copy in another repository does not inherit an arm, and a `mine`
+  whose `repository:` resolves elsewhere is not armed. Today arms and `Task::routine` carry the
+  name alone (`routines.rs`): those kept on disk are read as Global's.
 
 ```
 ROUTINES
@@ -155,16 +181,18 @@ ROUTINES
     ↻ morning PR digest      weekdays 9:00 · armed
     ↻ dependency sweep       daily 18:00 · changed since armed
   ottospace
-    ↻ e2e flake triage       nightly 2:00 · not armed
+    ↻ e2e flake triage       repo · nightly 2:00 · not armed
+    ↻ local branch sweep     mine · daily 19:00 · armed
 ```
 
 - Past rows: today's, and up to a day back (`earlier ›` for more); each its outcome (`ran`,
   `missed`, `skipped`, `failed`, `hit the limit`). Upcoming rows: one per next fire; ↻ a routine;
   `starts`, `returns` or `resumes` says what happens.
 - A row opens its check log (a past run: also its task).
-- Routines keep their rules (`routines.md`): a routine fires only once armed. A workspace's routine
+- Routines keep their rules (`routines.md`): a routine fires only once armed. A `repo` routine
   is a file from a repository, perhaps someone else's commit: it is never armed by being there,
   and its `bypassPermissions` is honoured only while its armed hash matches, as a global one's.
+  A pull that changes it shows `changed since armed` and fires nothing until armed again.
 - When it needs you is not a schedule: those are in Tasks only.
 - The status bar: `3 later · next 3:00 PM`, no badge, no sound.
 
@@ -216,8 +244,8 @@ Once chosen (or with Always on):
   `resume_failed`, and the task goes to Needs you.
 - **Try another account** (`account_switch`, `restart_offered`) stays on the card. Taking it now
   cancels the When.
-- **Several at once**: tasks limited together resume in priority order, at most `at_once` at a
-  time, before any Later task starts; the rest wait (`at_once_full`).
+- **Several at once**: tasks limited together resume in priority order, one at a time per runner
+  (`later.at_once`), before any Later task starts; the rest wait (`at_once_full`).
 - **Limited again** at once: wait for the next reset; a second time, it goes to Needs you with why
   (`limited twice; resets 6:30 PM`). Never a loop.
 - **The weekly limit** (`seven_day`): its reset may be days away. Resume then only after asking
@@ -232,13 +260,17 @@ one log (`Trigger`: cron, once at a time, spare usage, a limit's reset). Routine
 not a second one.
 
 - **Start** (no agent yet): `Origin::System`, as an armed routine's fire, only with a matching arm
-  (above); nothing a client or a file sends starts one. At most `at_once` (proposed 2, per runner)
-  started by a When at work; the rest wait their turn, by priority. It starts where the person
+  (above); nothing a client or a file sends starts one. **One at a time per runner** (the owner,
+  2026-12-11): at most `later.at_once` (default 1) at work on each runner, whatever its account: tasks a
+  When started, a limit's resumes and spare usage's resumes share it (a routine's fire does not).
+  The core takes the slot as it sends the start or resume; the rest wait their turn, by priority. It starts where the person
   chose when filing it: the repository and worktree choice the box showed (a new worktree from
   the repository's main as it is then, by default), or its folder with no repository. No tab
   opens, nothing takes focus.
 - **Return** (an agent ran): the task leaves Later for its state's group: Running if its agent is
   still at work, Needs you only if it needs the person. Never Needs you for a timer alone.
+- **A long When over a working agent** (the owner, 2026-12-11): it is left to run. Its turn's end
+  brings it back ("at the latest"); the usage limit bounds a turn that runs on.
 - **Asleep** (the Mac slept through the time): a When that came due during sleep acts at wake.
   Routines' 2-minute grace (`GRACE_MS`) is theirs; a Later task's time is "at or after".
 - **Missed** (ottospace closed at the time): never started by itself. One row in Needs you for all
@@ -274,21 +306,52 @@ Readings come only from ottospace's own structured agents: a runner whose tasks 
 
 1. The spend zone opens `lead` before the short window's `resetsAt` (proposed 45 min).
 2. In it, start the highest waiting task while short `< ceiling` (proposed 60%), long
-   `< weekly_ceiling` (proposed 80%) and fewer than `at_once` are at work.
+   `< weekly_ceiling` (proposed 80%), its runner has a free `at_once` slot, and **the person is
+   idle**: no key or pointer anywhere on the Mac for `later.idle` (proposed 10 min; the owner,
+   2026-12-11). The shell reads the system's idle time (`ottospace-mac`) and passes it in `Tick`.
+   Busy: `not_idle`, and it waits; most spare runs are then expected overnight. The same checks
+   hold for a run paused at a reset, resuming in the next zone. A test run reads no idle time:
+   `OTTOSPACE_IDLE_MS` (read only under `OTTOSPACE_E2E`) stands for it; none named is not idle.
 3. Past `resetsAt` with no new reading, the window counts as fresh but not spare: the zone is the
    next one.
 4. A reading not taken inside the zone (or within `later.fresh`, proposed 10 min) is unknown:
    nothing starts on it. The person's own `claude` in a terminal spends usage no reading sees.
    Nothing starts an agent just to read the usage.
 
-Settings `later.lead`, `later.ceiling`, `later.weekly_ceiling`, `later.fresh`, `later.at_once`.
+Settings `later.lead`, `later.ceiling`, `later.weekly_ceiling`, `later.fresh`, `later.idle`,
+`later.at_once` (per runner, default 1).
+
+**Awake** (the owner, 2026-12-11: on by default): overnight runs need the Mac awake and ottospace
+open. While something that may start by itself is due within `later.awake.within` (proposed 12 h),
+or one started by a When is at work, ottospace holds a power assertion that stops
+idle sleep (as `caffeinate -i`; the display may sleep), released as soon as none is. It replaces a
+helper the person runs by hand. What counts as due: an armed, unchanged routine's next cron fire
+(none while Pause all is on); a Later task with a matching arm at its time or a limit's known
+reset; a Spare usage task at its zone, only while a fresh reading gives the reset (unknown: no
+hold). The core judges it again on every `Tick`.
+
+- **By power source**, a setting each: `later.awake.power` (on the adapter, default on) and
+  `later.awake.battery` (default off). On battery it is also released below `later.awake.min_battery`
+  (proposed 30%). Plugging in or out takes effect at once.
+- **Decided in the core**: the shell passes the power source and charge in (`Action::SetPower`, at
+  launch and on each change) and carries out `Effect::KeepAwake(bool)` (`ottospace-mac`, an `IOPMAssertion`). The
+  core says why it holds one, for the status bar and the log.
+- **Said, not hidden**: the status bar's `later` item says `keeping awake` while it holds one; its
+  hover says until when and why (`2 due tonight · on power`). The event log records each hold and
+  release (`later_awake`, with the reason, never a title).
+- **What it cannot do**: it never wakes a sleeping Mac, and closing the lid still sleeps it (unless
+  on power with an external display, as macOS allows). It never runs `pmset` or asks for an
+  administrator's password.
+- A test run (`OTTOSPACE_E2E`) holds no assertion: the state's `counts.awake_holds` counts the ones
+  asked for, and `OTTOSPACE_POWER` (read only under `OTTOSPACE_E2E`, `{"source":"battery","charge":25}`) stands for
+  the power source; none named is on the adapter.
 
 ## The check log
 
 Every Later task and every routine keeps its checks: why it did or did not start or return.
 
 ```
-3:02 PM  started   short 38% · weekly 42% · 1 of 2 at work
+3:02 PM  started   short 38% · weekly 42% · idle 14m · 0 of 1 at work
 2:41 PM  waiting   short 71% ≥ 60%      reset 3:10 · weekly 42% · reading 4m old
 2:10 PM  waiting   not in zone          zone opens 2:25
 ```
@@ -303,7 +366,7 @@ Every Later task and every routine keeps its checks: why it did or did not start
   waits for (`when a task at work ends`, `on the next reading`). A row's hover card says the last
   check and the next; its drawer, or Routines' Schedule, shows the log.
 - Reasons, a closed set: `not_yet`, `not_in_zone`, `short_over`, `long_over`, `at_once_full`,
-  `reading_unknown`, `not_armed`, `changed` (its arm no longer matches), `paused` (routines' Pause
+  `reading_unknown`, `not_idle`, `not_armed`, `changed` (its arm no longer matches), `paused` (routines' Pause
   all), `run_at_work` (a routine's run still at work: skipped), `other_writer`, `missed`,
   `started`, `returned`, `resumed`, `start_failed`, `resume_failed`, and the person's own (`filed`,
   `retimed`, `run_now`), and `paused_at_reset`.
@@ -330,7 +393,7 @@ The new-task box and the drawer are moving to pages (`web-new-task.md`, design C
 ## Slices
 
 Each behind a `later` flag, each shippable; core tests first (makers in `MAKERS`; in `check`: never
-more than `at_once` per runner started by a When at work, a started, returned or resumed task's
+more than `later.at_once` per runner at work started or resumed by a When, a started, returned or resumed task's
 last check says so, nothing starts without a matching arm),
 then e2e with made-up readings and times (`usage_fixture` under `OTTOSPACE_E2E`, through
 `control::test_refusal`), then shots.
@@ -339,18 +402,12 @@ then e2e with made-up readings and times (`usage_fixture` under `OTTOSPACE_E2E`,
 |---|---|---|
 | 1. The model | `Task::later`, kept on disk, and the arms; header Snooze is `NeedsYou`, `snoozed_until` is `At` with `Return` (back at its time or sooner when it needs you, as today), Captured and On hold are `Someday` (a parked session kept); Tasks' headings | Nothing behaves differently; the words change |
 | 2. The clock, times | The picker in the box, header and row; `At(time)` starts or returns; missed; the check log | The whole path, no usage reading |
-| 3. Routines: two headings | Schedule (past and upcoming), All routines (global and per workspace) | One view of what starts by itself |
+| 3. Routines: two headings | Schedule (past and upcoming), All routines (Global; per repository `repo` and `mine`) | One view of what starts by itself |
 | 4. Usage readings | `UsageReading` per runner, shown in the status bar's popover | The readings are right before anything spends them |
 | 5. After a usage limit | The card's Resume, Always, `LimitResets`, resumes in order | Work goes on past a limit, asked once |
-| 6. Spare usage | The zone, thresholds, reasons, paused at the reset and resumed at the next zone | The condition |
+| 6. Spare usage | The zone, thresholds, the idle check, reasons, paused at the reset and resumed at the next zone; keeping the Mac awake by power source | The condition |
 | 7. Digest | One Needs-you row for Later tasks that ended while away | Batching |
 
 ## Open
 
-1. An agent left running under a long When (days): stop it and resume at the When?
-2. `at_once` per runner (proposed) or across runners?
-3. Where a workspace's routines live: `<repository>/.ottospace/routines` (proposed), or a folder
-   per workspace under `~/.ottospace`? A repository's are shared with its other users; a home
-   folder's are the person's alone.
-4. Should spare usage also wait for the person to be idle? Proposed: no at first; the ceiling
-   protects their usage, and the log will show if it gets in the way.
+None: every question above is decided (the owner, 2026-12-11).
