@@ -714,6 +714,10 @@ pub struct Queued {
     /// The images pasted with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
     pub images: Vec<Pasted>,
+    /// Queued by a remote device without `control`: never sent by itself to an agent that asks
+    /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -1156,6 +1160,13 @@ impl Tasks {
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until != Some(until)) {
             self.undo = Some(Undo::Snooze { id, before: task.snoozed_until.replace(until) });
+        }
+    }
+
+    /// A device's snooze: no move of the user's, so their Undo stays theirs.
+    pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.snoozed_until = Some(until);
         }
     }
 

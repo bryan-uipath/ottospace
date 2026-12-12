@@ -47,6 +47,13 @@ def outcomes(run):
         # No closing line: the run died (an abort, a hang killed by a timeout). Tests run one at
         # a time, so the last one started did not finish.
         if not any(line.startswith("test result:") for line in lines):
+            # No closing list either: a test failed if `FAILED` ends a line before the next one started.
+            current = None
+            for line in lines:
+                m = LIBTEST.match(line)
+                current = m.group(1) if m else current
+                if current and line.endswith("FAILED"):
+                    found[current] = "fail"
             if started:
                 found[started[-1]] = "fail"
             else:
@@ -60,6 +67,9 @@ def outcomes(run):
                 found[name] = "flaky"
             elif case.find("skipped") is None:
                 found[name] = "pass"
+    # Neither log nor junit: the suite never ran (its build failed or timed out).
+    if not found and not log.exists() and not any(run.glob("**/junit.xml")):
+        found[f"({run.name}: no test ran)"] = "fail"
     return found
 
 
