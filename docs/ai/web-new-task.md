@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211). Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211). Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.
@@ -52,11 +52,12 @@ Chosen: C.
 ## See-through
 
 - The page paints transparent where it does not paint (as the drawer over the city, `clear`). The
-  box's surface is `rgba(24,24,27,a)`: the city or the panes show through it.
+  box's surface is opaque, `--raised` (the native box's `RAISED`): a tint (`a` .86) let the text under
+  it through and was hard to read.
 - **Blur is the shell's, not the page's.** A windowless Chromium page never sees what GPUI draws
   under it, so CSS `backdrop-filter` blurs nothing. A frosted look needs the shell to draw a blurred
   copy of what is under the box's rect first (the city's picture is ours; panes are not), or no blur:
-  tint only. The prototype's Blur slider shows what is lost without it.
+  opaque. The prototype's Blur slider shows what is lost without it.
 - Esc: at the empty tab's foot the box is put aside, idle (`put_compose_aside`, `compose_placed`);
   centred over panes it closes and its line is gone, as today (`ComposeEscape`).
 
@@ -67,7 +68,7 @@ one page warm, not two), windowless, the shell's ⌘ bindings first, keys never 
 core's draft drawn by the page, as the conversation's slice 2). A windowless page draws only inside its own surface:
 its rect is the box's, grown by an open list's room (the shell knows it from the core's
 `Dropdown`: rows × row height, above or below where there is room). Until slice 3 the lists stay
-native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Behind the flag `web_conversation`, web build only; the lite
+native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Web build only; the lite
 build keeps the native box.
 
 ## Slices
@@ -77,7 +78,7 @@ No native readout first (the owner, 2026-12-10): C is built in the page alone.
 1. Core: the `Readout` (each row's options, the lit one, `more ▾`), an explicit `no repository`
    pick the plan honours; unit tests and a property-test maker for any new action. No UI.
 2. Page: idle bar, field, readout, tools, Start, and what the box holds before Start (file chips,
-   pasted images, marked-up snapshots, each with its ×) in the page (`web_conversation`); the tag
+   pasted images, marked-up snapshots, each with its ×) in the page; the tag
    dropdown and `more ▾` lists native over it. Before and after with
    `scripts/shot place-box new-task-centred`. Tests: `compose_rects`, typing
    (`the_page_composer_*` as model).

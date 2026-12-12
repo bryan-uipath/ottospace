@@ -270,7 +270,7 @@ pub fn openable(url: &str) -> bool {
 }
 
 /// Other people's text as a card shows it: cleaned as any text is, on one line, cut to `most` characters.
-fn shown(text: &str, most: usize) -> String {
+pub(crate) fn shown(text: &str, most: usize) -> String {
     let text = crate::transcript::clean(text).replace('\n', " ");
     crate::ax::truncate(text.trim(), most)
 }

@@ -1,6 +1,6 @@
-# session-watch as the page (`web_conversation`, the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`):
+# session-watch as the page (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`):
 # the read-only conversation draws no empty composer under it.
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"cmd": "split"}
 {"settle": 1000}
 {"cmd": "wait", "pane": 1, "pattern": "\\$"}
