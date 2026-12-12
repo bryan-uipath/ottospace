@@ -67,7 +67,7 @@ impl Workspace {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         // The box at an empty place's foot is the place's own (`home::place_box`).
-        if self.model.compose_placed() {
+        if self.model.compose_at_foot() {
             self.fly.now = None;
             return None;
         }

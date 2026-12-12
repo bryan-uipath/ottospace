@@ -366,9 +366,10 @@ impl Workspace {
         div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
     }
 
-    /// `floor` keeps the new-task box at its foot (`Model::box_place`).
+    /// `floor` keeps the new-task box at its foot (`Model::box_place`), or the user's open box is there.
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
-        let Some(tab) = self.model.box_place() else { return false };
+        let placed = || self.model.empty_place().filter(|_| self.model.compose_at_foot());
+        let Some(tab) = self.model.box_place().or_else(placed) else { return false };
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
@@ -393,7 +394,7 @@ impl Workspace {
         if !self.has_foot(floor) {
             return None;
         }
-        let shown = if self.model.compose_placed() {
+        let shown = if self.model.compose_at_foot() {
             self.render_new_task_centred(relative(1.).into(), cx).into_any_element()
         } else if self.model.compose.is_none() {
             let keymap = cx.key_bindings();
