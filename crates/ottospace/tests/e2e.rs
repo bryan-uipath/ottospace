@@ -14800,6 +14800,45 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A client's `open_file` of an HTML file: in the web bundle a page right of the focused pane,
+/// the keyboard left there, its pane's kind the file's page; asked again, the one page. In the lite build (none named): its source in a viewer.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
+    let root = support::temp(&format!("ottospace-e2e-html-page-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let file = root.join("brief.html");
+    std::fs::write(&file, "<!doctype html><title>Made-up brief</title><h1>Made-up brief</h1>").unwrap();
+    let path = file.to_str().unwrap();
+    let home = root.join("home");
+    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    let otto = match &bin {
+        Some(bin) => {
+            launch_web(bin, "html-page", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
+        }
+        None => Otto::launch("html-page"),
+    };
+    let state = otto.call(json!({"cmd": "state"}));
+    let typing = state["focused"].clone();
+    for _ in 0..2 {
+        let reply = otto.call(json!({"cmd": "open_file", "path": path}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    let state = otto.call(json!({"cmd": "state"}));
+    let panes = state["panes"].as_array().unwrap();
+    let opened: Vec<&Value> = panes.iter().filter(|p| p["kind"]["type"] != "terminal").collect();
+    assert_eq!(opened.len(), 1, "one pane, asked twice: {panes:?}");
+    if bin.is_none() {
+        assert_eq!(opened[0]["kind"], json!({"type": "file", "path": path}));
+        return;
+    }
+    assert_eq!(opened[0]["kind"], json!({"type": "page", "page": {"source": "file", "path": path}}));
+    assert_eq!(state["focused"], typing, "the keyboard stays");
+    let (page, from) =
+        (rect(&state["bounds"][opened[0]["id"].to_string()]), rect(&state["bounds"][typing.to_string()]));
+    assert!(page[0] > from[0], "right of it: {page:?} {from:?}");
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);

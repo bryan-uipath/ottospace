@@ -3760,6 +3760,10 @@ impl Workspace {
                         failure = Some(why);
                         None
                     }
+                    // HTML drawn as a page of ours, in a build that draws pages; else its source.
+                    None if line.is_none() && viewer::is_html(&path) && self.web.running() => {
+                        Some(Action::OpenPage { path, beside })
+                    }
                     None => {
                         let at = line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
                         Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at })
@@ -7769,9 +7773,16 @@ impl Workspace {
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let ottospace_core::model::web::Page::Report { task } = page;
-        let run = self.model.tasks.get(*task);
-        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
+        let path = match page {
+            ottospace_core::model::web::Page::Report { task } => {
+                let run = self.model.tasks.get(*task);
+                run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
+            }
+            // Checked as `open_file` checks it.
+            ottospace_core::model::web::Page::File { path } => {
+                viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path))
+            }
+        };
         // Only a file found is kept: one written later is found then.
         if path.is_some() {
             self.page_paths.borrow_mut().insert(page.clone(), path.clone());

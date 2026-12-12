@@ -1858,6 +1858,13 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
+    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    OpenPage {
+        path: String,
+        beside: Option<PaneId>,
+    },
     /// A key while the focused viewer has the keyboard, named as `vim::Keys::press` takes it.
     ViewerKey {
         key: String,
@@ -3680,6 +3687,7 @@ impl Action {
             | Action::DictateTranslated { .. }
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
+            | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
             | Action::Brief { .. } => false,
         }
@@ -4203,6 +4211,7 @@ impl Action {
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
             | Action::BugCancel
+            | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. } => None,
         }
@@ -9005,6 +9014,7 @@ impl Model {
                 self.open_file(path, axis, beside, reuse, at, effects)
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
+            Action::OpenPage { path, beside } => self.page_file_open(path, beside, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
@@ -14223,6 +14233,7 @@ mod tests {
         Action::EditSettings,
         Action::OpenFile { .. },
         Action::OpenDiff { .. },
+        Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerRead { .. },
@@ -14730,6 +14741,7 @@ mod tests {
             Action::EditSettings,
             Action::OpenFile { path: "/w/a.md".into(), axis: Axis::Right, beside: None, reuse: false, at: None },
             Action::OpenDiff { path: "/w/a.md".into(), beside: None },
+            Action::OpenPage { path: "/w/a.html".into(), beside: None },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },

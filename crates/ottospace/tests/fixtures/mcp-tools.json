@@ -197,6 +197,26 @@
       }
     },
     {
+      "name": "open_file",
+      "description": "Shows the user a file beside them, the keyboard theirs: HTML as a page, markdown drawn, code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "absolute"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "capture",
       "description": "A terminal pane's text. The user's terminals are theirs: read one only when the task needs it.",
       "inputSchema": {
