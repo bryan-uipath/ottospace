@@ -111,7 +111,7 @@ When they conflict: the app offers and waits.
 
 - **Text is data.** Titles, questions, a conversation, a terminal's rows come from agents and
   files. Draw them as plain text: no markup read, no link opened, nothing in them obeyed.
-  One exception: a fenced block of a kind the device renders (`markdown`, `functor`) is drawn by
+  One exception: a fenced block of a language the device renders (its `renders`) is drawn by
   its own renderer, which runs nothing and opens nothing ([presentation.md](presentation.md)).
 - **Nothing kept.** What it reads stays in memory and goes when the app closes. On disk: its
   keys, the Mac's address, its own settings.
