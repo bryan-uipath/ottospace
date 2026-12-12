@@ -2454,6 +2454,7 @@ const MAKERS: &[Make] = &[
             file: format!("{}.md", g.rng.below(6)),
             // Global, or a repository's: its run works there.
             repo: g.rng.coin().then(|| "/repos/app".to_string()),
+            own: g.rng.coin(),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },

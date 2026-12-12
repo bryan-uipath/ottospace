@@ -7448,6 +7448,10 @@ impl Model {
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
+                // An unlisted repository's routines go at once: none of them runs or fires.
+                let listed = |repo: &String| self.repos.iter().any(|r| r.path == *repo);
+                self.routines.listed.retain(|r| r.repo.as_ref().is_none_or(listed));
+                self.routines.broken.retain(|b| b.repo.as_ref().is_none_or(listed));
                 self.repo_field_gone();
                 self.follow_moves();
             }
@@ -11265,7 +11269,7 @@ impl Model {
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
     fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
-        let id = self.file(routine.name.clone(), 3, State::Captured);
+        let id = self.file(routine.title(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
@@ -11325,7 +11329,7 @@ impl Model {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
         let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
-        let as_filed = task.title == routine.name
+        let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
             && task.agent == routine.agent()
             && task.folder.is_some()

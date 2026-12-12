@@ -17,6 +17,8 @@ use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_
 /// What one read of the folders found.
 pub struct Read {
     dir: PathBuf,
+    /// The repositories read: a read of others is dropped.
+    repos: Vec<String>,
     listed: Vec<Routine>,
     broken: Vec<Broken>,
 }
@@ -54,7 +56,7 @@ impl Reader {
                 }
                 let (dir, repos) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
-                if done.send(Read { dir, listed, broken }).is_err() {
+                if done.send(Read { dir, repos, listed, broken }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -109,8 +111,11 @@ impl Workspace {
             self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
         }
         let reads: Vec<Read> = self.routines.reads.try_iter().collect();
-        // A read of a folder no longer named is dropped.
-        for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
+        // A read of a folder no longer named, or of repositories no longer listed, is dropped.
+        let repos: Vec<String> = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
+        let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos;
+        let reads: Vec<Read> = reads.into_iter().filter(fresh).collect();
+        for read in reads {
             let set = Action::SetRoutines { dir: Some(named(&read.dir)), listed: read.listed, broken: read.broken };
             self.dispatch(set, Origin::System, window, cx);
             cx.notify();
@@ -438,7 +443,7 @@ fn heading(repo: Option<&str>, count: usize, dir: &str, home: &str) -> impl Into
 }
 
 /// `path` with the home folder as `~`, only at a `/`: home `/Users/ann` does not shorten `/Users/anna`.
-fn short(path: &str, home: &str) -> String {
+pub(crate) fn short(path: &str, home: &str) -> String {
     match path.strip_prefix(home).filter(|rest| !home.is_empty() && rest.starts_with('/')) {
         Some(rest) => format!("~{rest}"),
         None => path.to_string(),

@@ -1763,7 +1763,8 @@ With `routines` on, the left rail has a Routines cell under Tasks. Its list is t
 in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
 `~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
 repository's own `.ottospace/routines`, under a heading each: Global first, then each repository.
-A repository's routine is named `<repo>/<name>` and runs in the repository. ottobot's skill
+A repository's routine is titled `<repo>/<name>` and runs in the repository; a file in the
+repository's own folder never runs without asking (`bypassPermissions` there is refused). ottobot's skill
 format, unchanged, a Markdown file
 whose frontmatter has a `trigger:` (`cron:`, `event:` or `watch:`). A `.md` file with no
 `trigger:` is no routine and is skipped. A row shows the routine's name (`name:`, else the file's

@@ -7867,7 +7867,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().flex_none().size(px(8.)).child(ui::fold_mark(fold.open).size_full()))
-            .child(cut_text(format!("{name} · {said}")).flex_1())
+            .child(cut_text(format!("{} · {said}", ottospace_core::routines::shown(&name))).flex_1())
             .child(self.controls.mark(format!("run-fold:{name}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RoutineFold { name: name.clone() }, this.input, window, cx);

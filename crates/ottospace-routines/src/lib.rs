@@ -61,17 +61,31 @@ struct Spec {
     check_every: Option<String>,
 }
 
-/// Every routine of the user's: the global ones in `dir`, then each listed repository's (`repos`,
-/// paths), in `dir/<repo_folder>` and in its own `IN_REPO`. See `read_in`.
+/// Every routine of the user's: the global ones in `dir`, each listed repository's (`repos`,
+/// paths) in `dir/<repo_folder>`, then each one's own `IN_REPO`: the user's files first, so a
+/// name a repository brings never takes one of theirs. See `read_in`.
 pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken>) {
-    let (mut listed, mut broken) = read_in(dir, None, now);
+    let (mut listed, mut broken) = read_in(dir, None, false, now);
+    // A folder itself, not a link: what is read as a repository's is in that folder.
+    let plain = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     for repo in repos {
-        // The repository's own folder only as itself: `.ottospace` and `routines` no links.
+        let folder = dir.join(repo_folder(repo));
+        // Two listed repositories of one dashed name (`/a/my.app`, `/a/my-app`): read for neither.
+        let shared: Vec<&String> = repos.iter().filter(|other| repo_folder(other) == repo_folder(repo)).collect();
+        if shared.len() > 1 && plain(&folder) {
+            let names: Vec<&str> = shared.iter().map(|r| r.as_str()).collect();
+            let why = format!("its folder is named for each of {}: rename one", names.join(", "));
+            broken.push(Broken { file: folder.to_string_lossy().into_owned(), why, repo: Some(repo.clone()) });
+        } else if plain(&folder) {
+            let (more, bad) = read_in(&folder, Some(repo), false, now);
+            (listed.extend(more), broken.extend(bad));
+        }
+    }
+    for repo in repos {
+        // Its own folder only as itself: `.ottospace` and `routines` no links.
         let own = Path::new(repo).join(IN_REPO);
-        let plain = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-        let own = (plain(&own) && own.parent().is_some_and(plain)).then_some(own);
-        for folder in std::iter::once(dir.join(repo_folder(repo))).chain(own) {
-            let (more, bad) = read_in(&folder, Some(repo), now);
+        if plain(&own) && own.parent().is_some_and(plain) {
+            let (more, bad) = read_in(&own, Some(repo), true, now);
             (listed.extend(more), broken.extend(bad));
         }
     }
@@ -79,13 +93,14 @@ pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken
 }
 
 /// Every routine file in `dir` and its folders (past hidden names, `node_modules`, `target`, links,
-/// and at its top a `-` name: a repository's, `repo_folder`), each by its full path and of `repo`,
-/// with each cron's next fire after `now` (ms since 1970). A `.md` file with no `trigger:` in its
-/// frontmatter is no routine: a README is skipped, not broken.
-fn read_in(dir: &Path, repo: Option<&str>, now: u64) -> (Vec<Routine>, Vec<Broken>) {
+/// and in the global folder a top folder named `-…`: a repository's, `repo_folder`), each by its
+/// full path, of `repo` (`own`: from its own folder), with each cron's next fire after `now` (ms
+/// since 1970). A `.md` file with no `trigger:` in its frontmatter is no routine: a README is
+/// skipped, not broken.
+fn read_in(dir: &Path, repo: Option<&str>, own: bool, now: u64) -> (Vec<Routine>, Vec<Broken>) {
     let (mut listed, mut broken) = (Vec::new(), Vec::new());
     let mut files = Vec::new();
-    walk(dir, 0, &mut files, &mut 0);
+    walk(dir, 0, repo.is_none(), &mut files, &mut 0);
     files.sort();
     let repo = repo.map(str::to_string);
     for path in files {
@@ -98,7 +113,7 @@ fn read_in(dir: &Path, repo: Option<&str>, now: u64) -> (Vec<Routine>, Vec<Broke
             }
         };
         match parse(&file, &text, now) {
-            Some(Ok(routine)) => listed.push(Routine { repo: repo.clone(), ..routine }),
+            Some(Ok(routine)) => listed.push(Routine { repo: repo.clone(), own, ..routine }),
             Some(Err(why)) => broken.push(Broken { file, why, repo: repo.clone() }),
             None => {}
         }
@@ -142,7 +157,20 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let (permission, body) = (front.permission_mode, body.trim().to_string());
     let (file, hash) = (file.into(), String::new());
-    Ok(Routine { name, file, repo: None, trigger, last_due, next_fire, model, agent, permission, body, hash })
+    Ok(Routine {
+        name,
+        file,
+        repo: None,
+        own: false,
+        trigger,
+        last_due,
+        next_fire,
+        model,
+        agent,
+        permission,
+        body,
+        hash,
+    })
 }
 
 /// The last time at or before `now` (ms) that `pattern` matched, and the first after it, in local
@@ -182,7 +210,7 @@ pub(crate) fn frontmatter(text: &str) -> Option<(&str, &str)> {
 
 /// The `.md` files under `dir`, at most `MAX_ENTRIES` entries looked at in all. Notes that are no
 /// routine count only to that, not to `MAX_ROUTINES` (the core's cap).
-fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mut usize) {
+fn walk(dir: &Path, depth: usize, global: bool, files: &mut Vec<std::path::PathBuf>, seen: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         *seen += 1;
@@ -191,11 +219,12 @@ fn walk(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>, seen: &mu
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(kind) = entry.file_type() else { continue };
-        if name.starts_with('.') || kind.is_symlink() || (depth == 0 && name.starts_with('-')) {
+        let repos = global && depth == 0 && kind.is_dir() && name.starts_with('-');
+        if name.starts_with('.') || kind.is_symlink() || repos {
             continue;
         }
         if kind.is_dir() && depth < MAX_DEPTH && name != "node_modules" && name != "target" {
-            walk(&entry.path(), depth + 1, files, seen);
+            walk(&entry.path(), depth + 1, global, files, seen);
         } else if kind.is_file() && md_stem(&name).is_some() {
             files.push(entry.path());
         }
@@ -336,6 +365,8 @@ pub(crate) mod tests {
             std::fs::write(folder.join("ci.md"), CI).unwrap();
         }
         std::fs::write(home.join("global.md"), CI.replace("ci-superfan", "global")).unwrap();
+        // A global file named `-…` is read; only a top folder so named is a repository's.
+        std::fs::write(home.join("-daily.md"), CI.replace("ci-superfan", "daily")).unwrap();
         // A repository whose `.ottospace` is a link: its folder is not read.
         let linked = dir.0.join("code/linked");
         std::fs::create_dir_all(&linked).unwrap();
@@ -343,16 +374,29 @@ pub(crate) mod tests {
         let linked = linked.to_string_lossy().into_owned();
         assert_eq!(read(&dir.0.join("none"), std::slice::from_ref(&linked), 0), (Vec::new(), Vec::new()));
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
-        let found: Vec<(&str, Option<&str>, String)> =
-            listed.iter().map(|r| (r.name.as_str(), r.repo.as_deref(), r.file.clone())).collect();
+        let found: Vec<(&str, Option<&str>, bool, String)> =
+            listed.iter().map(|r| (r.name.as_str(), r.repo.as_deref(), r.own, r.file.clone())).collect();
         let at = |path: &Path| path.join("ci.md").to_string_lossy().into_owned();
-        let global = home.join("global.md").to_string_lossy().into_owned();
+        let file = |name: &str| home.join(name).to_string_lossy().into_owned();
         // A `-` folder of no listed repository is read for none.
         let want = [
-            ("global", None, global),
-            ("ci-superfan", Some(repo_path.as_str()), at(&mine)),
-            ("ci-superfan", Some(repo_path.as_str()), at(&repo.join(IN_REPO))),
+            ("daily", None, false, file("-daily.md")),
+            ("global", None, false, file("global.md")),
+            ("ci-superfan", Some(repo_path.as_str()), false, at(&mine)),
+            ("ci-superfan", Some(repo_path.as_str()), true, at(&repo.join(IN_REPO))),
         ];
         assert_eq!(found, want);
+        // Its dashed folder a link (to the repository's own): not read as the user's.
+        std::fs::remove_dir_all(&mine).unwrap();
+        std::os::unix::fs::symlink(repo.join(IN_REPO), &mine).unwrap();
+        let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
+        assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
+        // Two repositories of one dashed name: their folder is read for neither, and says why.
+        std::fs::remove_file(&mine).unwrap();
+        std::fs::create_dir_all(&mine).unwrap();
+        let twin = repo_path.replace("code/app", "code-app");
+        let (listed, broken) = read(&home, &[repo_path.clone(), twin], 0);
+        assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
+        assert!(broken.iter().any(|b| b.why.starts_with("its folder is named for each of")));
     }
 }

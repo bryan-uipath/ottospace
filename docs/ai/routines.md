@@ -239,8 +239,8 @@ routines by repository, and hover show where it's located; global its own sectio
 
 | Rule | As built |
 |---|---|
-| Where | Global: `~/.ottospace/routines` and its folders, past a top-level folder whose name starts with `-`. A listed repository's (`Routine::repo`): `~/.ottospace/routines/<repo_folder>` (its path, every character but letters and digits as `-`, as Claude Code names projects: `-Users-me-code-app`) and `<repo>/.ottospace/routines` (`IN_REPO`). A `-` folder of no listed repository is read for none |
-| Name | A repository's routine is `<repo>/<name>` (`Routines::set`): its arm, runs and task title. Two repositories' `ci` are two routines; its row says `ci` (`Routine::label`) |
+| Where | Global: `~/.ottospace/routines` and its folders, past a top folder whose name starts with `-`. A listed repository's (`Routine::repo`): `~/.ottospace/routines/<repo_folder>` (its path, every character but letters and digits as `-`, as Claude Code names projects: `-Users-me-code-app`; a folder itself, no link) and `<repo>/.ottospace/routines` (`IN_REPO`, `Routine::own`). Every folder of the user's is read before any repository's own. A `-` folder of no listed repository is read for none; one two listed repositories map to (`/a/my.app`, `/a/my-app`) for neither, a broken row saying so. A repository unlisted: its routines go at once (`SetRepos`), and a read made before is dropped |
+| Name | A repository's routine is named by its path (`/code/app/ci`, `Routines::set`): its arm, runs and actions. Two repositories' `ci`, also two repositories named `app`, are two routines. Its row says `ci` (`Routine::label`), its run's title `app/ci` (`Routine::title`, `routines::shown`) |
 | Order | Global first, then each repository by name (`Routines::ordered`, `Entry::repo`); in each, as before. A heading over each: `Global` or the repository's name and its count, its hover the folders read |
 | Hover | A row's hover ends with its file's full path, `~` for home |
 | Run | A repository's routine runs in the repository (`Routines::run_dir`); a global one in the routines folder. Bypass checks that folder |

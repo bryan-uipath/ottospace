@@ -3,8 +3,8 @@
 {"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
-{"until":"routines_bar.rows","len":3}
-{"settle":300}
+{"until":"routines_bar.rows.1"}
+{"settle":800}
 {"shot":"list"}
 # A repository's routine's hover: its file's full path.
 {"hover":{"rect":"routines_bar.rows.1.row"}}
