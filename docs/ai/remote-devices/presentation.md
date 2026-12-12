@@ -72,8 +72,9 @@ argument for the system prompt"):
   ottospace's. The reader changes mid-run, and the system prompt is fixed when the run starts:
   changing it means a new process (`--resume` with new arguments) and a cold prompt cache at every
   switch. A message reaches both runners with no new wire.
-- **The transcript hides it.** ottospace keeps its guidance out of the messages the user sees (`guidance_args`:
-  "never in the first message the user sees"); so the conversation draws the line as a small mark on the turn ("on headset"), not as text.
+- **The transcript hides it.** ottospace keeps its guidance out of what the user sees
+  (`guidance_args`: "never in the first message the user sees"); so the conversation draws the
+  line as a small mark on the turn ("on headset"), not as text.
 
 ## Rendered blocks
 
