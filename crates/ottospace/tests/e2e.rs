@@ -15833,7 +15833,7 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 /// A key's echo in the page is about as fast in a long transcript (the 400 entries kept: replies and
 /// groups of calls) as in a short one: a key pushes the composer alone, and the page measures only
 /// the controls in view. Before: p50 4 ms more (each key made every row again, 5 ms in a dev build);
-/// after, 1-2 ms. Held on a runner that draws the page at 60 Hz only.
+/// after, 1-2 ms. On a runner that cannot draw the page at 60 Hz (`slow_page`), 3 ms scaled to its rate.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
@@ -15843,9 +15843,8 @@ fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
     let long = echo_times(&bin, true, calls_turn(200));
     eprintln!("echo ms: short {short}, long {long}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
-    if slow.is_none() {
-        assert!(at(&long, "p50") <= at(&short, "p50") + 3., "long {long} vs short {short}");
-    }
+    let times = slow.map_or(1., |short| at(&short, "p50") / (1000. / 60.));
+    assert!(at(&long, "p50") <= at(&short, "p50") + 3. * times, "long {long} vs short {short}, {times:.1}x");
 }
 
 /// The median frame of a page drawn at 60 Hz, a little slack.

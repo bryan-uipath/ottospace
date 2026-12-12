@@ -1230,11 +1230,9 @@
       const view = document.body.getBoundingClientRect(), out = [];
       placeTip();
       const clip = scroll.getBoundingClientRect();
-      // In the page's order: the head's, the stream's, then the dock's.
-      const rest = [...document.querySelectorAll("[data-control]:not(#stream [data-control])")];
-      const before = rest.filter(e => e.compareDocumentPosition(stream) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const after = rest.filter(e => !before.includes(e));
-      for (const e of [...before, ...streamControls(clip), ...after]) {
+      // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
+      const all = [...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...foot.querySelectorAll("[data-control]"), latestEl];
+      for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
         const calls = e.closest("details > .calls");

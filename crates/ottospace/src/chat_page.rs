@@ -915,7 +915,7 @@ impl Workspace {
         };
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
-        // A key changes the composer alone: the last push's rows, not made again from the whole transcript.
+        // Rows unchanged (a key): the last push's, kept.
         let rows = match sent.view.take() {
             Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
             _ => chat_page::rows(transcript, &seen),
