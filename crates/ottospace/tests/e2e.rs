@@ -14729,6 +14729,33 @@ fn a_multi_select_question_sends_picks_and_the_users_words() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The cursor starts on the agent's recommendation, nothing picked, and the user's ↵ alone sends
+/// it, its label as the agent wrote it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn enter_alone_sends_a_questions_recommendation() {
+    let questions = json!([{"question": "Which database?", "header": "Cache", "multiSelect": false,
+        "options": [{"label": "Redis", "description": "r"}, {"label": "SQLite (Recommended)", "description": "s"}]}]);
+    let (root, record, env) = native_setup("ask-rec", &ask_fixtures(questions.clone()), &[]);
+    let otto = launch_env("ask-rec", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let ask = |o: &Otto| {
+        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["cards"][0]["ask"].clone()
+    };
+    otto.start_task(1);
+    let card = otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
+    assert_eq!((&card["cursor"], &card["questions"][0]["picked"]), (&json!([0, 1]), &json!([])), "{card}");
+    otto.user_key("enter");
+    let reply = otto.wait_for("the answer", |_| ask_reply(&record));
+    let mut input = json!({ "questions": questions });
+    input["answers"] = json!({"Which database?": "SQLite (Recommended)"});
+    assert_eq!(reply, json!({"behavior": "allow", "updatedInput": input}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Several questions: one at a time, each header a tab. ↵ answers and goes on, ⇥ skips, Review
 /// lists each answer and a row goes back. A client's ⇥ and clicks move nothing. Send leaves the
 /// skipped question out of `answers`, and the card folds to a line: answered 2 of 3.
@@ -15794,8 +15821,8 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
 
 /// The question card in the page (mockup §8.2), docked over the page's composer. The cursor starts
 /// on the agent's recommendation, nothing picked; a client's clicks pick and send nothing. Several
-/// questions: tabs, Next, Review, Submit; one: none of them, ↵ alone on the recommendation sends
-/// nothing, and Decline all and Esc decline. Each answer folds into a row.
+/// questions: tabs, Next, Review, Submit; one: none of them, ↵ alone sends the recommendation, and
+/// Decline all and Esc decline. Each answer folds into a row.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
@@ -15919,13 +15946,11 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     otto.wait_for("declined", |o| (page(o)["rows"]["declined"] == 1 && ask(o).is_none()).then_some(()));
     assert_eq!(replies()[1]["behavior"], "deny", "{:?}", replies());
 
-    // ↵ alone on the recommendation sends nothing; k ↵ sends Redis.
+    // ↵ alone on the recommendation sends it.
     next(&otto, "t h r e e enter");
     otto.user_key("enter");
-    assert_eq!(replies().len(), 2, "↵ alone answers nothing");
-    otto.user_key("k enter");
-    let redis = otto.wait_for("Redis sent", |_| replies().get(2).cloned());
-    assert_eq!(redis["updatedInput"]["answers"], json!({"Which database?": "Redis"}), "{redis}");
+    let rec = otto.wait_for("SQLite sent", |_| replies().get(2).cloned());
+    assert_eq!(rec["updatedInput"]["answers"], json!({"Which database?": "SQLite (Recommended)"}), "{rec}");
     otto.wait_for("a second Answered row", |o| (page(o)["rows"]["answered"] == 2 && ask(o).is_none()).then_some(()));
 
     // Esc declines.
