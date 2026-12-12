@@ -102,9 +102,6 @@ pub struct Form {
     /// Each question's rows picked, "Other…" last.
     picked: Vec<Vec<bool>>,
     other: Vec<Field>,
-    /// The user moved the cursor in the tab on show: ↵ may pick its row. Not before: the cursor
-    /// starts on the agent's recommendation, and an answer is never one ↵ from a reflex.
-    moved: bool,
 }
 
 impl fmt::Debug for Form {
@@ -121,7 +118,7 @@ impl Form {
         }
         let picked = questions.iter().map(|q| vec![false; q.options.len() + 1]).collect();
         let other = questions.iter().map(|_| Field::new("", MAX_OTHER)).collect();
-        let mut form = Self { questions, cursor: (0, 0), picked, other, moved: false };
+        let mut form = Self { questions, cursor: (0, 0), picked, other };
         form.show(0);
         Some(form)
     }
@@ -208,7 +205,6 @@ impl Form {
     fn show(&mut self, tab: usize) {
         let row = (0..self.rows(tab)).find(|r| tab < self.questions.len() && self.picked(tab, *r));
         self.cursor = (tab, row.or_else(|| self.rec(tab)).unwrap_or(0));
-        self.moved = false;
     }
 
     /// Moves or picks; `Submit` and `Decline` are the card's (`submit`), and do nothing here.
@@ -216,8 +212,8 @@ impl Form {
         let (q, r) = self.cursor;
         let review = self.review();
         match act {
-            Act::Move { down: true } if r + 1 < self.rows(q) => (self.cursor, self.moved) = ((q, r + 1), true),
-            Act::Move { down: false } if r > 0 => (self.cursor, self.moved) = ((q, r - 1), true),
+            Act::Move { down: true } if r + 1 < self.rows(q) => self.cursor = (q, r + 1),
+            Act::Move { down: false } if r > 0 => self.cursor = (q, r - 1),
             Act::Tab { forward: true } if q + 1 < self.tabs() => self.show(q + 1),
             Act::Tab { forward: false } if q > 0 && self.tabs() > 0 => self.show(q - 1),
             Act::Show { tab } if tab < self.tabs() => self.show(tab),
@@ -264,15 +260,14 @@ impl Form {
     }
 
     /// ↵. On a single-select question with nothing picked, the cursor's row is picked first: ↓ ↵
-    /// answers. Not the recommendation the cursor started on: ↵ alone is a reflex, never an answer.
-    /// One question: its answer, or `None` until it has one. Several: on a
+    /// answers, and ↵ alone the recommendation the cursor starts on; on a multi-select one, only
+    /// that recommendation. One question: its answer, or `None` until it has one. Several: on a
     /// question, the next tab shows and `None`; on Review, every answer, an unanswered one
     /// empty (no answer).
     pub fn submit(&mut self) -> Option<Vec<Chosen>> {
         let (q, r) = self.cursor;
-        let reflex = !self.moved && self.rec(q) == Some(r);
-        if !reflex && !self.review() && !self.questions[q].multi && !self.picked[q].contains(&true) && !self.on_other()
-        {
+        let single = !self.review() && (!self.questions[q].multi || self.rec(q) == Some(r));
+        if single && !self.picked[q].contains(&true) && !self.on_other() {
             self.pick(q, r);
         }
         let all: Vec<Chosen> = (0..self.questions.len()).map(|q| self.chosen(q)).collect();
@@ -516,23 +511,33 @@ pub(crate) mod tests {
     }
 
     /// The agent's recommendation: its mark left off the label as drawn, the cursor on it at the
-    /// start and on each tab shown, never picked; ↵ alone does not answer with it.
+    /// start and on each tab shown, not picked until ↵: ↵ alone answers with it.
     #[test]
-    fn the_cursor_starts_on_the_recommendation_and_nothing_is_picked() {
+    fn the_cursor_starts_on_the_recommendation_and_enter_answers_with_it() {
         assert_eq!(shown("SQLite (Recommended)"), ("SQLite", true));
         assert_eq!((shown("(Recommended)"), shown("Redis")), (("(Recommended)", false), ("Redis", false)));
         let mut one = question(3, false);
         one.options[2].label = Text::new("o2 (Recommended)");
-        let mut f = Form::new(vec![one.clone(), one]).unwrap();
-        assert_eq!((f.cursor, f.answers()), ((0, 2), 0));
+        let mut f = Form::new(vec![one.clone(), one.clone()]).unwrap();
+        assert_eq!((f.cursor, f.answers()), ((0, 2), 0), "nothing picked at the start");
         assert_eq!(f.submit(), None);
-        assert_eq!((f.cursor, f.answered(0)), ((1, 2), false), "↵ went on, nothing picked");
+        assert_eq!((f.cursor, f.chosen(0).options), ((1, 2), vec![2]), "↵ picked it and went on");
         f.act(Act::Move { down: false });
-        f.act(Act::Move { down: true });
         assert_eq!(f.submit(), None);
-        assert!(f.answered(1) && f.review(), "moved, ↵ picks");
-        assert_eq!(f.parts(1), ["o2"], "drawn bare; it goes back by index, its label as it came");
-        assert_eq!(f.chosen(1).options, [2]);
+        assert!(f.answered(1) && f.review(), "moved, ↵ picks the cursor's row");
+        assert_eq!(f.chosen(1).options, [1]);
+        assert_eq!(f.parts(0), ["o2"], "drawn bare; it goes back by index, its label as it came");
+        let mut single = Form::new(vec![one]).unwrap();
+        assert_eq!(single.submit(), Some(vec![chosen(&[2], None)]), "one question: ↵ alone sends it");
+        let mut multi = question(3, true);
+        multi.options[1].label = Text::new("o1 (Recommended)");
+        let mut f = Form::new(vec![multi]).unwrap();
+        assert_eq!(f.clone().submit(), Some(vec![chosen(&[1], None)]), "multi-select: ↵ alone sends it");
+        f.act(Act::Move { down: true });
+        assert_eq!(f.clone().submit(), None, "off it, ↵ picks nothing");
+        f.act(Act::Toggle);
+        f.act(Act::Move { down: false });
+        assert_eq!(f.submit(), Some(vec![chosen(&[2], None)]), "a pick stands: ↵ adds nothing");
         let mut plain = form(&[(2, false)]);
         assert!(plain.submit().is_some(), "no recommendation: ↵ answers with the cursor's row");
     }

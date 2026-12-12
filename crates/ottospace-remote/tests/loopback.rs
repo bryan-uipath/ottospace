@@ -33,6 +33,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
         Ask::Agents => Reply::Json(200, json!({ "agents": [{ "task": 1, "state": "working" }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
+        Ask::ToolCalls { task: 1, group: 4 } => Reply::Json(200, json!({ "task": 1, "group": 4, "calls": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
         Ask::City(1) => Reply::Json(200, json!({ "task": 1, "ready": true, "boxes": [] })),
         Ask::Terminal(5) => Reply::Json(200, json!({ "pane": 5, "cols": 80, "rows": 24, "version": shell.screen })),
@@ -380,6 +381,15 @@ fn status_is_a_read_stamped_like_the_rest() {
     let (_server, client, _) = start();
     assert_eq!(client.get("status").unwrap(), (200, json!({ "needs_you": 1, "usage": null, "seq": 0, "epoch": "e1" })));
     assert_eq!(client.post("status", &json!({})).unwrap().0, 405);
+}
+
+#[test]
+fn a_tools_rows_calls_are_read_by_its_group() {
+    let (_server, client, shell) = start();
+    let (status, body) = client.get("tasks/1/conversation/tools/4").unwrap();
+    assert_eq!((status, &body["group"], &body["epoch"]), (200, &json!(4), &json!("e1")));
+    assert_eq!(client.get("tasks/1/conversation/tools/5").unwrap().0, 404);
+    assert!(shell.lock().unwrap().sent.contains(&Ask::ToolCalls { task: 1, group: 4 }));
 }
 
 #[test]

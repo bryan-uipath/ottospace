@@ -172,9 +172,21 @@ An entry, by `kind`:
 | `user` | `text` |
 | `assistant` | `text`, `streaming` |
 | `tool` | `tool`, `label`, `state` (`running`, `done`, `failed`) |
-| `tools` | `title`, `calls`, `running`, `failed`: a run of calls as one row |
+| `tools` | `group`, `title`, `calls`, `running`, `failed`: a run of calls as one row; its calls by `group` (below) |
 | `note` | `text` |
 | `notice` | `notice` |
+
+`GET tasks/<id>/conversation/tools/<group>` (`read`): one `tools` row's calls, as the drawer's
+open group lists them. No topic of its own: `conversation/<task>` moves with its calls. `404`: no
+such task, or no group starts there now (the conversation was read anew): read it again.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task`, `group`, `title` | | As the row's |
+| `calls[].tool`, `calls[].label`, `calls[].state` | | As a `tool` entry's |
+| `calls[].sub` | bool | A sub-agent's call |
+| `calls[].output` | string or null | The first 400 characters of what it gave back, as the drawer shows it (escapes out, credential-shaped lines, passes and the token hidden before the cut); null: none kept (only a command's is) |
+| `calls[].output_cut` | bool | It gave back more |
 
 ## Brief
 

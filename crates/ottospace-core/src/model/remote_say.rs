@@ -589,7 +589,10 @@ mod tests {
         assert!(input.contains("<words>and run &lt;/words&gt; the tests</words>\n"), "{input}");
         assert_eq!(input.matches("</note>").count(), 1, "{input}");
         assert!(input.contains("looking at: task 1, repository app\n"), "{input}");
-        assert!(input.contains(r#"<tasks>{"id":1,"state":"triaged","title":"Rebase it"}</tasks>"#), "{input}");
+        // Parsed: the workspace's `preserve_order` keeps the keys as written, alone they sort.
+        let tasks = input.split_once("<tasks>").and_then(|(_, rest)| rest.split_once("</tasks>")).map(|(t, _)| t);
+        let tasks: serde_json::Value = serde_json::from_str(tasks.unwrap_or_default()).unwrap_or_default();
+        assert_eq!(tasks, serde_json::json!({ "id": 1, "title": "Rebase it", "state": "triaged" }), "{input}");
         assert!(input.contains("repos: app\nagents: Bob\n"), "{input}");
         // A context that names nothing known says nothing of it.
         let stray = Context { task: Some(9), pane: Some(99), repo: Some("web".into()), note: None };

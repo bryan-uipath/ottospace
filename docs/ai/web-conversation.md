@@ -134,8 +134,8 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
   against the card on show (its ticket, a button it shows) and dispatched as the user's.
 - **The question card** (`chat_page::AskView`, mockup §8.2) docks there too. One question: no
   tabs, no Review, Submit in place of Next. The recommended option is drawn without its
-  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone on it
-  sends nothing until the user moves (never one ↵ from a reflex). The answer still goes back with
+  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone
+  answers with it. The answer still goes back with
   the label as the agent wrote it. A click is `Ask::Question`: a row of the tab on show, a tab,
   Next/Submit or Decline all, checked against the card on show and dispatched as `TalkAsk`, the
   user's. On Other… the row is the field: letters type.
@@ -311,7 +311,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
-| ↵ | send (`TalkSend`); on a card nothing | 2, native key | `the_page_composer_types_queues_and_sends_now` |
+| ↵ | send (`TalkSend`); on a permission card nothing; on a question card its answer, the cursor's row (first the recommendation) | 2, native key | `the_page_composer_types_queues_and_sends_now` |
 | ⇧↵, ⌥↵ | new line | 2, native key | `scripts/shots/chat-page-queue.jsonl` |
 | ⌘↵ | send now (`TalkSendNow`) | 2, native key | native e2e; Send now's click: `the_page_composer_types_queues_and_sends_now` |
 | ⇥ | take the suggestion | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |

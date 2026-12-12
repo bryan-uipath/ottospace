@@ -54,7 +54,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # capture, icon, recovery), and a module new to the table.
 ^crates/ottospace-mac/build\.rs$|^crates/ottospace-mac/src/(?!(lib|thread|locale|pasteboard|image|ax_mode|ax_tree|ax_press|dock|wheel|input|context_menu|quit|speech|mic|app_audio|status_item|usage|oslog|live_layer)\.rs$)   ALL
 ^crates/ottospace-core/src/(lib|model|theme|keys|commands)\.rs$              BROAD
-^crates/ottospace/src/(main|control|ui/.*|child|trace|running|signal_pipe|scratch|stall)\.rs$   BROAD
+^crates/ottospace/src/(main|control|ui/.*|child|trace|running|signal_pipe|scratch|stall|watchdog)\.rs$   BROAD
 ^crates/ottospace/assets/                                                    BROAD
 ^crates/ottospace-sessions/src/(lib|jsonl|cache|git|report|tally)\.rs$       BROAD
 

@@ -1642,13 +1642,18 @@ impl Workspace {
                 let blocks = blocks.unwrap_or_else(|| Rc::new(markdown::parse(text.text(), None)));
                 let plain = markdown::plain(&blocks);
                 let (at, of) = (format!("{key}:{id}"), Links::Chat(subject.clone()));
-                let pictures = self.shown_pictures(&blocks);
+                let (pictures, through) = (self.shown_pictures(&blocks), self.talk_through(subject));
                 let body = div()
                     .flex()
                     .flex_col()
                     .gap_1p5()
                     .text_sm()
-                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, &pictures, cx)))
+                    .children(
+                        blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(n, block)| self.block(&of, &at, n, block, &pictures, through, cx)),
+                    )
                     .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
@@ -2095,7 +2100,8 @@ impl Workspace {
     }
 
     /// One block of a reply, or of a viewed markdown file. `pictures`: its message's, drawn
-    /// (`shown_pictures`); a click on one shows them over the window (Quick Look).
+    /// (`shown_pictures`); a click on one shows them over the window (Quick Look). `through`: its
+    /// pane's `1 - opacity` (`city_behind`), 0 on an opaque background.
     pub(crate) fn block(
         &self,
         of: &Links,
@@ -2103,12 +2109,16 @@ impl Workspace {
         n: usize,
         block: &Block,
         pictures: &[String],
+        through: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = format!("{at}.{n}");
         let blocks = |blocks: &[Block], at: &str, cx: &mut Context<Self>| {
-            let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, pictures, cx)).collect();
+            let drawn: Vec<AnyElement> = blocks
+                .iter()
+                .enumerate()
+                .map(|(i, block)| self.block(of, at, i, block, pictures, through, cx))
+                .collect();
             div().flex_1().min_w_0().flex().flex_col().gap_1().children(drawn)
         };
         match block {
@@ -2173,7 +2183,7 @@ impl Workspace {
                             .flex()
                             .child(code_style(code).flex_none().px_2().py_1());
                         // A line past the edge fades there: the cue that it scrolls across.
-                        self.bars.across(&id, body, theme::RAISED)
+                        self.bars.across(&id, body, Fade::to(theme::RAISED))
                     }
                 };
                 let more = (*more > 0).then(|| muted(format!("… {more} more lines; Copy takes them all")).px_2());
@@ -2280,7 +2290,9 @@ impl Workspace {
                     }));
                 let id = format!("chat-table:{at}");
                 let row = div().id(ElementId::Name(id.clone().into())).overflow_x_scroll().flex().child(table);
-                self.bars.across(&id, row, theme::BACKGROUND).into_any_element()
+                // Over a see-through pane's city, as see-through (`city_behind`).
+                let fade = Fade { through, ..Fade::to(theme::BACKGROUND) };
+                self.bars.across(&id, row, fade).into_any_element()
             }
             Block::Image { path, alt } => match self.drawer.thumbs.get(path) {
                 Some(Thumb::Ready(image)) => {
@@ -2900,7 +2912,7 @@ impl Workspace {
         // Parsed with no repository: no local picture to show big.
         let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], cx)).collect();
+                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], 0., cx)).collect();
             div().flex().flex_col().gap_1p5().children(drawn)
         };
         let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {

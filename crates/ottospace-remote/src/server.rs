@@ -31,6 +31,11 @@ pub enum Ask {
     Prs,
     Agents,
     Conversation(u32),
+    /// One `tools` row's calls.
+    ToolCalls {
+        task: u32,
+        group: u64,
+    },
     Workspace(u32),
     /// A task's code city, as boxes.
     City(u32),
@@ -436,6 +441,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Prs => read(Ask::Prs),
         Route::Agents => read(Ask::Agents),
         Route::Conversation(task) => read(Ask::Conversation(task)),
+        Route::ToolCalls { task, group } => read(Ask::ToolCalls { task, group }),
         Route::Workspace(task) => read(Ask::Workspace(task)),
         Route::City(task) => read(Ask::City(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),

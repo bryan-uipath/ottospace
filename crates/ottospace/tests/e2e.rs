@@ -3439,6 +3439,55 @@ fn a_remote_device_reads_a_tasks_city_as_boxes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A remote device opens a `tools` row: the conversation gives the run of calls as one row with
+/// its `group`, and that group's read gives each call (tool, label, state), a sub-agent's marked. A group that starts nowhere is not there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tools_rows_calls() {
+    use ottospace_remote::client::Client;
+    let root = support::temp(&format!("ottospace-e2e-remote-tools-{}", std::process::id()));
+    let repo = root.join("repos/app");
+    let (root, _record, env) = native_setup("remote-tools", &row_fixtures(&repo), &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let otto = launch_env("remote-tools", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let (status, filed) =
+        otto.wait_for("the listener", |_| device.post("tasks", &json!({"text": "fix login", "repo": "app"})).ok());
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    // The turn over: its calls are one row.
+    let row = otto.wait_for("the calls as one row, all ended", |_| {
+        let talk = device.get(&format!("tasks/{task}/conversation")).ok()?.1;
+        let row = talk["entries"].as_array()?.iter().find(|e| e["kind"] == "tools")?.clone();
+        (row["running"] == 0 && talk["doing"].is_null()).then_some(row)
+    });
+    let path = format!("tasks/{task}/conversation/tools/{}", row["group"]);
+    let (status, group) = device.get(&path).unwrap();
+    assert_eq!(status, 200, "{group}");
+    let calls = group["calls"].as_array().unwrap();
+    assert_eq!((&group["group"], &group["title"]), (&row["group"], &row["title"]), "{group}");
+    assert!(calls.len() as u64 >= row["calls"].as_u64().unwrap(), "{group}");
+    let read = &calls[0];
+    assert_eq!(
+        (&read["tool"], &read["label"], &read["state"]),
+        (&json!("Read"), &json!("src/auth.rs"), &json!("done"))
+    );
+    assert!(calls.iter().any(|c| c["sub"] == true && c["tool"] == "Grep"), "a sub-agent's call: {group}");
+    assert!(calls.iter().all(|c| c["output"].is_null() || c["output"].is_string()), "{group}");
+    println!("GET {path}\n{group}");
+    // No group starts there; no such task.
+    assert_eq!(device.get(&format!("tasks/{task}/conversation/tools/999999")).unwrap().0, 404);
+    assert_eq!(device.get(&format!("tasks/99/conversation/tools/{}", row["group"])).unwrap().0, 404);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Remote devices read a task's changes: its checkout's files changed from the base, then one
 /// file's diff by its percent-encoded path. A path not in the list, or a task with no checkout,
 /// is not there; a new commit moves `changes/<task>` on the feed.
@@ -14680,6 +14729,33 @@ fn a_multi_select_question_sends_picks_and_the_users_words() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The cursor starts on the agent's recommendation, nothing picked, and the user's ↵ alone sends
+/// it, its label as the agent wrote it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn enter_alone_sends_a_questions_recommendation() {
+    let questions = json!([{"question": "Which database?", "header": "Cache", "multiSelect": false,
+        "options": [{"label": "Redis", "description": "r"}, {"label": "SQLite (Recommended)", "description": "s"}]}]);
+    let (root, record, env) = native_setup("ask-rec", &ask_fixtures(questions.clone()), &[]);
+    let otto = launch_env("ask-rec", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let ask = |o: &Otto| {
+        o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["cards"][0]["ask"].clone()
+    };
+    otto.start_task(1);
+    let card = otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
+    assert_eq!((&card["cursor"], &card["questions"][0]["picked"]), (&json!([0, 1]), &json!([])), "{card}");
+    otto.user_key("enter");
+    let reply = otto.wait_for("the answer", |_| ask_reply(&record));
+    let mut input = json!({ "questions": questions });
+    input["answers"] = json!({"Which database?": "SQLite (Recommended)"});
+    assert_eq!(reply, json!({"behavior": "allow", "updatedInput": input}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Several questions: one at a time, each header a tab. ↵ answers and goes on, ⇥ skips, Review
 /// lists each answer and a row goes back. A client's ⇥ and clicks move nothing. Send leaves the
 /// skipped question out of `answers`, and the card folds to a line: answered 2 of 3.
@@ -15745,8 +15821,8 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
 
 /// The question card in the page (mockup §8.2), docked over the page's composer. The cursor starts
 /// on the agent's recommendation, nothing picked; a client's clicks pick and send nothing. Several
-/// questions: tabs, Next, Review, Submit; one: none of them, ↵ alone on the recommendation sends
-/// nothing, and Decline all and Esc decline. Each answer folds into a row.
+/// questions: tabs, Next, Review, Submit; one: none of them, ↵ alone sends the recommendation, and
+/// Decline all and Esc decline. Each answer folds into a row.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
@@ -15870,13 +15946,11 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     otto.wait_for("declined", |o| (page(o)["rows"]["declined"] == 1 && ask(o).is_none()).then_some(()));
     assert_eq!(replies()[1]["behavior"], "deny", "{:?}", replies());
 
-    // ↵ alone on the recommendation sends nothing; k ↵ sends Redis.
+    // ↵ alone on the recommendation sends it.
     next(&otto, "t h r e e enter");
     otto.user_key("enter");
-    assert_eq!(replies().len(), 2, "↵ alone answers nothing");
-    otto.user_key("k enter");
-    let redis = otto.wait_for("Redis sent", |_| replies().get(2).cloned());
-    assert_eq!(redis["updatedInput"]["answers"], json!({"Which database?": "Redis"}), "{redis}");
+    let rec = otto.wait_for("SQLite sent", |_| replies().get(2).cloned());
+    assert_eq!(rec["updatedInput"]["answers"], json!({"Which database?": "SQLite (Recommended)"}), "{rec}");
     otto.wait_for("a second Answered row", |o| (page(o)["rows"]["answered"] == 2 && ask(o).is_none()).then_some(()));
 
     // Esc declines.
