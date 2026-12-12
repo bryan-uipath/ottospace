@@ -336,14 +336,17 @@ pub fn read_due(open: bool, opened: bool, armed: bool, last: Option<u64>, now: u
 pub const USERS_ALONE: &str = "only the user runs a routine";
 
 /// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
-/// the file to write in `dir`, past the names `taken`, the skills the user named for it, and that
-/// only the user arms it. e.g. `weekdays 9am: check CI on main, open an issue if red`.
-pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> String {
+/// the files to write in `dir`, past the names `taken`, at most `room` more, the skills the user named
+/// for them, and that only the user arms one. e.g. `weekdays 9am: check CI on main, open an issue if red`.
+pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[String]) -> String {
     let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
     let skills = match skills {
         [] => String::new(),
         named => {
-            format!(" The user named skills for the routine: {}; its body tells the run to use them.", named.join(", "))
+            format!(
+                " The user named skills for the routines: {}; each one's body tells its run to use them.",
+                named.join(", ")
+            )
         }
     };
     format!(
@@ -352,7 +355,8 @@ pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> Strin
          file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
          Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
          its own, not one of: \
-         {taken}. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
+         {taken}. At most {room} more fit (ottospace lists {MAX_ROUTINES}): if the request needs more, ask \
+         first. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
@@ -1213,11 +1217,14 @@ mod tests {
         m.update(Action::OpenCompose { text: "plain".into() });
         assert!(!m.compose_routine);
         // Skills named are the routine's, said in its instructions.
-        assert!(authoring("/r", &[], &["gh-triage".into()]).contains("skills for the routine: gh-triage"));
-        assert!(authoring("/r", &["ci".into(), "ci-check".into()], &[]).contains("not one of: ci, ci-check."));
-        assert!(authoring("/r", &[], &[]).contains("not one of: none yet."));
-        // A draft may write several routines (a port of a folder), never overwrite one.
-        assert!(authoring("/r", &[], &[]).contains("one new file per routine"));
+        assert!(authoring("/r", &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
+        assert!(authoring("/r", &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
+        assert!(authoring("/r", &[], 1, &[]).contains("not one of: none yet."));
+        // A draft may write several routines (a port of a folder), as many as fit, never overwriting one.
+        let told = authoring("/r", &[], 3, &[]);
+        assert!(
+            ["one new file per routine", "At most 3 more fit", "never overwrite one"].iter().all(|s| told.contains(s))
+        );
     }
 
     #[test]
