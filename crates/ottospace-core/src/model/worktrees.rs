@@ -436,8 +436,8 @@ impl Model {
     }
 
     /// A Repos row's click: the workspace of that checkout (`repo_space`), else, the user's, a
-    /// new workspace for it (named by `checkout_title`, the checkout its default) with a
-    /// terminal there, selected. A client's opens a terminal as `OpenRepo` does.
+    /// new workspace for it (named by `checkout_title`, the checkout its default), empty,
+    /// selected: the user opens a terminal if they want one. A client's opens a terminal as `OpenRepo` does.
     pub(crate) fn repo_click(&mut self, path: String, axis: Axis, user: bool, effects: &mut Vec<Effect>) {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
@@ -456,14 +456,14 @@ impl Model {
                     self.set_front(task);
                 }
             }
-            None if user => self.repo_workspace(path, axis, effects),
+            None if user => self.repo_workspace(path, effects),
             None => self.act(super::Action::OpenRepo { path, axis }, effects),
         }
     }
 
-    /// A new workspace for a listed checkout, after the selected space, selected, with a
-    /// terminal there: the checkout is its default.
-    fn repo_workspace(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+    /// A new workspace for a listed checkout, after the selected space, selected, empty: the
+    /// checkout is its default, so its city shows and a terminal opened there starts in it.
+    fn repo_workspace(&mut self, path: String, effects: &mut Vec<Effect>) {
         let Some(name) = self.checkout_title(&path) else { return };
         let of = self.stray_workspace(Some(name));
         if let Owner::Workbook { id } = of {
@@ -474,7 +474,6 @@ impl Model {
         self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), Space::new(of.clone()));
         self.list = None;
         self.open_space(of, effects);
-        self.open_terminal_at(axis, Some(path), effects);
     }
 
     /// The worktree a task's row and rail item name while its workspace's tasks work in more

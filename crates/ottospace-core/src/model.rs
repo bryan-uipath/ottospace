@@ -17516,9 +17516,9 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         let click = |path: &str| Action::RepoClick { path: path.into(), axis: Right };
-        // No task there: a terminal in a workspace of its own, named for the folder, its default.
+        // No task there: an empty workspace of its own, named for the folder, its default.
         m.update(click("/code/app-2"));
-        assert_eq!((m.space(), m.pane(1).and_then(|p| p.cwd.as_deref())), (&WORKSPACE, Some("/code/app-2")));
+        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 0));
         assert_eq!((m.space_title(m.space()), m.space_worktree(m.space())), ("app-2".into(), Some("/code/app-2")));
         // Two tasks in the repository, one dismissed: the live one's space is selected, its agent not started.
         for line in ["older >app", "newer >app"] {
@@ -17528,18 +17528,18 @@ mod tests {
         assert_eq!(m.repo_task("/code/app"), Some(1));
         let effects = m.update(click("/code/app"));
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
-        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 1));
+        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 0));
         // Again from its hidden space: it comes back.
         m.update(Action::SpaceHide { index: None });
         m.update(click("/code/app"));
         assert_eq!(m.space(), &task_space(1));
         // The row's Terminal word: a terminal there anyway, in the task's empty tab.
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
-        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 2));
+        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 1));
         // The worktree's click: its workspace again, though a task works there too.
         m.update(Action::TaskFromLine { line: "third >app-2".into(), known: Default::default(), open: false });
         m.update(click("/code/app-2"));
-        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 2));
+        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 1));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -17551,8 +17551,8 @@ mod tests {
     }
 
     /// The owner: a workspace "can carry a worktree (doesn't have to)". The user's click on a
-    /// checkout no workspace has makes one for it, named for its branch, a terminal there; the
-    /// click again selects it.
+    /// checkout no workspace has makes one for it, named for its branch, empty; the click again
+    /// selects it.
     #[test]
     fn a_repos_click_makes_a_workspace_of_that_worktree_and_selects_it_again() {
         let mut m = Model::default();
@@ -17561,8 +17561,11 @@ mod tests {
         m.update(click("/code/app-2"));
         let made = (m.space().clone(), m.space_title(m.space()), m.space_worktree(m.space()).map(String::from));
         assert_eq!(made, (WORKSPACE, "fix/login".into(), Some("/code/app-2".into())));
-        assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
+        assert!(m.panes.is_empty(), "no terminal: the user opens one");
         assert_eq!(m.workbooks.list[0].worktree.as_deref(), Some("/code/app-2"), "kept in its file");
+        // A terminal the user opens there starts in it.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
         // Again, from Home: the same one; nothing is made or opened.
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(click("/code/app-2"));
@@ -17709,7 +17712,7 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         let cwd = |effects: &[Effect], id: TaskId| {
             effects.iter().find_map(|effect| match effect {
                 Effect::StartAgent { task: Subject::Task(task), cwd, .. } if *task == id => cwd.clone(),
@@ -18706,9 +18709,9 @@ mod tests {
         assert_eq!(m.list_rows(), rows);
         m.update(Action::ListMove { delta: -2 }); // wraps to the last row
         assert_eq!(m.list, Some(2));
-        // Opening the row: a terminal in the worktree, and the keyboard goes to it.
-        assert_eq!(m.update(Action::ListChoose { axis: Down }), [Effect::Opened(1)]);
-        assert_eq!((m.pane(1).unwrap().cwd.as_deref(), m.mode()), (Some("/code/app-2"), Mode::Normal));
+        // Opening the row: the worktree's empty workspace, no terminal.
+        assert_eq!(m.update(Action::ListChoose { axis: Down }), []);
+        assert_eq!((m.space_worktree(m.space()), m.panes.len(), m.mode()), (Some("/code/app-2"), 0, Mode::Normal));
     }
 
     #[test]
@@ -23206,7 +23209,7 @@ mod tests {
             fresh: false,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
-        // Made: the list as read again, and a terminal there in a workspace named for it.
+        // Made: the list as read again, and an empty workspace named for it, the worktree its default.
         let mut repos = listed();
         repos[0].worktrees.push(repos::Worktree {
             name: "fix-zoom".into(),
@@ -23222,8 +23225,8 @@ mod tests {
             repos,
         };
         assert_eq!(m.refusal(&made, Origin::Socket), Some(repos::USERS_ALONE));
-        assert_eq!(m.update(made.sent_by(Origin::System)), [Effect::Opened(1)]);
-        assert_eq!((m.pane(1).and_then(|p| p.cwd.as_deref()), m.space()), (Some(path), &WORKSPACE));
+        assert_eq!(m.update(made.sent_by(Origin::System)), []);
+        assert_eq!((m.space_worktree(m.space()), m.space()), (Some(path), &WORKSPACE));
         assert_eq!(m.space_title(m.space()), "fix-zoom");
     }
 

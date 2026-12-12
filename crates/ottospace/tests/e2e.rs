@@ -2351,13 +2351,13 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     open_field();
     let reply = otto.call(json!({"cmd": "key", "keys": "x enter"}));
     assert_eq!(reply["state"]["mark_input"]["text"], "", "a client typed: {}", reply["state"]["mark_input"]);
-    // A new branch: made from HEAD, in its folder (slashes as dashes), opened as a terminal tab.
+    // A new branch: made from HEAD, in its folder (slashes as dashes), its empty workspace selected.
     otto.user_key("f i x / z o o m enter");
     let made = |path: String| {
         move |o: &Otto| {
             let s = o.call(json!({"cmd": "state"}));
             let listed = s["state"]["repos"][0]["worktrees"].as_array()?.iter().any(|w| w["path"] == path);
-            let shown = s["state"]["panes"].as_array()?.iter().any(|p| p["cwd"] == path);
+            let shown = s["spaces"].as_array()?.iter().any(|sp| sp["selected"] == true && sp["worktree"] == path);
             (listed && shown).then_some(s)
         }
     };
@@ -9258,7 +9258,7 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
         otto.call(json!({"cmd": "wait", "pane": pane, "pattern": pattern, "timeout_ms": 40000}));
     };
 
-    // The worktree's row: a new workspace named for its branch, its default, a terminal there.
+    // The worktree's row: a new, empty workspace named for its branch, its default.
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let row = format!("repo:{}", path("app-2"));
     let opened = otto.user_click(at(otto.control(&row), 0.5, 0.5));
@@ -9267,9 +9267,8 @@ fn a_repos_click_makes_a_workspace_of_its_worktree_where_terminals_and_tasks_sta
         (&json!({"kind": "workbook", "id": 1}), &json!(path("app-2")))
     );
     assert_eq!(opened["workbooks"][0]["name"], "fix/zoom", "{}", opened["workbooks"]);
-    assert_eq!(focused_cwd(&opened), json!(path("app-2")));
-    pwd(&otto, &opened["state"]["focused"], &path("app-2"));
-    // ⌘D there: the new terminal starts in the default worktree too.
+    assert_eq!(opened["state"]["focused"], Value::Null, "no terminal until the user opens one");
+    // ⌘D there: the user's terminal starts in the default worktree.
     let split = otto.user_key("cmd-d");
     assert_eq!(focused_cwd(&split), json!(path("app-2")));
     pwd(&otto, &split["state"]["focused"], &path("app-2"));
@@ -10901,8 +10900,8 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
         state["drawer"]["agents"]["1"]["lines"].as_array()?.iter().any(|l| l == "fake claude ready").then_some(())
     });
 
-    // From Home, a click on a repository's row: a terminal there, in a new workspace named for
-    // it, selected. The workspaces in one order, by name: "app" first.
+    // From Home, a click on a repository's row: a new, empty workspace named for it, selected.
+    // The workspaces in one order, by name: "app" first.
     otto.user_key("cmd-l");
     go_home(&otto);
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
@@ -10911,9 +10910,7 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     let tab = opened["state"]["tabs"][0].clone();
     assert_eq!((&tab["space"], &tab["title"], &opened["state"]["active"]), (&book(2), &json!("app"), &json!(0)));
     assert_eq!(opened["workbooks"][0]["name"], "app", "{}", opened["workbooks"]);
-    let pane = opened["state"]["focused"].clone();
-    // A task started from Home, for that folder: a space of its own. The workspace keeps its
-    // tab and terminal.
+    // A task started from Home, for that folder: a space of its own. The workspace keeps its tab.
     go_home(&otto);
     otto.call(json!({"cmd": "compose", "text": "second >app"}));
     otto.user_key("cmd-alt-n");
@@ -10928,7 +10925,6 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
         ]
     );
     assert_eq!(second["state"]["tabs"][0], tab);
-    assert!(pane_ids(&second).contains(&pane.as_u64().unwrap()), "{}", second["state"]["panes"]);
     otto.user_key("cmd-l");
 
     // One selection: the drawer is on the selected space's agent, none on a workspace's.
@@ -22408,14 +22404,12 @@ fn every_empty_place_with_a_folder_draws_its_city() {
         o.wait_for(&format!("a city on {on}"), |o| Some(city(o)).filter(|c| c["on"] == on && !c["picture"].is_null()))
     };
     assert_eq!(city(&otto), Value::Null, "Home: no folder, no city");
-    // The worktree's row, then the checkout's: a terminal there; closed, the tab is its city.
+    // The worktree's row, then the checkout's: an empty workspace, its city.
     // A row chosen closes Repos: the user opens it for each.
     for name in ["app-2", "app"] {
         otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
         otto.wait_for("the row", |o| o.control_opt(&format!("repo:{}", path(name))));
         otto.user_click(at(otto.control(&format!("repo:{}", path(name))), 0.5, 0.5));
-        assert_eq!(city(&otto), Value::Null, "a terminal covers the tab");
-        otto.user_key("cmd-w");
         let tab = drawn(&otto, json!("tab"));
         // Four files, two folders.
         assert_eq!((tab["places"].as_u64(), tab["groups"].as_u64()), (Some(6), Some(2)), "{name}: {tab}");

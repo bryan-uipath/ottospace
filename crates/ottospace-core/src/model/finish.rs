@@ -978,6 +978,7 @@ mod tests {
         let dirs = crate::repos::RepoDirs { worktrees: Some(ROOT.into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         m.update(Action::ComposeEnter);
