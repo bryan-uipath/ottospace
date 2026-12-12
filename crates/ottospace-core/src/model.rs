@@ -17563,6 +17563,10 @@ mod tests {
         assert_eq!(made, (WORKSPACE, "fix/login".into(), Some("/code/app-2".into())));
         assert!(m.panes.is_empty(), "no terminal: the user opens one");
         assert_eq!(m.workbooks.list[0].worktree.as_deref(), Some("/code/app-2"), "kept in its file");
+        // Left empty, it stays: the click again selects it.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(click("/code/app-2"));
+        assert_eq!((m.space(), m.workbooks.list.len(), m.panes.len()), (&WORKSPACE, 1, 0));
         // A terminal the user opens there starts in it.
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));

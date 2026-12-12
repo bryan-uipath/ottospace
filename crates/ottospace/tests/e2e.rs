@@ -11574,7 +11574,7 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     // A client's ⌘P opens nothing.
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-p"}));
     assert_eq!((&reply["mode"], &reply["palette_rows"]), (&json!("normal"), &Value::Null));
-    // The user's: the worktree by name, then ↵ goes there as its Repos row does: a terminal in it.
+    // The user's: the worktree by name, then ↵ goes there as its Repos row does: its workspace.
     let reply = otto.user_key("cmd-p a p p f i x");
     assert_eq!(reply["mode"], "palette");
     assert_eq!(
@@ -11584,9 +11584,10 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     otto.user_key("enter");
     let landed = |o: &Otto| {
         let s = o.call(json!({"cmd": "state"}));
-        s["state"]["panes"].as_array()?.iter().any(|p| p["cwd"] == fix_path.as_str()).then_some(s)
+        let spaces = s["spaces"].as_array()?;
+        spaces.iter().any(|sp| sp["selected"] == true && sp["worktree"] == fix_path.as_str()).then_some(s.clone())
     };
-    let reply = otto.wait_for("a terminal in the worktree", landed);
+    let reply = otto.wait_for("the worktree's workspace", landed);
     assert_eq!(reply["mode"], "normal");
 
     // ⌘P there: its files at once, read by git; a name and ↵ open one in a viewer. ⌫ lists the
