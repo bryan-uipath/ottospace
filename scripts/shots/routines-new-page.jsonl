@@ -9,5 +9,6 @@
 {"cmd":"section","section":"routines"}
 {"settle":800}
 {"click":"routines-empty:add"}
-{"settle":2000}
+{"until":"drawer.task_box_page.shown","is":true}
+{"settle":500}
 {"shot":"box"}

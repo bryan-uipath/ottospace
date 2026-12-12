@@ -52,12 +52,12 @@ Chosen: C.
 ## See-through
 
 - The page paints transparent where it does not paint (as the drawer over the city, `clear`). The
-  box's surface is opaque, `#18181b` (the native box's `RAISED`): a tint (`a` .86) let the text under
+  box's surface is opaque, `--raised` (the native box's `RAISED`): a tint (`a` .86) let the text under
   it through and was hard to read.
 - **Blur is the shell's, not the page's.** A windowless Chromium page never sees what GPUI draws
   under it, so CSS `backdrop-filter` blurs nothing. A frosted look needs the shell to draw a blurred
   copy of what is under the box's rect first (the city's picture is ours; panes are not), or no blur:
-  tint only. The prototype's Blur slider shows what is lost without it.
+  opaque. The prototype's Blur slider shows what is lost without it.
 - Esc: at the empty tab's foot the box is put aside, idle (`put_compose_aside`, `compose_placed`);
   centred over panes it closes and its line is gone, as today (`ComposeEscape`).
 
