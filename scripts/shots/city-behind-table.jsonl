@@ -7,7 +7,7 @@
 {"until":"repos_bar.0"}
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
 {"cmd":"close"}
-{"click":"bar:close"}
+{"cmd":"key","keys":"cmd-shift-l","as":"user"}
 {"cmd":"open_file","path":"{ROOT}/repos/app/wide.md"}
 {"until":"city.picture","exists":true}
 {"settle":1000}
