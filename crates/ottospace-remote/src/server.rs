@@ -65,6 +65,15 @@ pub enum Ask {
         task: u32,
         text: String,
     },
+    /// A task's running turn stopped. `{"stopped": true}`.
+    Stop(u32),
+    /// A task's queued messages sent now. `{"sent": true}`.
+    QueueSend(u32),
+    /// A task snoozed for `minutes` (1 to `MAX_SNOOZE_MINUTES`). `{"snoozed": true, "until": <ms>}`.
+    Snooze {
+        task: u32,
+        minutes: u32,
+    },
     /// A new task from `text` (and the repository named `repo`), as the new-task box files one.
     /// `{"task": <id>}`.
     NewTask {
@@ -461,6 +470,12 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
             Some(ask) => read(ask),
             None => http::error(400),
         },
+        Route::Stop { task } => read(Ask::Stop(task)),
+        Route::QueueSend { task } => read(Ask::QueueSend(task)),
+        Route::Snooze { task } => match json.as_ref().and_then(|v| snooze(task, v)) {
+            Some(ask) => read(ask),
+            None => http::error(400),
+        },
         Route::NewTask => match json.as_ref().and_then(new_task) {
             Some(ask) => read(ask),
             None => http::error(400),
@@ -556,6 +571,15 @@ fn input(pane: u32, body: &Value) -> Option<Ask> {
 /// `{"text": "rebase it"}`.
 fn message(task: u32, body: &Value) -> Option<Ask> {
     Some(Ask::Message { task, text: body.get("text")?.as_str()?.to_string() })
+}
+
+/// The longest a device snoozes a task: a week.
+pub const MAX_SNOOZE_MINUTES: u64 = 7 * 24 * 60;
+
+/// `{"minutes": 30}`: 1 to `MAX_SNOOZE_MINUTES`.
+fn snooze(task: u32, body: &Value) -> Option<Ask> {
+    let minutes = body.get("minutes")?.as_u64().filter(|minutes| (1..=MAX_SNOOZE_MINUTES).contains(minutes))?;
+    Some(Ask::Snooze { task, minutes: minutes as u32 })
 }
 
 /// `{"text": "fix the login", "repo": "app"}`, `repo` optional.

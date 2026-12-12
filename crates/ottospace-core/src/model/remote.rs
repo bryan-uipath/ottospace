@@ -704,7 +704,7 @@ impl Model {
             }
             Action::RemoteSendNow { task } => {
                 if self.remote_send_now_check(task, grants).is_ok() {
-                    self.queue_send_all(&Subject::Task(task), effects);
+                    self.queue_send_all(&Subject::Task(task), !grants.control, effects);
                 }
             }
             Action::RemoteSnooze { task, until } => {
@@ -1053,7 +1053,7 @@ mod tests {
         let turn = |m: &mut Model, event: Event| {
             m.update(Action::AgentEvents { task: subject.clone(), events: vec![event], at: 2 }.sent_by(Origin::System))
         };
-        let device = Origin::Remote(ALL);
+        let device = Origin::Remote(Grants { control: false, ..ALL });
         let (stop, send) = (Action::RemoteStop { task: 1 }, Action::RemoteSendNow { task: 1 });
         // Idle, with no queue: nothing to stop, nothing to send.
         turn(&mut m, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed });
@@ -1070,6 +1070,8 @@ mod tests {
         let sent = Effect::AgentSend { task: subject.clone(), text: "later".into() };
         let stopped = Effect::AgentInterrupt { task: subject.clone() };
         assert!(effects == vec![sent] || effects == vec![stopped.clone()], "{effects:?}");
+        // Queued again behind a stopped turn, it stays the device's: held from an agent that asks nothing.
+        assert_eq!(m.queue_of(&subject).iter().filter(|queued| !queued.device).count(), 0);
         // Stop: the turn interrupted, its queue held.
         assert_eq!(m.remote_stop_check(1), Ok(()));
         assert_eq!(m.update(stop.clone().sent_by(device)), vec![stopped]);

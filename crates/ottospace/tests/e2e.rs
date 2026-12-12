@@ -3747,6 +3747,88 @@ fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A device sends a task's queue now, stops its running turn and snoozes it; each is refused
+/// when there is nothing to send or stop, no such task, or minutes out of range.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_sends_a_queue_now_stops_a_turn_and_snoozes_a_task() {
+    use ottospace_remote::client::Client;
+    let interrupted =
+        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}"#;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let working = format!(
+        r#"{{"type":"stream_event",{S},"parent_tool_use_id":null,"event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Working"}}}}}}"#
+    );
+    let fixtures = [
+        ("turn1.jsonl", said("On it.")),
+        // A turn that runs until stopped; a message sent into it goes on with it.
+        ("turn2.jsonl", working.clone()),
+        ("turn3.jsonl", working),
+        ("turn2-interrupted.jsonl", interrupted.to_string()),
+    ];
+    let (root, record, env) = native_setup("remote-stop", &fixtures, &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let otto = launch_env("remote-stop", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    let conversation = || device.get(&format!("tasks/{task}/conversation")).unwrap().1;
+    let post = |path: &str, body: Value| device.post(&format!("tasks/{task}/{path}"), &body).unwrap();
+    otto.wait_for("the first turn's end", |_| {
+        let c = conversation();
+        let replied = c["entries"].as_array()?.iter().any(|e| e["text"] == "On it.");
+        (replied && c["live"] == true && c["doing"].is_null()).then_some(())
+    });
+    // Idle, nothing queued: nothing to stop or send.
+    let (status, idle) = post("stop", json!({}));
+    assert_eq!((status, &idle["error"]), (409, &json!("no turn runs")));
+    assert_eq!(post("queue/send", json!({})).0, 409);
+
+    // A turn runs, a message waits its end: sent now, into the turn.
+    assert_eq!(post("message", json!({"text": "and the tests"})).0, 200);
+    assert_eq!(post("message", json!({"text": "then push"})).0, 200);
+    assert_eq!(conversation()["queued"].as_array().map(Vec::len), Some(1));
+    let (status, sent) = post("queue/send", json!({}));
+    assert_eq!((status, &sent["sent"]), (200, &json!(true)), "{sent}");
+    println!("POST tasks/{task}/queue/send -> {sent}");
+    otto.wait_for("the queued message sent in the turn", |_| stdin().contains("then push").then_some(()));
+    assert_eq!(conversation()["queued"], json!([]));
+
+    // Stop: the turn interrupted, as Esc.
+    let (status, stopped) = post("stop", json!({}));
+    assert_eq!((status, &stopped["stopped"]), (200, &json!(true)), "{stopped}");
+    println!("POST tasks/{task}/stop -> {stopped}");
+    otto.wait_for("the turn stopped", |_| {
+        (stdin().contains(r#""subtype":"interrupt""#) && conversation()["doing"].is_null()).then_some(())
+    });
+    assert_eq!(post("stop", json!({})).0, 409, "stopped once");
+
+    // Snoozed for half an hour, by the Mac's clock.
+    let row = || device.get("tasks").unwrap().1["tasks"].as_array().unwrap().iter().find(|t| t["id"] == task).cloned();
+    assert!(row().is_some());
+    let (status, snoozed) = post("snooze", json!({"minutes": 30}));
+    assert_eq!((status, &snoozed["snoozed"]), (200, &json!(true)), "{snoozed}");
+    println!("POST tasks/{task}/snooze {{\"minutes\":30}} -> {snoozed}");
+    assert_eq!(row(), None, "off the inbox until then");
+    assert_eq!(post("snooze", json!({"minutes": 0})).0, 400);
+    assert_eq!(post("snooze", json!({})).0, 400);
+    for path in ["stop", "queue/send"] {
+        assert_eq!(device.post(&format!("tasks/999/{path}"), &json!({})).unwrap().0, 404, "{path}");
+    }
+    assert_eq!(device.post("tasks/999/snooze", &json!({"minutes": 5})).unwrap().0, 404);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.

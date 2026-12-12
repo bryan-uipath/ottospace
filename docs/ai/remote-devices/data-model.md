@@ -35,7 +35,7 @@ Agent ── Task?           (a live session: a task's, or none's)
 |---|---|---|
 | `protocol` | string | `dev-1` |
 | `grants.read` | bool | Every `GET`. Always true |
-| `grants.answer` | bool | Answer a card; message a task's agent |
+| `grants.answer` | bool | Answer a card; message a task's agent, send its queue now, stop its turn, snooze it |
 | `grants.start` | bool | Start a task |
 | `grants.control` | bool | Type into a task's terminal. Off unless `remote.control` is set |
 
@@ -66,6 +66,15 @@ Writes:
   an armed routine's run that asks for it), `control` too: else `403`. A message queued without
   `control` is never sent by itself to an agent that has come to ask nothing: the queue waits
   for the user's ↵ (`held`).
+- `POST tasks/<id>/queue/send` (`answer`; no body) → `{"sent": true}`. Its queued messages now, as
+  its Send now: into the running turn where its runner takes one, else the turn stopped and the
+  queue first. `409`: nothing queued, a card waits, or its agent does not run. To an agent that
+  asks nothing, `control` too (`403`); what a device without `control` sends stays held from one.
+- `POST tasks/<id>/stop` (`answer`; no body) → `{"stopped": true}`. Its running turn stopped, as
+  Esc in its conversation; its queue held. `409`: no turn runs.
+- `POST tasks/<id>/snooze` `{"minutes"}` (`answer`; 1 to 10,080, a week) → `{"snoozed": true,
+  "until"}` (ms since 1970, the Mac's clock). Off the inbox, so off `GET tasks`, until then; its
+  agent goes on. `409`: the task is done. `400`: minutes out of range.
 - `POST voice[?task=<id>]`, a WAV clip (`answer` or `start`) → `{"text", "task", "created"}`. Heard
   on the Mac, then one of the two above. A `task` that is not one id (`?task`, `?task=x`, two of
   them) is `400`, never a new task. One clip is heard at a time: another meanwhile is `503` at once.

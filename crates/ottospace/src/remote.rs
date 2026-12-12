@@ -323,6 +323,8 @@ fn refused(why: Refused) -> Reply {
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),
+        Refused::Idle => said(409, "no turn runs"),
+        Refused::Unqueued => said(409, "nothing to send now: no queue, a card waits, or its agent does not run"),
         Refused::Unasked => {
             said(403, "its agent asks nothing: only a device with control tells it what to do (remote.control)")
         }
@@ -470,6 +472,31 @@ impl Workspace {
                 }
                 self.dispatch(Action::RemoteMessage { task, text }, Origin::Remote(grants), window, cx);
                 ok(json!({ "sent": true }))
+            }
+            Ask::Stop(_) | Ask::QueueSend(_) | Ask::Snooze { .. } if !grants.answer => {
+                said(403, "this device may not answer")
+            }
+            Ask::Stop(task) => {
+                if let Err(why) = model.remote_stop_check(task) {
+                    return refused(why);
+                }
+                self.dispatch(Action::RemoteStop { task }, Origin::Remote(grants), window, cx);
+                ok(json!({ "stopped": true }))
+            }
+            Ask::QueueSend(task) => {
+                if let Err(why) = model.remote_send_now_check(task, grants) {
+                    return refused(why);
+                }
+                self.dispatch(Action::RemoteSendNow { task }, Origin::Remote(grants), window, cx);
+                ok(json!({ "sent": true }))
+            }
+            Ask::Snooze { task, minutes } => {
+                if let Err(why) = model.remote_snooze_check(task) {
+                    return refused(why);
+                }
+                let until = crate::now_ms() + u64::from(minutes) * 60_000;
+                self.dispatch(Action::RemoteSnooze { task, until }, Origin::Remote(grants), window, cx);
+                ok(json!({ "snoozed": true, "until": until }))
             }
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
