@@ -135,6 +135,8 @@ pub(crate) struct Sent {
     clicks: u64,
     /// A push is asked for once this update is done (`chat_page_soon`).
     due: bool,
+    /// The new-task box's page: its last push was the box open (not its idle line).
+    box_open: bool,
 }
 
 impl Sent {
@@ -1655,7 +1657,7 @@ impl Workspace {
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::Pick { .. } | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),

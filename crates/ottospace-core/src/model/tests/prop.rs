@@ -2998,28 +2998,6 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
-/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
-/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
-fn check_readout(m: &Model) -> Result<(), String> {
-    let Some(readout) = m.compose_readout() else { return Ok(()) };
-    let plan = m.compose_plan().ok_or("a readout with no plan")?;
-    for row in &readout.rows {
-        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
-        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
-        let named = row.options.iter().filter(|o| o.name.is_some()).count();
-        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
-        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
-        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
-            ('@', Some(Some(name))) => {
-                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
-            }
-            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
@@ -3485,7 +3463,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
-    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;

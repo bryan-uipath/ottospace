@@ -150,6 +150,10 @@ impl Pages {
         None
     }
 
+    pub(crate) fn chat_body_unseen(&self, _host: ChatHost) -> Option<AnyElement> {
+        None
+    }
+
     pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<ottospace_core::model::web::PageStop> {
         None
     }
@@ -1533,6 +1537,13 @@ mod cef_pages {
             CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
         }
 
+        /// The same, laid out at its place's size but its picture not painted: an old picture of
+        /// another size would show stretched (the new-task box opening).
+        pub(crate) fn chat_body_unseen(&self, host: ChatHost) -> Option<AnyElement> {
+            let unseen = |page: &Page| drawn(page, false);
+            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(unseen))
+        }
+
         /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it
         /// did not.
         pub(crate) fn chat_stopped(&self, host: ChatHost) -> Option<PageStop> {
@@ -2005,9 +2016,15 @@ mod cef_pages {
 
     /// `page`'s newest frame; it follows its place's size.
     fn draw(page: &Page) -> AnyElement {
+        drawn(page, true)
+    }
+
+    /// `page` following its place's size; its newest frame `painted`, or none.
+    fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone();
-        let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
+        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let popup =
+            page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
             .relative()
             .size_full()

@@ -1,0 +1,25 @@
+# The new-task box as a page (the web bundle), recorded: ⌘N opens it over two panes, Esc closes
+# it, ⌘N again, ↵ starts the task. For `--record`. Made-up lines and repositories.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"write":"repos/app/README.md","text":"app\n"}
+{"commit":"repos/app"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
+{"settle":800}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"f i x space i t","as":"user"}
+{"sleep_ms":600}
+{"cmd":"key","keys":"escape","as":"user"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"t i d y space u p","as":"user"}
+{"sleep_ms":500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1500}
+{"shot":"end"}

@@ -16261,10 +16261,9 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The new-task box as a page (design C, `docs/ai/web-new-task.md`): ⌘N's box
-/// over a pane is the page once it painted, the user's keys typing into its field; WHERE's options
-/// are its readout's, one click each (no repository, then the repository); Start starts it. A
-/// client's click picks nothing.
+/// The new-task box as a page (`docs/ai/web-new-task.md`): ⌘N's box over a pane is the page once
+/// it painted, the user's keys typing into its field; its where dropdown opens the repositories'
+/// list (the repository, then no repository); Start starts it. A client's click opens nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_page_types_picks_and_starts() {
@@ -16280,20 +16279,25 @@ fn the_new_task_box_page_types_picks_and_starts() {
     let typed = otto.user_key("f i x space i t");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
     assert_eq!(page(&otto)["foot"]["draft"], true);
-    // WHERE: app, then no repository. A client's click picks nothing.
-    let rects = otto.wait_for("the readout drawn", |o| {
+    // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
+    let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));
-        state["compose_rects"].get("read:>:1").map(|_| state["compose_rects"].clone())
+        state["compose_rects"].get("picker:@").map(|_| state["compose_rects"].clone())
     });
     let dir = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_plan"]["dir"].clone();
     let app = |o: &Otto| dir(o).as_str().is_some_and(|d| d.contains("app"));
-    otto.user_click(at(rect(&rects["read:>:0"]), 0.5, 0.5));
-    otto.wait_for("app", |o| app(o).then_some(()));
-    let none = at(rect(&rects["read:>:1"]), 0.5, 0.5);
-    otto.click(none, 1);
+    let list = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_rects"].get("picker-list").cloned();
+    let place = at(rect(&rects["picker:>"]), 0.5, 0.5);
+    otto.click(place, 1);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(app(&otto), "a client's click: {}", dir(&otto));
-    otto.user_click(none);
+    assert!(list(&otto).is_none(), "a client's click opens no list");
+    otto.user_click(place);
+    otto.wait_for("where's list", list);
+    otto.user_key("down enter");
+    otto.wait_for("app", |o| app(o).then_some(()));
+    otto.user_click(place);
+    otto.wait_for("where's list", list);
+    otto.user_key("up enter");
     otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
     // Start: the task begins, the box gone.
     let start = otto
