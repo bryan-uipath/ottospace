@@ -40,6 +40,10 @@ Source (Bryan, 2026-12-11):
 > check in. So I guess that is C. 4b is reasonable - i'd anticipate most would actually end up in C
 > (running overnight). I've been keeping my mac awake to keep jobs running
 
+> Yes, on by default - i've been using a super-caffeinate helper instead but it'd be useful for
+> ottospace to do this (and, perhaps have settings - different if pluged into power vs not, for
+> example)
+
 Why this answers Later's removal: `done.md` dropped Later on 2026-11-29 because "it did not say how
 long, or whether it comes back". A Later with a When says both.
 
@@ -306,11 +310,26 @@ Readings come only from ottospace's own structured agents: a runner whose tasks 
 Settings `later.lead`, `later.ceiling`, `later.weekly_ceiling`, `later.fresh`, `later.idle`,
 `later.at_once` (per runner, default 1).
 
-**Awake**: overnight runs need the Mac awake, and ottospace open. The owner keeps it awake by hand
-today. Proposed (Open 1): while a Later task with a time or spare usage is due within the night, or
-one started by a When is at work, ottospace holds a power assertion that stops idle sleep (as
-`caffeinate -i`; the display may sleep), released as soon as none is; the status bar's `later`
-item says `keeping awake`. A setting turns it off. It never wakes a sleeping Mac.
+**Awake** (the owner, 2026-12-11: on by default): overnight runs need the Mac awake and ottospace
+open. While a Later task or routine with a time or spare usage is due within `later.awake.within`
+(proposed 12 h), or one started by a When is at work, ottospace holds a power assertion that stops
+idle sleep (as `caffeinate -i`; the display may sleep), released as soon as none is. It replaces a
+helper the person runs by hand.
+
+- **By power source**, a setting each: `later.awake.power` (on the adapter, default on) and
+  `later.awake.battery` (default off). On battery it is also released below `later.awake.min_battery`
+  (proposed 30%). Plugging in or out takes effect at once.
+- **Decided in the core**: the shell passes the power source and charge in (`Action::SetPower`, on
+  change) and carries out `Effect::KeepAwake(bool)` (`ottospace-mac`, an `IOPMAssertion`). The
+  core says why it holds one, for the status bar and the log.
+- **Said, not hidden**: the status bar's `later` item says `keeping awake` while it holds one; its
+  hover says until when and why (`2 due tonight · on power`). The event log records each hold and
+  release (`later_awake`, with the reason, never a title).
+- **What it cannot do**: it never wakes a sleeping Mac, and closing the lid still sleeps it (unless
+  on power with an external display, as macOS allows). It never runs `pmset` or asks for an
+  administrator's password.
+- A test run (`OTTOSPACE_E2E`) holds no assertion: the state's `counts.awake_holds` counts the ones
+  asked for, and `OTTOSPACE_POWER` (read only under `OTTOSPACE_E2E`) stands for the power source.
 
 ## The check log
 
@@ -371,11 +390,9 @@ then e2e with made-up readings and times (`usage_fixture` under `OTTOSPACE_E2E`,
 | 3. Routines: two headings | Schedule (past and upcoming), All routines (Global; per repository `repo` and `mine`) | One view of what starts by itself |
 | 4. Usage readings | `UsageReading` per runner, shown in the status bar's popover | The readings are right before anything spends them |
 | 5. After a usage limit | The card's Resume, Always, `LimitResets`, resumes in order | Work goes on past a limit, asked once |
-| 6. Spare usage | The zone, thresholds, the idle check, reasons, paused at the reset and resumed at the next zone; keeping the Mac awake if decided | The condition |
+| 6. Spare usage | The zone, thresholds, the idle check, reasons, paused at the reset and resumed at the next zone; keeping the Mac awake by power source | The condition |
 | 7. Digest | One Needs-you row for Later tasks that ended while away | Batching |
 
 ## Open
 
-1. Keeping the Mac awake (above, **Awake**): ottospace holds a no-idle-sleep assertion while Later
-   work is due or at work (proposed, on by default, a setting turns it off), or the person keeps
-   doing it by hand?
+None: every question above is decided (the owner, 2026-12-11).
