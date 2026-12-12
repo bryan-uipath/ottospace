@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::model::remote::{Grants, Refused};
+use ottospace_core::model::remote::{Grants, Refused, ToolCalls};
 use ottospace_core::{Action, Effect, Origin, compose, settings};
 use ottospace_remote::server::{Ask, Call, Config, Reply, Server};
 use serde_json::{Value, json};
@@ -273,15 +273,30 @@ fn logged(running: &Running, failed: &[(SocketAddr, io::Error)], port: u16) {
     }
 }
 
+/// `text` with every live pass and `token` as `HIDDEN`.
+fn hidden(text: &str, token: &str) -> String {
+    let hidden = crate::pass::hide(text);
+    match token.is_empty() {
+        true => hidden.into_owned(),
+        false => hidden.replace(token, crate::pass::HIDDEN),
+    }
+}
+
+/// A `tools` row's calls as a device reads them: hidden in the whole output, then cut. A pass
+/// the cut crossed would pass the replies' gate, which finds whole ones.
+fn cut_calls(mut calls: ToolCalls, token: &str) -> ToolCalls {
+    for output in calls.calls.iter_mut().filter_map(|call| call.output.as_mut()) {
+        *output = hidden(output, token);
+    }
+    calls.cut();
+    calls
+}
+
 /// `reply` with every live pass and `token` as `HIDDEN`: in a conversation, a title, a draft, a screen.
 fn sealed(reply: Reply, token: &str) -> Reply {
     let Reply::Json(status, body) = reply else { return reply };
     let text = body.to_string();
-    let hidden = crate::pass::hide(&text);
-    let hidden = match token.is_empty() {
-        true => hidden.into_owned(),
-        false => hidden.replace(token, crate::pass::HIDDEN),
-    };
+    let hidden = hidden(&text, token);
     if hidden == text {
         return Reply::Json(status, body);
     }
@@ -403,7 +418,9 @@ impl Workspace {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
             Ask::ToolCalls { task, group } => {
-                model.remote_tool_calls(task, group).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
+                let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                let calls = model.remote_tool_calls(task, group).map(|calls| cut_calls(calls, token));
+                calls.map_or(refused(Refused::NotFound), |calls| ok(json!(calls)))
             }
             Ask::Workspace(task) => self.remote_workspace(task).map_or(refused(Refused::NotFound), ok),
             Ask::City(task) => {
@@ -551,6 +568,29 @@ mod tests {
         // Nothing to hide: as it was.
         let plain = json!({ "tasks": [] });
         assert_eq!(sealed(Reply::Json(200, plain.clone()), &token), Reply::Json(200, plain));
+    }
+
+    #[test]
+    fn a_pass_the_cut_crosses_is_hidden_whole_before_it() {
+        use ottospace_core::model::remote::{MAX_CALL_OUTPUT, ToolCall};
+        let dir = crate::pass::minted_dir("remote-cut");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let (pass, token) = (live.pass().hex(), "ab".repeat(32));
+        let call = |secret: &str| ToolCall {
+            tool: "Bash".into(),
+            label: "cat".into(),
+            state: ottospace_core::transcript::Call::Done,
+            sub: false,
+            // The secret starts 10 characters before the cut.
+            output: Some(format!("{}{secret} and more", "x".repeat(MAX_CALL_OUTPUT - 10))),
+            output_cut: false,
+        };
+        let calls = ToolCalls { task: 1, group: 1, title: None, calls: vec![call(&pass), call(&token)] };
+        for call in cut_calls(calls, &token).calls {
+            let output = call.output.unwrap();
+            assert!(call.output_cut && !output.contains(&pass[..8]) && !output.contains(&token[..8]), "{output}");
+            assert!(output.ends_with(crate::pass::HIDDEN) || output.chars().count() == MAX_CALL_OUTPUT, "{output}");
+        }
     }
 
     #[test]

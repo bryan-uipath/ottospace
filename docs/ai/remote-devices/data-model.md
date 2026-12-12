@@ -185,7 +185,7 @@ such task, or no group starts there now (the conversation was read anew): read i
 | `task`, `group`, `title` | | As the row's |
 | `calls[].tool`, `calls[].label`, `calls[].state` | | As a `tool` entry's |
 | `calls[].sub` | bool | A sub-agent's call |
-| `calls[].output` | string or null | The first 400 characters of what it gave back; null: none kept (only a command's is) |
+| `calls[].output` | string or null | The first 400 characters of what it gave back, as the drawer shows it (escapes out, credential-shaped lines, passes and the token hidden before the cut); null: none kept (only a command's is) |
 | `calls[].output_cut` | bool | It gave back more |
 
 ## Brief
