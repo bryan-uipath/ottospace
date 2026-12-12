@@ -8,7 +8,9 @@ with an HTML page opened in the Mac's browser and a reply of "1A 2A 3A 4A": "i w
 have per-client settings for how they want to present information. ie, for the headset/quest
 scenario - maybe the client should send up some context about how it prefers data to be
 presented? (in that world, there might be an alternate presentation that is better, like a mini
-functor app)".
+functor app)". And on what that means: "i was thinking of maybe markdown blocks. for vr, functor
+is a language for describing 3d scenes. the example i was thinking about is an agent could respond
+with a functor language block that renders, or, have a tool call to render that is per device".
 
 ## The problem
 
@@ -25,6 +27,7 @@ and four presses on the headset and in ⌘J alike.
    |---|---|---|
    | `kind` | `headset`, `phone` | `headset` |
    | `sees_mac` | `true`, `false`: a file or page opened on the Mac is seen | `false` |
+   | `renders` | block kinds it draws, of a closed list: `markdown`, `functor` (a 3D scene) | both |
 
    The device proposes its own in its first message after the pairing handshake, beside its name
    (plan.md §2, step 3). It takes effect only with the user's Pair, which shows it; the Devices
@@ -35,22 +38,51 @@ and four presses on the headset and in ⌘J alike.
 2. **The agent is told who reads, when the reader changes.** The core keeps each session's last
    reader (the Mac, or a device). A turn from another reader than the last reaches the agent with
    one line ottospace writes from the profile, never from the device's words or its name: e.g.
-   "The user now reads on a headset and cannot see the Mac: open nothing on the Mac; plain text,
-   short lines, no tables." Back at the Mac: "The user is at the Mac again." The profile travels
-   on the action (`RemoteReply`, `RemoteStart`), not on `Origin::Remote`, which keeps its grants
+   "The user now reads on a headset and cannot see the Mac: open nothing on the Mac; short lines,
+   no wide tables; it draws markdown and functor blocks." Back at the Mac: "The user is at the Mac
+   again." The profile travels on the action (`RemoteReply`, `RemoteStart`), not on `Origin::Remote`, which keeps its grants
    alone (plan.md §4). Core decides, with a unit test.
 
 3. **Decisions go as question cards, where the runner has them.** A card is drawn natively by the
-   headset (vr-app.md) and in ⌘J: the "mini app" for a decision, with nothing to build per agent.
+   headset (vr-app.md) and in ⌘J: the native form for a decision, with nothing to build per agent.
    So for a runner whose spec has `structured.asks` (Claude Code's `AskUserQuestion`), the line
    adds "ask each decision as a question with options, at most 8 questions of 8 options"
    (`ask::MAX_QUESTIONS`, `MAX_OPTIONS`: past them a card becomes a permission card, which a device
    answers only with `control`). A runner without (Codex today: `asks: None`) gets "numbered
    options, one per line, answered by their numbers" instead. Asked by capability, never by name.
 
-4. **A request, not a guarantee.** ottospace cannot stop an agent's `open x.html`; the line asks.
+4. **Blocks the device draws** (§ Rendered blocks): a reply's fenced block of a kind in
+   `renders` is drawn by the device; anything else stays text.
+
+5. **A request, not a guarantee.** ottospace cannot stop an agent's `open x.html`; the line asks.
    What ottospace controls it keeps: nothing of its own (a report, a link) opens on the Mac for a
    turn a device sent.
+
+## Rendered blocks
+
+The owner's "mini functor app": an agent answers with a scene or a formatted page the device
+draws, instead of a file on the Mac.
+
+- **The device's renderer, never the agent's code.** A block is data for a renderer built into
+  the device app: `markdown` drawn with no link opened, no image fetched, no HTML; `functor` drawn
+  as a scene that runs nothing, reaches no network and draws only inside its panel. A block that
+  does not parse, or is too large, is shown as its text with a note why. This changes vr-app.md's
+  "text is data" rule for these kinds only.
+- **The language is the profile's to name, ottospace's to list.** `renders` is a closed list
+  in ottospace, so the line names only kinds it knows; a new kind is a new value.
+- **The Mac** shows the same block as code (the transcript keeps it), and ⌘J's card is unchanged.
+
+Two ways for an agent to send one:
+
+| Way | How | For | Against |
+|---|---|---|---|
+| **A fenced block in the reply** | ```` ```functor ```` in its text; the device finds it in the session's `text` stream (plan.md §6) | Every runner, no new wire; the transcript keeps it | The agent never learns whether it drew, or why not |
+| **A tool: `render`** | In the task's MCP server (`mcp.rs`): `render(kind, source)`. ottospace checks the kind against the last reader's `renders` and the source's size and shape, then sends it to that device's session stream as a `render` event | ottospace answers the agent: shown, "the reader draws no `functor`", or the parse error to fix | A tool of its own; only for agents ottospace started (not a terminal's) |
+
+Recommendation: blocks first (slice 1: `markdown`, then `functor`), then the tool, once agents
+need the answer. The tool reads only the reader's profile: it acts on nothing on the Mac, so
+`Origin::Socket` as the other MCP tools; a device that is not connected gets nothing and the
+agent is told.
 
 ## Where it does not reach
 
@@ -67,7 +99,7 @@ and four presses on the headset and in ⌘J alike.
 |---|---|
 | The device sends a free-text hint to the agent | No: text from the network into an agent's prompt. The closed values in 1 are turned into words by ottospace. |
 | The device sets its profile at each connect | No: a device writes no setting (plan.md §4). It proposes once; the user decides. |
-| A list of formats it renders (`markdown`, `html`, `table`) | Not now: vr-app.md draws all text plain, no markup read. A format joins when a client renders it safely. |
+| `html` in `renders` | No: a page runs script. A kind joins only with a renderer that runs nothing. |
 | ottospace converts the agent's output (HTML to a card) | No: guessing the structure back out of a page. The agent knows the structure; ask it for the card. |
 | A line on every turn, or one per session | No: every turn repeats itself; per session misses the user moving between Mac and headset mid-task. On a change of reader only. |
 
@@ -76,14 +108,14 @@ and four presses on the headset and in ⌘J alike.
 - **Results a device can open.** An HTML or image the agent made, fetched by a device that renders
   it. It would reuse routines' reports (`Report::Html`, a fixed file in the run's folder, not a
   path the agent names), each with an id and a size within the channel's limit (plan.md §3).
-- **Agent-made panels** (a page or code an agent wrote, run on the device): a new trust decision
-  (vr-app.md: text is data, nothing in it obeyed). Not until cards are in use.
+- **Agent-made apps** (a page or code an agent wrote, run on the device): a new trust decision,
+  past rendered blocks, which run nothing. Not until blocks are in use.
 
 ## Open
 
-1. **"Mini functor app"**: what the owner means is unconfirmed. Read here as a small panel made
-   for one kind of answer. Recommendation: question cards (3) now; a closed set of further panel
-   kinds (`diff`, `progress`) only as a need shows.
+1. **Functor's renderer on the headset.** Whether one exists for the Quest app's toolkit (vr-app.md
+   Open 1), and what in the language could reach outside its panel (assets by URL, scripts). Its
+   checks join slice 0.
 2. **The reader of a card's answer.** Claude Code's answer to `AskUserQuestion` is a tool result
    ottospace writes; the line could follow the answers there. Recommendation: check that the
    runner passes it on as written; else the line waits for the next turn with a message.
