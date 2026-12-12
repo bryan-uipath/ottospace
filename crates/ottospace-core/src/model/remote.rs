@@ -163,12 +163,72 @@ pub struct Waiting {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Line {
-    User { text: String },
-    Assistant { text: String, streaming: bool },
-    Tool { tool: String, label: String, state: Call },
-    Tools { title: Option<String>, calls: usize, running: usize, failed: usize },
-    Note { text: String },
-    Notice { notice: Notice },
+    User {
+        text: String,
+    },
+    Assistant {
+        text: String,
+        streaming: bool,
+    },
+    Tool {
+        tool: String,
+        label: String,
+        state: Call,
+    },
+    /// `group`: what `remote_tool_calls` reads its calls by.
+    Tools {
+        group: u64,
+        title: Option<String>,
+        calls: usize,
+        running: usize,
+        failed: usize,
+    },
+    Note {
+        text: String,
+    },
+    Notice {
+        notice: Notice,
+    },
+}
+
+/// The most characters of a call's output a device is given: its start.
+pub const MAX_CALL_OUTPUT: usize = 400;
+
+/// A `tools` row's calls, as the drawer's open group lists them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToolCalls {
+    pub task: TaskId,
+    pub group: u64,
+    pub title: Option<String>,
+    pub calls: Vec<ToolCall>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToolCall {
+    pub tool: String,
+    pub label: String,
+    pub state: Call,
+    /// A sub-agent's call, under the call before it that is not.
+    pub sub: bool,
+    /// What it gave back, as the drawer shows it (`transcript::details`); null: none kept (only
+    /// a command's is). Whole until `ToolCalls::cut`.
+    pub output: Option<String>,
+    /// More output than given.
+    pub output_cut: bool,
+}
+
+impl ToolCalls {
+    /// Each output cut to its start (`MAX_CALL_OUTPUT`). After the shell hid what it hides in
+    /// the whole of it: a pass the cut crosses would no longer be found.
+    pub fn cut(&mut self) {
+        for call in &mut self.calls {
+            let Some(output) = &mut call.output else { continue };
+            if let Some((at, _)) = output.char_indices().nth(MAX_CALL_OUTPUT) {
+                output.truncate(at);
+                call.output_cut = true;
+            }
+        }
+    }
 }
 
 /// A task's workspace: its panes in reading order, each a stack of tabs (`pane_tabs`).
@@ -315,6 +375,31 @@ impl Model {
         self.decision_queue().into_iter().filter_map(card).collect()
     }
 
+    /// The calls of task `task`'s `tools` row `group` (`Line::Tools::group`), their outputs whole
+    /// (`ToolCalls::cut`); `None`: no such task, or no group starts there now (read the
+    /// conversation again).
+    pub fn remote_tool_calls(&self, task: TaskId, group: u64) -> Option<ToolCalls> {
+        self.tasks.get(task)?;
+        let chat = self.chat(&Subject::Task(task))?;
+        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        let groups = transcript::groups(&items, |_| false);
+        let found = groups.iter().find(|found| items[found.items.start].id == group)?;
+        let call = |item: &&transcript::Item| {
+            let Entry::Tool { parent, tool, label, state, task, output, .. } = &item.entry else { return None };
+            Some(ToolCall {
+                tool: tool.clone(),
+                label: label.clone(),
+                state: state.with(*task),
+                sub: parent.is_some(),
+                // As the drawer's open row: escapes out, credential-shaped lines hidden.
+                output: output.as_ref().map(|output| transcript::details(output.text())),
+                output_cut: false,
+            })
+        };
+        let calls = items[found.items.clone()].iter().filter_map(call).collect();
+        Some(ToolCalls { task, group, title: found.title.clone(), calls })
+    }
+
     /// Task `task`'s conversation; `None`: no such task.
     pub fn remote_conversation(&self, task: TaskId) -> Option<Conversation> {
         self.tasks.get(task)?;
@@ -335,7 +420,9 @@ impl Model {
                 let count = |call: Call| group.calls.iter().filter(|c| **c == call).count();
                 let (running, failed) = (count(Call::Running), count(Call::Failed));
                 let title = group.title.clone();
-                entries.push(Line::Tools { title, calls: group.calls.len(), running, failed });
+                // Its first row's id: the same for as long as the group starts there.
+                let id = items[at].id;
+                entries.push(Line::Tools { group: id, title, calls: group.calls.len(), running, failed });
                 at = group.items.end;
                 continue;
             }
@@ -578,6 +665,56 @@ mod tests {
     use super::*;
     use crate::ask::{Chosen, Form};
     use crate::transcript::Event;
+
+    #[test]
+    fn a_tools_rows_calls_are_read_by_its_group() {
+        let mut m = asking();
+        let start = |id: &str, label: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: label.into(),
+            detail: transcript::Text::default(),
+            diff: None,
+            // A command's: its output is kept.
+            gist: crate::gist::claude("Bash", &serde_json::json!({ "command": label })),
+        };
+        let long = "x".repeat(MAX_CALL_OUTPUT + 5);
+        let end = |id: &str, failed, output: &str| Event::ToolEnd {
+            id: id.into(),
+            failed,
+            output: Some(transcript::Text::new(output)),
+        };
+        let secret = "made-up\nDB_PASSWORD=made-up-private-value";
+        for event in [start("a", "ls"), end("a", false, secret), start("b", "cargo test"), end("b", true, &long)] {
+            m.chats[0].transcript.fold(event, 2);
+        }
+        let talk = m.remote_conversation(1).unwrap();
+        let Some(Line::Tools { group, calls: 2, failed: 1, .. }) = talk.entries.last() else {
+            panic!("{:?}", talk.entries)
+        };
+        let whole = m.remote_tool_calls(1, *group).expect("the group");
+        assert_eq!(whole.calls[1].output.as_ref().map(String::len), Some(MAX_CALL_OUTPUT + 5), "whole until cut");
+        let mut read = whole;
+        read.cut();
+        let labels: Vec<&str> = read.calls.iter().map(|call| call.label.as_str()).collect();
+        assert_eq!(labels, ["ls", "cargo test"]);
+        // As the drawer shows it: a credential-shaped line's value is hidden.
+        let first = read.calls[0].output.as_deref().unwrap();
+        assert!(first.starts_with("made-up\n") && !first.contains("made-up-private-value"), "{first}");
+        assert!(!read.calls[0].output_cut);
+        let cut = &read.calls[1];
+        assert_eq!(
+            (cut.state, cut.output.as_ref().map(String::len), cut.output_cut),
+            (Call::Failed, Some(MAX_CALL_OUTPUT), true)
+        );
+        // No group starts there, or no such task.
+        assert_eq!(m.remote_tool_calls(1, group + 1000), None);
+        assert_eq!(m.remote_tool_calls(2, *group), None);
+        let json = serde_json::to_value(&read).unwrap();
+        assert_eq!((&json["calls"][1]["state"], &json["calls"][0]["sub"]), (&"failed".into(), &false.into()));
+    }
 
     const ALL: Grants = Grants { read: true, answer: true, start: true, control: true };
     const READ: Grants = Grants { read: true, answer: false, start: false, control: false };
