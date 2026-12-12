@@ -22,6 +22,7 @@ use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
 mod changes;
+mod say;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
@@ -325,6 +326,7 @@ impl Workspace {
             match call.ask {
                 Ask::NewTask { .. } => self.remote_file(call),
                 Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => self.remote_changes(call),
+                Ask::Say { .. } => self.remote_say(call, window, cx),
                 ask => {
                     let reply = self.remote_reply(ask, window, cx);
                     self.remote.answer(&call.reply, reply);
@@ -452,6 +454,7 @@ impl Workspace {
             // Answered as the reader's call comes back (`remote_file`).
             Ask::NewTask { .. } => said(500, "a new task is filed by `remote_file`"),
             Ask::TaskChanges(_) | Ask::TaskChangesFile { .. } => said(500, "changes are read by `remote_changes`"),
+            Ask::Say { .. } => said(500, "words are routed by `remote_say`"),
             Ask::Observe => Reply::Digest(self.remote_digest()),
             Ask::Brief(task) => {
                 model.remote_brief(task, crate::now_ms()).map_or(refused(Refused::NotFound), |b| ok(json!(b)))

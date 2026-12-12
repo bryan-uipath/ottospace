@@ -1,0 +1,114 @@
+//! A device's `POST say`, routed on the Mac: the core writes the router's input
+//! (`Model::remote_say_input`), the router (`claude -p` with no tools, the summarizer's model,
+//! `ottospace_agents::say`) answers off the main thread, and the core checks its decision
+//! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
+//! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
+
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::Instant;
+
+use gpui::{Context, Window};
+use ottospace_core::model::remote_say;
+use ottospace_core::{Action, Origin};
+use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
+use serde_json::json;
+
+use crate::dictate_card::{answer, no_tools_answer};
+use crate::{Workspace, config};
+
+/// A router runs: another `say` is refused at once, never queued.
+static ROUTING: AtomicBool = AtomicBool::new(false);
+
+/// Lets the next `say` route once this one's router is done, however it ends.
+struct Routing;
+
+impl Drop for Routing {
+    fn drop(&mut self) {
+        ROUTING.store(false, SeqCst);
+    }
+}
+
+/// The router's raw answer to `input`. Waits: off the main thread.
+fn route(input: &str) -> Result<String, String> {
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
+        return answer(Command::new(stand_in), input);
+    }
+    let settings = config::live().summarize.clone().unwrap_or_default();
+    let argv = ottospace_agents::translate::no_tools(settings.model(), ottospace_agents::say::SYSTEM)
+        .ok_or("summarize.model is no model")?;
+    no_tools_answer(argv, input, "ottospace-say")
+}
+
+/// `reply` with the words beside it, so the device keeps them: added before the gate, never after.
+fn with_words(mut reply: Reply, words: &str) -> Reply {
+    if let Reply::Json(_, body) = &mut reply {
+        body["text"] = words.into();
+    }
+    reply
+}
+
+impl Workspace {
+    /// `Ask::Say`: the router asked off the main thread; its checked decision is the reply.
+    pub(super) fn remote_say(&mut self, call: Call, window: &Window, cx: &mut Context<Self>) {
+        let grants = self.remote.grants();
+        if !grants.answer && !grants.start {
+            return self.remote.answer(&call.reply, Reply::Json(403, json!({ "error": "this device may not say" })));
+        }
+        if ROUTING.compare_exchange(false, true, SeqCst, SeqCst).is_err() {
+            let busy = json!({ "error": "the router is busy with another say: send it again" });
+            // A clip's words are kept: heard once, said again without it.
+            let words = if let Ask::Say { text, .. } = &call.ask { text.as_str() } else { "" };
+            return self.remote.answer(&call.reply, with_words(Reply::Json(503, busy), words));
+        }
+        let routing = Routing;
+        // The device stops waiting then; a router started later would answer no one.
+        let gives_up = Instant::now() + ROUTE_TIMEOUT.saturating_sub(call.age());
+        let Ask::Say { text, context, propose } = call.ask else { return };
+        let context =
+            remote_say::Context { task: context.task, pane: context.pane, repo: context.repo, note: context.note };
+        // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
+        self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
+        let input = self.model.remote_say_input(&text, &context);
+        let reply = call.reply;
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    let _routing = routing;
+                    if Instant::now() >= gives_up {
+                        return Err("the device stopped waiting".into());
+                    }
+                    route(&input)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _, _| {
+                // Through the replies' one gate: the words may hold a live pass.
+                let routed = this.remote_routed(answer, &text, &context, propose);
+                this.remote.answer(&reply, with_words(routed, &text));
+            });
+        })
+        .detach();
+    }
+
+    /// The router's answer checked against the model as it is now: `{"decision", "line", "apply"}`,
+    /// or 403 with the decision when the device may not carry it out, or 503 when the router failed.
+    fn remote_routed(
+        &self,
+        answer: Result<String, String>,
+        words: &str,
+        context: &remote_say::Context,
+        propose: bool,
+    ) -> Reply {
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(why) => return Reply::Json(503, json!({ "error": format!("the router: {why}") })),
+        };
+        let (decision, apply) = self.model.remote_say_decide(&answer, words, context, self.remote.grants());
+        if !propose && apply && !decision.allowed(self.remote.grants()) {
+            return Reply::Json(403, json!({ "error": "this device may not do that", "decision": decision }));
+        }
+        Reply::Json(200, json!({ "decision": decision, "line": decision.line(), "apply": apply }))
+    }
+}

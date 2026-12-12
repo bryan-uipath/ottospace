@@ -574,6 +574,33 @@ custom headers.
   heard is `503` at once, holding no connection. The sound is kept in
   memory only for the request and dropped; neither it nor the words are logged. A 4.8 s spoken
   clip takes about 0.25 s, 29 s about 0.6 s (an M3, the model in).
+- **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
+  `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
+  task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
+  and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
+  told the words and the note fenced as untrusted content, the context as facts, and the
+  candidates: the open tasks (id, title, state; titles fenced), the repository names, the saved
+  agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
+  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
+  `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
+  priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
+  malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
+  own paths (`POST tasks/<id>/message`, `POST tasks`, their checks again), so it changes nothing
+  the Mac shows; `?propose=1` applies nothing and gives the decision, for the device to apply
+  with those routes. **No confused deputy**: the router sees other tasks' titles and could be
+  steered by one, so a `message` is applied only to the task the device named as looked at
+  (`context.task`); to any other (or with none named) it is a proposal (`did: "none"` with the
+  decision), the device's to confirm and send. A message's text, and a new task's, is always the user's own
+  words, never the router's: it picks a new task's title, repository, agent and priority, and a
+  title with a tag in it is refused (the line's last tag would outrank the checked field). The
+  reply's `text` passes the replies' gate, as the decision does. **Caps**: a device with neither `answer` nor `start` is `403` before its
+  clip is heard or the router runs, `propose` too; one router at a time, another `say` `503` at
+  once, never queued; a call the device has stopped waiting for (40 s) runs no router. Neither
+  words nor answer are logged. `POST say` only,
+  not the socket (a router may take 30 s). Tested by the core's `remote_say` tests, the loopback
+  test `said_words_are_routed_then_sent_filed_or_kept`, and the e2e test
+  `a_remote_device_says_words_and_the_router_files_or_sends_them` (`OTTOSPACE_SAY` a stand-in).
 
 **Deferred**: Noise (§3), pairing and per-device keys (§2), the Keystore, trusted networks and
 `IP_BOUND_IF` (§1), the Devices tool and its status-bar line (§8), streamed speech and its
@@ -651,6 +678,7 @@ says its `text` beside the error, so the device keeps the words.
 | `POST tasks/<id>/message` `{"text":"and run the tests"}` | To its agent, as its composer's ↵ (`answer`). `{"sent":true}` |
 | `POST tasks` `{"text":"fix the login","repo":"app"}` | A new task, as the new-task box's ↵ (`start`; `repo` optional). `{"task":2}` |
 | `POST voice?task=<id>`, `POST voice` | A clip (`Content-Type: audio/wav`), heard on the Mac, then a message to `id`, or a new task. `{"text":"…","task":2,"created":true}` |
+| `POST say[?propose=1]` `{"text":"…","context":{"task":1,"pane":3,"repo":"app","note":"…"}}`, or a clip with `?task=&pane=&repo=&note=` (URL-encoded) | Routed on the Mac to a message, a new task or nothing (`answer` or `start` for what it decides). `{"text":"…","did":"message","task":1,"created":false,"decision":{…}}`; with `propose`, `{"text":"…","decision":{…}}` |
 
 ```
 GET tasks
@@ -715,6 +743,23 @@ GET tasks/1/brief   (a field null: the summarizer has not run, or its flag is of
    "next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{"kind":"pr",
    "label":"#12","url":"https://github.com/o/r/pull/12"}],"reply":null,"choices":[],
    "recommended":null}},"seq":4,"epoch":"..."}
+POST say {"text":"and the tests","context":{"task":1,"note":"the red one"}}
+{"text":"and the tests","did":"message","task":1,"created":false,
+ "decision":{"do":"message","task":1,"text":"and the tests"},"seq":4,"epoch":"..."}
+POST say {"text":"fix the login","context":{"repo":"app"}}
+{"text":"fix the login","did":"new_task","task":3,"created":true,
+ "decision":{"do":"new_task","title":"Fix the login","text":"fix the login form","repo":"app",
+   "agent":null,"priority":2},"seq":4,"epoch":"..."}
+POST say?propose=1 {"text":"fix the login"}   (nothing carried out)
+{"text":"fix the login","decision":{"do":"new_task",...},"seq":4,"epoch":"..."}
+POST say {"text":"hmm"}   (nothing asked, or a decision the Mac refused: the words kept)
+{"text":"hmm","did":"none","task":null,"created":false,
+ "decision":{"do":"none","why":"the router's answer is not a decision"},"seq":4,"epoch":"..."}
+POST say   (the router failed or took over 40 s: nothing filed)
+503 {"error":"the router: the agent CLI took too long","text":"hmm"}
+POST say   (decided, but the device lacks its grant; a route's own refusal as it is carried out
+            is that route's status, the decision and words beside it)
+403 {"error":"this device may not do that","decision":{...},"text":"..."}
 
 GET tasks/1/workspace
 {"task":1,"name":"fix the login","focused":3,"panes":[

@@ -49,6 +49,9 @@ pub enum Route {
     /// `POST voice?task=<id>`: a spoken clip (WAV), its words then a message to task `id`, or
     /// without one a new task. A `task` that is not one id is 400: never a new task by mistake.
     Voice { task: Option<u32> },
+    /// `POST say[?propose=1]`: words (JSON) or a clip (WAV) with context, routed on the Mac to a
+    /// message, a new task or nothing (`server::say`). `propose`: the decision alone, applied by none.
+    Say { propose: bool },
 }
 
 /// `method` on `target`, if `token` is its token. `Err`: 404 (no such path, or another token) or
@@ -104,6 +107,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
             };
             (Route::Voice { task }, true)
         }
+        ["say"] => (Route::Say { propose: param("propose") == Some("1") }, true),
         _ => return Err(404),
     };
     match (method, post) {
@@ -114,7 +118,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
 
 /// `%xx` decoded, as UTF-8; `+` a space, as a form encoder writes one (a `+` is `%2B`). `None`: a
 /// broken escape, or not UTF-8.
-fn decode(text: &str) -> Option<String> {
+pub(crate) fn decode(text: &str) -> Option<String> {
     let (raw, mut bytes, mut at) = (text.as_bytes(), Vec::new(), 0);
     while at < raw.len() {
         if raw[at] == b'%' {
@@ -179,6 +183,8 @@ mod tests {
         assert_eq!(r("POST", "/v1/tok/tasks"), Ok(Route::NewTask));
         assert_eq!(r("POST", "/v1/tok/voice"), Ok(Route::Voice { task: None }));
         assert_eq!(r("POST", "/v1/tok/voice?task=4"), Ok(Route::Voice { task: Some(4) }));
+        assert_eq!(r("POST", "/v1/tok/say"), Ok(Route::Say { propose: false }));
+        assert_eq!(r("POST", "/v1/tok/say?task=3&propose=1"), Ok(Route::Say { propose: true }));
         assert_eq!(r("GET", "/v1/tok/tasks/3/brief"), Ok(Route::Brief(3)));
     }
 
@@ -195,6 +201,7 @@ mod tests {
         assert_eq!(route("PUT", "/v1/tok/tasks", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/tasks/3/message", "tok"), Err(405));
         assert_eq!(route("GET", "/v1/tok/voice", "tok"), Err(405));
+        assert_eq!(route("GET", "/v1/tok/say", "tok"), Err(405));
         // A `task` that is not exactly one id: never a new task.
         for bad in ["task=x", "task", "task=", "task=1&task=2", "a=1&task", "task=-1"] {
             assert_eq!(route("POST", &format!("/v1/tok/voice?{bad}"), "tok"), Err(400), "{bad}");

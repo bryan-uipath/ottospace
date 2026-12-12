@@ -396,6 +396,10 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_TASK_SUMMARY=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   briefs a task (`task_summaries` flag): given `<task>…</task>` on its stdin, it prints the brief's one
   line of JSON. A test run that names none briefs nothing: never the user's `claude`.
+- `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
+  device's `POST say`: given the fenced words, context and candidates on its stdin
+  (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
+  routes nothing: never the user's `claude`.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a

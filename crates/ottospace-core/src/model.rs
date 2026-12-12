@@ -5041,6 +5041,7 @@ pub mod remote_brief;
 pub mod remote_changes;
 pub mod remote_city;
 pub mod remote_prs;
+pub mod remote_say;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
