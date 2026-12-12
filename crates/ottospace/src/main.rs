@@ -3284,7 +3284,8 @@ impl Workspace {
             let size = on.map(|id| size_of(display::bounds(id)));
             event_log::event("window_display", serde_json::json!({ "display": on, "size": size }));
         }
-        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
+        // GPUI's dirty too: a page's paint, a hover or a scroll asks for a frame with no action.
+        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output || window.is_dirty();
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
         match self.stall.check(now, self.renders, wants, shown) {

@@ -63,7 +63,7 @@ impl Stall {
     }
 
     /// Each tick. `renders`: frames drawn so far; `wants`: something asked for a frame not yet
-    /// drawn (an action, a held reply); `shown`: some of the window is on a screen.
+    /// drawn (an action, a held reply, GPUI's window dirty); `shown`: some of the window is on a screen.
     pub(crate) fn check(&mut self, now: Instant, renders: u64, wants: bool, shown: bool) -> Verdict {
         if renders != self.renders {
             self.renders = renders;
