@@ -1,0 +1,8 @@
+# The sidebar's header: Tasks open, a made-up task in it; its rail icon collapses it.
+{"cmd":"task_add","title":"fix the login loop","state":"needs_you"}
+{"section":"tasks"}
+{"settle":300}
+{"shot":"open"}
+{"click":"rail:tasks"}
+{"settle":300}
+{"shot":"collapsed"}
