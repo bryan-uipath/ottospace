@@ -1217,6 +1217,8 @@ mod tests {
         let ci = Routine {
             name: "ci".into(),
             file: "ci.md".into(),
+            repo: None,
+            own: false,
             trigger: Trigger::Cron { pattern: "0 7 * * *".into() },
             last_due: None,
             next_fire: Some(9),

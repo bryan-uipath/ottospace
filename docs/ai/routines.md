@@ -238,6 +238,19 @@ box says the trigger, skill or task; an agent writes the skill, given extra cont
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
 
+**Grouped by repository.** A routine is global or a listed repository's (Bryan: "group the
+routines by repository, and hover show where it's located; global its own section").
+
+| Rule | As built |
+|---|---|
+| Where | Global: `~/.ottospace/routines` and its folders, past a top folder whose name starts with `-`. A listed repository's (`Routine::repo`): `~/.ottospace/routines/<repo_folder>` (its path, every character but letters and digits as `-`, as Claude Code names projects: `-Users-me-code-app`; a folder itself, no link) and `<repo>/.ottospace/routines` (`IN_REPO`, `Routine::own`). Every folder of the user's is read before any repository's own. A `-` folder of no listed repository is read for none; one two listed repositories map to (`/a/my.app`, `/a/my-app`) for neither, a broken row saying so. A repository unlisted: its routines go at once (`SetRepos`), and a read made before is dropped |
+| Name | A repository's routine is named by its path (`/code/app/ci`, `Routines::set`): its arm, runs and actions. Two repositories' `ci`, also two repositories named `app`, are two routines. Its row says `ci` (`Routine::label`), its run's title `app/ci` (`Routine::title`, `routines::shown`) |
+| Order | Global first, then each repository by name (`Routines::ordered`, `Entry::repo`); in each, as before. A heading over each: `Global` or the repository's name and its count, its hover the folders read |
+| Hover | A row's hover ends with its file's full path, `~` for home |
+| Run | A repository's routine runs in the repository (`Routines::run_dir`); a global one in the routines folder. Bypass checks that folder |
+| New | A draft whose line names a listed repository (`>app`) is told to write in `~/.ottospace/routines/<repo_folder>`: the routine is that repository's |
+| Trust | A repository's own folder is read as the global one is (plain files, no links), and only if `.ottospace` and `routines` are no links. Nothing in it fires until the user's ○, and a change to the file disarms it. A file there asking for `bypassPermissions` is broken (a clone or a pull could add one): moved to `~/.ottospace/routines/<repo_folder>`, it may. An arm keeps its file (`Arm::file`): a repository's routine is armed only as that file, never another repository's of one name |
+
 ## Words
 
 | Word | Meaning |

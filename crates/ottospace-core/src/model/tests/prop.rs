@@ -2472,6 +2472,9 @@ const MAKERS: &[Make] = &[
             // Sometimes with a space that cleaning drops: still one name.
             name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
             file: format!("{}.md", g.rng.below(6)),
+            // Global, or a repository's: its run works there.
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+            own: g.rng.coin(),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
@@ -2485,7 +2488,11 @@ const MAKERS: &[Make] = &[
             // Two versions of a file: an arm of one is changed by the other.
             hash: format!("h{}", g.rng.below(2)),
         };
-        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let broken = |g: &mut Gen| Broken {
+            file: format!("{}.md", g.rng.below(6)),
+            why: g.text(),
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+        };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
@@ -2531,6 +2538,7 @@ const MAKERS: &[Make] = &[
             at: g.time(),
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
+            file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
         Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }

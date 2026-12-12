@@ -330,7 +330,8 @@ impl Model {
     pub fn page_title(&self, page: &Page) -> String {
         let Page::Report { task } = page;
         let run = self.tasks.get(*task);
-        let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
+        let name = run.map(|t| t.routine.as_deref().map_or_else(|| t.title.clone(), crate::routines::shown));
+        let name = name.unwrap_or_default();
         format!("report · {name}")
     }
 

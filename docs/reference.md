@@ -1764,19 +1764,25 @@ viewer pane has its path, as any viewer's (design:
 ### Routines
 
 With `routines` on, the left rail has a Routines cell under Tasks. Its list is the routine files
-in `~/.ottospace/routines` and its folders: ottobot's skill format, unchanged, a Markdown file
+in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
+`~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
+repository's own `.ottospace/routines`, under a heading each: Global first, then each repository.
+A repository's routine is titled `<repo>/<name>` and runs in the repository; a file in the
+repository's own folder never runs without asking (`bypassPermissions` there is refused). ottobot's skill
+format, unchanged, a Markdown file
 whose frontmatter has a `trigger:` (`cron:`, `event:` or `watch:`). A `.md` file with no
 `trigger:` is no routine and is skipped. A row shows the routine's name (`name:`, else the file's
 name) and when it fires next: `in 3h` for a cron, in local time; `event every 30m` or
 `watch every 3h` for the others. `bypass` marks a routine whose `permission_mode` is
-`bypassPermissions`. Hover a row for its trigger, model, permissions and file. A file that did not
+`bypassPermissions`. Hover a row for its trigger, model, permissions and file's path. A file that did not
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
-routines folder (a `>repo` or folder in the line: there), and its instructions say how (the
+routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is
+written in its folder in `~/.ottospace/routines`), and its instructions say how (the
 frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
 routine's, and to ask you when the schedule or the check is unclear). It never arms or runs it: the
 new row is unarmed until your ○. Its conversation's `ottospace context` lists `Routine`. Only you
