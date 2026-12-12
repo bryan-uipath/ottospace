@@ -311,7 +311,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
-| ↵ | send (`TalkSend`); on a card nothing | 2, native key | `the_page_composer_types_queues_and_sends_now` |
+| ↵ | send (`TalkSend`); on a permission card nothing; on a question card its answer, the cursor's row (first the recommendation) | 2, native key | `the_page_composer_types_queues_and_sends_now` |
 | ⇧↵, ⌥↵ | new line | 2, native key | `scripts/shots/chat-page-queue.jsonl` |
 | ⌘↵ | send now (`TalkSendNow`) | 2, native key | native e2e; Send now's click: `the_page_composer_types_queues_and_sends_now` |
 | ⇥ | take the suggestion | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |

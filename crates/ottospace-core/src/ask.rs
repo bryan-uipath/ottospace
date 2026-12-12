@@ -260,13 +260,14 @@ impl Form {
     }
 
     /// ↵. On a single-select question with nothing picked, the cursor's row is picked first: ↓ ↵
-    /// answers, and ↵ alone the recommendation the cursor starts on.
-    /// One question: its answer, or `None` until it has one. Several: on a
+    /// answers, and ↵ alone the recommendation the cursor starts on; on a multi-select one, only
+    /// that recommendation. One question: its answer, or `None` until it has one. Several: on a
     /// question, the next tab shows and `None`; on Review, every answer, an unanswered one
     /// empty (no answer).
     pub fn submit(&mut self) -> Option<Vec<Chosen>> {
         let (q, r) = self.cursor;
-        if !self.review() && !self.questions[q].multi && !self.picked[q].contains(&true) && !self.on_other() {
+        let single = !self.review() && (!self.questions[q].multi || self.rec(q) == Some(r));
+        if single && !self.picked[q].contains(&true) && !self.on_other() {
             self.pick(q, r);
         }
         let all: Vec<Chosen> = (0..self.questions.len()).map(|q| self.chosen(q)).collect();
@@ -528,6 +529,15 @@ pub(crate) mod tests {
         assert_eq!(f.parts(0), ["o2"], "drawn bare; it goes back by index, its label as it came");
         let mut single = Form::new(vec![one]).unwrap();
         assert_eq!(single.submit(), Some(vec![chosen(&[2], None)]), "one question: ↵ alone sends it");
+        let mut multi = question(3, true);
+        multi.options[1].label = Text::new("o1 (Recommended)");
+        let mut f = Form::new(vec![multi]).unwrap();
+        assert_eq!(f.clone().submit(), Some(vec![chosen(&[1], None)]), "multi-select: ↵ alone sends it");
+        f.act(Act::Move { down: true });
+        assert_eq!(f.clone().submit(), None, "off it, ↵ picks nothing");
+        f.act(Act::Toggle);
+        f.act(Act::Move { down: false });
+        assert_eq!(f.submit(), Some(vec![chosen(&[2], None)]), "a pick stands: ↵ adds nothing");
         let mut plain = form(&[(2, false)]);
         assert!(plain.submit().is_some(), "no recommendation: ↵ answers with the cursor's row");
     }
