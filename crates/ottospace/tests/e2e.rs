@@ -3854,6 +3854,7 @@ esac
     assert_eq!((&reply["show"]["text"], &reply["show"]["route"]), (&json!("It said: On it."), &Value::Null), "{reply}");
     let told = std::fs::read_to_string(&given).unwrap();
     assert!(told.contains("<conversation>") && told.contains("agent: On it."), "{told}");
+    println!("POST say (tell it to rebase)\n{shown}\nPOST say (summarize this)\n{reply}");
 
     // A decision the Mac refuses, or none at all: `none`, the words kept, nothing filed.
     let (status, stray) = device.post("say", &json!({"text": "a stray task"})).unwrap();
