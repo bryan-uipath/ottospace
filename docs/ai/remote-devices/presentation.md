@@ -14,63 +14,79 @@ functor app)".
 
 An agent picks how to present by guessing at a Mac with a browser. Asked from a headset, that
 page opens on a Mac nobody is looking at, and the decisions come back as a code to type. The same
-four decisions as a card (plan.md §5: a form, each question with its options) would be one
-glance and four presses on every client, the Mac's ⌘J included.
+four decisions as a question card (`ask.rs`: each question with its options) would be one glance
+and four presses on the headset and in ⌘J alike.
 
 ## Proposal
 
-1. **A device declares what it renders, once, at connect.** After the handshake,
-   `PUT /v1/presentation` (grant `read`): a closed set of values, never free text, as each ends
-   up read by an agent. A value the Mac does not know is dropped.
+1. **A profile per device, the user's setting.** Two closed values, never free text:
 
    | Field | Values | Headset's |
    |---|---|---|
-   | `renders` | `text`, `markdown`, `table`, `form`, `image`, `html` | `text`, `markdown`, `form` |
-   | `width` | `narrow` (one column, short lines), `wide` | `narrow` |
-   | `opens_files` | `true`, `false`: a file the agent opens on the Mac is seen | `false` |
+   | `kind` | `headset`, `phone` | `headset` |
+   | `sees_mac` | `true`, `false`: a file or page opened on the Mac is seen | `false` |
 
-   The Mac's own window is a client too: everything, `wide`, `true`.
+   The device proposes its own in its first message after the pairing handshake, beside its name
+   (plan.md §2, step 3). It takes effect only with the user's Pair, which shows it; the Devices
+   tool (plan.md §8) shows it under the device's grants and lets the user change it. Kept in the
+   sealed file with the device. A device never changes it after pairing: plan.md §4 gives no device
+   a setting. A Mac that predates this ignores the field (plan.md §6: `/v1` grows by adding).
 
-2. **The user's setting wins.** The Devices tool (plan.md §8) shows each device's declared
-   profile under its grants and lets the user change it. Kept in the sealed file with the device.
-   A device cannot widen what the user narrowed.
+2. **The agent is told who reads, when the reader changes.** The core keeps each session's last
+   reader (the Mac, or a device). A turn from another reader than the last reaches the agent with
+   one line ottospace writes from the profile, never from the device's words or its name: e.g.
+   "The user now reads on a headset and cannot see the Mac: open nothing on the Mac; plain text,
+   short lines, no tables." Back at the Mac: "The user is at the Mac again." The profile travels
+   on the action (`RemoteReply`, `RemoteStart`), not on `Origin::Remote`, which keeps its grants
+   alone (plan.md §4). Core decides, with a unit test.
 
-3. **The agent is told whose turn it is.** A turn sent from a device (`/v1/sessions/{id}/reply`,
-   `POST /v1/tasks`) reaches the agent with one line ottospace writes, from the profile, never
-   the device's words: e.g. "The user is reading on a headset: no files opened on the Mac; ask
-   decisions as a question with options; short lines, no wide tables." A turn from the Mac adds
-   nothing. The core picks the line (`Origin::Remote` carries the device), with a unit test.
+3. **Decisions go as question cards, where the runner has them.** A card is drawn natively by the
+   headset (vr-app.md) and in ⌘J: the "mini app" for a decision, with nothing to build per agent.
+   So for a runner whose spec has `structured.asks` (Claude Code's `AskUserQuestion`), the line
+   adds "ask each decision as a question with options, at most 8 questions of 8 options"
+   (`ask::MAX_QUESTIONS`, `MAX_OPTIONS`: past them a card becomes a permission card, which a device
+   answers only with `control`). A runner without (Codex today: `asks: None`) gets "numbered
+   options, one per line, answered by their numbers" instead. Asked by capability, never by name.
 
-4. **Decisions go as forms.** The one presentation every client renders natively is the card:
-   the runner's ask (`AskUserQuestion`, Codex's equivalent) becomes `rank::Card::Ask`. A device
-   draws it as its own panel: the "mini app" for a decision, with nothing new to build per agent.
-   So the line in 3 asks for that, and the skill guide says it for every client: a choice for the
-   user is a question with options, not a code to type.
+4. **A request, not a guarantee.** ottospace cannot stop an agent's `open x.html`; the line asks.
+   What ottospace controls it keeps: nothing of its own (a report, a link) opens on the Mac for a
+   turn a device sent.
 
-5. **A rich result is a file the device may fetch.** An HTML or image the agent made is listed on
-   the session (`artifacts`: kind, title, size) and fetched by a device whose `renders` has that
-   kind, by a read its `read` grant covers. A device without it shows the title and "open on the
-   Mac". Never opened on the Mac for a device's turn.
+## Where it does not reach
+
+- **A session in a terminal** (the user's own `claude` or `codex`): a device answers it with
+  `insert` (plan.md §5). No line is written there: ottospace never adds words to the user's
+  process (CLAUDE.md, "Wherever the conversation happens"). The agent keeps presenting for the
+  Mac.
+- **A card's answer** goes back as the runner's structured answer, with no message to carry the
+  line. Open 2.
 
 ## Why not
 
 | Option | Verdict |
 |---|---|
-| The device sends a free-text hint to the agent | No: text from the network into an agent's prompt. The closed set in 1 is turned into words by ottospace. |
-| ottospace converts the agent's output (HTML to a card) | No: guessing the structure back out of a page. The agent knows the structure; ask it for the form. |
-| A presentation per session, not per turn | No: the user moves between Mac and headset mid-task. The turn's sender decides. |
-| A generated app per answer (a mini app the agent writes) | Later, maybe: code from an agent run on the device. Forms first; see Open 2. |
+| The device sends a free-text hint to the agent | No: text from the network into an agent's prompt. The closed values in 1 are turned into words by ottospace. |
+| The device sets its profile at each connect | No: a device writes no setting (plan.md §4). It proposes once; the user decides. |
+| A list of formats it renders (`markdown`, `html`, `table`) | Not now: vr-app.md draws all text plain, no markup read. A format joins when a client renders it safely. |
+| ottospace converts the agent's output (HTML to a card) | No: guessing the structure back out of a page. The agent knows the structure; ask it for the card. |
+| A line on every turn, or one per session | No: every turn repeats itself; per session misses the user moving between Mac and headset mid-task. On a change of reader only. |
+
+## Later
+
+- **Results a device can open.** An HTML or image the agent made, fetched by a device that renders
+  it. It would reuse routines' reports (`Report::Html`, a fixed file in the run's folder, not a
+  path the agent names), each with an id and a size within the channel's limit (plan.md §3).
+- **Agent-made panels** (a page or code an agent wrote, run on the device): a new trust decision
+  (vr-app.md: text is data, nothing in it obeyed). Not until cards are in use.
 
 ## Open
 
 1. **"Mini functor app"**: what the owner means is unconfirmed. Read here as a small panel made
-   for one kind of answer (a decision, a diff, a progress readout). Recommendation: forms (4) now;
-   a closed set of further panel kinds (`diff`, `progress`) only as a need shows.
-2. **Agent-made panels.** A device that runs a page or code an agent wrote is a new trust
-   decision (vr-app.md: text is data, nothing in it obeyed). Recommendation: not until 4 and 5
-   are in use.
-3. **Where the turn line goes.** As the first line of the user's message (both runners, no new
-   wire) or a runner-specific system note. Recommendation: the message, marked as ottospace's,
-   as the task brief marks captured text.
-4. **The Mac's window as a profile.** Whether a narrow pane (a side drawer) should also say
-   `narrow`. Recommendation: no; a pane resizes, a headset does not.
+   for one kind of answer. Recommendation: question cards (3) now; a closed set of further panel
+   kinds (`diff`, `progress`) only as a need shows.
+2. **The reader of a card's answer.** Claude Code's answer to `AskUserQuestion` is a tool result
+   ottospace writes; the line could follow the answers there. Recommendation: check that the
+   runner passes it on as written; else the line waits for the next turn with a message.
+3. **Where the line goes.** As the first line of the user's message, marked as ottospace's, as
+   the task brief marks captured text (both runners, no new wire), or a runner-specific system
+   note. Recommendation: the message.
