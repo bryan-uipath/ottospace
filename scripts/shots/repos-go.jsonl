@@ -1,0 +1,5 @@
+# A Repos → on a checkout no workspace has: its new workspace, empty, its city; no terminal.
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.2"}
+{"click":"repo-go:{ROOT}/repos/canvas-app"}
+{"shot":"went"}
