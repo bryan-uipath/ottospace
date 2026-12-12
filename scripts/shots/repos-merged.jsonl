@@ -1,6 +1,6 @@
 {"env":{"OTTOSPACE_GH":"{ROOT}/gh"}}
 # A worktree whose pull request merged (canvas-app-4, #120): the merge icon and its number in
-# violet (read with the open list, so drawn with it), beside the open ones' marks; a click opens it. Then its tooltip.
+# violet (read with the open list, so drawn with it), beside the open ones' marks; a click opens it.
 # Twelve tasks of one title: the last, on canvas-app-3, is badged `B12`, three letters in the row's badge.
 {"cmd":"task_new","line":"Bug report"}
 {"cmd":"task_new","line":"Bug report"}
@@ -19,6 +19,3 @@
 {"until":"repos_bar.2.rows.0.pr.look","is":"pending"}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"shot":"marks"}
-{"hover":"repo-pr:{ROOT}/repos/canvas-app-4"}
-{"settle":1500}
-{"shot":"tip"}

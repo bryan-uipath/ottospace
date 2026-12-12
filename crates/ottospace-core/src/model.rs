@@ -23279,6 +23279,43 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_with_no_open_pull_request_shows_and_opens_its_merged_one() {
+        let mut m = Model::default();
+        let mut repos = listed();
+        repos[0].worktrees[0].branch = Some("fix/zoom".into());
+        m.update(Action::SetRepos { repos });
+        let pr = |number: u32, state: &str| crate::prs::Pr {
+            number,
+            state: Some(state.into()),
+            head_ref_name: Some("fix/zoom".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            url: Some(format!("https://github.com/o/app/pull/{number}")),
+            ..Default::default()
+        };
+        let read = |open: Vec<crate::prs::Pr>, own: Vec<crate::prs::Pr>| Action::SetPrs {
+            repo: "/code/app".into(),
+            prs: open,
+            branches: vec![crate::prs::Branch {
+                path: "/code/app-2".into(),
+                name: "fix/zoom".into(),
+                slug: Some("o/app".into()),
+                prs: Some(own),
+                ..Default::default()
+            }],
+        };
+        // Merged, none open: its row's mark, and the user's click opens it.
+        m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
+        let open = Action::PrOpen { path: "/code/app-2".into() };
+        assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
+        // A new one open on the branch: that one is the row's, and none merged.
+        m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2"), None);
+        assert_eq!(m.update(open), [Effect::OpenPr { url: "https://github.com/o/app/pull/9".into() }]);
+    }
+
+    #[test]
     fn a_task_rows_pull_request_takes_the_place_of_its_age() {
         let mut m = Model::default();
         let mut repos = listed();

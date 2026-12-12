@@ -339,8 +339,7 @@ pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
     match candidates[..] {
         [one] => Some(one),
         _ => {
-            let at = |pr: &&&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
-            let at_head: Vec<&&Pr> = candidates.iter().filter(at).collect();
+            let at_head: Vec<&&Pr> = candidates.iter().filter(|pr| at_head(pr, branch)).collect();
             if let [one] = at_head[..] { Some(*one) } else { None }
         }
     }
@@ -360,19 +359,22 @@ pub fn ours(pr: &Pr, branch: &Branch) -> bool {
 pub fn nothing_to_merge(branch: &Branch) -> bool {
     let Some(prs) = &branch.prs else { return false };
     let ours: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
-    let at_head = |pr: &&&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
-    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().filter(|pr| pr.merged()).any(|pr| at_head(&pr)))
+    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
+}
+
+/// Whether `pr`'s head is the checkout's commit.
+fn at_head(pr: &Pr, branch: &Branch) -> bool {
+    branch.oid.is_some() && pr.head_ref_oid == branch.oid
 }
 
 /// A linked worktree's merged pull request, by its branch's own read, while none of its is open:
 /// the one at its commit, else the newest. e.g. #721 merged, the worktree kept: its row says #721 merged.
-pub fn merged(branch: &Branch) -> Option<&Pr> {
+pub(crate) fn merged(branch: &Branch) -> Option<&Pr> {
     let ours: Vec<&Pr> = branch.prs.iter().flatten().filter(|pr| ours(pr, branch)).collect();
-    let at_head = |pr: &&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
     if ours.iter().any(|pr| pr.open()) {
         return None;
     }
-    ours.into_iter().filter(|pr| pr.merged()).max_by_key(|pr| (at_head(pr), pr.number))
+    ours.into_iter().filter(|pr| pr.merged()).max_by_key(|pr| (at_head(pr, branch), pr.number))
 }
 
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,

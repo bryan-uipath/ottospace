@@ -747,8 +747,9 @@ fn badge_text(size: f32) -> f32 {
 
 /// A badge's width: its square, or wider for letters that do not fit it (`B207` at 16 points).
 fn badge_width(mono: &str, size: f32) -> f32 {
-    // A small digit or capital is about 0.62 em; 8 points: the border and a little air.
-    (mono.chars().count() as f32 * badge_text(size) * 0.62 + 8.).max(size).ceil()
+    // A small digit or capital is about 0.62 em; 4 points: the border. Two letters keep the square.
+    let letters = ottospace_core::talk::monogram_letters(mono) as f32;
+    (letters * badge_text(size) * 0.62 + 4.).max(size).ceil()
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
