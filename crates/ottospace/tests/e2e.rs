@@ -3474,7 +3474,10 @@ fn a_remote_device_reads_a_tools_rows_calls() {
     assert_eq!((&group["group"], &group["title"]), (&row["group"], &row["title"]), "{group}");
     assert!(calls.len() as u64 >= row["calls"].as_u64().unwrap(), "{group}");
     let read = &calls[0];
-    assert_eq!((&read["tool"], &read["label"], &read["state"]), (&json!("Read"), &json!("src/auth.rs"), &json!("done")));
+    assert_eq!(
+        (&read["tool"], &read["label"], &read["state"]),
+        (&json!("Read"), &json!("src/auth.rs"), &json!("done"))
+    );
     assert!(calls.iter().any(|c| c["sub"] == true && c["tool"] == "Grep"), "a sub-agent's call: {group}");
     assert!(calls.iter().all(|c| c["output"].is_null() || c["output"].is_string()), "{group}");
     println!("GET {path}\n{group}");
