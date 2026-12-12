@@ -11940,6 +11940,7 @@ impl Model {
         let made = task.made.as_ref().is_some_and(|m| !m.removed && task.dir() == Some(&m.path));
         let glyph = match checkout {
             _ if pr.is_some() => tasks::Glyph::Pr,
+            _ if task.routine.is_some() => tasks::Glyph::Routine,
             Some(path) if self.linked_worktree(path).is_some() => tasks::Glyph::Branch,
             _ if made => tasks::Glyph::Branch,
             _ => tasks::Glyph::Folder,

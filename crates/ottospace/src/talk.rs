@@ -737,7 +737,7 @@ fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Di
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
-/// branch, a folder (`Model::task_where`).
+/// branch, a routine's clock, a folder (`Model::task_where`).
 fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) -> AnyElement {
     use ottospace_core::prs::Look;
     let (path, colour) = match (glyph, look) {
@@ -746,6 +746,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
         (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
         (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
         (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
+        (Glyph::Routine, _) => ("icons/routines.svg", theme::TEXT),
         (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
     };
     svg().path(path).size(px(size * 0.6)).text_color(rgb(colour)).into_any_element()

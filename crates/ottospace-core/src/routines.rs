@@ -795,6 +795,8 @@ mod tests {
         assert!(body.contains("routine `ci`") && body.ends_with("Look at CI."), "{body}");
         let started = effects.iter().any(|e| matches!(e, Effect::StartAgent { task: Subject::Task(id), cwd, .. } if *id == task.id && cwd.as_deref() == Some("/r")));
         assert!(started, "{effects:?}");
+        // Its row's badge is a routine's, not the folder of a task in no repository.
+        assert_eq!(m.task_where(&task).1, crate::tasks::Glyph::Routine);
         // Starting, and then at work: another Run now shows it, files none.
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
