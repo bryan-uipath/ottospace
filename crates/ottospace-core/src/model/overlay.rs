@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(refused(&m, Action::CloseSidebar), Some(crate::sidebar::DOCKED_USERS));
         assert_eq!(refused(&m, Action::ToggleSection { section: Section::Tasks }), Some(crate::sidebar::DOCKED_USERS));
         assert_eq!(refused(&m, Action::ToggleSection { section: Section::Repos }), None);
-        // Its toggle and ← close it; unpinned, a click outside closes it again.
+        // Its toggle closes it; unpinned, a click outside closes it again.
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(refused(&m, Action::FocusList), Some(crate::sidebar::DOCKED_USERS));
         assert_eq!(m.sidebar, None);

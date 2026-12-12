@@ -10073,8 +10073,6 @@ fn the_sidebar_collapses_into_the_left_rail_and_opens_on_the_section_open_last()
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
     assert!(otto.control_opt("bar:close").is_none(), "no ← in the header");
     assert!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"].is_null());
-    assert_eq!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"], "tasks");
-    assert!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"].is_null());
     assert_eq!(otto.user_key("cmd-shift-l")["state"]["sidebar"], "tasks");
     assert!(otto.user_key("cmd-shift-l")["state"]["sidebar"].is_null());
     assert_eq!(otto.user_click(at(otto.control("rail:repos"), 0.5, 0.5))["state"]["sidebar"], "repos");

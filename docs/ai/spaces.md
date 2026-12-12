@@ -468,12 +468,12 @@ should have shortcut keys visible there"; "we should always have the right rail 
   its place: no transcript shown, no open conversation, no new-task box, capture's draft
   or inspector. There is no other closed state: the rail stays. The transcript records on, the
   agents work on, each rail item keeps its dot. Panes widen by the drawer's width less the rail's.
-- **The arrows**, one button for both sides (`slide.rs`), its key in its tooltip only (the owner:
-  small buttons show their shortcut in the tooltip): the drawer's → at the right end of the
-  transcript's header and of a conversation's (the conversation's × was this), "Collapse into the
-  rail · ⌘⇧R"; the sidebar's ← at the right end of its header (its × was this), "Collapse into the
-  rail · ⌘⇧L". Both read as buttons: outlined, filled, brighter under the pointer. Neither rail
-  has an expand button (the owner): a click on any item or cell opens its side on it.
+- **The arrow** (`slide.rs`), its key in its tooltip only (the owner: small buttons show their
+  shortcut in the tooltip): the drawer's → at the right end of the transcript's header and of a
+  conversation's (the conversation's × was this), "Collapse into the rail · ⌘⇧R". It reads as a
+  button: outlined, filled, brighter under the pointer. The sidebar has none (the owner: its rail
+  toggles it), only ⌘⇧L. Neither rail has an expand button (the owner): a click on any item or
+  cell opens its side on it.
 - **A click on what is shown collapses it** (the owner: "how come clicking the transcript button
   doesn't toggle the right rail?"): the left rail's open section's cell closes the bar
   (`ToggleSection`); the drawer's rail item it shows (`rail_shown`) collapses the drawer, as ⌘⇧R

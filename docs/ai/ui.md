@@ -31,7 +31,7 @@ sneak label and its rect in the state), the tooltip and the click.
 | `chip` | an attachment in the new-task box: a meeting, the workspace in front, a folder | an accent for its text, or none; the caller adds its × |
 | `list_row` | a row of a list | `Normal`: a sidebar row, full colour. `Dim`: a row under a heading (a checkout), muted until hover or the keys |
 | `section_heading` | a group's heading in a list | open (▾) or folded (▸), its name and count; a click folds it |
-| `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions, last its collapse arrow (`Button::Icon`) |
+| `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
 | `rail_cell` | a cell of the left or right rail | `Side::Left`/`Right`; `open`: raised in the panel's background with an accent bar on the window's edge and no line toward the panel, joined to it |
 | `tooltip` | text under the pointer | `Hint`: a tooltip. `Drag`: what a dragged pane or tab carries |
 | `notice_line` | a toast card's line | by `notice::Level`: its colours and glyph |
@@ -77,7 +77,7 @@ this system: its keys line and legend stay.
 
 - **One primary button per pane.** It is what the pane is for. Everything else is secondary,
   ghost or icon.
-- **Keys appear in tooltips**, `Collapse into the rail · ⌘⇧L`, never on the control; except in a
+- **Keys appear in tooltips**, `Collapse into the rail · ⌘⇧R`, never on the control; except in a
   dialog, where each key sits on the control it presses as a cap (`ui::dialog::action`), and no
   footer line repeats them.
 - **No explanatory sentences.** Make it clear up front: a label, an icon, a state's look. A

@@ -191,7 +191,7 @@ each; a click types its mark at the cursor (spaced from the words beside it) and
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
 
 The box is beside the rest of the window, not over it, and your pointer works there as without
-it. A click that only changes the bar (a rail icon, the bar's ←, a fold, a row's button) leaves
+it. A click that only changes the bar (a rail icon, a fold, a row's button) leaves
 the box its line, its cursor and the keyboard. A click that takes the keyboard elsewhere (a
 tab, a pane, a repository's terminal, a mark, a workbook, a task's conversation, a name or a
 filter typed in the bar) puts the line aside: it is back when the box next opens empty. So do

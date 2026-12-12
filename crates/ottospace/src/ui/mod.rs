@@ -371,8 +371,7 @@ pub(crate) fn section_heading(
         .child(div().flex_1())
 }
 
-/// A panel's header, as tall as a rail cell: its title in capitals; the caller adds its actions
-/// and, last, its collapse arrow (`Button::Icon`).
+/// A panel's header, as tall as a rail cell: its title in capitals; the caller adds its actions.
 pub(crate) fn panel_header(title: &str) -> Div {
     div()
         .relative()

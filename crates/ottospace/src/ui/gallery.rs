@@ -127,10 +127,11 @@ fn filter_rows() -> Div {
 }
 
 fn header() -> Div {
-    let header = super::panel_header("Tasks")
-        .child(div().flex_1())
-        .child(super::button("gallery-add", Button::Ghost(Face::Icon("icons/plus.svg")), State::Rest))
-        .child(super::button("gallery-collapse", Button::Icon(crate::slide::LEFT), State::Rest));
+    let header = super::panel_header("Tasks").child(div().flex_1()).child(super::button(
+        "gallery-add",
+        Button::Ghost(Face::Icon("icons/plus.svg")),
+        State::Rest,
+    ));
     group("panel header", [div().w(px(260.)).bg(rgb(theme::RAISED)).child(header).into_any_element()])
 }
 
@@ -160,7 +161,7 @@ fn rails() -> Div {
 }
 
 fn tips() -> Div {
-    let tips = [("hint", Tip::Hint, "Collapse into the rail · ⌘⇧L"), ("drag", Tip::Drag, "app-api · cargo test")]
+    let tips = [("hint", Tip::Hint, "Collapse into the rail · ⌘⇧R"), ("drag", Tip::Drag, "app-api · cargo test")]
         .map(|(name, tip, text)| case(name, super::tooltip(text.into(), tip)));
     group("tooltip", tips)
 }
