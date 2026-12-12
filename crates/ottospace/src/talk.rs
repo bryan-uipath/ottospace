@@ -78,10 +78,14 @@ pub struct Drawer {
     pub editor: Option<crate::editor::Editor>,
     /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
     pub texts: crate::chat_select::Texts,
-    /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
+    /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
+    /// The same for the new-task box's page (`chat_page::task_box`).
+    pub task_box: std::cell::RefCell<crate::chat_page::Sent>,
+    /// ⌘N's key as bound, for the box's closed line.
+    pub task_box_key: std::cell::RefCell<String>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -1447,13 +1451,15 @@ impl Workspace {
             "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
-            // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
+            // The transcript as a page (the web build): on, loaded, its rows' counts. No word.
             "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
             }),
             // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
+            // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
+            "task_box_page": self.box_page_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),

@@ -1,4 +1,4 @@
-# The page's working line while a turn streams its thinking (`web_conversation`, the web bundle:
+# The page's working line while a turn streams its thinking (the web bundle:
 # `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a push each 120 ms, the spinner
 # beside it on its own 10 fps. Record it: `--record`. The stand-in `claude` replays its fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
