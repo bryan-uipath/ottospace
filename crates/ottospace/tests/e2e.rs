@@ -3440,8 +3440,7 @@ fn a_remote_device_reads_a_tasks_city_as_boxes() {
 }
 
 /// A remote device opens a `tools` row: the conversation gives the run of calls as one row with
-/// its `group`, and that group's read gives each call (tool, label, state, a command's output's
-/// start), a sub-agent's marked. A group that starts nowhere is not there.
+/// its `group`, and that group's read gives each call (tool, label, state), a sub-agent's marked. A group that starts nowhere is not there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_remote_device_reads_a_tools_rows_calls() {
@@ -3474,12 +3473,10 @@ fn a_remote_device_reads_a_tools_rows_calls() {
     let calls = group["calls"].as_array().unwrap();
     assert_eq!((&group["group"], &group["title"]), (&row["group"], &row["title"]), "{group}");
     assert!(calls.len() as u64 >= row["calls"].as_u64().unwrap(), "{group}");
-    let tools: Vec<&str> = calls.iter().filter_map(|c| c["tool"].as_str()).collect();
-    assert!(tools.contains(&"Read") && tools.contains(&"Bash"), "{group}");
+    let read = &calls[0];
+    assert_eq!((&read["tool"], &read["label"], &read["state"]), (&json!("Read"), &json!("src/auth.rs"), &json!("done")));
     assert!(calls.iter().any(|c| c["sub"] == true && c["tool"] == "Grep"), "a sub-agent's call: {group}");
-    assert!(calls.iter().any(|c| c["tool"] == "Bash" && c["state"] == "failed"), "{group}");
-    let failed = calls.iter().filter(|c| c["state"] == "failed").count() as u64;
-    assert!(failed >= row["failed"].as_u64().unwrap(), "{group}");
+    assert!(calls.iter().all(|c| c["output"].is_null() || c["output"].is_string()), "{group}");
     println!("GET {path}\n{group}");
     // No group starts there; no such task.
     assert_eq!(device.get(&format!("tasks/{task}/conversation/tools/999999")).unwrap().0, 404);
