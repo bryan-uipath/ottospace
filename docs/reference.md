@@ -1522,7 +1522,7 @@ live app window over the bottom-right pane is in front of ottospace's window: wh
 front, each card floats above it in a small panel of its own, which never takes the keyboard; a
 click between two cards goes to the app.
 
-- **Level**: red for an error, amber for a warning (a move that did nothing, a retired setting, a
+- **Level**: red for an error, amber for a warning (a move that did nothing, a
   global key not registered), blue for information, and amber on indigo for a meeting that started
   (`meeting`: it outranks a warning, not an error). A glyph says the level too: `!` in a circle, `▲`,
   `ⓘ`, `◷`. The state says a meeting's notice as `Meeting started`, never its title.
@@ -1552,7 +1552,7 @@ click between two cards goes to the app.
 | `refused` | warning | the sender: why its step did nothing | no: the reply's `notice` |
 | `told` | information | the sender: what its step did | no |
 | `unsaved` | error | the app: a task, mark, workspace or layout not saved | yes |
-| `settings_problem`, `settings_retired`, `settings_restart` | error, warning, information | the app: `settings.json` | yes |
+| `settings_problem`, `settings_restart` | error, information | the app: `settings.json` | yes |
 | `start` | error | the app: found at start | yes |
 | `keys` | warning | the app: a global key not registered | yes |
 | `editor` | information | the app: your editor gave its text back | yes |
@@ -1645,7 +1645,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `windows` | Rules for windows ottospace must leave alone. Each rule selects windows by `app` (the app's name or bundle id), `title`, `identifier` (the app's own name for the window, its `AXIdentifier`: Zoom's main meeting window is `zm.meeting.window.main`; a window without one has empty text: `""` or `*` matches it) and `subrole`; every field given must match, `*` stands for any text, and case does not matter. `"do": "ignore"`: the window never becomes a pane, when its app is hosted or when it opens later, and is never moved. `"do": "manage"` undoes a built-in rule. A new window of a hosted app: `"do": "split"` puts it in a pane of its own even if it is a pop-up (a dialog, a small window; a sheet stays on its window); `"do": "float"` keeps it a free window over its app's pane, as a pop-up, and it never becomes a pane. Without either, a new window floats and is offered in its app's pane ([App panes](#app-panes)): none splits by itself. Your rules come first, but a `split` or `float` rule never moves a window a built-in rule leaves alone (Zoom's share toolbar): only `manage` does. Name an app by its bundle id to be sure. A window is judged once, when it is first seen, on the title it has then; a changed rule applies to windows seen after it | Built in: only standard windows are ever put in a pane, and Zoom's sharing controls, annotation layer and pop-ups are ignored |
 | `wheel_to_apps` | The wheel or trackpad over an app pane you are not in enters it, and the scroll reaches the app. `false`: the wheel there does nothing | `true` |
 | `calendar_ics` | The [meeting timeline](#meeting-timeline)'s calendar feed: an `https://` link (to a host on the internet, not an address or `localhost`) or a file's path (`/…` or `~/…`). Never shown: a private feed's link holds a secret | none: no timeline |
-| `calendar_workday` | The workday the timeline's band spans: `"HH:MM-HH:MM"`, local 24-hour time, the start at least an hour before the end (`"06:00-22:00"`; `24:00` ends the day). `calendar_window_hours`, from before, is retired: the status bar asks to remove it, and the rest applies | `"09:00-17:00"` |
+| `calendar_workday` | The workday the timeline's band spans: `"HH:MM-HH:MM"`, local 24-hour time, the start at least an hour before the end (`"06:00-22:00"`; `24:00` ends the day). `calendar_window_hours`, from before, is retired: the Settings pane's header asks to remove it, and the rest applies | `"09:00-17:00"` |
 | `calendar_refresh_minutes` | How often the feed is read again, at least 1 | `5` |
 | `calendar_notify` | A meeting that starts while you are in no call, or in another call, shows a meeting notice on a toast, a notification and a sound | `true` |
 | `calendar_notify_for` | Which meetings alert: `all`, or only those with a Zoom, Meet or Teams `links` | `all` |
@@ -1657,7 +1657,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
-| `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; a toast asks to remove it | |
+| `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
 
 A mistake in the file (a key that does not exist, a wrong value, a font that is not installed) is
 shown in a toast. That key takes its default and the others still apply. If the file is

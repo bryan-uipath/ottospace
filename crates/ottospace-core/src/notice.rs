@@ -33,7 +33,7 @@ pub enum Level {
 /// | `refused` | warning | the sender: why its step did nothing | no |
 /// | `unsaved` | error | the app | yes |
 /// | `told` | info | the sender: what its step did | no |
-/// | `settings_problem`, `settings_retired`, `settings_restart` | error, warning, info | the app | yes |
+/// | `settings_problem`, `settings_restart` | error, info | the app | yes |
 /// | `start` | error | the app | yes |
 /// | `keys` | warning | the app | yes |
 /// | `editor` | info | the app | yes |
@@ -52,8 +52,6 @@ pub enum Kind {
     Told,
     /// `settings.json` has a problem: the last good settings stay.
     SettingsProblem,
-    /// `settings.json` names a retired key or flag: it applies, the key does nothing.
-    SettingsRetired,
     /// `settings.json` changed a key that applies at the next start.
     SettingsRestart,
     /// Found at start: a config or font problem, a file of marks, workbooks or layout not read.
@@ -72,7 +70,7 @@ impl Kind {
     pub fn level(self) -> Level {
         match self {
             Kind::Failed | Kind::Unsaved | Kind::SettingsProblem | Kind::Start => Level::Error,
-            Kind::Refused | Kind::SettingsRetired | Kind::Keys => Level::Warning,
+            Kind::Refused | Kind::Keys => Level::Warning,
             Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
             Kind::Meeting => Level::Meeting,
         }
@@ -89,7 +87,7 @@ impl Kind {
     /// The one action the bar offers beside the text.
     pub fn offer(self) -> Option<Offer> {
         match self {
-            Kind::SettingsProblem | Kind::SettingsRetired => Some(Offer::OpenSettings),
+            Kind::SettingsProblem => Some(Offer::OpenSettings),
             // Only a meeting with an `https:` link: the shell asks the calendar.
             Kind::Meeting => Some(Offer::Join),
             // Taken only from the user's click: a client's is refused (`WorkbookUndo`).
@@ -103,7 +101,7 @@ impl Kind {
     /// remembers them as dismissed (`Model::notice_hidden`). A meeting is held by the calendar:
     /// its × is `CalendarDismiss`.
     pub fn held(self) -> bool {
-        !matches!(self, Kind::SettingsProblem | Kind::SettingsRetired | Kind::SettingsRestart | Kind::Start)
+        !matches!(self, Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start)
     }
 }
 
@@ -288,7 +286,6 @@ mod tests {
             (Unsaved, Level::Error, None, true),
             (Told, Level::Info, None, true),
             (SettingsProblem, Level::Error, Some(Offer::OpenSettings), false),
-            (SettingsRetired, Level::Warning, Some(Offer::OpenSettings), false),
             (SettingsRestart, Level::Info, None, false),
             (Start, Level::Error, None, false),
             (Keys, Level::Warning, None, true),
@@ -312,7 +309,7 @@ mod tests {
     fn an_answer_shows_to_the_user_alone_and_the_apps_state_to_everyone() {
         use Kind::*;
         use Origin::*;
-        let all = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRetired, SettingsRestart, Start, Keys];
+        let all = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys];
         for kind in all.into_iter().chain([Editor, Meeting, Undo]) {
             let answer = matches!(kind, Refused | Told | Undo);
             assert_eq!(kind.about() == About::Sender, answer, "{kind:?}");

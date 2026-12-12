@@ -1352,19 +1352,7 @@ const MAKERS: &[Make] = &[
     |_| Action::KeysKnown,
     |g| {
         use crate::notice::Kind::*;
-        let kinds = [
-            Failed,
-            Refused,
-            Unsaved,
-            Told,
-            SettingsProblem,
-            SettingsRetired,
-            SettingsRestart,
-            Start,
-            Keys,
-            Meeting,
-            Undo,
-        ];
+        let kinds = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
         let offered = g.m.workbooks.notice().map(|notice| notice.text);
         let said = g.m.settings_line().or(offered).filter(|_| g.rng.coin());
         Action::NoticeDismiss { notice: g.rng.pick(&kinds), text: said.unwrap_or_else(|| g.text()) }

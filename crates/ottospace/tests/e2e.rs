@@ -4046,6 +4046,13 @@ fn open_settings_edits_the_file_and_the_status_bar_says_what_is_wrong_until_it_i
     };
     let reply = otto.wait_for("the setting applied", applied);
     assert_eq!((&reply["notice"], &reply["settings_errors"]), (&Value::Null, &json!(0)));
+    // A retired key: it applies, no toast; the Settings pane's header flags it.
+    std::fs::write(&file, r#"{"tasks_view": "project", "paste_confirm": "never"}"#).unwrap();
+    let flagged =
+        |o: &Otto| Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["settings_warning"].is_string());
+    let reply = otto.wait_for("the retired key flagged", flagged);
+    assert!(reply["settings_warning"].as_str().unwrap().contains("paste_confirm"), "{}", reply["settings_warning"]);
+    assert_eq!((&reply["notice"], &reply["toast"]), (&Value::Null, &Value::Null));
     // A key read only at start: said to need a restart.
     std::fs::write(&file, r#"{"tasks_view": "project", "terminal": {"font_size": 15}}"#).unwrap();
     let restart = |o: &Otto| {

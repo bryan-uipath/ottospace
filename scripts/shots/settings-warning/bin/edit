@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for $VISUAL: shows the settings file and waits.
+printf '\033[7m  stand-in editor · settings.json  \033[0m\n\n'
+cat -n "$1"
+read -r _

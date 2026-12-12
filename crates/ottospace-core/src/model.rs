@@ -13076,8 +13076,8 @@ impl Model {
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
-        use crate::notice::Kind::{SettingsProblem, SettingsRestart, SettingsRetired};
-        let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRetired | SettingsRestart);
+        use crate::notice::Kind::{SettingsProblem, SettingsRestart};
+        let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRestart);
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
@@ -13104,6 +13104,17 @@ impl Model {
     /// What the toast says of `settings.json`: its first problem, or the keys that need a restart.
     pub fn settings_line(&self) -> Option<String> {
         self.settings_file.line()
+    }
+
+    /// A retired key or flag in `settings.json`, on the Settings pane's header alone: nothing is
+    /// wrong, so it needs no toast. e.g. `settings.json: paste_confirm is retired …`.
+    pub fn settings_flag(&self, pane: PaneId) -> Option<String> {
+        (self.settings_pane == Some(pane)).then(|| self.settings_warning()).flatten()
+    }
+
+    /// The retired key or flag `settings.json` names, wherever it shows.
+    pub fn settings_warning(&self) -> Option<String> {
+        self.settings_file.warning()
     }
 
     /// What kind of notice `settings_line` is.
@@ -16293,6 +16304,25 @@ mod tests {
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
         assert_eq!(tab_titles(&m).last(), Some(&"Settings"));
+    }
+
+    #[test]
+    fn a_retired_setting_is_flagged_on_the_settings_pane_never_toasted() {
+        let mut m = Model::default();
+        let retired = r#"{"paste_confirm": "never", "tasks_view": "project"}"#;
+        let effects = m.update(Action::SettingsRead { text: retired.into(), written: false }.sent_by(Origin::System));
+        // It applies, and says nothing on the toast.
+        assert!(matches!(&effects[..], [Effect::ApplySettings { .. }]), "{effects:?}");
+        assert_eq!((m.settings_line(), m.tasks_view), (None, TasksView::Project));
+        // Only the Settings pane's header flags it.
+        assert_eq!(m.settings_flag(1), None);
+        m.update(Action::EditSettings);
+        let pane = m.settings_pane.expect("the Settings pane");
+        assert!(m.settings_flag(pane).is_some_and(|flag| flag.contains("paste_confirm")));
+        assert_eq!(m.settings_flag(pane + 1), None);
+        // Removed: the flag goes.
+        m.update(Action::SettingsRead { text: "{}".into(), written: false }.sent_by(Origin::System));
+        assert_eq!(m.settings_flag(pane), None);
     }
 
     #[test]

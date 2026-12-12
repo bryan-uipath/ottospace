@@ -108,6 +108,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     quit_rows: [],
     confirm_buttons: [],
     settings_errors: 0,
+    settings_warning: null,
     editor: null,
     hosted: {},
     crop: {},

@@ -3313,6 +3313,7 @@ export function snapshot(value: unknown): Snapshot {
     quit_rows: list(rect)(o.quit_rows, "quit_rows"),
     confirm_buttons: list(rect)(o.confirm_buttons, "confirm_buttons"),
     settings_errors: num(o.settings_errors, "settings_errors"),
+    settings_warning: orNull(str)(o.settings_warning, "settings_warning"),
     editor: orNull(editor)(o.editor, "editor"),
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),

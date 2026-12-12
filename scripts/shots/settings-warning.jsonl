@@ -1,0 +1,8 @@
+# A retired key in settings.json: no toast; the Settings pane's header flags it.
+{"env":{"VISUAL":"{ROOT}/bin/edit"}}
+{"settle":1500}
+{"shot":"start"}
+{"cmd":"key","keys":"cmd-,","as":"user"}
+{"cmd":"wait","pattern":"stand-in editor"}
+{"settle":700}
+{"shot":"settings-pane"}

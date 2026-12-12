@@ -5015,6 +5015,8 @@ impl Workspace {
             "confirm_buttons": self.confirm_buttons(),
             // How many problems the last read of `settings.json` found.
             "settings_errors": self.model.settings_errors(),
+            // A retired key or flag it names: flagged on the Settings pane's header, no toast. Null: none.
+            "settings_warning": self.model.settings_warning(),
             // The user's editor on a draft (⌃G): what it edits, never the text. Null: none runs.
             "editor": self.editor_snapshot(),
             // Each hosted window's real frame, in the same global coordinates as `parking`.
@@ -8738,6 +8740,8 @@ impl Workspace {
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
         let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
+        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
@@ -8869,6 +8873,7 @@ impl Workspace {
                     .gap_2()
                     .items_center()
                     .children(clip)
+                    .children(flag)
                     .children(hint)
                     .children(word)
                     .children(edit)
