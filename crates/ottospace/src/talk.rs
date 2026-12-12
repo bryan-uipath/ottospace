@@ -662,7 +662,9 @@ impl Workspace {
     /// A task's badge with its letters (`Model::badges`), its identity colour,
     /// its state's dot. `None`: no such task, or it is dismissed.
     pub(crate) fn task_badge(&self, id: TaskId, size: f32) -> Option<Div> {
-        self.task_badge_of(id, size)
+        let task = self.model.tasks.live(id)?;
+        let mono = self.mono(id)?;
+        Some(badge(&mono, theme::identity(task.colour), task.group().map(theme::task), size))
     }
 
     /// A Repos row's task badge: where it works, as its rail row's (`task_glyph`), with no state's
@@ -718,12 +720,6 @@ impl Workspace {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
         let state = task.group().map(theme::task);
         badge_with(icon, rgb(theme::identity(task.colour)), state, size)
-    }
-
-    fn task_badge_of(&self, id: TaskId, size: f32) -> Option<Div> {
-        let task = self.model.tasks.live(id)?;
-        let mono = self.mono(id)?;
-        Some(badge(&mono, theme::identity(task.colour), task.group().map(theme::task), size))
     }
 }
 
