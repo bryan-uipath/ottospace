@@ -28,7 +28,8 @@ of its own.
 - Over the city (`city_behind`): a conversation pane is see-through at `opacity`, as a terminal
   (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
   windowless pages paint transparent where the page does not); the window's background under it is
-  the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
+  the dim, as under a terminal; the transcript's cards (messages, groups, code) take a faint
+  lift the city shows through, the composer stays raised. GPUI makes the IOSurface's premultiplied colour
   straight before its blend (in the fork's `main`), so glows and text edges keep their
   brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
