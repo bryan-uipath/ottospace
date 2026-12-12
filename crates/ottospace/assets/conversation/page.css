@@ -68,8 +68,11 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say > .copies + .codebox > .ib { top: 24px; }
 .io > .ib { position: absolute; top: -2px; right: 12px; }
 .ib.md::before { content: "MD"; font: 10px var(--mono); letter-spacing: .08em; }
-/* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. Cards stay raised. */
+/* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. */
 body.clear, body.clear .drawer, body.clear .hdr { background: transparent; }
+/* The transcript's cards too, a faint lift: the city shows under them as under the rest. The composer stays raised. */
+body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say code { background: rgba(255,255,255,.04); }
+body.clear .say pre code { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
