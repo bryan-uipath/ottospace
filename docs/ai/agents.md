@@ -12,6 +12,9 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 
 ## Decisions
 
+Planned, not built: only the first step of the stack below has landed. Until then a
+`secretary.md` is an ordinary saved agent, and the summarizer still reads `summarize.model`.
+
 | Question | Decision | Why |
 |---|---|---|
 | File | `~/.ottospace/agents/<name>.md`: YAML frontmatter (`runner`, `model`, later `icon`, `description`), body = instructions. Not a `.yml` | Already read (`ottospace-routines/src/agents.rs`), the same format as routines and ottobot skills. A long prompt reads and diffs better as markdown than as a YAML block scalar |

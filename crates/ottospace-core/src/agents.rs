@@ -114,16 +114,21 @@ impl Saved {
             None => (None, None),
         };
         // An alias no tag names (`haiku`, `claude/opus`): kept for `--model`, not the runner's default.
-        let model = model.or_else(|| runner.and(model_text).and_then(alias));
+        let model = model.or_else(|| alias(runner?, model_text?));
         Saved { name, runner, model, instructions: instructions.trim().to_string() }
     }
 }
 
-/// `model:`'s first candidate's model, if a name and no runner's: `claude/opus@high` → `opus`.
-fn alias(model: &str) -> Option<String> {
+/// `model:`'s first candidate's model for `runner`, if a name and no runner's: `claude/opus@high` →
+/// `opus`. Another runner's (`codex/gpt-6-astra`) or no runner's (`/haiku`) prefix: `None`.
+fn alias(runner: RunnerId, model: &str) -> Option<String> {
     let first = candidate(model)?;
-    let id = first.split_once('/').map_or(first, |(_, id)| id);
-    (is_name(id) && RunnerId::named(id).is_none()).then(|| id.to_string())
+    let id = match first.split_once('/') {
+        Some((prefix, id)) => (prefix == runner.name()).then_some(id)?,
+        None => first,
+    };
+    let a_runner = RunnerId::ALL.iter().any(|runner| runner.name().eq_ignore_ascii_case(id));
+    (is_name(id) && !a_runner).then(|| id.to_string())
 }
 
 /// ottobot's `model:` (and a saved agent's `runner:`) as the agent tag it starts, from its first
@@ -1051,6 +1056,11 @@ mod tests {
         assert_eq!(read(None, Some("claude/opus@high")).1.as_deref(), Some("opus"));
         assert_eq!(read(Some("claude"), Some("claude")).1, None);
         assert_eq!(read(Some("claude"), Some("-p")).1, None);
+        // Another runner's, no runner's, or a runner's name in capitals: dropped, as before.
+        for model in ["codex/gpt-6-astra", "codex/gpt-6-astra | claude/opus", "/haiku", "CODEX", "Claude"] {
+            assert_eq!(read(Some("claude"), Some(model)).1, None, "{model}");
+        }
+        assert_eq!(read(Some("claude"), Some("claude/haiku")).1.as_deref(), Some("haiku"));
         let haiku = [Saved::new("sec".into(), Some("claude"), Some("haiku"), "")];
         let started = launch(Some("sec"), "claude", &Models::default(), &haiku, "x".into()).unwrap();
         let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";

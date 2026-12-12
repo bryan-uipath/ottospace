@@ -6044,6 +6044,7 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         rows.into_iter().find(|row| row["name"] == "bob")
     });
     assert_eq!(row["detail"], "saved agent · codex gpt-6-astra");
+    while otto.user_key("escape")["mode"] == "compose" {}
     // A Claude alias is kept, not the runner's default.
     otto.call(json!({"cmd": "compose", "text": "fix @se"}));
     let row = otto.wait_for("sec's row", |o| {
