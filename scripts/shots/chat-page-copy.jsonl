@@ -1,4 +1,4 @@
-# The page's Copy controls (`web_conversation`, the web bundle): a reply hovered, its Copy and Copy
+# The page's Copy controls (the web bundle): a reply hovered, its Copy and Copy
 # as Markdown over its top right; its code block hovered, the code's Copy; a call opened by the
 # user's click, its output hovered, its Copy. The stand-in `claude` replays chat-page-copy/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}

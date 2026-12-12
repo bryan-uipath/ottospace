@@ -78,7 +78,9 @@ frame goes.
 - `scripts/e2e-repeat N [filter] [--apps]`: N runs with plain `cargo test`, then the tally. No
   nextest needed locally.
 - `reliability.yml`: nightly and by hand, `cargo e2e` and `cargo e2e-apps` five times each on
-  macOS runners, tallied in the summary. The nightly run opens or updates one issue, "Flaky tests".
+  macOS runners, tallied in the summary. The nightly run opens or updates one issue, "Flaky tests";
+  a run by hand writes its body to the summary only. Five `cargo e2e` runs take ~140 min (one 23
+  to 35): the job's limit is 240, the repeat step's 225, so a hang still leaves the runs done tallied.
 
 ## CI's window, and which tests to run
 

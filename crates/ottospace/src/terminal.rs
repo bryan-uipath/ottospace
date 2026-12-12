@@ -553,6 +553,18 @@ impl Terminal {
         let _ = self.input.send(Msg::Input(bytes.into()));
     }
 
+    /// Sends a remote device's bytes, as typed: the user's scroll and the command offered stay as
+    /// they are (the device reads the live grid). A command waiting to be typed is dropped, as
+    /// for the user's keys: it is never typed into the middle of the device's.
+    pub fn write_remote(&self, bytes: Vec<u8>) {
+        self.typed.take();
+        self.touched.set(true);
+        self.shared.stamp(|s| {
+            s.write.get_or_insert_with(Instant::now);
+        });
+        let _ = self.input.send(Msg::Input(bytes.into()));
+    }
+
     /// Moves the view through the scrollback.
     pub fn scroll(&self, scroll: Scroll) {
         let mut term = self.term.lock();
@@ -935,6 +947,19 @@ impl Terminal {
         *self.shared.stamps.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// How much output it has taken: moves when its screen may have.
+    pub fn output_seq(&self) -> u64 {
+        self.shared.seq.load(Acquire)
+    }
+
+    /// The live screen as a remote device draws it (`remote`), whatever the user scrolled back to:
+    /// its size, its cursor, and each row as runs of text in a few tones (`remote::tone`), bold
+    /// and inverse, blanks at its end left out. A row that hides a live pass is its hidden text
+    /// (`lines`), plain. A wide character is one character over two columns.
+    pub fn remote_screen(&self) -> serde_json::Value {
+        remote_screen_of(&self.term.lock())
+    }
+
     /// Spans with a style, for a test run's state: `{"row":0,"text":"dim","fg":..}`.
     /// A row that hides a live pass (`lines`) gives none: its spans would hold the digits.
     pub fn styled(&self) -> Vec<serde_json::Value> {
@@ -1086,13 +1111,85 @@ fn searched<T>(term: &Term<T>, top: Line, bottom: Line) -> (Line, Line) {
 
 /// `Terminal::lines`: the rows on show, a live pass hidden in the rows around them too.
 fn lines_of<T>(term: &Term<T>) -> Vec<String> {
-    let offset = term.grid().display_offset() as i32;
+    shown_lines(term, term.grid().display_offset())
+}
+
+/// `lines_of` scrolled `offset` rows back: 0 is the live screen.
+fn shown_lines<T>(term: &Term<T>, offset: usize) -> Vec<String> {
+    let offset = offset as i32;
     let top = Line(-offset);
     let bottom = Line(term.screen_lines() as i32 - 1 - offset);
     let (from, to) = searched(term, top, bottom);
     let rows = cut_history(term, from, rows_of(term, from, to)).into_iter().map(|(row, _)| row).collect();
     let shown = crate::pass::hide_rows(rows).into_iter().skip((top.0 - from.0) as usize).take(term.screen_lines());
     shown.map(|row| row.trim_end().to_string()).collect()
+}
+
+/// `Terminal::remote_screen`.
+fn remote_screen_of<T>(term: &Term<T>) -> serde_json::Value {
+    use ottospace_core::model::remote::tone;
+    let (rows, cols) = (term.screen_lines(), term.columns());
+    let hidden = shown_lines(term, 0);
+    let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+    let row = |n: usize| {
+        let row = &term.grid()[Line(n as i32)];
+        let cells = (0..cols).map(|col| &row[Column(col)]).filter(|cell| !cell.flags.intersects(spacer));
+        // Runs of (text, tone, bold, inverse).
+        let mut runs: Vec<(String, &'static str, bool, bool)> = Vec::new();
+        for cell in cells {
+            let fg = match tone(colour(cell.fg)) {
+                "default" if cell.flags.contains(Flags::DIM) => "dim",
+                fg => fg,
+            };
+            let style = (fg, cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::INVERSE));
+            let blank = cell.c == '\t' || cell.flags.contains(Flags::HIDDEN);
+            let mut text = String::from(if blank { ' ' } else { cell.c });
+            text.extend(cell.zerowidth().filter(|_| !blank).into_iter().flatten());
+            match runs.last_mut() {
+                Some(run) if (run.1, run.2, run.3) == style => run.0.push_str(&text),
+                _ => runs.push((text, style.0, style.1, style.2)),
+            }
+        }
+        let text: String = runs.iter().map(|run| run.0.as_str()).collect();
+        let shown = hidden.get(n).map_or("", String::as_str);
+        if text.trim_end() != shown {
+            return serde_json::json!([{ "text": shown }]);
+        }
+        // Blanks at the end are left out (a blank row is `[]`), but not inverse ones: they show.
+        while let Some(run) = runs.last_mut().filter(|run| !run.3) {
+            run.0.truncate(run.0.trim_end().len());
+            if !run.0.is_empty() {
+                break;
+            }
+            runs.pop();
+        }
+        let run = |(text, fg, bold, inverse): (String, &str, bool, bool)| {
+            let mut run = serde_json::json!({ "text": text });
+            if fg != "default" {
+                run["fg"] = fg.into();
+            }
+            if bold {
+                run["bold"] = true.into();
+            }
+            if inverse {
+                run["inverse"] = true.into();
+            }
+            run
+        };
+        serde_json::Value::Array(runs.into_iter().map(run).collect())
+    };
+    let cursor = term.grid().cursor.point;
+    serde_json::json!({
+        "cols": cols,
+        "rows": rows,
+        "cursor": {
+            "row": cursor.line.0.max(0),
+            "col": cursor.column.0,
+            "visible": term.mode().contains(TermMode::SHOW_CURSOR),
+        },
+        "alt_screen": term.mode().contains(TermMode::ALT_SCREEN),
+        "lines": (0..rows).map(row).collect::<Vec<_>>(),
+    })
 }
 
 /// `Terminal::text`, a live pass hidden also in the rows above the screen's top.
@@ -1574,6 +1671,31 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    #[test]
+    fn a_remote_screen_is_the_live_grid_in_few_tones() {
+        let mut term = term(10, 3, "\x1b[1;31mERR\x1b[0m ok\r\n\x1b[2mdim\x1b[7mrev");
+        let screen = remote_screen_of(&term);
+        assert_eq!((screen["cols"].as_u64(), screen["rows"].as_u64()), (Some(10), Some(3)));
+        let row = serde_json::json!([{ "text": "ERR", "fg": "red", "bold": true }, { "text": " ok" }]);
+        assert_eq!(screen["lines"][0], row);
+        let dim = serde_json::json!({ "text": "dim", "fg": "dim" });
+        let rev = serde_json::json!({ "text": "rev", "fg": "dim", "inverse": true });
+        assert_eq!(screen["lines"][1][0], dim);
+        assert_eq!(screen["lines"][1][1], rev);
+        assert_eq!(screen["cursor"], serde_json::json!({ "row": 1, "col": 6, "visible": true }));
+        // Scrolled back by the user, the device still sees the live screen.
+        print(&mut term, "\x1b[0m\r\na\r\nb\r\nc");
+        term.scroll_display(GridScroll::Delta(2));
+        let live = remote_screen_of(&term);
+        assert_eq!((&live["lines"][1][0]["text"], &live["lines"][2][0]["text"]), (&"b".into(), &"c".into()));
+        assert_eq!(remote_screen_of(&self::term(4, 2, "x"))["lines"][1], serde_json::json!([]), "a blank row");
+        // A live pass reads as `lines` reads it.
+        let dir = crate::pass::minted_dir("remote-screen");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let shown = remote_screen_of(&super::tests::term(40, 2, &format!("PASS={}", live.pass().hex())));
+        assert_eq!(shown["lines"][0], serde_json::json!([{ "text": "PASS=[hidden]" }]));
     }
 
     fn at(row: usize, col: usize) -> CellPoint {
