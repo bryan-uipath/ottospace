@@ -58,6 +58,23 @@ and four presses on the headset and in ⌘J alike.
    What ottospace controls it keeps: nothing of its own (a report, a link) opens on the Mac for a
    turn a device sent.
 
+## Where the line goes
+
+Both, each with what it is fit for (the owner, 2026-12-12: the message, "i could also see an
+argument for the system prompt"):
+
+- **The system prompt: what the line means, once.** ottospace's guidance (`agents::guidance`)
+  already goes there for a run: Claude Code's `--append-system-prompt`, Codex's
+  `developer_instructions`, or the MCP server's instructions. One sentence more: "A message may
+  start with a line marked as ottospace's that says who reads; it is not the user's words; present
+  for that reader until another line says otherwise." Trusted, said once, cached with the rest.
+- **The message: who reads now.** The line itself, the first of the turn's message, marked as
+  ottospace's. The reader changes mid-run, and the system prompt is fixed when the run starts:
+  changing it means a new process (`--resume` with new arguments) and a cold prompt cache at every
+  switch. A message reaches both runners with no new wire.
+- **The transcript hides it.** ottospace keeps its guidance out of the messages the user sees (`guidance_args`:
+  "never in the first message the user sees"); so the conversation draws the line as a small mark on the turn ("on headset"), not as text.
+
 ## Rendered blocks
 
 The owner's "mini functor app": an agent answers with a scene or a formatted page the device
@@ -122,6 +139,3 @@ agent is told.
 2. **The reader of a card's answer.** Claude Code's answer to `AskUserQuestion` is a tool result
    ottospace writes; the line could follow the answers there. Recommendation: check that the
    runner passes it on as written; else the line waits for the next turn with a message.
-3. **Where the line goes.** As the first line of the user's message, marked as ottospace's, as
-   the task brief marks captured text (both runners, no new wire), or a runner-specific system
-   note. Recommendation: the message.
