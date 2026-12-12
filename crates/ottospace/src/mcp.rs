@@ -2,8 +2,8 @@
 //! started for a task. Only a client of the control socket: each tool call is one request line,
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
-//! possible. Read-only tools but the web pane's acts, on agent mode's terms: no `type` to a
-//! terminal, no keys to ottospace, nothing that closes.
+//! possible. Read-only tools but the web pane's acts, on agent mode's terms, and `open_file`, a
+//! pane beside the user's: no `type` to a terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -27,7 +27,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "a pane id from `workspace`", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "a node's `ref` from `app_read`", true);
 
-const TOOLS: [Tool; 15] = [
+const TOOLS: [Tool; 16] = [
     Tool {
         name: "workspace",
         about: "Your task's workspace: its tabs, what each pane holds (an app's name and window title, a \
@@ -87,6 +87,12 @@ const TOOLS: [Tool; 15] = [
         about: "Send the page to an address.",
         cmd: Some("web_go"),
         args: &[PANE, ("url", "string", "http or https", true)],
+    },
+    Tool {
+        name: "open_file",
+        about: "Shows the user a file beside them, the keyboard theirs: HTML as a page, markdown drawn, code.",
+        cmd: Some("open_file"),
+        args: &[("path", "string", "absolute", true)],
     },
     Tool {
         name: "capture",
@@ -246,8 +252,8 @@ fn tools() -> Vec<Value> {
             "name": tool.name,
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-            // A proposal writes nothing, but it is no read: a card for the user.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| cmd == "settings_propose" || cmd.starts_with("web_")) },
+            // A proposal or a pane opened writes nothing, but it is no read: the user sees it.
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file") || cmd.starts_with("web_")) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -567,6 +573,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 6200, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 6500, "{} bytes of tool definitions", compact.len());
     }
 }

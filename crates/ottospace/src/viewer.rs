@@ -374,6 +374,12 @@ pub fn open_refusal(path: &str) -> Option<String> {
     }
 }
 
+/// An HTML file, by its extension: `open_file` draws it as a page where pages are drawn.
+pub(crate) fn is_html(path: &str) -> bool {
+    let ext = Path::new(path).extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
+}
+
 /// The file name a viewer's header shows, and the folder its links are judged in.
 pub fn name_and_dir(path: &str) -> (String, String) {
     let name = path.rsplit('/').next().unwrap_or(path).to_string();

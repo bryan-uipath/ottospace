@@ -1232,6 +1232,11 @@ A ⌘-click opens only markdown, code and text files there; any other file does 
 before. A terminal's ⌘-clicks reuse the one viewer they opened beside it, and the keyboard stays
 in the terminal.
 
+An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
+it as a page right of the focused pane instead, as a routine's report is drawn: its own file,
+`data:`, and `https:` images, fonts, stylesheets and media from public hosts, nothing else. The
+keyboard stays where it was; one open already stays.
+
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.
 - It reloads when the file changes on disk (looked at twice a second, read once the change has

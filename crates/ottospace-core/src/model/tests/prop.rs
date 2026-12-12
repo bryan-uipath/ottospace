@@ -1942,6 +1942,7 @@ const MAKERS: &[Make] = &[
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
+    |g| Action::OpenPage { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
