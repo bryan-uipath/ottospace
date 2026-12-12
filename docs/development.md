@@ -157,7 +157,9 @@ pictures with the `pr-image-upload` skill, never commit them.
   `record_start`/`record_stop` requests (AGENTS.md, "Tests"): a frame per change, timed by the
   app, resampled to a steady 30 fps MP4 and a 15 fps GIF. A debug build draws motion at about
   20 frames a second. While it records, `screencapture -l` sees only the sliver, so a shot then
-  comes from the recording's last frame, at one pixel a point.
+  comes from the recording's last frame, at one pixel a point. A `measure` step adds each frame's
+  brightness in a rect and its change from the frame before (`<scenario>.frames.tsv`), and says the
+  jumps and one-frame flashes: `scripts/shot city-first --record` measures a city's first show.
 - **Compare.** `--compare <ref>` builds the ref in a temporary worktree with its own target
   folder (a clone of this one's), runs the same scenarios with the same fixtures on both, and
   writes one labelled side-by-side per shot. A scenario that fails on the base (its view did not
@@ -188,6 +190,7 @@ folder), `{REPO}` (the checkout), `{NOW+3600}` (an ICS time from now) and `{TODA
 | `{"until":"drawer.native.chats.1.transcript.cards","len":1}` | waits on the state (`"is"`, `"len"`, or there at all) |
 | `{"settle":500}`, `{"sleep_ms":700}` | waits |
 | `{"record":"start"}`, `{"record":"stop"}` | what `--record` covers (default: all of it) |
+| `{"measure":"city.bounds"}` | with `--record`: each frame's brightness in that rect of the state, its jumps and flashes |
 | `{"write":"home/settings.json","text":"{}"}` | a file in the instance's own folder, as an editor saves it |
 | `{"env":{..}}` | first line only: more environment for the instance |
 | `{"controls":true}`, `{"print":"repos_bar"}` | prints the named controls, or a part of the state, while writing one |
