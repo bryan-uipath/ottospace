@@ -9640,6 +9640,7 @@ Open the conversation (⌘⇧R)"
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
+        let held = !header || typed || self.model.agent_chip().is_some();
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
@@ -9673,13 +9674,14 @@ Open the conversation (⌘⇧R)"
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
-                    // The window is not moved from here: a press on a space is the space's.
+                    // The window is not moved from here: a press on a space is the space's. The
+                    // header's title moves it, unless its click reopens the conversation or a name is typed.
                     .child(
                         canvas(
-                            |b, _, _| {
+                            move |b, _, _| {
                                 let (o, s) = (b.origin, b.size);
                                 let rect = [o.x, o.y, s.width, s.height].map(|v| f64::from(f32::from(v)));
-                                ottospace_mac::window::set_held_titlebar(rect);
+                                ottospace_mac::window::set_held_titlebar(if held { rect } else { [0.; 4] });
                             },
                             |_, _, _, _| {},
                         )
