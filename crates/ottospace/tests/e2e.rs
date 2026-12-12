@@ -3870,6 +3870,68 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// With `say_warm` on, one router answers say after say (a stand-in, `OTTOSPACE_SAY_WARM`: its pid
+/// and its count in each answer); one that ends is started again, and with none to start a say
+/// goes to a router of its own (`OTTOSPACE_SAY`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_says_to_a_router_kept_between_says() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("remote-say-warm", &[], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true, "say_warm": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // The kept router's stand-in: a line in, a result's line out; "end it" ends it after its answer.
+    let (kept, cold) = (root.join("kept"), root.join("cold"));
+    let script = r#"#!/bin/sh
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  printf '{"type":"system","subtype":"init"}\n'
+  printf '{"type":"result","is_error":false,"result":"{\\"do\\":\\"none\\",\\"why\\":\\"kept %s say %s\\"}"}\n' "$$" "$n"
+  case "$line" in *'end it'*) exit 0 ;; esac
+done
+"#;
+    std::fs::write(&kept, script).unwrap();
+    std::fs::write(&cold, "#!/bin/sh\ncat >/dev/null; echo '{\"do\":\"none\",\"why\":\"cold\"}'\n").unwrap();
+    for file in [&kept, &cold] {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.push(("OTTOSPACE_SAY_WARM".into(), kept.to_str().unwrap().into()));
+    env.push(("OTTOSPACE_SAY".into(), cold.to_str().unwrap().into()));
+    let otto = launch_env("remote-say-warm", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+    let say = |words: &str| {
+        let (status, body) = device.post("say", &json!({"text": words})).unwrap();
+        assert_eq!(status, 200, "{body}");
+        println!("POST say {words:?} -> {}", body["decision"]);
+        body["decision"]["why"].as_str().unwrap_or_default().to_string()
+    };
+    // One process, say after say.
+    let (first, second) = (say("one"), say("two"));
+    let pid = first.split(' ').nth(1).unwrap_or_default().to_string();
+    assert_eq!((first, second), (format!("kept {pid} say 1"), format!("kept {pid} say 2")));
+    // It ends: the next say is another's first.
+    assert_eq!(say("end it"), format!("kept {pid} say 3"));
+    let again = say("three");
+    assert!(again.ends_with(" say 1") && again != format!("kept {pid} say 1"), "{again}");
+    drop(otto);
+
+    // No kept router to start: a say goes to one started for it.
+    env.retain(|(name, _)| name != "OTTOSPACE_SAY_WARM");
+    let otto = launch_env("remote-say-warm", &env);
+    listening(&otto, &device);
+    assert_eq!(say("four"), "cold");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Remote devices see who is at work (`GET agents`): a task's agent, its turn over, waits for the
 /// user; a `claude` in a terminal of the user's own (a made-up session file) works, no task's.
 #[test]
