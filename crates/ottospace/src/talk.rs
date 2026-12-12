@@ -662,12 +662,15 @@ impl Workspace {
     /// A task's badge with its letters (`Model::badges`), its identity colour,
     /// its state's dot. `None`: no such task, or it is dismissed.
     pub(crate) fn task_badge(&self, id: TaskId, size: f32) -> Option<Div> {
-        self.task_badge_of(id, size, true)
+        self.task_badge_of(id, size)
     }
 
-    /// As `task_badge`, with no state's dot: where another mark says the state.
+    /// A Repos row's task badge: where it works, as its rail row's (`task_glyph`), with no state's
+    /// dot: the row's own dot says the state.
     pub(crate) fn task_badge_plain(&self, id: TaskId, size: f32) -> Option<Div> {
-        self.task_badge_of(id, size, false)
+        let task = self.model.tasks.live(id)?;
+        let (pr, glyph) = self.model.task_where(task);
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), rgb(theme::identity(task.colour)), None, size))
     }
 
     /// A task's badge on the top row, its state in its border (`Model::task_activity`, at least
@@ -717,15 +720,15 @@ impl Workspace {
         badge_with(icon, rgb(theme::identity(task.colour)), state, size)
     }
 
-    fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {
+    fn task_badge_of(&self, id: TaskId, size: f32) -> Option<Div> {
         let task = self.model.tasks.live(id)?;
         let mono = self.mono(id)?;
-        Some(badge(&mono, theme::identity(task.colour), task.group().filter(|_| state).map(theme::task), size))
+        Some(badge(&mono, theme::identity(task.colour), task.group().map(theme::task), size))
     }
 }
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
-/// its corner. A task's look in the drawer; the top row and its row draw where it works (`where_icon`).
+/// its corner. A task's look in the drawer; the top row, its row and Repos draw where it works (`where_icon`).
 pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }

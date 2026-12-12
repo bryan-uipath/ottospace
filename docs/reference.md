@@ -409,7 +409,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    Claude Code task whose agent moves into another worktree of its repository (one it made; never
    a sub-agent's `.claude/worktrees/agent-*`) works there from then on, and so does its
    workspace's default when it is the workspace's one task. A
-   row a task works in carries its badge until it is done (Terminal, on hover, opens a terminal anyway).
+   row a task works in carries its badge (where it works, as its Tasks row's) until it is done (Terminal, on hover, opens a terminal anyway).
    See `docs/ai/spaces.md`. A
    repository's + (on its name, under the pointer) asks for a branch: a local one is checked out, one only a remote has is
    tracked, a new name is made from the repository's HEAD, in `<worktrees_dir>/<repo>/<branch>`; the
