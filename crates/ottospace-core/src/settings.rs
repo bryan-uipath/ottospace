@@ -664,6 +664,9 @@ impl Watch {
         // At start what is right applies, as `Settings::read` says: that is what was applied.
         let started = self.started.get_or_insert_with(|| settings.clone());
         self.problems = problems;
+        // Each read's, a wrong one's too: the header never flags a key already removed.
+        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
+            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         if !self.problems.is_empty() {
             return None;
         }
@@ -671,8 +674,6 @@ impl Watch {
             started.repos.clone_from(&settings.repos);
         }
         self.restart = restart_keys(started, &settings);
-        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
-            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         Some(settings)
     }
 
@@ -685,31 +686,27 @@ impl Watch {
         self.problems.len()
     }
 
-    /// What kind of notice `line` is: a problem; a restart to ask for; else a retired key or
-    /// flag (nothing is wrong, the file applies).
+    /// What kind of notice `line` is: a problem, else a restart to ask for.
     pub fn kind(&self) -> Kind {
-        match (self.problems.is_empty(), self.restart.is_empty()) {
-            (false, _) => Kind::SettingsProblem,
-            (true, false) => Kind::SettingsRestart,
-            (true, true) => Kind::SettingsRetired,
-        }
+        if self.problems.is_empty() { Kind::SettingsRestart } else { Kind::SettingsProblem }
     }
 
-    /// The status bar's line: the first problem and how many more, else the keys that need a
+    /// The toast's line: the first problem and how many more, else the keys that need a
     /// restart. `None`: nothing to say.
     pub fn line(&self) -> Option<String> {
         let more = self.problems.len().saturating_sub(1);
         match self.problems.first() {
             Some(first) if more > 0 => Some(format!("{first} (+{more} more)")),
             Some(first) => Some(first.clone()),
-            None if !self.restart.is_empty() => {
-                Some(format!("settings.json: restart to apply {}", self.restart.join(", ")))
-            }
-            None => self
-                .retired
-                .map(String::from)
-                .or_else(|| self.flags_retired.first().map(|why| format!("settings.json: features: {why}"))),
+            None => (!self.restart.is_empty())
+                .then(|| format!("settings.json: restart to apply {}", self.restart.join(", "))),
         }
+    }
+
+    /// A retired key or flag: nothing is wrong, the file applies. No toast: the Settings pane flags it.
+    pub fn warning(&self) -> Option<String> {
+        let flag = || self.flags_retired.first().map(|why| format!("settings.json: features: {why}"));
+        self.retired.map(String::from).or_else(flag)
     }
 }
 
@@ -1386,12 +1383,15 @@ mod tests {
             let wrong = read(&format!(r#"{{"calendar_workday": "{bad}"}}"#)).1;
             assert!(wrong.len() == 1 && wrong[0].contains("\"HH:MM-HH:MM\""), "{bad}: {wrong:?}");
         }
-        // Retired: read, so the rest of the file applies; the status bar says to remove it.
+        // Retired: read, so the rest of the file applies; a warning, not a toast.
         let mut watch = Watch::default();
         assert!(watch.read(r#"{"calendar_window_hours": 8, "tasks_view": "project"}"#, false).is_some());
-        assert_eq!((watch.errors(), watch.line().as_deref(), watch.kind()), (0, Some(RETIRED), Kind::SettingsRetired));
+        assert_eq!((watch.errors(), watch.line(), watch.warning().as_deref()), (0, None, Some(RETIRED)));
         assert!(watch.read(r#"{"paste_confirm": "never", "tasks_view": "project"}"#, false).is_some());
-        assert_eq!(watch.line().as_deref(), Some(RETIRED_PASTE));
+        assert_eq!(watch.warning().as_deref(), Some(RETIRED_PASTE));
+        // Removed in a save that is wrong elsewhere: the warning goes, the problem stays.
+        assert_eq!(watch.read(r#"{"tasks_view": "bogus"}"#, false), None);
+        assert_eq!((watch.errors(), watch.warning()), (1, None));
         assert_eq!(read(r#"{"calendar_refresh_minutes": 0}"#).1.len(), 1);
         assert_eq!(read(r#"{"calendar_notify": false}"#).0.calendar_notify, Some(false));
         assert_eq!(read(r#"{"calendar_notify_for": "links"}"#).0.calendar_notify_for, Some(NotifyFor::Links));
