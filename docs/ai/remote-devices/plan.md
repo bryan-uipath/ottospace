@@ -1,6 +1,8 @@
 # Remote devices: a headset on the home network (design note, 2026-12-07)
 
-Status: proposed. Nothing built. Slice 0's checks decide whether it is built as written.
+Status: proposed. Nothing of the design below is built. A smaller dev transport is, behind the
+`remote` flag: [Dev transport (2026-12-10)](#dev-transport-2026-12-10), which overrides the
+sections it names until the design below replaces it.
 Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
@@ -518,3 +520,314 @@ Open:
    device showing the command; until then words go in as said.
 4. **A headset that cannot scan a QR code** (§2). Proposed: design it only if slice 0 finds the
    Quest app cannot read its camera.
+
+## Dev transport (2026-12-10)
+
+What is built, so the headset's app can be written now. The owner, 2026-12-10: no
+encrypted channel in the device's app; the network is the safety, the owner's own Wi-Fi now and
+a tailnet later. The device's runtime speaks plain `http` and HTTP/1.1, with no TLS and no
+custom headers.
+
+**Decided.**
+
+- **A bearer token in the path**: `http://<mac>:7878/v1/<token>/tasks`. 32 random bytes as hex,
+  made once in `~/.ottospace/remote/token` (folder 0700, file 0600); `ottospace remote` prints it
+  and the URLs. A wrong token is `404`, as a path not in the table; it is compared in constant
+  time. Nothing logs a request's path; the event log has the listener's address count and port.
+- **Off by default**: the Experimental `remote` flag. On, it opens the listener; off, it closes
+  it. (Other flags only hide; this one also listens.)
+- **Where**: 127.0.0.1, and the IPv4 addresses of the interfaces `remote.interfaces` names
+  (`["en0"]` Wi-Fi, `["utun4"]` a tailnet), on `remote.port` (7878). Read again every 5 s: a new
+  address is bound, a gone one closed with every connection it accepted, the rest left as they
+  are (their sockets, the epoch); one that did not bind is tried again at the next read, loopback
+  kept. A VPN or tailnet interface is allowed, where §1 refuses it.
+- **The token** is made once: the first file linked in place wins (the app and `ottospace remote`
+  at once), and a valid one is never replaced. No reply and no pushed message holds it, nor any
+  live task pass (`pass::hide`, as the control socket's): a pass an agent quotes, a tab's title,
+  the Mac's draft, a screen, each read `[hidden]`.
+- **Grants**: `read`, `answer` (a card, or a message to a task's agent) and `start` (a new
+  task, its agent started), always; `control` (type into a task's terminal) only with
+  `remote.control: true`, default false, where §4 has it on. Telling an agent that asks nothing
+  (`bypassPermissions`, started so or switched to it, or an armed routine's run that asks for it)
+  is as strong as a shell: a message to one, or a start of one, needs `control` too (`403`), and
+  a message queued without `control` is not sent by itself once its agent has come to ask
+  nothing: the queue waits for the user's ↵. Claude's `auto` and `acceptEdits` still ask for
+  commands: `answer` is enough. A device's action is
+  `Origin::Remote(grants)`; the core refuses any other action from it, and the remote actions
+  from anyone else (`model::remote`, the property test).
+- **Polling or a socket.** The device reads snapshots over HTTP, then either long-polls
+  `changes` or holds the WebSocket. Both say which topics changed; it reads those again.
+- **Talking to tasks** (2026-12-10, for the headset's voice): a message to a task's agent is what
+  ↵ in its composer does, the composer on the Mac untouched: sent now if the agent is idle,
+  queued while a turn runs or a card waits, and queued for the start of one that does not run
+  (which it is then; a new session's own first turn goes first). It waits in the task's queue,
+  not the Mac's composer, so a start that fails leaves it there. An agent that is stopping
+  refuses it (`409`): nothing restarts one for a device. A new task is what the new-task box's ↵ does: the line read for its tags, a long
+  first line cut into the title and asked whole, the agent started. Neither changes what the
+  Mac shows: no drawer, space, tab or focus; and neither makes a worktree (only the user's ↵ does).
+  Nor does an answer: one to the card on show in Decisions, its last too, leaves Decisions on show
+  until the person's next step. Typing into a terminal leaves its scroll position and the command
+  a workspace offered there alone.
+- **Speech** on the Mac: a device sends a clip (WAV, 16 kHz mono 16-bit, a minute at most) and
+  the Mac hears it with Apple's on-device recogniser, the one dictation uses (§7's engine), then
+  sends the words as a message or files them as a task. One clip at a time: another while one is
+  heard is `503` at once, holding no connection. The sound is kept in
+  memory only for the request and dropped; neither it nor the words are logged. A 4.8 s spoken
+  clip takes about 0.25 s, 29 s about 0.6 s (an M3, the model in).
+
+**Deferred**: Noise (§3), pairing and per-device keys (§2), the Keystore, trusted networks and
+`IP_BOUND_IF` (§1), the Devices tool and its status-bar line (§8), streamed speech and its
+volatile words (§7: a whole clip here), a clip over the socket, a `repo` for a spoken new task, a
+new task in a new worktree, the `speak` grant (a clip needs `answer` or `start`), replies at a
+turn, sessions, filed decisions, `op` ids for retries, bracketed `insert` and the
+closed key list (§6: `input` here writes the text as typed keys), limits per device.
+
+**Accepted risk.** Anyone on the same Wi-Fi reads every request and reply, the token included,
+and can replay it: with `control` on, that is a shell as the user. `start` and `answer` are on
+always: a device with the token starts agents and tells them what to do, which with their tools is
+close to that shell too; and a clip's sound crosses the Wi-Fi unencrypted, readable by anyone on
+it. For the owner's own network only. The route to encryption is **Tailscale**: name the tailnet's interface and turn the Wi-Fi's
+off; WireGuard carries everything, and only the owner's tailnet devices reach the port.
+
+**Changed rules**, for the dev transport only:
+
+- §1's "Wi-Fi only, trusted networks, VPN refused": any interface the user names.
+- Rule 4 ("no bearer token crosses the network") and rule 5 (encryption): not held. See the risk.
+- Rule 7 and §5's "never a web pane's URL": a web tab gives its URL with the query and fragment
+  cut (`https://example.com/a?token=1#x` is `https://example.com/a`; `user:pass@` cut too); its
+  title is made from that URL's host alone (`https://me:pw@host/a?x#y` is `host`), never the tab's.
+- A card's id is its task's: `POST cards/<task>/answer` names the ticket and the run of the agent
+  that asked it (`run`: tickets start again in each run) in its body.
+- §5's Session: `GET agents` lists a session no task has (`task` null), with its runner's
+  `session` id, never its title. Its `file` is a label (the path's last two parts), as the city
+  names a building: the model holds no more.
+- Rule 8 and §7's "the words go back to the device; nothing is sent by sound": `POST voice` hears
+  the clip and sends its words in one request (the device's own send). The words come back in the
+  reply, then are in the conversation as any message is; still never logged.
+- A task's composer text on the Mac and its queued messages, which the state gives only as
+  counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
+- Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
+  line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
+- A task's summarized name, needs line and brief, which the state gives only as whether they
+  show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
+  summarizer.
+- A task's changed files' paths and a changed file's lines leave the Mac (`GET tasks/<id>/changes`,
+  `.../changes/file`): one read of one task, or of one file the list names; never on the feed.
+- A code city's paths, which the state never names (its `city` gives counts and rects), are in
+  `GET tasks/<id>/city`: one read of one task, each box's path from its checkout's top. A device's
+  read also has the Mac read that checkout's files and change while the device follows it (ten
+  minutes from its last read), city on show or not.
+
+**Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
+true at) and `epoch` (random, made each time the listener starts). Errors are
+`{"error": "..."}` with `400` bad body or no text (or a broken WAV: cut short, half a sample; a `voice` `task` that is not one id; an answer without `run`; a socket without its key or version 13), `403` no `control` (to type, or to tell an agent that asks nothing), `404` no such thing or
+wrong token, `405` wrong method, `409` stale card (or a message the task cannot take: done, run
+in a terminal, its session at work elsewhere, its agent stopping, its queue full), `413`/`431` too large, `415` a clip
+not `audio/wav`, `422` answers that do not fit (a clip of another format, a repository not listed,
+no title, no words heard), `426` the socket without `Upgrade: websocket` and `Connection: Upgrade`, `503` the app did not answer in
+5 s (a new task whose line is read later than that is not filed: the device may send it
+again), the recogniser could not hear (the model missing, say), or another clip is being heard. A clip refused after it was heard
+says its `text` beside the error, so the device keeps the words.
+
+| Route | Gives or does |
+|---|---|
+| `GET machine` | `{"protocol":"dev-1","grants":{"read":true,"answer":true,"start":true,"control":false}}` |
+| `GET tasks` | The Tasks inbox in its order; `repos`, the names a new task's `repo` takes |
+| `GET cards` | The question cards waiting, in ⌘J's order, each with its questions |
+| `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
+| `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
+| `GET agents` | Each live agent session, a task's or none's: what it does now, as the code city's icon |
+| `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
+| `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
+| `GET terminals/<pane>` | A task's terminal's screen |
+| `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
+| `GET tasks/<id>/changes` | Its checkout's files changed from its base, as the review list reads them |
+| `GET tasks/<id>/changes/file?path=<percent-encoded>` | One of those files' diff, as hunks of lines (2,000 at most) |
+| `GET tasks/<id>/city` | Its checkout's code city as boxes: each folder and file, where it stands, lit, changed |
+| `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
+| `GET events?since=<seq>&epoch=<epoch>` | The WebSocket (`Upgrade: websocket`): after `hello`, the topics changed after `since` |
+| `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
+| `POST terminals/<pane>/input` `{"text":"ls\r"}` | Typed into the terminal (`control`). `{"typed":true}` |
+| `POST tasks/<id>/message` `{"text":"and run the tests"}` | To its agent, as its composer's ↵ (`answer`). `{"sent":true}` |
+| `POST tasks` `{"text":"fix the login","repo":"app"}` | A new task, as the new-task box's ↵ (`start`; `repo` optional). `{"task":2}` |
+| `POST voice?task=<id>`, `POST voice` | A clip (`Content-Type: audio/wav`), heard on the Mac, then a message to `id`, or a new task. `{"text":"…","task":2,"created":true}` |
+
+```
+GET tasks
+{"tasks":[{"id":1,"title":"fix the login","group":"needs_you","state":"needs_you","priority":3,
+  "project":null,"repo":null,"agent":null,"runner":"claude","doing":"Bash","card":7,"needs":false}],
+ "repos":["app","web"],"seq":4,"epoch":"cbc020ff5f5a90d7"}
+
+GET cards
+{"cards":[{"task":1,"ticket":7,"run":2,"title":"fix the login","since":1765390000000,
+  "questions":[{"header":"Scope","question":"Which login?","multi":false,
+    "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
+ "seq":4,"epoch":"..."}
+
+GET status   (usage null while none is read; a figure not read null)
+{"working":2,"in_terminal":0,"needs_you":1,"cards":1,
+ "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
+ "seq":4,"epoch":"..."}
+
+GET prs   (`read: false`: the app holds no read of it; `prs` is then empty, not "none")
+{"repos":[{"name":"app","read":true,"prs":[
+  {"number":7,"title":"Fix the zoom","state":"open","draft":false,"branch":"fix/zoom","base":"main",
+   "checks":"pending","worktree":"app-zoom","task":1,"url":"https://github.com/o/app/pull/7"},
+  {"number":3,"title":null,"state":"merged","draft":false,"branch":"fix/zoom","base":null,
+   "checks":null,"worktree":"app-zoom","task":1,"url":null}]},
+  {"name":"web","read":false,"prs":[]}],"seq":4,"epoch":"..."}
+
+GET agents
+{"agents":[{"task":1,"session":"9f2c…","runner":"claude","model":"claude-opus-4-7","state":"working",
+  "station":"files","file":"src/login.rs","mood":null,"subagents":{"count":1,"stations":["shell"]},
+  "context":0.82,"context_level":"amber"},
+ {"task":null,"session":"a41d…","runner":"codex","model":"gpt-6","state":"waiting","waits_for":"turn",
+  "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
+  "context":null,"context_level":null}],"seq":4,"epoch":"..."}
+
+GET tasks/1/conversation
+{"task":1,"native":true,"live":true,"doing":"Bash","entries":[
+  {"kind":"user","text":"fix the login"},
+  {"kind":"assistant","text":"Looking at the form.","streaming":false},
+  {"kind":"tools","title":"Read 3 files","calls":3,"running":0,"failed":0},
+  {"kind":"tool","tool":"Bash","label":"cargo test","state":"running"},
+  {"kind":"note","text":"..."},
+  {"kind":"notice","notice":{"notice":"interrupted"}}],
+ "draft":"and then","queued":[{"id":3,"text":"then push"}],
+ "held":false,"seq":4,"epoch":"..."}
+
+POST tasks/1/message {"text":"then push"}
+{"sent":true,"seq":4,"epoch":"..."}
+
+POST tasks {"text":"fix the login","repo":"app"}
+{"task":2,"seq":4,"epoch":"..."}
+
+POST voice?task=1   (Content-Type: audio/wav; a minute at most)
+{"text":"check the logs","task":1,"created":false,"seq":4,"epoch":"..."}
+POST voice          (no task: a new one)
+{"text":"check the logs","task":3,"created":true,"seq":4,"epoch":"..."}
+POST voice?task=9   (heard, then refused)
+{"error":"not found","text":"check the logs"}
+
+GET tasks/1/brief   (a field null: the summarizer has not run, or its flag is off)
+{"task":1,"title":"fix the login","name":"Login","needs":"Choose: merge #12 or wait",
+ "summary":{"state":"ready","stale":false,"age_ms":4200,"brief":{"status":"Fix done",
+   "next":"Merge","needs_you":"Choose: merge #12 or wait","artifacts":[{"kind":"pr",
+   "label":"#12","url":"https://github.com/o/r/pull/12"}],"reply":null,"choices":[],
+   "recommended":null}},"seq":4,"epoch":"..."}
+
+GET tasks/1/workspace
+{"task":1,"name":"fix the login","focused":3,"panes":[
+  {"shown":2,"tabs":[{"id":2,"kind":"conversation","title":"fix the login","task":1}]},
+  {"shown":3,"tabs":[{"id":3,"kind":"terminal","title":"~/src/app","screen":{...}},
+                     {"id":4,"kind":"web","title":"example.com","url":"https://example.com/a"}]}],
+ "seq":4,"epoch":"..."}
+
+GET terminals/3   (and a workspace tab's "screen", without "pane")
+{"pane":3,"cols":80,"rows":24,"cursor":{"row":2,"col":8,"visible":true},"alt_screen":false,
+ "lines":[[{"text":"$ make"}],[{"text":"ERR","fg":"red","bold":true},{"text":" ok"}],[]],
+ "seq":4,"epoch":"..."}
+
+GET tasks/1/changes
+{"task":1,"base":"main","files":[
+  {"path":"src/a.rs","kind":"modified","added":1,"removed":1,"binary":false},
+  {"path":"src/b.rs","from":"src/old.rs","kind":"renamed","added":0,"removed":0,"binary":false}],
+ "totals":{"files":2,"added":1,"removed":1},"truncated":false,"seq":4,"epoch":"..."}
+
+GET tasks/1/changes/file?path=src%2Fa.rs
+{"task":1,"path":"src/a.rs","kind":"modified","binary":false,"max_lines":2000,"truncated":false,
+ "hunks":[{"skipped":0,"old_start":1,"new_start":1,"lines":[
+   {"kind":"context","old":1,"new":1,"text":"one"},
+   {"kind":"remove","old":2,"new":null,"text":"two"},
+   {"kind":"add","old":null,"new":2,"text":"TWO"}]}],"seq":4,"epoch":"..."}
+
+GET tasks/1/city
+{"task":1,"ready":true,"size":[1.6,1.0],"boxes":[
+  {"id":0,"parent":null,"path":"src","folder":true,"rect":[0.02,0.02,1.1,0.98],
+   "base":0.0,"height":0.016,"lit":false,"change":null},
+  {"id":1,"parent":0,"path":"src/auth.rs","folder":false,"rect":[0.05,0.05,0.4,0.6],
+   "base":0.016,"height":0.27,"kind":"code","lit":true,"change":"modified"}],
+ "seq":4,"epoch":"..."}
+
+GET changes?since=3&wait=20000
+{"seq":4,"epoch":"...","resync":false,"changed":["cards","tasks","conversation/1","terminal/3"]}
+```
+
+- A tab's `kind` is `conversation`, `terminal`, `web`, or another pane kind's name (`app`, `file`,
+  ...): a device shows those as a title alone. `focused` is the tab with the keyboard, or null.
+- A screen is the live grid, whatever the user scrolled back to on the Mac. `lines` has `rows`
+  rows; each is runs of `text` with optional `fg` (`dim`, `red`, `green`, `yellow`, `blue`,
+  `magenta`, `cyan`; none is the default), `bold`, `inverse`. Blanks at a row's end are left out
+  (a blank row is `[]`). A wide character is one character over two columns. A row that shows a
+  live pass reads `PASS=[hidden]`, plain, as on the Mac.
+- `repos` are read again for each new task, as the socket's `task_new` does; a change moves
+  `tasks`.
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
+  `terminal/<pane>`, `changes/<task>`, `city/<task>`, for
+  the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
+  a `since` ahead of the Mac): read everything again.
+- `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
+  Mac. A device reads the load when the counts move, or on a timer of its own.
+- `changes/<task>`: a task whose list a device read in the last 10 minutes, read again
+  every 5 s while one waits. Changes are the commits since the merge base with the base, as the
+  review list's; uncommitted work and review comments are later. A file's `path` must be one the
+  list gives: else `404`, as is a task with no listed checkout. See data-model.md.
+- A terminal a device may read or type into is one in a task's workspace; any other pane is `404`.
+- Pull requests are read when the app wants them for itself, as before: `GET prs` runs no `gh` and
+  asks for no read. `read: false`: the app holds none (not read yet, the last read failed, or
+  `repos_prs` is off). Open ones carry title and
+  checks; a worktree's merged and closed ones (its branch's own read) only their state. Nothing
+  about the default branch's checks is held, so none is given.
+- A city is its task's checkout (as its empty tab's city): `404` for a task in none listed.
+  `ready: false` (no boxes) while the Mac reads its files; topic `city/<task>` moves when they
+  come, when the files lit or its change move. Boxes are the city's own layout (`scene::layout`),
+  in plan units: x across `size[0]`, z into `size[1]`, y up; a building stands on its folder's
+  plinth (`base`). Folders come before what is in them; a folder of one child has no box (its
+  child stands in its place). `id` is this reply's; `path` is a box's for good. A removed file
+  has no box.
+- A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
+  its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`
+  null), then its queue (a device's go there).
+  `held`: the queue waits for the user's ↵ (they stopped the turn, or it was read back at a
+  restart). A sent or queued message, a new task and a clip's message move `tasks` and
+  `conversation/<task>` on the feed and the socket, as the Mac's own do.
+
+**WebSocket** (`GET events`, plain `ws://`). From the Mac, one JSON text message each:
+
+```
+{"type":"hello","protocol":"dev-1","epoch":"...","seq":4}
+{"type":"changes","epoch":"...","seq":5,"resync":false,"changed":["terminal/3"]}
+{"type":"terminal","pane":3,"seq":5,"screen":{"cols":80,"rows":24,...}}
+{"type":"reply","id":1,"status":200,"body":{"typed":true}}
+```
+
+From the device: `{"op":"input","id":1,"pane":3,"text":"ls\r"}`,
+`{"op":"answer","id":2,"task":1,"ticket":7,"run":2,"answers":[[0]]}`,
+`{"op":"message","id":3,"task":1,"text":"go on"}` and `{"op":"task","id":4,"text":"fix it","repo":"app"}`,
+each answered by a `reply` with its `id`, as the POSTs are. A device's message is 64 KB at most;
+a clip goes by `POST voice` only. Opened with `since` and `epoch` (a snapshot's), its first
+`changes` comes at once with the topics changed since; another epoch or a `since` ahead is a
+`changes` with `resync: true`. The upgrade needs `Upgrade: websocket`, `Connection: Upgrade` (`426`
+without), `Sec-WebSocket-Key` and `Sec-WebSocket-Version: 13` (`400`). A frame against RFC 6455 (a
+length not in its fewest bytes, a close of one byte) closes the socket with `1002`.
+
+**Rates and limits.** The Mac looks for changes every 100 ms, only while a long-poll or a socket
+waits; a `changes` message and each changed terminal's whole screen go out at most once a look,
+so 10 a second per terminal; that look does not keep the app's loop at full rate. 32
+connections; a request has 10 s to arrive whole, head 16 KB and body 64 KB (a clip's, a minute of
+sound: 1.9 MB); a reply, and each socket message, 10 s in all to be written, however slowly the
+device reads. Off (the flag), the listener closes every connection it accepted: no long poll,
+socket or clip is answered after, and a clip waiting on the recogniser is told to give up (no
+model is fetched for it). A socket is pinged every 20 s and closed after 40 s with nothing from the device. An
+answer or input the app has not taken within 4 s is dropped, not carried out late: the device
+was told `503` and may send it again.
+
+**Testing.** `ottospace-remote`'s tests serve a fake shell over loopback (every route, the socket,
+fragments, clips with a made-up recogniser); the core's test the grants, views and checks; the
+e2e tests `a_remote_device_reads_tasks_and_types_into_a_tasks_terminal` and
+`a_remote_device_messages_a_task_and_starts_one_by_voice` drive the real app (a fake `claude`; a
+clip's words from `OTTOSPACE_VOICE_FIXTURE`). The real recogniser by hand:
+`say -o /tmp/s.wav --file-format=WAVE --data-format=LEI16@16000 "rebase it on main"`, then
+`OTTOSPACE_VOICE_CLIP=/tmp/s.wav cargo test -p ottospace --bin ottospace voice::tests::a_real -- --ignored --nocapture`.
+`ottospace-remote-client <url>` reads every route and listens on the socket
+(`cargo run -p ottospace-remote --bin ottospace-remote-client -- <url> [get|answer|input|message|task|voice|events]`).

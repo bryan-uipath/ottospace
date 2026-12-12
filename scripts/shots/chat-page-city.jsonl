@@ -1,4 +1,4 @@
-# The conversation pane over its tab's code city (`city_behind`; `pane_tabs`, `web_conversation`;
+# The conversation pane over its tab's code city (`city_behind`; `pane_tabs`;
 # the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a running made-up
 # turn, its header's glows and cards over the city at `opacity` 0.85 and 0.6 (the floor), then
 # opaque (1.0) as before. The stand-in `claude` replays chat-page-city/fixtures.
@@ -13,9 +13,9 @@
 {"until":"drawer.page.ready","is":true}
 {"sleep_ms":6500}
 {"shot":"over-85"}
-{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"opacity\": 0.6, \"features\": {\"web_conversation\": true, \"pane_tabs\": true}}"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"opacity\": 0.6, \"features\": {\"pane_tabs\": true}}"}
 {"settle":1500}
 {"shot":"over-60"}
-{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"opacity\": 1, \"features\": {\"web_conversation\": true, \"pane_tabs\": true}}"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"opacity\": 1, \"features\": {\"pane_tabs\": true}}"}
 {"settle":1500}
 {"shot":"opaque"}

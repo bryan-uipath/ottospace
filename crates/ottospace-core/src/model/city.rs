@@ -340,7 +340,7 @@ impl Model {
         if behind { self.see_through(id) } else { 1. }
     }
 
-    fn city_of(&self, at: At) -> Option<City<'_>> {
+    pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
         let dir = self.empty_folder(at)?;
         let space = match at {
             At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
@@ -542,7 +542,7 @@ impl Model {
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
     /// city follows it (`follows`), else from its last reading (`Found`).
-    fn session_agent<'a>(
+    pub(super) fn session_agent<'a>(
         &'a self,
         s: &'a crate::sessions::Found,
         who: Who<'a>,

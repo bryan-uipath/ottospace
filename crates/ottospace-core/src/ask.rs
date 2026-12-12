@@ -281,6 +281,31 @@ impl Form {
         }
     }
 
+    /// Whether `picks` answer every question: one option or more each (exactly one where the
+    /// question takes one), each an option there is, none twice.
+    pub fn fits(&self, picks: &[Vec<usize>]) -> bool {
+        picks.len() == self.questions.len()
+            && self.questions.iter().zip(picks).all(|(q, picked)| {
+                let mut seen = picked.clone();
+                seen.sort_unstable();
+                seen.dedup();
+                let one = q.multi || picked.len() == 1;
+                !picked.is_empty() && one && seen.len() == picked.len() && picked.iter().all(|o| *o < q.options.len())
+            })
+    }
+
+    /// The answers `picks` (`fits`) taken as picked, no "Other…" words: each question's answer.
+    /// `None` if they do not fit.
+    pub fn choose(&mut self, picks: &[Vec<usize>]) -> Option<Vec<Chosen>> {
+        if !self.fits(picks) {
+            return None;
+        }
+        for (rows, picked) in self.picked.iter_mut().zip(picks) {
+            rows.iter_mut().enumerate().for_each(|(row, on)| *on = picked.contains(&row));
+        }
+        Some((0..self.questions.len()).map(|q| self.chosen(q)).collect())
+    }
+
     /// The answers in a line, as the chat folds the card: `Scope: Untracked files only · Base:
     /// develop`. The words are the agent's and the user's: drawn, never in the state.
     pub fn summary(&self) -> String {

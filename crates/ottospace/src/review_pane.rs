@@ -59,7 +59,7 @@ impl Reader {
 
 /// The change of the checkout at `root`, from the first of `bases` git has: that base, the files
 /// (none: git failed or said too much), and whether they were cut. Only where Repos lists it.
-fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Option<Vec<File>>, bool) {
+pub(crate) fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Option<Vec<File>>, bool) {
     let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
     let has = |base: &&String| {
         let mut ask = crate::child::git_read(&top);

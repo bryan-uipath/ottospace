@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211). Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211). Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.
@@ -67,7 +67,7 @@ one page warm, not two), windowless, the shell's ⌘ bindings first, keys never 
 core's draft drawn by the page, as the conversation's slice 2). A windowless page draws only inside its own surface:
 its rect is the box's, grown by an open list's room (the shell knows it from the core's
 `Dropdown`: rows × row height, above or below where there is room). Until slice 3 the lists stay
-native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Behind the flag `web_conversation`, web build only; the lite
+native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Web build only; the lite
 build keeps the native box.
 
 ## Slices
@@ -77,7 +77,7 @@ No native readout first (the owner, 2026-12-10): C is built in the page alone.
 1. Core: the `Readout` (each row's options, the lit one, `more ▾`), an explicit `no repository`
    pick the plan honours; unit tests and a property-test maker for any new action. No UI.
 2. Page: idle bar, field, readout, tools, Start, and what the box holds before Start (file chips,
-   pasted images, marked-up snapshots, each with its ×) in the page (`web_conversation`); the tag
+   pasted images, marked-up snapshots, each with its ×) in the page; the tag
    dropdown and `more ▾` lists native over it. Before and after with
    `scripts/shot place-box new-task-centred`. Tests: `compose_rects`, typing
    (`the_page_composer_*` as model).

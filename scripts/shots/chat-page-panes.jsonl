@@ -1,4 +1,4 @@
-# Two conversation panes on show (`pane_tabs`, `web_conversation`; the web bundle: `--bin
+# Two conversation panes on show (`pane_tabs`; the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`): two sessions, each opened into an empty
 # pane. The one not shown draws its own page and header; a click on it makes it the shown one.
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}

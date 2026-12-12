@@ -195,3 +195,39 @@ body.calm .flip .it.enter { opacity: 1; }
 .act.latest { position: absolute; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--surface); }
 .act.latest[hidden] { display: none; }
 .act.latest:hover { background: var(--raised); }
+
+/* The new-task box (`TaskBox`, design C, docs/ai/web-new-task.md): the composer alone, tinted over
+   the city or panes. A windowless page blurs nothing under it: tint only. */
+html.box, html.box body { height: auto; overflow: hidden; background: transparent; }
+body.box .drawer { position: static; background: transparent; }
+body.box .drawer::after, body.box .head, body.box .scroll, body.box .latest { display: none; }
+body.box .foot { padding: 0; }
+body.box .composer { margin: 0; background: rgba(24,24,27,.86); box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55); }
+.boxline { padding: 8px 12px 0; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--brand-hi); }
+.boxnote { padding: 2px 12px; font-size: 12px; color: var(--err); }
+.boxchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+.boxchips .art { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 2px 0 6px; display: inline-flex; gap: 4px; align-items: center; }
+.boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
+.boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
+.boxchips .x:hover { color: var(--fg); }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.readout { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; padding: 8px 12px 2px; border-top: 1px solid var(--border); font-size: 12px; }
+.readout .k { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding-top: 3px; }
+.readout .v { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.readout .opt { font: 12px var(--sans); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.readout .opt:hover { color: var(--fg); border-color: var(--border-2); }
+.readout .opt.on { color: var(--fg); border-color: rgba(34,211,238,.45); background: rgba(8,51,68,.55); box-shadow: 0 0 10px -4px rgba(34,211,238,.8); }
+.readout .opt.more { color: var(--subtle); border-style: dashed; }
+.readout .opt.wt { margin-left: 6px; font: 11px var(--mono); }
+.tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
+.tools .sp { flex: 1; }
+.tools .ib { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 5px; color: var(--muted); cursor: pointer; font: 12px var(--mono); }
+.tools .ib:hover { color: var(--fg); background: var(--overlay); }
+.tools .ib.on { color: var(--brand-hi); }
+.tools .ib svg { width: 14px; height: 14px; }
+.tools .mic.on { color: var(--err); }
+.tools .start { font: 600 12px var(--sans); color: var(--surface); background: var(--brand-hi); border: 1px solid var(--brand-hi); border-radius: 6px; padding: 3px 10px; box-shadow: 0 0 14px -5px rgba(34,211,238,.9); cursor: pointer; white-space: nowrap; }
+.collapsed { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }
+.collapsed .text { flex: 1; min-width: 0; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collapsed .text.kept { color: var(--fg-2); }
+.collapsed kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 3px; padding: 0 5px; }

@@ -243,6 +243,11 @@ impl Reader {
         self.asked = on_show;
     }
 
+    /// The plan of the checkout at `dir`, if read and kept.
+    pub(crate) fn plan(&self, dir: &str) -> Option<&Arc<Atlas>> {
+        self.held.get(dir)
+    }
+
     /// Takes the reads that came. True if one did.
     fn take(&mut self) -> bool {
         let came: Vec<(String, (Option<Atlas>, u64))> =
@@ -1689,6 +1694,18 @@ impl Workspace {
         // A checkout read with files to show: its GPU opens before its first picture is asked.
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {
             self.city_painter.warm();
+        }
+        // A checkout whose city a remote device follows is read too, on show or not, and again
+        // when a file is lit anew there; no picture is made of it.
+        for dir in self.model.remote_city_dirs() {
+            let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
+            let lit = &mut on_show.entry(dir.to_string()).or_insert_with(|| (roots, exclude.clone(), Vec::new())).2;
+            for (label, running) in self.model.remote_city_asked(dir) {
+                let one = (label.to_string(), running);
+                if !lit.contains(&one) {
+                    lit.push(one);
+                }
+            }
         }
         self.city.ask(on_show);
         let mut redraw = self.city.take();

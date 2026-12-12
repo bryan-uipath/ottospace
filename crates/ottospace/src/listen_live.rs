@@ -1,5 +1,6 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
-//! (`ottospace_mac::app_audio`), fed to Apple's on-device recogniser (`ottospace_mac::speech`).
+//! (`ottospace_mac::app_audio`), fed to the recogniser the settings choose (`ear.rs`): Apple's
+//! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
 //! the level for the meter alone.
@@ -13,9 +14,10 @@ use std::time::{Duration, Instant};
 
 use ottospace_core::listen::{Heard, Speaker};
 use ottospace_mac::app_audio::{self, AppAudio};
-use ottospace_mac::speech::{self, Recogniser, Status};
+use ottospace_mac::speech::{self, Status};
 
-use crate::{event_log, listen_meter};
+use crate::ear::{Ear, Recogniser};
+use crate::{event_log, listen_meter, whisper};
 
 /// How often the log counts what the stream gave; no sound in the first, from an app that was
 /// playing, is a `listen_quiet`.
@@ -94,7 +96,14 @@ pub(crate) fn available() -> Option<bool> {
 }
 
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
-pub(crate) fn ready() -> Result<bool, String> {
+pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
+    if let Ear::Whisper(model) = ear {
+        let present = whisper::present(model);
+        if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
+            return Err("the whisper model is not here (a test run downloads none)".into());
+        }
+        return Ok(present);
+    }
     let status = speech::status(None);
     event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
     match status {
@@ -112,8 +121,11 @@ pub(crate) fn ready() -> Result<bool, String> {
     }
 }
 
-/// Asks the system to download the model, and waits for it. Off the main thread.
-pub(crate) fn install() -> Result<(), String> {
+/// Asks the system to download the model (Whisper's: downloads it), and waits for it. Off the main thread.
+pub(crate) fn install(ear: Ear) -> Result<(), String> {
+    if let Ear::Whisper(model) = ear {
+        return whisper::download(model);
+    }
     let (send, receive) = std::sync::mpsc::channel();
     speech::install(None, move |done| {
         let _ = send.send(done);
@@ -123,7 +135,7 @@ pub(crate) fn install() -> Result<(), String> {
 
 impl Live {
     /// Hears the app of `pid`: its audio to the recogniser. Off the main thread: both wait on the system.
-    pub(crate) fn start(pid: i32) -> Result<Live, String> {
+    pub(crate) fn start(pid: i32, ear: Ear) -> Result<Live, String> {
         let taken = Arc::new(Mutex::new(Taken::default()));
         let into = taken.clone();
         let counts = Arc::new(Counts::default());
@@ -142,10 +154,10 @@ impl Live {
             }
         };
         let rate = f64::from(app_audio::RATE);
-        let recogniser = Recogniser::new(None, rate, heard).map_err(|why| {
+        let log = |why: speech::NotStarted| {
             event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
-            format!("the recogniser did not start: {why}")
-        })?;
+        };
+        let recogniser = Recogniser::new(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();

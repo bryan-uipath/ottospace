@@ -1,4 +1,4 @@
-# The task header's matrix hovered (`web_conversation`, mockup §7 "Hovering the matrix"; the web
+# The task header's matrix hovered (mockup §7 "Hovering the matrix"; the web
 # bundle): where the time went, by station, while a skill runs. chat-page-head's turn.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}

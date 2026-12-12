@@ -5,6 +5,9 @@ conversation. Since 2026-11-29 two choices: "I'm completely done", and "keep wor
 back to me with the next thing that needs my input". Later (stop the agent, park the task) is
 gone: it did not say how long, or whether it comes back.
 
+Proposed (`later.md`): Later comes back with a When, which says both; Snooze becomes its "when it
+needs you".
+
 - **Snooze** (the header, while the agent runs; `TaskAwait`): off the rail and out of
   front, its agent left running (`Finishing::snoozed`, with whether it has worked since). Back on
   the rail at the next thing that needs the user: a card, the agent's end, or, once it has worked

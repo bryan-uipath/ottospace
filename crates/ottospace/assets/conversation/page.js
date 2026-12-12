@@ -627,13 +627,17 @@
       return box;
     }
     const [s0, s1] = t.sel, [m0, m1] = t.marked || [-1, -1];
-    const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
+    // The new-task box's tags it understands, in their colours (`TaskBox::tags`).
+    const tags = (f.task && f.task.tags) || [];
+    const tagAt = at => tags.find(g => at >= g[0] && at < g[1]);
+    const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length, ...tags.flatMap(g => [g[0], g[1]])].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
     for (let i = 0; i < cuts.length; i++) {
       const at = cuts[i];
       if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
-      const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : ""].join(" ").trim();
+      const tag = tagAt(at);
+      const cls = [at >= s0 && at < s1 ? "sel" : "", at >= m0 && at < m1 ? "mark" : "", tag ? TAG[tag[2]] || "" : ""].join(" ").trim();
       const span = cls ? el("span", cls, part) : document.createTextNode(part);
       // The composition's first span, where the app's tests find it drawn.
       if (at === m0 && at < m1) ctl(span, "talk:marked");
@@ -642,7 +646,89 @@
     return box;
   }
 
+  // The new-task box (`TaskBox`, design C): closed, one line; open, its lines, chips, field, the
+  // readout's rows, the tools and Start, the hint. Each control by its native id.
+  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
+  const ROW = { ">": "Where", "@": "Who", "#": "Project" };
+  const NONE = { ">": "no repository", "#": "no project", "@": "default" };
+  const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
+  function boxEl(f) {
+    const t = f.task;
+    const c = ctl(el("div", "composer"), "new-task-box");
+    if (t.idle) {
+      const r = ctl(el("div", "collapsed"), "place-box");
+      r.dataset.act = "open";
+      r.appendChild(el("span", "text" + (t.lines.length ? " kept" : ""), t.lines[0] || f.placeholder));
+      if (f.hint) r.appendChild(el("kbd", null, f.hint));
+      c.appendChild(r);
+      return c;
+    }
+    for (const line of t.lines) c.appendChild(el("div", "boxline", line));
+    if (t.chips.length || f.images.length) {
+      const row = el("div", "boxchips");
+      for (const chip of t.chips) {
+        const a = el("span", "art", chip.text), x = ctl(el("span", "x", "×"), chip.id);
+        x.dataset.chip = chip.id; x.title = "Leave it out";
+        a.appendChild(x); row.appendChild(a);
+      }
+      f.images.forEach((id, n) => {
+        const a = el("span", "art");
+        if (thumbs.has(id)) { const i = el("img", "thumb"); i.src = thumbs.get(id); i.alt = ""; a.appendChild(i); }
+        a.appendChild(document.createTextNode("Image " + (n + 1)));
+        const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
+        a.appendChild(x); row.appendChild(a);
+      });
+      c.appendChild(row);
+    }
+    const field = el("div", "field");
+    if (f.draft) field.appendChild(draft(f));
+    c.appendChild(field);
+    if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    const rows = t.readout ? t.readout.rows : [];
+    if (rows.length) {
+      const r = ctl(el("div", "readout"), "compose-tags");
+      for (const row of rows) {
+        r.appendChild(el("span", "k", ROW[row.mark] || row.mark));
+        const v = el("span", "v");
+        row.options.forEach((o, n) => {
+          const e = ctl(el("span", "opt" + (o.lit ? " on" : ""), o.name == null ? NONE[row.mark] : o.name), "read:" + row.mark + ":" + n);
+          e.dataset.pick = row.mark; e.dataset.name = o.name == null ? "" : o.name; e.dataset.none = o.name == null ? "1" : "";
+          v.appendChild(e);
+        });
+        if (row.more) { const m = ctl(el("span", "opt more", "more ▾"), "picker:" + row.mark); m.dataset.more = row.mark; v.appendChild(m); }
+        if (row.mark === ">" && t.worktree != null) {
+          const w = ctl(el("span", "opt wt" + (t.worktree ? " on" : ""), (t.worktree ? "new worktree" : "this checkout") + " ⇄"), "pick:worktree");
+          w.dataset.act = "worktree"; w.title = "This checkout or a new worktree · ⌥⌘N";
+          v.appendChild(w);
+        }
+        r.appendChild(v);
+      }
+      c.appendChild(r);
+    }
+    const tools = ctl(el("div", "tools"), "compose-edge");
+    for (const tool of t.tools) {
+      const b = ctl(el("span", "ib", TOOL[tool.id] ? null : "?"), tool.id);
+      if (TOOL[tool.id]) b.appendChild(icon(TOOL[tool.id], "ti"));
+      b.dataset.tool = tool.id; b.title = tool.tip;
+      tools.appendChild(b);
+    }
+    if (f.mic != null) {
+      const mic = ctl(el("span", "ib mic" + (f.mic ? " on" : "")), "dictate-mic");
+      mic.dataset.act = "mic"; mic.title = "Dictate · Right ⌥";
+      mic.appendChild(icon("mic", "ti"));
+      tools.appendChild(mic);
+    }
+    tools.appendChild(el("span", "sp"));
+    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
+    c.appendChild(tools);
+    const cf = el("div", "cfoot");
+    cf.appendChild(el("span", "hint", f.hint));
+    c.appendChild(cf);
+    return c;
+  }
+
   function composerEl(f) {
+    if (f.task) return boxEl(f);
     const c = ctl(el("div", "composer"), "talk:composer");
     if (f.queue) c.appendChild(queue(f.queue));
     if (f.chips.length) {
@@ -719,6 +805,9 @@
       const cur = foot.querySelector(".c8-opts .cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
+    // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
+    const bare = !f.task && !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && f.mic == null && !f.chips.length && !f.images.length;
+    if (bare && !card) return;
     foot.appendChild(composerEl(f));
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
@@ -1130,6 +1219,9 @@
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
+    // The new-task box's page: its composer alone (`boxEl`).
+    document.documentElement.classList.toggle("box", key === "box");
+    document.body.classList.toggle("box", key === "box");
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
@@ -1285,8 +1377,13 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
-    if (act || q || b || o || img || c || k || mi) e.preventDefault();
+    const pk = t.closest("[data-pick]"), mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
+    if (act || q || b || o || img || c || k || mi || pk || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
+    if (pk) return post({ t: "pick", mark: pk.dataset.pick, name: pk.dataset.none ? null : pk.dataset.name });
+    if (mo) return post({ t: "more", mark: mo.dataset.more });
+    if (tl) return post({ t: "tool", id: tl.dataset.tool });
+    if (ch) return post({ t: "chip", id: ch.dataset.chip });
     if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
     if (k) {
       const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
@@ -1308,8 +1405,10 @@
     if (t.closest(".composer")) { e.preventDefault(); post({ t: "keys" }); }
   });
   addEventListener("mousemove", e => {
-    if (!dragging || !(e.buttons & 1)) return;
-    const box = textBox().getBoundingClientRect();
+    // The field gone under a drag (a redraw with no draft): the drag ends.
+    const field = dragging && (e.buttons & 1) ? textBox() : null;
+    if (!field) { dragging = false; return; }
+    const box = field.getBoundingClientRect();
     const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 1), y = Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1);
     const at = placeAt(x, y);
     if (at != null && at !== dragAt) { dragAt = at; post({ t: "drag", at, seen: footSerial }); }
@@ -1347,14 +1446,18 @@
   };
 
   // A scroll's frame times, once it settles: the app's measure of smooth scrolling.
-  let frames = [], last = 0, settle = 0, counting = false;
+  // One rAF at a time (`asked`): a scroll after a settle whose last rAF still waits would count twice, 0 ms apart.
+  let frames = [], last = 0, settle = 0, counting = false, asked = false;
   function count(now) {
+    asked = false;
+    if (!counting) return;
     if (last) frames.push(now - last);
     last = now;
-    if (counting) requestAnimationFrame(count);
+    asked = true;
+    requestAnimationFrame(count);
   }
   scroll.addEventListener("scroll", () => {
-    if (!counting) { counting = true; last = 0; requestAnimationFrame(count); }
+    if (!counting) { counting = true; last = 0; if (!asked) { asked = true; requestAnimationFrame(count); } }
     clearTimeout(settle);
     settle = setTimeout(() => {
       counting = false;

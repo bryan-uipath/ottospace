@@ -871,7 +871,8 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let wanted = self.model.session_follows();
+        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
         self.drawer.follows.retain(|k, _| keys.contains(k));
@@ -1165,7 +1166,7 @@ impl Workspace {
             let rows = self.page_stop_body(None, stop, cx);
             return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
         }
-        // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
+        // The page draws the transcript and its working line (the web build); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);
             // The page draws the composer too (slice 2): what docks on it, the offer line, the

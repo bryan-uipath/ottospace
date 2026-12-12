@@ -68,6 +68,11 @@ pub struct Chat {
     pub switcher: bool,
     /// The model the user picked while a turn ran: its agent is switched once the turn ends.
     pub model_next: Option<String>,
+    /// Which start of an agent its process is, counted over every conversation (`Model::runs`):
+    /// its tickets start again at each, so a device's answer names both.
+    pub run: u64,
+    /// Its process was started asking nothing (`Launch::bypass`).
+    pub unasked: bool,
 }
 
 impl Chat {
@@ -148,6 +153,8 @@ impl Chat {
             drilled: None,
             switcher: false,
             model_next: None,
+            run: 0,
+            unasked: false,
         }
     }
 }
@@ -496,7 +503,10 @@ impl Model {
         let parts = task.zip(line.as_deref()).map(|(task, line)| crate::compose::parts(line, task));
         let added = self.adding.iter().position(|(of, _)| of == subject).map(|at| self.adding.remove(at).1);
         let now = self.now;
+        self.runs += 1;
+        let run = self.runs;
         if let Some(chat) = self.chat_mut(subject) {
+            (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
@@ -538,6 +548,14 @@ impl Model {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         let Some(chat) = self.chat_mut(subject) else { return };
         if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
+            return;
+        }
+        // A device's message, sent unasked to an agent that asks nothing: the user's ↵ sends it, or not.
+        let device = self.queue_of(subject).first().is_some_and(|queued| queued.device);
+        if device && subject.task().is_some_and(|task| self.remote_unasked(task)) {
+            if let Some(chat) = self.chat_mut(subject) {
+                chat.held = true;
+            }
             return;
         }
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
@@ -605,7 +623,7 @@ impl Model {
         subject.task().and_then(|id| self.tasks.get(id)).map_or(&[], |task| &task.queued)
     }
 
-    fn queue_mut(&mut self, subject: &Subject) -> Option<&mut Vec<Queued>> {
+    pub(super) fn queue_mut(&mut self, subject: &Subject) -> Option<&mut Vec<Queued>> {
         let id = subject.task()?;
         self.tasks.list.iter_mut().find(|task| task.id == id).map(|task| &mut task.queued)
     }
@@ -639,6 +657,23 @@ impl Model {
         true
     }
 
+    /// `text` to `subject`'s agent as ↵ in its composer sends it, the composer untouched (a remote
+    /// device's): to a live agent as `send_message`; else last in its task's queue, sent once the
+    /// caller's start makes it idle. The queue, not the composer, keeps it if the start fails.
+    pub(super) fn send_or_queue(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) {
+        if self.chat(subject).is_some_and(|chat| chat.transcript.live) {
+            self.send_message(subject, text, effects);
+            return;
+        }
+        self.keep_chat(subject);
+        if self.enqueue(subject, text, Vec::new(), effects) {
+            // Asked to go on: the queue read back at a restart goes with it, as `TalkSend` lets it.
+            if let Some(chat) = self.chat_mut(subject) {
+                chat.held = false;
+            }
+        }
+    }
+
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
     /// (the box says so); the words stay where they are.
     fn enqueue(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
@@ -657,7 +692,7 @@ impl Model {
         let kept = self.tasks.list.iter().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
         let id = self.queue_next.max(kept.map_or(1, |id| id + 1));
         self.queue_next = id + 1;
-        Queued { id, text, images }
+        Queued { id, text, images, device: false }
     }
 
     /// The queue's Send now sends now: its agent runs, no card waits and it does not end. Else
@@ -667,11 +702,10 @@ impl Model {
         ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty()
     }
 
-    /// ↑ in the shown composer while it is empty (`web_conversation`): the last queued message back
+    /// ↑ in the shown composer while it is empty: the last queued message back
     /// in it, as its ✎, as in a shell. `None`: ↑ does what it did.
     pub fn queue_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
-        let on = self.features.on(crate::features::Feature::WebConversation);
-        if key != "up" || mods != crate::keys::Mods::default() || !on {
+        if key != "up" || mods != crate::keys::Mods::default() {
             return None;
         }
         let chat = self.shown_draft_chat()?;
@@ -1392,7 +1426,7 @@ impl Model {
 
     /// The task follows its native agent: running while a turn runs or a background task it
     /// started does (it goes on when that ends), needs you while a request waits or once both are over.
-    fn chat_state(&mut self, subject: &Subject) {
+    pub(super) fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere. A
         // snoozed one's agent goes on: its state is news.
@@ -2166,8 +2200,8 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
     }
 
-    /// ↑ on an empty composer edits the last queued message; with words written, another key or
-    /// the flag off, ↑ is the field's.
+    /// ↑ on an empty composer edits the last queued message; with words written or another key,
+    /// ↑ is the field's.
     #[test]
     fn up_on_an_empty_composer_edits_the_last_queued() {
         let mut m = two_live();
@@ -2190,9 +2224,6 @@ pub(in crate::model) mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Cut });
         assert_eq!(m.queue_key("up", up), Some(Action::QueueEdit { id: ids[0] }));
-        let off = m.features.with(crate::features::Feature::WebConversation, false);
-        m.update(Action::SetFeatures { features: off });
-        assert_eq!(m.queue_key("up", up), None, "flag off: as before");
     }
 
     /// Found in review: a card waiting keeps "send now" behind the question (no stop); a full queue
@@ -2305,7 +2336,7 @@ pub(in crate::model) mod tests {
         let one = first(&m);
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
         if let Some(queue) = m.queue_mut(&one) {
-            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)] }];
+            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)], device: false }];
         }
         m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
         assert!(m.holds_image(&image(1)));
@@ -2353,7 +2384,7 @@ pub(in crate::model) mod tests {
         let mut m = two_live();
         let one = first(&m);
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
-        let queued = |id: u64, text: &str, images: Vec<Pasted>| Queued { id, text: text.into(), images };
+        let queued = |id: u64, text: &str, images: Vec<Pasted>| Queued { id, text: text.into(), images, device: false };
         let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
         if let Some(queue) = m.queue_mut(&one) {
             *queue = vec![queued(1, "a", three(1)), queued(2, "b", vec![]), queued(3, "c", three(4))];
@@ -2375,7 +2406,7 @@ pub(in crate::model) mod tests {
             *queue = ["a", "b"]
                 .iter()
                 .zip(1..)
-                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![] })
+                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![], device: false })
                 .collect();
         }
         assert!(m.talk_sends(), "an empty box with a queue: ⌘↵ sends it");
@@ -2385,7 +2416,7 @@ pub(in crate::model) mod tests {
         assert_eq!(texts(&m, &one), ["a", "b"], "not merged while a card waits");
         let mut gone = two_live();
         if let Some(queue) = gone.queue_mut(&one) {
-            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![] }];
+            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![], device: false }];
         }
         gone.chat_exited(&one);
         assert!(!gone.talk_sends());

@@ -1,7 +1,7 @@
-# The conversation's page stopped for safety (the web bundle, `web_conversation`): its helper could
+# The conversation's page stopped for safety (the web bundle): its helper could
 # not confirm WebRTC taken out (`OTTOSPACE_E2E_WEBRTC_STAYS`), so it never ran. The drawer says why
 # in place of the conversation, with the error and no Reload.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"web_conversation","OTTOSPACE_E2E_WEBRTC_STAYS":"1"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WEBRTC_STAYS":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"record the task fill >app"}
 {"cmd":"section","section":"tasks"}
