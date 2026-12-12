@@ -924,7 +924,7 @@ impl Workspace {
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
         let said = self.header_says_where(subject);
-        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, cx));
+        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, true, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
