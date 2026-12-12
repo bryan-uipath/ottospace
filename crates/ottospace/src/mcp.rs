@@ -3,7 +3,7 @@
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
 //! possible. Read-only tools but the web pane's acts, on agent mode's terms, and `open_file`, a
-//! pane beside the user's: no `type` to a terminal, no keys to ottospace, nothing that closes.
+//! pane beside the user's (an HTML page leaves them the keyboard): no `type` to a terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -90,7 +90,7 @@ const TOOLS: [Tool; 16] = [
     },
     Tool {
         name: "open_file",
-        about: "Shows the user a file beside them, the keyboard theirs: HTML as a page, markdown drawn, code.",
+        about: "Shows the user a file beside them: HTML as a page, keyboard left theirs; else a viewer, which takes it.",
         cmd: Some("open_file"),
         args: &[("path", "string", "absolute", true)],
     },

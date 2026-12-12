@@ -345,7 +345,7 @@ terminal beside. Its links open only on the user's click.
 An `.html` or `.htm` file opened with no `line`, in a build that draws web pages, is a page
 instead, right of `beside`, the keyboard left where it was: it loads only its own file, `data:`
 URLs and, over `https:` from public hosts, images, fonts, stylesheets and media (no other network,
-no other file); one open already stays. Show the user an HTML page this way, never in a browser.
+no other file); one open already reads its file again, so open it again after a change. Show the user an HTML page this way, never in a browser.
 Its pane's `kind` is `{"type":"page","page":{"source":"file","path":...}}`. Elsewhere it is its
 source in a viewer.
 

@@ -3760,8 +3760,13 @@ impl Workspace {
                         failure = Some(why);
                         None
                     }
-                    // HTML drawn as a page of ours, in a build that draws pages; else its source.
-                    None if line.is_none() && viewer::is_html(&path) && self.web.running() => {
+                    // HTML drawn as a page of ours, in a build that draws pages and a file it reads
+                    // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                    None if line.is_none()
+                        && ottospace_core::viewer::lang_of(&path) == Some(ottospace_core::viewer::Lang::Html)
+                        && self.web.running()
+                        && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                    {
                         Some(Action::OpenPage { path, beside })
                     }
                     None => {
@@ -7770,19 +7775,16 @@ impl Workspace {
 
     /// Page `page`'s file, checked as the report's ▤ checks it, once a page.
     fn page_path(&self, page: &ottospace_core::model::web::Page) -> Option<std::path::PathBuf> {
+        // A file's page has its path: checked as `open_file` checks it, nothing kept.
+        if let ottospace_core::model::web::Page::File { path } = page {
+            return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
+        }
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let path = match page {
-            ottospace_core::model::web::Page::Report { task } => {
-                let run = self.model.tasks.get(*task);
-                run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
-            }
-            // Checked as `open_file` checks it.
-            ottospace_core::model::web::Page::File { path } => {
-                viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path))
-            }
-        };
+        let ottospace_core::model::web::Page::Report { task } = page else { return None };
+        let run = self.model.tasks.get(*task);
+        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
         // Only a file found is kept: one written later is found then.
         if path.is_some() {
             self.page_paths.borrow_mut().insert(page.clone(), path.clone());

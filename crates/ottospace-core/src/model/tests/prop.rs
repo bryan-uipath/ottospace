@@ -7472,10 +7472,14 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
-                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop;
+                // or an `OpenPage` of the file it shows, read again.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
-                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    let again = matches!(&action, Action::OpenPage { path, .. } if pane.is_some_and(|id| {
+                        m.pane(id).map(|p| &p.kind) == Some(&Kind::Page { page: crate::model::web::Page::File { path: path.clone() } })
+                    }));
+                    ensure!(user && reloads || again, "{origin:?}'s {action:?} reloaded {pane:?}");
                     let ours = pane.is_none_or(|id| {
                         matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
                     });

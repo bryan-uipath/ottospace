@@ -3101,6 +3101,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::OpenPage { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
@@ -4450,7 +4451,8 @@ pub enum Effect {
         pane: PaneId,
         url: String,
     },
-    /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, after a crash.
+    /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
+    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
     PageReload {
         pane: Option<PaneId>,
     },

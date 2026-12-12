@@ -577,7 +577,7 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 }
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written) and
-/// `open_file` (a pane beside the user's, the keyboard theirs):
+/// `open_file` (a pane beside the user's):
 /// what a runner lets run unasked.
 pub const MCP_TOOLS: [&str; 11] = [
     "workspace",

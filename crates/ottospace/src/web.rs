@@ -198,6 +198,9 @@ pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::P
 /// address it loads; None: its file is not there), on show, focused.
 pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
 
+/// The most a page of ours reads of its file.
+pub(crate) const MAX_PAGE: u64 = 16 << 20;
+
 /// Where `local_url` puts a page's file.
 const LOCAL: &str = "ottospace://local";
 
@@ -456,9 +459,6 @@ mod cef_pages {
             }
         }
     }
-
-    /// The most a page of ours reads of its file.
-    const MAX_PAGE: u64 = 16 << 20;
 
     /// Our pages' context shut (`shut`): no page of ours opens before.
     static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1544,12 +1544,10 @@ mod cef_pages {
             pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
         }
 
-        /// Pane `pane`'s stopped page goes, so the next `sync` opens it again (a reload after a crash).
+        /// Pane `pane`'s page goes, so the next `sync` opens it again, its file read again (a reload
+        /// after a crash; an agent's open of the file again).
         pub(crate) fn reopen(&mut self, pane: PaneId) {
             let Pages::Running(pages) = self else { return };
-            if !pages.get(&pane).is_some_and(|page| page.frame.borrow().stopped.is_some()) {
-                return;
-            }
             if let Some(host) = pages.remove(&pane).and_then(|page| page.browser.host()) {
                 host.close_browser(1);
             }
@@ -2305,7 +2303,7 @@ mod cef_pages {
     /// (not through a symlink), and served from memory (`Served`).
     fn open_local(path: &std::path::Path) -> Option<Page> {
         let context = local_context()?;
-        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
         open_in(&url, Some(context), None, Opened::Local(url.clone()))

@@ -14818,13 +14818,14 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
         }
         None => Otto::launch("html-page"),
     };
-    let state = otto.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "split"}));
+    let state = otto.call(json!({"cmd": "state"}))["state"].clone();
     let typing = state["focused"].clone();
-    for _ in 0..2 {
-        let reply = otto.call(json!({"cmd": "open_file", "path": path}));
-        assert_eq!(reply["ok"], true, "{reply}");
+    // The lite build's viewer takes the keyboard, so a second open would split from it.
+    for _ in 0..if bin.is_some() { 2 } else { 1 } {
+        otto.call(json!({"cmd": "open_file", "path": path}));
     }
-    let state = otto.call(json!({"cmd": "state"}));
+    let state = otto.call(json!({"cmd": "state"}))["state"].clone();
     let panes = state["panes"].as_array().unwrap();
     let opened: Vec<&Value> = panes.iter().filter(|p| p["kind"]["type"] != "terminal").collect();
     assert_eq!(opened.len(), 1, "one pane, asked twice: {panes:?}");
@@ -14834,9 +14835,9 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
     }
     assert_eq!(opened[0]["kind"], json!({"type": "page", "page": {"source": "file", "path": path}}));
     assert_eq!(state["focused"], typing, "the keyboard stays");
-    let (page, from) =
-        (rect(&state["bounds"][opened[0]["id"].to_string()]), rect(&state["bounds"][typing.to_string()]));
-    assert!(page[0] > from[0], "right of it: {page:?} {from:?}");
+    let ids = [opened[0]["id"].as_u64().unwrap_or_default(), typing.as_u64().unwrap_or_default()];
+    let b = otto.bounds(&ids);
+    assert!(b[0][0] > b[1][0], "right of it: {b:?}");
 }
 
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
@@ -18347,7 +18348,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 10, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 11, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.

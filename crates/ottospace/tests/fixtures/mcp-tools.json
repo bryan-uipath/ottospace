@@ -198,7 +198,7 @@
     },
     {
       "name": "open_file",
-      "description": "Shows the user a file beside them, the keyboard theirs: HTML as a page, markdown drawn, code.",
+      "description": "Shows the user a file beside them: HTML as a page, keyboard left theirs; else a viewer, which takes it.",
       "inputSchema": {
         "type": "object",
         "properties": {

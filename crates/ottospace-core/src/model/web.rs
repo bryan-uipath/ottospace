@@ -329,14 +329,15 @@ impl Model {
     }
 
     /// `OpenPage`: a new page pane right of `beside` (default: the focused pane), taking no keyboard:
-    /// an agent shows the person a page, it never takes their typing. One showing it already stays.
+    /// an agent shows the person a page, it never takes their typing. One showing it already reads its
+    /// file again (the agent rewrote it). A `beside` not on show: nothing, no tab switched.
     pub(crate) fn page_file_open(&mut self, path: String, beside: Option<PaneId>, effects: &mut Vec<Effect>) {
-        if !crate::viewer::sound(&path) || beside.is_some_and(|id| self.pane(id).is_none()) {
+        if !crate::viewer::sound(&path) || beside.is_some_and(|id| !self.shown_panes().contains(&id)) {
             return;
         }
         let page = Page::File { path };
-        if self.page_pane(&page).is_some() {
-            return;
+        if let Some(id) = self.page_pane(&page) {
+            return effects.push(Effect::PageReload { pane: Some(id) });
         }
         let keyboard = self.focused;
         let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
@@ -665,13 +666,16 @@ mod tests {
         assert_eq!(m.page_title(&page), "index.html");
         // Right of the focused pane: the last leaf.
         assert_eq!(m.layout.as_ref().map(|l| l.leaves().last().copied()), Some(Some(id)));
-        // Again: the one pane, no second.
-        m.update(open.sent_by(Origin::Socket));
+        // Again: the one pane, read again, no second.
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::PageReload { pane: Some(id) }]);
         assert_eq!(m.panes.iter().filter(|p| p.kind == Kind::Page { page: page.clone() }).count(), 1);
-        // A relative path, or beside a pane that is not there: nothing.
+        // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
+        let hidden = m.focused;
+        m.update(Action::NewTab);
         let panes = m.panes.len();
         m.update(Action::OpenPage { path: "index.html".into(), beside: None }.sent_by(Origin::Socket));
         m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99) }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden }.sent_by(Origin::Socket));
         assert_eq!(m.panes.len(), panes);
     }
 
