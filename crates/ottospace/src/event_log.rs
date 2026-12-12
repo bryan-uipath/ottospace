@@ -170,6 +170,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "hidden_wait" => &["key", "n"],
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
+        // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: `stall.txt`.
+        "main_stalled" | "main_resumed" => &["ms", "n"],
+        "stall_sampled" => &["ok"],
         "host_failed" | "give_back_failed" => &["window"],
         // Remote devices' listener: how many addresses and the port; never an address or the token.
         "remote_listening" => &["addresses", "port", "control", "missing"],

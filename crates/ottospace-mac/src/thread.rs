@@ -3,6 +3,26 @@
 
 unsafe extern "C" {
     fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    fn CFRunLoopGetMain() -> *mut std::ffi::c_void;
+    fn CFRunLoopPerformBlock(
+        run_loop: *mut std::ffi::c_void,
+        mode: *const std::ffi::c_void,
+        block: &block2::Block<dyn Fn()>,
+    );
+    fn CFRunLoopWakeUp(run_loop: *mut std::ffi::c_void);
+    static kCFRunLoopCommonModes: *const std::ffi::c_void;
+}
+
+/// Runs `work` on the main thread at its run loop's next turn, in any common mode: from any
+/// thread. Not the main queue: a modal or a menu's tracking run from a main-queue item holds
+/// that queue while the run loop still turns. A busy main thread runs it late.
+pub fn on_main(work: fn()) {
+    let block = block2::RcBlock::new(work);
+    unsafe {
+        let main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &block);
+        CFRunLoopWakeUp(main);
+    }
 }
 
 /// `QOS_CLASS_USER_INITIATED` (`<sys/qos.h>`): above default, below the main thread's.
