@@ -1,0 +1,12 @@
+# Routines grouped by repository: a global one in ~/.ottospace/routines, one of repos/app kept in
+# ~/.ottospace/routines/<repo's path, dashed>, and one in repos/app/.ottospace/routines.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":3}
+{"settle":300}
+{"shot":"list"}
+# A repository's routine's hover: its file's full path.
+{"hover":{"rect":"routines_bar.rows.1.row"}}
+{"settle":800}
+{"shot":"hover"}

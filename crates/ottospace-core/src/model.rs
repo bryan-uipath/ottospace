@@ -9816,15 +9816,21 @@ impl Model {
     }
 
     /// What a routine's draft's agent is told of writing one (`routines::authoring`): `None` for
-    /// another task, or with no routines folder known.
+    /// another task, or with no routines folder known. A draft in a listed repository writes it in
+    /// that repository's folder (`routines::repo_folder`), so it is the repository's routine.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
+        let repo = task.dir().filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir));
+        let dir = match repo {
+            Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
+            None => dir.to_string(),
+        };
         // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
         let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
-        let listed = self.routines.listed.iter().flat_map(|r| [r.name.clone(), stem(&r.file)]);
+        let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
         let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
         (taken.sort(), taken.dedup());
-        Some(crate::routines::authoring(dir, &taken, &task.skills))
+        Some(crate::routines::authoring(&dir, &taken, &task.skills))
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -11126,12 +11132,12 @@ impl Model {
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
-    /// the routines folder its folder, its `model` the agent) and started in its conversation, as
+    /// its repository or the routines folder its folder, its `model` the agent) and started in its conversation, as
     /// ⌘↵ starts a task. A run whose agent works or is starting is shown instead; the latest run,
     /// if its agent never started (its start failed), is started again rather than filed twice.
     fn routine_run(&mut self, name: &str, effects: &mut Vec<Effect>) {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
-        let Some(dir) = self.routines.dir.clone() else { return };
+        let Some(dir) = self.routines.run_dir(&routine) else { return };
         let runs = self.tasks.list.iter().filter(|task| routine_of(task, name)).map(|task| Subject::Task(task.id));
         if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
@@ -11276,7 +11282,9 @@ impl Model {
         if !self.features.on(Feature::Routines) {
             return;
         }
-        let Some(dir) = self.routines.dir.clone() else { return };
+        if self.routines.dir.is_none() {
+            return;
+        }
         let due = self.routines.due(self.now);
         for (name, at, missed) in &due {
             self.routines.fired(name, *at, *missed);
@@ -11294,7 +11302,8 @@ impl Model {
                 Some(id) => id,
                 None => {
                     let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-                    self.routine_file(&routine, dir.clone(), crate::routines::FILED_BY[1])
+                    let Some(dir) = self.routines.run_dir(&routine) else { continue };
+                    self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
                 }
             };
             let subject = Subject::Task(id);
@@ -11320,7 +11329,7 @@ impl Model {
             && filed.contains(&task.body)
             && task.agent == routine.agent()
             && task.folder.is_some()
-            && task.folder == self.routines.dir
+            && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
             && task.images.is_empty()
             && self.task_moved(task.id).is_none();

@@ -6788,6 +6788,8 @@ impl Workspace {
                 let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
                 return Some(at + headings);
             }
+            // A heading over each group of routines.
+            Some(Section::Routines) => return Some(at + routines::headings_to(&self.model.routines.ordered(), at)),
             Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
