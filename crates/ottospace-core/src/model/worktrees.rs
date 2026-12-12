@@ -467,7 +467,7 @@ impl Model {
         let Some(name) = self.checkout_title(&path) else { return };
         let of = self.stray_workspace(Some(name));
         if let Owner::Workbook { id } = of {
-            self.workbooks.set_worktree(id, Some(path.clone()));
+            self.workbooks.set_worktree(id, Some(path));
         }
         // After the selected workspace; from Home, at the row's end, as what Home makes goes.
         let after = self.spaces.iter().position(|space| space.of == *self.space() && space.of != Owner::Home);

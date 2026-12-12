@@ -402,7 +402,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    Closing a space's last tab closes the space. A click on a Repos row selects the workspace of
    that checkout: the one whose default worktree it is, else one that holds a task working there
    (the one selected last). None: a new workspace for it, named for its branch (a repository's
-   own folder: for the repository), that checkout its default worktree, a terminal there. A
+   own folder: for the repository), that checkout its default worktree, empty (no terminal until you open one). A
    workspace's new terminals (⌘D, a split, a new tab's) and new tasks start in its default
    worktree, unless the task's line names another (`>repo`, `/path`); where a workspace's tasks
    work in different worktrees, each task's row and its rail item's hover name its worktree. A

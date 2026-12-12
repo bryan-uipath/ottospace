@@ -2423,12 +2423,13 @@ fn the_users_clicks_on_the_bar_work_beside_the_new_task() {
     assert_eq!((&folded["repos_bar"][0]["folded"], boxed(&folded)), (&json!(true), kept));
     assert_eq!(otto.user_key("!")["state"]["compose"], "fix zoom!");
 
-    // A click on a repository's row opens its terminal: the keyboard goes there, the line is
-    // put aside and is back when the box next opens.
+    // A click on a repository's row opens its empty workspace: the line is put aside and is
+    // back when the box next opens (a terminal opened there first, for the pane's click below).
     let row = at(rect(&otto.drawn()["repos_bar"][1]["rows"][0]["row"]), 0.3, 0.5);
     let reply = otto.user_click(row);
     let panes = reply["state"]["panes"].as_array().map(Vec::len);
-    assert_eq!((panes, reply["mode"].as_str(), &reply["state"]["compose"]), (Some(1), Some("normal"), &json!(null)));
+    assert_eq!((panes, reply["mode"].as_str(), &reply["state"]["compose"]), (Some(0), Some("normal"), &json!(null)));
+    otto.user_key("cmd-d");
     assert_eq!(otto.user_key("cmd-n")["state"]["compose"], "fix zoom!");
     // So does a click on a pane (low on it: the box is centred over the panes); a client's waits.
     let pane = at(otto.bounds(&[1])[0], 0.5, 0.92);
@@ -22410,7 +22411,9 @@ fn every_empty_place_with_a_folder_draws_its_city() {
     for name in ["app-2", "app"] {
         otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
         otto.wait_for("the row", |o| o.control_opt(&format!("repo:{}", path(name))));
-        otto.user_click(at(otto.control(&format!("repo:{}", path(name))), 0.5, 0.5));
+        let went = otto.user_click(at(otto.control(&format!("repo:{}", path(name))), 0.5, 0.5));
+        let selected = went["spaces"].as_array().and_then(|s| s.iter().find(|s| s["selected"] == true).cloned());
+        assert_eq!(selected.map(|s| s["worktree"].clone()), Some(json!(path(name))), "{name}");
         let tab = drawn(&otto, json!("tab"));
         // Four files, two folders.
         assert_eq!((tab["places"].as_u64(), tab["groups"].as_u64()), (Some(6), Some(2)), "{name}: {tab}");
