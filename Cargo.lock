@@ -2507,7 +2507,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/bryan-uipath/gpui?rev=bf8b079377e452b84e32f4002407ed292f9a8277#bf8b079377e452b84e32f4002407ed292f9a8277"
+source = "git+https://github.com/bryan-uipath/gpui?rev=4cdf3cfb97b8573b4e1eb6b7ea129ea9bacf9fb1#4cdf3cfb97b8573b4e1eb6b7ea129ea9bacf9fb1"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",

@@ -3316,7 +3316,8 @@ impl Workspace {
             let size = on.map(|id| size_of(display::bounds(id)));
             event_log::event("window_display", serde_json::json!({ "display": on, "size": size }));
         }
-        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
+        // GPUI's own too: a page's paint, a hover, an animation or a scene not presented owes a frame.
+        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output || window.wants_frame();
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
         // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
