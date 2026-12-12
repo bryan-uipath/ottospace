@@ -104,7 +104,7 @@ impl Saved {
     /// From its file's `runner:` and `model:`, read as a routine's are (`model_tag`): `runner: codex`
     /// with `model: gpt-6-astra`, or ottobot's `model: codex/gpt-6-astra@high`.
     pub fn new(name: String, runner: Option<&str>, model: Option<&str>, instructions: &str) -> Self {
-        let tag = model_tag(runner, model);
+        let (tag, model_text) = (model_tag(runner, model), model);
         let (runner, model) = match tag.as_deref() {
             Some(tag) => match (RunnerId::named(tag), typed(tag)) {
                 (Some(runner), _) => (Some(runner), None),
@@ -113,8 +113,17 @@ impl Saved {
             },
             None => (None, None),
         };
+        // An alias no tag names (`haiku`, `claude/opus`): kept for `--model`, not the runner's default.
+        let model = model.or_else(|| runner.and(model_text).and_then(alias));
         Saved { name, runner, model, instructions: instructions.trim().to_string() }
     }
+}
+
+/// `model:`'s first candidate's model, if a name and no runner's: `claude/opus@high` → `opus`.
+fn alias(model: &str) -> Option<String> {
+    let first = candidate(model)?;
+    let id = first.split_once('/').map_or(first, |(_, id)| id);
+    (is_name(id) && RunnerId::named(id).is_none()).then(|| id.to_string())
 }
 
 /// ottobot's `model:` (and a saved agent's `runner:`) as the agent tag it starts, from its first
@@ -1037,6 +1046,15 @@ mod tests {
         // A model alone names its runner; a model that is no name is the runner's default.
         assert_eq!(read(None, Some("claude-opus-5-5")).0, Some(RunnerId::Claude));
         assert_eq!(read(Some("codex"), Some("--yolo")).1, None);
+        // A Claude alias is its `--model`, not the runner's default: `haiku`, ottobot's `claude/opus@high`.
+        assert_eq!(read(Some("claude"), Some("haiku")).1.as_deref(), Some("haiku"));
+        assert_eq!(read(None, Some("claude/opus@high")).1.as_deref(), Some("opus"));
+        assert_eq!(read(Some("claude"), Some("claude")).1, None);
+        assert_eq!(read(Some("claude"), Some("-p")).1, None);
+        let haiku = [Saved::new("sec".into(), Some("claude"), Some("haiku"), "")];
+        let started = launch(Some("sec"), "claude", &Models::default(), &haiku, "x".into()).unwrap();
+        let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        assert_eq!(started.command(uuid, None, None).unwrap().args[..2], ["--model", "haiku"]);
         assert_eq!(read(Some("gemini"), None).0, None);
 
         let (models, bob) =
