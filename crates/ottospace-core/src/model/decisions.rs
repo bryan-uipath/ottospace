@@ -98,6 +98,9 @@ pub struct Run {
     /// Held: the person typed in the drawer to its task when another's step would have moved it on.
     #[serde(skip)]
     pub(crate) held: bool,
+    /// Held by a device's answer (`Origin::Remote`): until the person's next step, wherever the drawer is.
+    #[serde(skip)]
+    pub(crate) held_by_device: bool,
     /// Triage was skipped or finished in this run: its card does not come again.
     #[serde(skip)]
     pub(crate) sorted: bool,
@@ -588,6 +591,7 @@ impl Model {
             done,
             from,
             held,
+            held_by_device: false,
             sorted,
             weeked,
             settings_done: 0,
@@ -662,7 +666,7 @@ impl Model {
     /// While the person types in the drawer to the card's task (`typing`: when the step began),
     /// another's step moves no card: it is held (`decision_held`) until their own next step
     /// (`own`), a zoom step not counted.
-    pub(super) fn settle_decisions(&mut self, own: bool, typing: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn settle_decisions(&mut self, own: bool, typing: bool, device: bool, effects: &mut Vec<Effect>) {
         let asking = self.asking();
         self.waiting.retain(|seen| asking.contains(&(seen.task, seen.ticket)));
         for (task, ticket) in asking.iter().copied() {
@@ -727,14 +731,14 @@ impl Model {
             let on_card = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(shown.0));
             // Only when the card would move: it left the queue.
             let was = self.decision_held();
-            let held = !own
-                && (typing || was)
-                && (was || !asking.contains(&shown))
-                && on_card
-                && self.tasks.live(shown.0).is_some();
+            let typed = (typing || was) && (was || !asking.contains(&shown)) && on_card;
+            // A device answered it: nothing moves under the person.
+            let by_device = self.decisions.as_ref().is_some_and(|run| run.held && run.held_by_device)
+                || (device && !asking.contains(&shown));
+            let held = !own && (typed || by_device) && self.tasks.live(shown.0).is_some();
             let queue = self.decision_queue();
             if let Some(run) = self.decisions.as_mut() {
-                run.held = held;
+                (run.held, run.held_by_device) = (held, held && by_device);
                 if held {
                     run.queue = queue;
                     return;
@@ -971,6 +975,30 @@ mod tests {
         assert!(
             !m.tabs.iter().any(|t| t.space == Owner::Decisions) && !m.panes.iter().any(|p| p.kind == Kind::Decision)
         );
+    }
+
+    /// A device answers the last card on show: Decisions stays on show until the person's next step.
+    #[test]
+    fn a_devices_answer_to_the_last_card_on_show_moves_nothing_under_the_person() {
+        let (mut m, a, b) = two();
+        m.update(Action::DecisionsOpen);
+        m.update(Action::DecisionsAsk { task: b, ticket: 1, act: Act::Number { n: 1 } });
+        m.update(Action::DecisionsAsk { task: b, ticket: 1, act: Act::Submit });
+        assert_eq!(m.decision_card(), Some((a, 1)));
+        let (active, tabs) = (m.active, m.tabs.len());
+        let run = m.chat(&Subject::Task(a)).map(|chat| chat.run).unwrap();
+        let device =
+            Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+        let effects =
+            m.update(Action::RemoteAnswer { task: a, ticket: 1, run, answers: vec![vec![0]] }.sent_by(device));
+        assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswers { .. })), "{effects:?}");
+        assert!(on_show(&m) && m.decisions.is_some(), "Decisions stays");
+        assert_eq!((m.active, m.tabs.len()), (active, tabs));
+        // Nor at a timer's step: at the person's next.
+        tick(&mut m, 9_000);
+        assert!(on_show(&m) && m.decision_held());
+        m.update(Action::TalkToggle);
+        assert!(m.decisions.is_none() && !on_show(&m));
     }
 
     /// ⌘J with no card waiting goes to the next task that needs the person, by `TaskGo`'s rule.
