@@ -94,7 +94,7 @@ routines folder (absolute), its body ottospace's preamble then the file's body
 
 | Rule | As built |
 |---|---|
-| Agent | `agent:` (a saved agent, `~/.ottospace/agents/<name>.md`, or any `@agent` tag), else `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. A saved agent's `model:` reads the same (`agents::model_tag`) |
+| Agent | `agent:` (a saved agent, `~/.ottospace/agents/<name>.md`, or any `@agent` tag), else `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. A saved agent's `model:` reads the same (`agents::model_tag`), but keeps an alias (`haiku`, `claude/opus`) as its `--model` |
 | Permissions | Every run asks, `bypassPermissions` or not: a prompt makes its task need you. Honoured from slice 3 |
 | ottobot's files | `$OTTO_REPORT`, `$OTTO_REPORT_MD`, `$OTTO_VERDICT`, `$OTTO_MEMORY`, `$OTTO_LEDGER` are not set; the preamble asks the agent to say what it would have written |
 | One at a time | While any of the routine's tasks has an agent at work or starting, ▶ shows that run. The latest run, if its agent never started (its start failed), is started again rather than filed twice. A run whose agent finished (it needs you) does not hold ▶: ▶ means run now |

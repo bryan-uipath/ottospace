@@ -753,8 +753,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   Name saved agents otherwise.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
-  alone, `codex` or `codex-gpt-6-astra` names the runner too; read as a routine's: `claude/opus`, an
-  alias, runs Claude's default model; a link is read as its file), its
+  alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias, `haiku` or `claude/opus`, is
+  passed as written to `--model`; a link is read as its file), its
   body the agent's instructions. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's

@@ -6027,6 +6027,7 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
     std::fs::create_dir_all(home.join("agents")).unwrap();
     let file = "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nMade-up instructions: answer as \"Bob\".\n";
     std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    std::fs::write(home.join("agents/sec.md"), "---\nrunner: claude\nmodel: haiku\n---\n").unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
@@ -6043,6 +6044,13 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         rows.into_iter().find(|row| row["name"] == "bob")
     });
     assert_eq!(row["detail"], "saved agent · codex gpt-6-astra");
+    // A Claude alias is kept, not the runner's default.
+    otto.call(json!({"cmd": "compose", "text": "fix @se"}));
+    let row = otto.wait_for("sec's row", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["compose_menu"]["rows"].as_array()?.clone();
+        rows.into_iter().find(|row| row["name"] == "sec")
+    });
+    assert_eq!(row["detail"], "saved agent · claude haiku");
     while otto.user_key("escape")["mode"] == "compose" {}
 
     // Filed: Codex's skill is a tag, Claude's stays in the title.
