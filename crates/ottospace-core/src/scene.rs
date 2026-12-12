@@ -54,9 +54,9 @@ const YAW: f32 = 34.;
 const FOV: f32 = 30.;
 /// Room kept round the city in the picture, a share of each side.
 const MARGIN: f32 = 0.04;
-/// The fitted city's middle sits this far below the picture's (a share of its height: 0.6 of the
+/// The fitted city's middle sits this far below the picture's (a share of its height: 0.66 of the
 /// way down), so the room over it holds the sky, beams, names and agents' icons.
-pub const LOWER: f32 = 0.1;
+pub const LOWER: f32 = 0.16;
 /// A beam rises above a box's top as high as the city's highest top stands, and at least this
 /// (plan units: the plan is 1 deep): in a city of few files towers are tall, and so are beams.
 const BEAM: f32 = 0.2;
@@ -1206,7 +1206,7 @@ mod tests {
         let small = city(&[("a/x.rs", 900), ("a/y.rs", 4000), ("b/z.rs", 300), ("r.md", 2000)]);
         // CI's 1024×674 window and 1400×900, less the sidebar and bars: about 1.1 and 1.4 wide.
         for (atlas, aspect) in [&small, &many()].into_iter().flat_map(|a| [(a, 1.1), (a, 1.4), (a, 1.6)]) {
-            for lower in [0., LOWER, 0.16] {
+            for lower in [0., LOWER, 0.2] {
                 let s = scene_lowered(atlas, &[], aspect, &View::default(), lower);
                 let camera = s.camera.unwrap();
                 let (_, y) = camera.project(camera.target).unwrap();
