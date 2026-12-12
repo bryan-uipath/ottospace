@@ -69,7 +69,7 @@ pub enum Ask {
     Stop(u32),
     /// A task's queued messages sent now. `{"sent": true}`.
     QueueSend(u32),
-    /// A task snoozed for `minutes` (1 to `MAX_SNOOZE_MINUTES`). `{"snoozed": true, "until": <ms>}`.
+    /// A task snoozed for `minutes` (1 to 10,080). `{"snoozed": true, "until": <ms>}`.
     Snooze {
         task: u32,
         minutes: u32,
@@ -574,7 +574,7 @@ fn message(task: u32, body: &Value) -> Option<Ask> {
 }
 
 /// The longest a device snoozes a task: a week.
-pub const MAX_SNOOZE_MINUTES: u64 = 7 * 24 * 60;
+const MAX_SNOOZE_MINUTES: u64 = 7 * 24 * 60;
 
 /// `{"minutes": 30}`: 1 to `MAX_SNOOZE_MINUTES`.
 fn snooze(task: u32, body: &Value) -> Option<Ask> {

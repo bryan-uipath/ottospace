@@ -440,6 +440,11 @@ impl Workspace {
                 }
                 None => refused(Refused::NotFound),
             },
+            Ask::Answer { .. } | Ask::Message { .. } | Ask::Stop(_) | Ask::QueueSend(_) | Ask::Snooze { .. }
+                if !grants.answer =>
+            {
+                said(403, "this device may not answer")
+            }
             Ask::Answer { task, ticket, run, answers } => {
                 if let Err(why) = model.remote_answer_check(task, ticket, run, &answers) {
                     return refused(why);
@@ -472,9 +477,6 @@ impl Workspace {
                 }
                 self.dispatch(Action::RemoteMessage { task, text }, Origin::Remote(grants), window, cx);
                 ok(json!({ "sent": true }))
-            }
-            Ask::Stop(_) | Ask::QueueSend(_) | Ask::Snooze { .. } if !grants.answer => {
-                said(403, "this device may not answer")
             }
             Ask::Stop(task) => {
                 if let Err(why) = model.remote_stop_check(task) {

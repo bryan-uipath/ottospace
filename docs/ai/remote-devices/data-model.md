@@ -71,10 +71,12 @@ Writes:
   queue first. `409`: nothing queued, a card waits, or its agent does not run. To an agent that
   asks nothing, `control` too (`403`); what a device without `control` sends stays held from one.
 - `POST tasks/<id>/stop` (`answer`; no body) → `{"stopped": true}`. Its running turn stopped, as
-  Esc in its conversation; its queue held. `409`: no turn runs.
+  Esc in its conversation; its queue held. `409`: no turn runs, its agent is stopping, or its
+  conversation runs in a terminal.
 - `POST tasks/<id>/snooze` `{"minutes"}` (`answer`; 1 to 10,080, a week) → `{"snoozed": true,
-  "until"}` (ms since 1970, the Mac's clock). Off the inbox, so off `GET tasks`, until then; its
-  agent goes on. `409`: the task is done. `400`: minutes out of range.
+  "until"}` (ms since 1970, the Mac's clock). Off the inbox, so off `GET tasks`, until then, or
+  until it next needs the user (its turn ends, a card), as a snooze on the Mac; its agent goes
+  on. The Mac's Undo does not take it back. `409`: the task is done. `400`: minutes out of range.
 - `POST voice[?task=<id>]`, a WAV clip (`answer` or `start`) → `{"text", "task", "created"}`. Heard
   on the Mac, then one of the two above. A `task` that is not one id (`?task`, `?task=x`, two of
   them) is `400`, never a new task. One clip is heard at a time: another meanwhile is `503` at once.

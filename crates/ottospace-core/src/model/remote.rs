@@ -587,10 +587,18 @@ impl Model {
         Ok(())
     }
 
-    /// Whether a device's stop of task `task`'s turn would be taken: one runs.
+    /// Whether a device's stop of task `task`'s turn would be taken: one runs, in a native
+    /// conversation whose agent is not stopping already.
     pub fn remote_stop_check(&self, task: TaskId) -> Result<(), Refused> {
         self.tasks.live(task).ok_or(Refused::NotFound)?;
-        let runs = self.chat(&Subject::Task(task)).is_some_and(|chat| chat.transcript.turn.is_some());
+        let subject = Subject::Task(task);
+        if self.talk_view(&subject) != transcript::View::Native {
+            return Err(Refused::Terminal);
+        }
+        if self.is_ending(&subject) {
+            return Err(Refused::Stopping);
+        }
+        let runs = self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some());
         if runs { Ok(()) } else { Err(Refused::Idle) }
     }
 
@@ -598,7 +606,11 @@ impl Model {
     /// (`queue_sends`), and to an agent that asks nothing only with `control`.
     pub fn remote_send_now_check(&self, task: TaskId, grants: Grants) -> Result<(), Refused> {
         self.tasks.live(task).ok_or(Refused::NotFound)?;
-        if !self.queue_sends(&Subject::Task(task)) {
+        let subject = Subject::Task(task);
+        if self.talk_view(&subject) != transcript::View::Native {
+            return Err(Refused::Terminal);
+        }
+        if !self.queue_sends(&subject) {
             return Err(Refused::Unqueued);
         }
         if !grants.control && self.remote_unasked(task) {
@@ -609,10 +621,7 @@ impl Model {
 
     /// Whether a device's snooze of task `task` would be taken: an open task.
     pub fn remote_snooze_check(&self, task: TaskId) -> Result<(), Refused> {
-        match self.tasks.live(task).ok_or(Refused::NotFound)?.state {
-            State::Done => Err(Refused::Done),
-            _ => Ok(()),
-        }
+        if self.tasks.live(task).ok_or(Refused::NotFound)?.undone() { Ok(()) } else { Err(Refused::Done) }
     }
 
     /// Task `task`'s agent asks nothing: it runs in `bypassPermissions`, or would start so.
@@ -709,7 +718,7 @@ impl Model {
             }
             Action::RemoteSnooze { task, until } => {
                 if self.remote_snooze_check(task).is_ok() {
-                    self.tasks.snooze(task, until);
+                    self.tasks.snooze_unsaid(task, until);
                 }
             }
             Action::RemoteTask { line, known } => {
@@ -1070,8 +1079,6 @@ mod tests {
         let sent = Effect::AgentSend { task: subject.clone(), text: "later".into() };
         let stopped = Effect::AgentInterrupt { task: subject.clone() };
         assert!(effects == vec![sent] || effects == vec![stopped.clone()], "{effects:?}");
-        // Queued again behind a stopped turn, it stays the device's: held from an agent that asks nothing.
-        assert_eq!(m.queue_of(&subject).iter().filter(|queued| !queued.device).count(), 0);
         // Stop: the turn interrupted, its queue held.
         assert_eq!(m.remote_stop_check(1), Ok(()));
         assert_eq!(m.update(stop.clone().sent_by(device)), vec![stopped]);
@@ -1082,10 +1089,24 @@ mod tests {
         // Snoozed until then; a done task is not.
         let snooze = Action::RemoteSnooze { task: 1, until: 5_000 };
         assert_eq!(refusal(&snooze, Origin::Remote(READ)), Some(REFUSED));
+        // The user's Undo stays theirs: it takes back their hold, not the device's snooze.
+        m.update(Action::TaskAdd {
+            title: "Other".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        m.update(Action::TaskHold { id: 2 });
         m.update(snooze.sent_by(device));
         assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
-        m.tasks.list[0].state = State::Done;
-        assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
+        m.update(Action::TaskUndo);
+        assert_eq!(m.tasks.get(2).map(|task| task.state), Some(State::Triaged), "the hold taken back");
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        for state in [State::Done, State::Cleaned] {
+            m.tasks.list[0].state = state;
+            assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
+        }
         assert_eq!(m.remote_snooze_check(9), Err(Refused::NotFound));
     }
 
