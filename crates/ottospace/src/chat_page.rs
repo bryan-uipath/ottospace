@@ -904,26 +904,29 @@ impl Workspace {
         let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
-        let mut view = chat_page::view(
-            transcript,
-            &chat_page::Look {
-                group_open: &group_open,
-                row_open: &row_open,
-                drilled: drilled.as_deref(),
-                repo: repo.as_deref(),
-                now: crate::now_ms(),
-                calm: crate::dial::calm(),
-                still,
-            },
-        );
+        let seen = chat_page::Look {
+            group_open: &group_open,
+            row_open: &row_open,
+            drilled: drilled.as_deref(),
+            repo: repo.as_deref(),
+            now: crate::now_ms(),
+            calm: crate::dial::calm(),
+            still,
+        };
+        let key = crate::talk::key(subject);
+        let reset = sent.key != key;
+        // A key changes the composer alone: the last push's rows, not made again from the whole transcript.
+        let rows = match sent.view.take() {
+            Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
+            _ => chat_page::rows(transcript, &seen),
+        };
+        let mut view = chat_page::around(transcript, &seen, rows);
         view.foot = foot;
         view.head = head;
         view.card = card;
         view.ask = ask;
         view.menu = menu;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
-        let key = crate::talk::key(subject);
-        let reset = sent.key != key;
         if reset {
             sent.rows.clear();
             sent.links.clear();

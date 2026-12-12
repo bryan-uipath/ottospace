@@ -15776,10 +15776,11 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
 }
 
 /// Each key typed one at a time, its echo's time (key to the frame that shows it) by the app's
-/// own measure (`drawer.page.echo`): the page's composer, or with the flag off the native one.
-fn echo_times(bin: &Path, web: bool) -> Value {
+/// own measure (`drawer.page.echo`): the page's composer, or with the flag off the native one; the
+/// transcript `turn`'s.
+fn echo_times(bin: &Path, web: bool, turn: String) -> Value {
     let name = if web { "echo-page" } else { "echo-native" };
-    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let fixtures = vec![("turn1.jsonl", turn)];
     let (otto, root, _) = web_chat(name, bin, &fixtures, if web { "web_conversation" } else { "" }, &[]);
     if web {
         page_field(&otto);
@@ -15810,8 +15811,8 @@ fn echo_times(bin: &Path, web: bool) -> Value {
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
     let Some(bin) = web_bin() else { return };
     let slow = slow_page(&bin, "echo-refresh");
-    let native = echo_times(&bin, false);
-    let page = echo_times(&bin, true);
+    let native = echo_times(&bin, false, said("Planned."));
+    let page = echo_times(&bin, true, said("Planned."));
     eprintln!("echo ms: native {native}, page {page}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
     match slow {
@@ -15826,6 +15827,24 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
                 "page {page} vs native {native}, {times:.1}x"
             );
         }
+    }
+}
+
+/// A key's echo in the page is about as fast in a long transcript (the 400 entries kept: replies and
+/// groups of calls) as in a short one: a key pushes the composer alone, and the page measures only
+/// the controls in view. Before: p50 4 ms more (each key made every row again, 5 ms in a dev build);
+/// after, 1-2 ms. Held on a runner that draws the page at 60 Hz only.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
+    let Some(bin) = web_bin() else { return };
+    let slow = slow_page(&bin, "echo-long-refresh");
+    let short = echo_times(&bin, true, said("Planned."));
+    let long = echo_times(&bin, true, calls_turn(200));
+    eprintln!("echo ms: short {short}, long {long}");
+    let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
+    if slow.is_none() {
+        assert!(at(&long, "p50") <= at(&short, "p50") + 3., "long {long} vs short {short}");
     }
 }
 
@@ -15844,6 +15863,29 @@ fn long_turn(n: usize) -> String {
         let text = format!("Made-up step {n} of the run.\n\n```rust\nfn step_{n}() {{\n{}\n}}\n```", code.join("\n"));
         let block = json!({"type": "text", "text": text});
         turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
+    }
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
+    turn.join("\n")
+}
+
+/// Made-up stream-json: `n` rounds of a reply and three shell calls, each with output.
+fn calls_turn(n: usize) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut turn = Vec::new();
+    for n in 0..n {
+        let text = format!(
+            "Made-up step {n}: **reading** [a link](https://example.com/{n}).\n\n```rust\nfn step_{n}() {{}}\n```"
+        );
+        let block = json!({"type": "text", "text": text});
+        turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
+        for c in 0..3 {
+            let id = format!("toolu_{n}_{c}");
+            let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": format!("ls made-up-{n}-{c}")}});
+            turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{call}]}}}}"#));
+            let out: Vec<String> = (0..30).map(|i| format!("made-up line {i}")).collect();
+            let result = json!({"type": "tool_result", "tool_use_id": id, "content": out.join("\n")});
+            turn.push(format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#));
+        }
     }
     turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
     turn.join("\n")
