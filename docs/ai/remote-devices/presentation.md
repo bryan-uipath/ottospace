@@ -104,6 +104,18 @@ need the answer. The tool reads only the reader's profile: it acts on nothing on
 `Origin::Socket` as the other MCP tools; a device that is not connected gets nothing and the
 agent is told.
 
+## On the dev transport
+
+What is built today (plan.md, "Dev transport") has no pairing and one token, so one profile:
+
+- **The profile is a setting**, `remote.profile` (`kind`, `sees_mac`, `renders`), beside
+  `remote.control`; unset, no line is written. The device proposes nothing: the user sets it, as
+  the token is the user's to give.
+- **The turns that carry the line**: `POST tasks/<id>/message`, `POST tasks`, `POST voice` and
+  `POST say` (once the router has decided a message or a new task). `POST cards/<task>/answer`
+  is Open 2. `POST terminals/<pane>/input` writes none (below).
+- **The reader changes** when a turn arrives over the listener after one from the Mac, or back.
+
 ## Where it does not reach
 
 - **A session in a terminal** (the user's own `claude` or `codex`): a device answers it with

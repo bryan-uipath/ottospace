@@ -33,6 +33,10 @@ pub(crate) enum Verdict {
         kicks: u32,
         lasted: Duration,
     },
+    /// Something waited `STALL` to be drawn while macOS said the window was hidden: not kicked
+    /// (GPUI draws no hidden window), said once a wait. A window the user sees but macOS calls
+    /// hidden draws nothing and looks frozen.
+    HiddenWait,
 }
 
 pub(crate) struct Stall {
@@ -45,11 +49,13 @@ pub(crate) struct Stall {
     next: Option<Instant>,
     /// Kicks planned after a change of the displays, soonest first.
     planned: Vec<Instant>,
+    /// Since when a hidden window has had something to draw, and whether that was said.
+    hidden: Option<(Instant, bool)>,
 }
 
 impl Stall {
     pub(crate) fn new() -> Self {
-        Stall { renders: 0, waiting: None, ticks: 0, kicks: 0, next: None, planned: Vec::new() }
+        Stall { renders: 0, waiting: None, ticks: 0, kicks: 0, next: None, planned: Vec::new(), hidden: None }
     }
 
     /// Waiting for a frame, or kicks planned: the tick must go on each frame.
@@ -65,6 +71,9 @@ impl Stall {
     /// Each tick. `renders`: frames drawn so far; `wants`: something asked for a frame not yet
     /// drawn (an action, a held reply); `shown`: some of the window is on a screen.
     pub(crate) fn check(&mut self, now: Instant, renders: u64, wants: bool, shown: bool) -> Verdict {
+        if renders != self.renders || shown || !wants {
+            self.hidden = None;
+        }
         if renders != self.renders {
             self.renders = renders;
             let verdict = match (self.kicks, self.waiting) {
@@ -82,6 +91,13 @@ impl Stall {
             // would hold the tick at each frame (`watching`) until the window shows.
             (self.waiting, self.ticks, self.kicks, self.next) = (None, 0, 0, None);
             self.planned.retain(|at| *at > now);
+            let Some((since, said)) = wants.then(|| *self.hidden.get_or_insert((now, false))) else {
+                return Verdict::Nothing;
+            };
+            if !said && now - since >= STALL {
+                self.hidden = Some((since, true));
+                return Verdict::HiddenWait;
+            }
             return Verdict::Nothing;
         }
         let planned = self.planned.first().is_some_and(|at| *at <= now);
@@ -182,6 +198,26 @@ mod tests {
             .collect();
         // One tick each at 0, 300 ms, 1 s and 3 s (ticks fall on 16 ms).
         assert_eq!(kicks, [0, 304, 1008, 3008]);
+    }
+
+    #[test]
+    fn a_hidden_wait_is_said_once_until_it_ends() {
+        let (mut stall, start) = (Stall::new(), Instant::now());
+        let said: Vec<u64> = (0..100u64)
+            .map(|n| n * 50)
+            .filter(|t| stall.check(start + ms(*t), 0, true, false) == Verdict::HiddenWait)
+            .collect();
+        assert_eq!(said, [750]);
+        // Shown again for a tick: the next hidden wait is said again.
+        assert_eq!(stall.check(start + ms(5000), 0, false, true), Verdict::Nothing);
+        assert_eq!(stall.check(start + ms(5050), 0, true, false), Verdict::Nothing);
+        assert_eq!(stall.check(start + ms(5800), 0, true, false), Verdict::HiddenWait);
+        // Nothing to draw while hidden is no wait, and idle time before something is not counted.
+        let mut idle = Stall::new();
+        assert!((0..100u64).all(|n| idle.check(start + ms(n * 50), 0, false, false) == Verdict::Nothing));
+        assert_eq!(idle.check(start + ms(5000), 0, true, false), Verdict::Nothing);
+        assert_eq!(idle.check(start + ms(5700), 0, true, false), Verdict::Nothing);
+        assert_eq!(idle.check(start + ms(5750), 0, true, false), Verdict::HiddenWait);
     }
 
     /// Hidden past the last planned kick: none is left to watch for.
