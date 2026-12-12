@@ -8215,7 +8215,7 @@ impl Workspace {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);
-        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, cx));
+        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, false, cx));
         let room = pr.as_ref().map_or(6., |(_, width)| width + 14.);
         // Words, as on a session's row: the icons said too little.
         let button = |name: &'static str, label: &'static str, tip: &'static str| {
@@ -8400,7 +8400,8 @@ impl Workspace {
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
-            let pr = self.pr_marker("repo-pr", &checkout.path, cx);
+            // The badge's PR icon is the mark's: the mark keeps only its number and sign.
+            let pr = self.pr_marker("repo-pr", &checkout.path, badge.is_none(), cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8630,8 +8631,8 @@ impl Workspace {
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
-    /// `task-pr:<id>` on a task's row, whose badge draws the icon (`task_glyph`): there no icon.
-    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `task-pr:<id>` on a task's row. `iconed`: false where a task's badge beside it draws the icon.
+    fn pr_marker(&self, of: &str, path: &str, iconed: bool, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());
@@ -8642,7 +8643,6 @@ impl Workspace {
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
-        let iconed = !of.starts_with("task-pr");
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
         let state = if summary.draft { theme::MUTED } else { theme::PICK };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
@@ -9808,7 +9808,9 @@ Open the conversation (⌘⇧R)"
             let worktree = worktree.items_center().gap_1().pr_1().text_xs().text_color(rgb(theme::MUTED));
             worktree.child(sep).child(cut_text(name)).tooltip(tooltip).into_any_element()
         }));
-        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
+        let pr = self
+            .pr_marker("top-pr", checkout, true, cx)
+            .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (parts, pr)
     }
 
