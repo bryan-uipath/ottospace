@@ -106,8 +106,8 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
   in the working colour. Sessions are read while the Tasks or the Repos section, a city or a
   session's space is on show, and every such read is one list (`SetSessions`).
 - **Idle**: grey, every idle checkout alike, the repository's own folder too.
-- The row's task badge keeps its letters and identity border, without its corner dot: the left
-  dot says the state, not both.
+- The row's task badge says where the task works, as its Tasks row's (pull request, branch,
+  folder), in its identity border, without its corner dot: the left dot says the state, not both.
 - **A commit**: while the Repos section is open the shell stats each checkout's `HEAD` log
   (`<gitdir>/logs/HEAD`, a worktree's in `.git/worktrees/<name>`) about once a second, no `git`,
   and tells the core its length (`SetHeads`, `Origin::System`, with the time and Reduce Motion).
