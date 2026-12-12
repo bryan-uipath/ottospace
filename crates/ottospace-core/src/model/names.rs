@@ -459,7 +459,7 @@ mod tests {
         add(&mut m, "Fix login", State::NeedsYou);
         add(&mut m, LONG, State::Done);
         assert!(tick(&mut m).is_empty());
-        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
+        m.update(Action::SetFeatures { features: Features::default() });
         add(&mut m, LONG, State::Running);
         assert!(!m.due(5) && tick(&mut m).is_empty());
         // On again: the running one is asked for, the done one still not.
@@ -473,7 +473,7 @@ mod tests {
         let mut m = Model::default();
         add(&mut m, LONG, State::NeedsYou);
         assert_eq!(tick(&mut m), [1]);
-        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
+        m.update(Action::SetFeatures { features: Features::default() });
         // Its answer while off is dropped (the flag's action).
         named(&mut m, 1, Ok("Snooze loses focus".into()));
         m.update(Action::SetFeatures { features: Features::all() });
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn a_running_task_or_a_flag_off_asks_for_no_line() {
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
+        m.update(Action::SetFeatures { features: Features::default() });
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Shall I merge?");
         assert!(needs_asked(&m.update(Action::Tick { now: 6 })).is_empty());
