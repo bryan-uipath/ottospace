@@ -324,9 +324,10 @@ A box:
 ## Say
 
 `POST say`, or `POST say?propose=1`. What the user said, with what they looked at; a router on the
-Mac (a small model with no tools) decides one thing. It is told the open tasks' titles and,
-for a device with `read`, the newest rows of the looked-at task's conversation (12, 600
-characters each), all as untrusted data. Its decision is checked on the Mac before
+Mac (a small model with no tools) decides one thing. It is told the open tasks and, for a device
+with `read`, their titles and the newest messages of the looked-at task's conversation (12, the
+last 600 characters of each, a pass in them hidden; a reply still streaming left out), all as
+untrusted data. Its decision is checked on the Mac before
 anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
 does.
 
@@ -353,8 +354,9 @@ The decision, by `do`:
 | `reply` | `task` (number or null), `text` (string, 400 characters at most) | Words for the user (a summary, what a task waits for): shown or said, nothing done. Needs `read` |
 | `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
 
-**Carried out at once** only when the text is the user's own words (case, spacing and
-punctuation aside; then sent exactly as said): a message to `context.task`, or a new task. Words
+**Carried out at once** only when the text is the user's own words (case, spacing and a
+sentence's punctuation aside; then sent exactly as said): a message to `context.task`, or a new
+task whose title is of their words too. Words
 the router wrote, and a message to any other task, are a proposal: `did: "none"`, for the device
 to show, hold, and send by `show.route`. The router reads titles and the looked-at conversation,
 which can steer it: what it wrote is never sent unseen.
@@ -378,14 +380,15 @@ The reply:
 | `task` | number or null | The task acted on, or a reply is about |
 | `title` | string or null | That task's title (only with `read`); a new task's |
 | `text` | string | The words that go, the reply, or why nothing is done |
-| `route`, `body` | string, object, or null | `POST` `body` to `route` to carry it out, as the device's own request; null: nothing to carry out |
+| `route`, `body` | string, object, or null | `POST` `body` to `route` to carry it out, as the device's own request; null: nothing to carry out, or the words hold a pass (hidden here: say them looking at the task) |
 
 `403` before anything is heard or routed: the device has neither `answer` nor `start` (with
 `propose` too). `503` at once: another `say` is being routed (one at a time; send it again).
 
 `403` the decision needs a grant the device lacks; a route's own refusal as it is carried out
 (`404`, `409`, `422`) is that route's status. Both have `decision` and `text` beside `error`. `503`:
-the router failed, `text` beside `error`; or it took over 40 s, `error` alone. Nothing done.
+the router failed, `text` beside `error`; or it took over 40 s, `error` alone. Nothing done. An error
+has no `show` but with a `decision`: the device shows its `error`.
 
 ## Changes
 

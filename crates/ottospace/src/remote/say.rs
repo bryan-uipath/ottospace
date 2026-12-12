@@ -70,7 +70,8 @@ impl Workspace {
             remote_say::Context { task: context.task, pane: context.pane, repo: context.repo, note: context.note };
         // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
-        let input = self.model.remote_say_input(&text, &context, grants);
+        let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
+        let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
@@ -106,14 +107,19 @@ impl Workspace {
             Err(why) => return Reply::Json(503, json!({ "error": format!("the router: {why}") })),
         };
         let (decision, apply) = self.model.remote_say_decide(&answer, words, context, self.remote.grants());
+        let mut show = self.model.remote_say_shown(&decision, self.remote.grants());
+        // A pass in the words is hidden by the gate: a request with `[hidden]` in it is none to send.
+        let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
+        let body = show.body.as_ref().map(|body| body.to_string());
+        if body.is_some_and(|body| super::hidden(&body, token) != body) {
+            (show.route, show.body) = (None, None);
+        }
         if !propose && apply && !decision.allowed(self.remote.grants()) {
-            let show = self.model.remote_say_shown(&decision, self.remote.grants());
             return Reply::Json(
                 403,
                 json!({ "error": "this device may not do that", "decision": decision, "show": show }),
             );
         }
-        let show = self.model.remote_say_shown(&decision, self.remote.grants());
         Reply::Json(200, json!({ "decision": decision, "line": decision.line(), "apply": apply, "show": show }))
     }
 }

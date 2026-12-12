@@ -12,7 +12,7 @@ state), the repositories and the saved agents. Answer with one line of JSON and 
 {\"do\": \"message\", \"task\": <an open task's id>, \"text\": what to tell its agent: the user's \
 words as said when they are the message, else the message they asked you to pass on} when the words \
 go on with that task (the one looked at, most likely); {\"do\": \"new_task\", \"title\": a short \
-title, \"text\": what the agent is asked, in the user's words, \"repo\": a listed repository or \
+title of the user's own words, \"text\": what the agent is asked, in the user's words, \"repo\": a listed repository or \
 null, \"agent\": a listed agent or null, \"priority\": 1 to 9 or null} when they ask for new work; \
 {\"do\": \"reply\", \"task\": the open task it is about or null, \"text\": your answer, 400 \
 characters at most} when they ask you something the lists or the conversation answer (summarize this, \

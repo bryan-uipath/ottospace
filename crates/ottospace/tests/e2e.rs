@@ -3358,7 +3358,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
 
 /// Waits for the remote listener: its token is written before its port is bound.
 fn listening(otto: &Otto, device: &ottospace_remote::client::Client) {
-    otto.wait_for("the remote listener", |_| device.get("machine").ok());
+    otto.wait_for("the remote listener", |_| device.get("machine").ok().filter(|(status, _)| *status == 200));
 }
 
 /// A remote device reads a task's code city as boxes: its checkout read for the device though no
@@ -3466,8 +3466,7 @@ fn a_remote_device_reads_a_tools_rows_calls() {
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
     listening(&otto, &device);
-    let (status, filed) =
-        otto.wait_for("the listener", |_| device.post("tasks", &json!({"text": "fix login", "repo": "app"})).ok());
+    let (status, filed) = device.post("tasks", &json!({"text": "fix login", "repo": "app"})).unwrap();
     assert_eq!(status, 200, "{filed}");
     let task = filed["task"].as_u64().unwrap();
     // The turn over: its calls are one row.
@@ -3620,8 +3619,7 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     listening(&otto, &device);
     let get = |path: &str| device.get(path).unwrap();
 
-    // The token is written before the listener binds.
-    let (status, idle) = otto.wait_for("the listener", |_| device.get("status").ok());
+    let (status, idle) = get("status");
     assert_eq!(status, 200, "{idle}");
     assert_eq!(
         (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),

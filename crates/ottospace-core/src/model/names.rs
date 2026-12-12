@@ -156,6 +156,16 @@ impl Model {
         }
     }
 
+    /// Task `id`'s messages, newest first: the user's, and the agent's finished replies.
+    pub(super) fn exchanges(&self, id: TaskId) -> impl Iterator<Item = (&'static str, &str)> {
+        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
+        items.into_iter().flatten().filter_map(|item| match &item.entry {
+            Entry::User { text, .. } => Some(("user", text.text())),
+            Entry::Assistant { text, streaming: false } => Some(("agent", text.text())),
+            _ => None,
+        })
+    }
+
     /// What a brief of task `id` reads, each part fenced as data (`summary::fence`): its title
     /// (cut to `TITLE_MOST`), its last exchanges (at most `BRIEF_TURNS` messages, `BRIEF_MOST`
     /// bytes in all once escaped, the newest kept), and its checkout's pull request. And the URLs
@@ -165,13 +175,7 @@ impl Model {
         let title = title.char_indices().nth(TITLE_MOST).map_or(title, |(at, _)| &title[..at]);
         let mut parts: Vec<(&str, &str)> = Vec::new();
         let mut room = BRIEF_MOST;
-        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
-        for item in items.into_iter().flatten() {
-            let (tag, text) = match &item.entry {
-                Entry::User { text, .. } => ("user", text.text()),
-                Entry::Assistant { text, streaming: false } => ("agent", text.text()),
-                _ => continue,
-            };
+        for (tag, text) in self.exchanges(id) {
             let kept = tail_escaped(text, REPLY_MOST.min(room));
             room -= escaped_len(kept);
             parts.push((tag, kept));

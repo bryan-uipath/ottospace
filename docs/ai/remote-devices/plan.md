@@ -579,7 +579,7 @@ custom headers.
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
   and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
-  candidates: the open tasks (id, title, state; titles fenced), the repository names, the saved
+  candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
   `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
   `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
@@ -588,10 +588,11 @@ custom headers.
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
   own paths (`POST tasks/<id>/message`, `POST tasks`, their checks again), so it changes nothing
   the Mac shows; `?propose=1` applies nothing and gives the decision, for the device to apply
-  with those routes. **No confused deputy**: the router sees other tasks' titles and, for a
-  device with `read`, the looked-at task's newest conversation rows, and could be steered by
-  either. So only the user's own words are carried out at once (a message to `context.task`, or
-  a new task, whose text says what they said: `same_words`). Words the router wrote, and a
+  with those routes. **No confused deputy**: for a device with `read` the router sees other tasks'
+  titles and the looked-at task's newest messages (a pass in them hidden first), and could be
+  steered by either. So only the user's own words are carried out at once (a message to
+  `context.task`, or a new task titled in their words, whose text says what they said:
+  `same_words`, `of_words`). Words the router wrote, and a
   message to any other task, are a proposal (`did: "none"`): the reply's `show` says the action,
   the task and its title, the exact text, and the request (`route`, `body`) that carries it out;
   the device shows it, holds it (its own cancel window), and sends it itself. A `reply` is words
