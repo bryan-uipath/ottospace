@@ -146,11 +146,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn chat_body(&self, _host: ChatHost) -> Option<AnyElement> {
-        None
-    }
-
-    pub(crate) fn chat_body_unseen(&self, _host: ChatHost) -> Option<AnyElement> {
+    pub(crate) fn chat_body(&self, _host: ChatHost, _painted: bool) -> Option<AnyElement> {
         None
     }
 
@@ -1532,16 +1528,11 @@ mod cef_pages {
         }
 
         /// The conversation page at `host`, following its place's size; None while it is not open, or
-        /// once its renderer quit (`chat_stopped`).
-        pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
-        }
-
-        /// The same, laid out at its place's size but its picture not painted: an old picture of
-        /// another size would show stretched (the new-task box opening).
-        pub(crate) fn chat_body_unseen(&self, host: ChatHost) -> Option<AnyElement> {
-            let unseen = |page: &Page| drawn(page, false);
-            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(unseen))
+        /// once its renderer quit (`chat_stopped`). Not `painted`: laid out, its picture left out (an
+        /// old one of another size would show stretched: the new-task box opening).
+        pub(crate) fn chat_body(&self, host: ChatHost, painted: bool) -> Option<AnyElement> {
+            let open = |page: &&Page| page.frame.borrow().stopped.is_none();
+            CHAT.with_borrow(|chat| chat.get(&host).filter(open).map(|page| drawn(page, painted)))
         }
 
         /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it

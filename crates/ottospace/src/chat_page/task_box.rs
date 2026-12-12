@@ -277,11 +277,7 @@ impl Workspace {
     ) -> AnyElement {
         let ready = self.box_page_draws() && self.drawer.task_box.borrow().ready;
         let (open, shown) = (self.model.compose.is_some(), self.box_page_painted());
-        let page = match shown {
-            true => self.web.chat_body(ChatHost::Compose),
-            false => self.web.chat_body_unseen(ChatHost::Compose),
-        };
-        let Some(page) = page.filter(|_| ready) else {
+        let Some(page) = self.web.chat_body(ChatHost::Compose, shown).filter(|_| ready) else {
             return native(self, cx).into_any_element();
         };
         let rects = if shown { self.drawer.task_box.borrow().rects.clone() } else { Vec::new() };

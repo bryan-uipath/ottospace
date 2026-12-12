@@ -1111,7 +1111,7 @@ impl Workspace {
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
-        let page = self.web.chat_body(ChatHost::Talk)?;
+        let page = self.web.chat_body(ChatHost::Talk, true)?;
         // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
         // takes the pointer; else the native drawer alone.
         let shown = self.chat_page_shown();
@@ -1260,7 +1260,7 @@ impl Workspace {
         if let Some(stop) = self.web.chat_stopped(host) {
             return Some(self.page_stop_body(Some(pane), stop, cx));
         }
-        let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
+        let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
         // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
