@@ -1611,13 +1611,6 @@ mod tests {
         let set = with_feature(text, "ax_mode", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
         let both = crate::features::Features::all()
-            .with(crate::features::Feature::TaskNames, false)
-            .with(crate::features::Feature::TaskSummaries, false)
-            .with(crate::features::Feature::CommentAnywhere, false)
-            .with(crate::features::Feature::Skills, false)
-            .with(crate::features::Feature::SuggestedReply, false)
-            .with(crate::features::Feature::Changes, false)
-            .with(crate::features::Feature::DiffComments, false)
             .with(crate::features::Feature::SideQuestions, false)
             .with(crate::features::Feature::Whisper, false)
             .with(crate::features::Feature::Remote, false);
