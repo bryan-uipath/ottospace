@@ -573,8 +573,9 @@ def frame_png(frames_dir, path, since_ms):
 
 
 # A frame whose brightness moves this much (0-255) from the one before is a jump; one that jumps
-# and the next comes back is a flash (e.g. 10 -> 40 -> 11: one frame lit).
+# and comes back within `FLASH_MS` is a flash (e.g. 10 -> 40 -> 11: one frame lit).
 JUMP = 3.0
+FLASH_MS = 100
 # Brightness sampled every this many pixels each way: about 10,000 a frame.
 SAMPLE = 8
 
@@ -583,6 +584,8 @@ def lumas(raw, w, rect):
     """Luma (0-255) of every `SAMPLE`th pixel of `rect` ([x, y, w, h], pixels) in a BGRA frame."""
     x0, y0 = max(0, int(rect[0])), max(0, int(rect[1]))
     x1, y1 = min(w, int(rect[0] + rect[2])), min(len(raw) // (w * 4), int(rect[1] + rect[3]))
+    if x0 >= x1 or y0 >= y1:
+        raise Failed(f"the rect {rect} is outside the {w}-wide frame")
     out = []
     for y in range(y0, y1, SAMPLE):
         row = y * w * 4
@@ -611,15 +614,19 @@ def measure(frames_dir, rect, out_base):
     with open(out_base + ".frames.tsv", "w") as f:
         f.write("ms\tluma\tchange\n")
         f.writelines(f"{ms}\t{luma:.2f}\t{change:.2f}\n" for ms, luma, change in table)
-    jumps = [i for i in range(1, len(table)) if abs(table[i][1] - table[i - 1][1]) >= JUMP]
-    flashes = [i for i in jumps if i + 1 < len(table)
-               and abs(table[i + 1][1] - table[i - 1][1]) < abs(table[i][1] - table[i - 1][1]) / 2]
+    # Rounded: a step of exactly `JUMP` is one.
+    step = lambda i: round(abs(table[i][1] - table[i - 1][1]), 6)
+    jumps = [i for i in range(1, len(table)) if step(i) >= JUMP]
+    # Frames come only when something changed: a lit frame held for seconds is no flash.
+    flashes = [i for i in jumps if i + 1 < len(table) and table[i + 1][0] - table[i][0] <= FLASH_MS
+               and abs(table[i + 1][1] - table[i - 1][1]) < step(i) / 2]
     top = sorted(range(1, len(table)), key=lambda i: -table[i][2])[:3]
     said = ", ".join(f"{table[i][2]:.1f} at {table[i][0]} ms" for i in top)
-    where = lambda found: " (" + ", ".join(f"{table[i][0]} ms: {table[i - 1][1]:.1f} -> {table[i][1]:.1f}" for i in found[:5]) + ")" if found else ""
-    # The recording's resolution: a flash shorter than a frame apart is not seen.
+    more = lambda found: f", {len(found) - 5} more in the TSV" if len(found) > 5 else ""
+    where = lambda found: " (" + ", ".join(f"{table[i][0]} ms: {table[i - 1][1]:.1f} -> {table[i][1]:.1f}" for i in found[:5]) + more(found) + ")" if found else ""
+    # The recording's pace: a flash shorter than the gap between frames can be missed.
     gaps = sorted(b[0] - a[0] for a, b in zip(table, table[1:])) or [0]
-    return (f"{len(table)} frames in {rect}, about {gaps[len(gaps) // 2]} ms apart; biggest changes {said}; {len(jumps)} jumps of brightness"
+    return (f"{len(table)} frames in {rect}, a median {gaps[len(gaps) // 2]} ms apart; biggest changes {said}; {len(jumps)} jumps of brightness"
             f"{where(jumps)}; {len(flashes)} flashes{where(flashes)}; {out_base}.frames.tsv")
 
 
@@ -781,6 +788,9 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 elif record and step["record"] == "stop" and recording is True:
                     recording = stop_recording()
             elif "measure" in step:
+                # Nothing to measure without a recording.
+                if not record:
+                    continue
                 r = path_get(inst.state(), step["measure"])
                 if not (isinstance(r, list) and len(r) == 4):
                     raise Failed(f"no rect to measure at {step['measure']}: {r}")
