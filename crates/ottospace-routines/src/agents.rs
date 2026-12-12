@@ -74,11 +74,11 @@ mod tests {
         assert_eq!(
             read,
             [
-                // A model alone: a tag's id. An alias no tag names (`claude/opus`): the runner's default.
+                // A model alone: a tag's id. An alias no tag names (`claude/opus`): as written, for `--model`.
                 ("Cy".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Cy.".into()),
                 ("ana".into(), Some(RunnerId::Claude), some("claude-opus-5-5"), "Be Ana.".into()),
                 ("bob".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Bob.".into()),
-                ("dee".into(), Some(RunnerId::Claude), None, "Be Dee.".into()),
+                ("dee".into(), Some(RunnerId::Claude), some("opus"), "Be Dee.".into()),
                 // A link: the file it points to.
                 ("eve".into(), Some(RunnerId::Codex), None, "Be Eve.".into()),
                 // Frontmatter that does not read: no runner, nothing starts.

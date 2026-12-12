@@ -102,6 +102,27 @@ pub enum Kind {
     Inspector { of: PaneId },
 }
 
+impl Kind {
+    /// Its name, as its `type` serializes: `terminal`, `web_tools`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Empty => "empty",
+            Kind::Terminal => "terminal",
+            Kind::App { .. } => "app",
+            Kind::Slot { .. } => "slot",
+            Kind::File { .. } => "file",
+            Kind::Explorer { .. } => "explorer",
+            Kind::Review { .. } => "review",
+            Kind::Decision => "decision",
+            Kind::Web { .. } => "web",
+            Kind::WebTools { .. } => "web_tools",
+            Kind::Page { .. } => "page",
+            Kind::Conversation { .. } => "conversation",
+            Kind::Inspector { .. } => "inspector",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Pane {
     pub id: PaneId,
@@ -247,7 +268,7 @@ impl Confirm {
             ("q", Origin::User) if cmd => Some(Action::QuitConfirm),
             ("escape", _) if plain => Some(Action::QuitCancel),
             (_, Origin::User) => Some(Action::QuitCancel),
-            (_, Origin::Socket | Origin::System) => None,
+            (_, Origin::Socket | Origin::System | Origin::Remote(_)) => None,
         }
     }
 
@@ -1105,6 +1126,12 @@ pub enum Action {
     /// A click on a repository's or worktree's row: the space of the live task working there (the
     /// one started last), else `OpenRepo`.
     RepoClick {
+        path: String,
+        axis: Axis,
+    },
+    /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
+    /// that repository. Only the user's.
+    RepoNewTask {
         path: String,
         axis: Axis,
     },
@@ -2262,6 +2289,56 @@ pub enum Action {
     },
     /// Zoomed out: Tidy, every tile back on the grid (T, its button).
     ZoomTidy,
+    /// A remote device's answers to task `task`'s question card `ticket`: each question's options
+    /// picked, by index (`remote::chosen`). Only a device with `answer`.
+    RemoteAnswer {
+        task: TaskId,
+        ticket: u64,
+        /// Which start of its agent asked it (`Chat::run`): a ticket is counted again in each.
+        run: u64,
+        answers: Vec<Vec<usize>>,
+    },
+    /// A remote device types `text` into terminal `pane`, as keys. Only a device with `control`.
+    RemoteInput {
+        pane: PaneId,
+        text: String,
+    },
+    /// A remote device's message to task `task`'s agent, as ↵ in its composer sends one: now if
+    /// idle, else queued; one that does not run is started for it. The view stays as it is. Only
+    /// a device with `answer`; to an agent that asks nothing, `control` too (`remote::Refused::Unasked`).
+    RemoteMessage {
+        task: TaskId,
+        text: String,
+    },
+    /// A remote device stops task `task`'s running turn, as Esc in its conversation does: its
+    /// queue held until the user or a device sends. Only a device with `answer`.
+    RemoteStop {
+        task: TaskId,
+    },
+    /// A remote device sends task `task`'s queue now, as its Send now does: into the turn where
+    /// its runner takes that, else the turn stopped and the queue first. Only a device with
+    /// `answer`; to an agent that asks nothing, `control` too.
+    RemoteSendNow {
+        task: TaskId,
+    },
+    /// A remote device snoozes task `task` until `until` (ms since 1970, the shell's clock), as
+    /// `TaskSnooze`. Only a device with `answer`.
+    RemoteSnooze {
+        task: TaskId,
+        until: u64,
+    },
+    /// A remote device's new task from `line`, as the new-task box files and starts one (a long
+    /// first line cut into the title, the rest asked whole), in no worktree and with the view
+    /// left alone. `known`: what the shell read for the line. Only a device with `start`.
+    RemoteTask {
+        line: String,
+        known: compose::Known,
+    },
+    /// A remote device read task `task`'s city: its checkout's files and change are read while it
+    /// follows (`remote_city::FOLLOW_MS`). Only a device with `read`.
+    RemoteCity {
+        task: TaskId,
+    },
     /// A key or click on the shown question card (`ask::Act`), `ticket` as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
@@ -3016,6 +3093,8 @@ pub enum Origin {
     Socket,
     /// Nobody's move: a timer, a shell that exited, a list read again, an app that came forward.
     System,
+    /// A device on the network (`remote` flag, `remote::refusal`): only what its grants name.
+    Remote(remote::Grants),
 }
 
 /// An action and who sent it: what `Model::update` takes.
@@ -3098,6 +3177,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
+                | Action::RepoNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -3311,6 +3391,7 @@ impl Action {
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
@@ -3456,6 +3537,14 @@ impl Action {
             | Action::RowMenuChoose { .. }
             | Action::RowMenuClose
             | Action::WorkbookUndo
+            | Action::RemoteAnswer { .. }
+            | Action::RemoteInput { .. }
+            | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
+            | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. }
             | Action::QuickPill { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -3703,6 +3792,14 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
+            Action::RemoteAnswer { .. }
+            | Action::RemoteInput { .. }
+            | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
+            | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. } => Some(Feature::Remote),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -3987,6 +4084,7 @@ impl Action {
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
+            | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -4857,6 +4955,11 @@ pub enum Effect {
         ticket: u64,
         answers: Vec<crate::ask::Chosen>,
     },
+    /// Write a remote device's `text` to terminal `pane`, as typed (`Action::RemoteInput`).
+    RemoteInput {
+        pane: PaneId,
+        text: String,
+    },
     /// The user's side question to a native agent (`btw`): answered beside its conversation.
     AgentSideQuestion {
         task: Subject,
@@ -4955,6 +5058,13 @@ mod filed;
 pub mod focus;
 pub mod inspector_pane;
 pub mod rail;
+pub mod remote;
+pub mod remote_agents;
+pub mod remote_brief;
+pub mod remote_changes;
+pub mod remote_city;
+pub mod remote_prs;
+pub mod remote_say;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
@@ -5436,6 +5546,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// Agents started so far (`Chat::run`): never the same number twice in a run.
+    #[serde(skip)]
+    runs: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -5540,6 +5653,9 @@ pub struct Model {
     /// The changes asked so far, any checkout's: each ask's number (`Change::asking`).
     #[serde(skip)]
     pub(crate) change_asks: u64,
+    /// The tasks whose city a device read, and when (`remote_city`): their checkouts are read.
+    #[serde(skip)]
+    pub(crate) remote_cities: Vec<(TaskId, u64)>,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5766,6 +5882,7 @@ impl Default for Model {
             default_agent: None,
             chats: Vec::new(),
             queue_next: 1,
+            runs: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
@@ -5821,6 +5938,7 @@ impl Default for Model {
             explorers: Default::default(),
             reviews: Default::default(),
             changes: Default::default(),
+            remote_cities: Vec::new(),
             change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
@@ -5981,6 +6099,9 @@ impl Model {
         // Asked as what it turns into (`close_tab_asked`).
         if let Action::CloseTabAsked { .. } = action {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
+        }
+        if let Some(why) = remote::refusal(action, origin) {
+            return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
@@ -6407,6 +6528,7 @@ impl Model {
                 Some(finish::USERS_ALONE)
             }
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+            Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -6824,7 +6946,13 @@ impl Model {
     }
 
     pub fn update(&mut self, sent: impl Into<Envelope>) -> Vec<Effect> {
-        let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent.into()))));
+        let sent = sent.into();
+        // A remote device's action outside its grants, or a remote action from anyone else, is
+        // refused before anything reads it.
+        if remote::refusal(&sent.action, sent.origin).is_some() {
+            return Vec::new();
+        }
+        let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -6901,7 +7029,7 @@ impl Model {
         self.settle_filed(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(own, drawer_keys, &mut effects);
+        self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
         self.settle_changed(answer);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -7289,7 +7417,11 @@ impl Model {
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
-        self.act(action, &mut effects);
+        match origin {
+            // A device's own action, carried out with its grants.
+            Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ => self.act(action, &mut effects),
+        }
         // Only ottospace's own clock fires a routine.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
@@ -7433,6 +7565,15 @@ impl Model {
 
     pub(crate) fn act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
+            // A device's alone, carried out in `step` with its grants.
+            Action::RemoteAnswer { .. }
+            | Action::RemoteInput { .. }
+            | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
+            | Action::RemoteTask { .. }
+            | Action::RemoteCity { .. } => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -7643,6 +7784,7 @@ impl Model {
                 }
             }
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
+            Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -8053,7 +8195,7 @@ impl Model {
                 let routine = self.compose_routine;
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
-                if let Some(id) = self.file_titled(&line, None, named) {
+                if let Some(id) = self.file_titled(&line, None, named, false) {
                     if routine {
                         self.routine_draft(id);
                     }
@@ -10135,18 +10277,8 @@ impl Model {
             }
             Subject::Session { .. } => return,
         };
-        // A task's session not listed now (the Tasks section is closed): where it started, and
-        // whether something has it, are read first (`ReadSession`), and the resume waits on that.
-        let unlisted = |(runner, id): &(String, String)| !self.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
-        let task = subject.task().and_then(|id| self.tasks.get(id));
-        // A session's own, or a task's that is not at work elsewhere.
-        let resumes = task.is_none_or(|t| t.session.as_ref().is_some_and(|l| l.state != Some(State::Running)));
-        let read = self.session_of(&subject).filter(|_| start && resumes && !self.talk_live(&subject));
-        if let Some((runner, id)) = read.filter(unlisted) {
-            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
-            self.awaiting.push(subject.clone());
-            let past = self.past_wanted(&subject);
-            effects.push(Effect::ReadSession { runner, id, past });
+        if start {
+            self.read_before_resume(&subject, effects);
         }
         let start = Some(&subject).filter(|s| start && !self.talk_live(s)).and_then(|s| self.agent_start(s));
         self.leave(effects);
@@ -10194,6 +10326,22 @@ impl Model {
         }
         if let Some(start) = start {
             self.launch(subject, start, brief, effects);
+        }
+    }
+
+    /// A task's session not listed now (the Tasks section is closed): where it started, and
+    /// whether something has it, are read first (`ReadSession`), and the resume waits on that.
+    pub(super) fn read_before_resume(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let unlisted = |(runner, id): &(String, String)| !self.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
+        let task = subject.task().and_then(|id| self.tasks.get(id));
+        // A session's own, or a task's that is not at work elsewhere.
+        let resumes = task.is_none_or(|t| t.session.as_ref().is_some_and(|l| l.state != Some(State::Running)));
+        let read = self.session_of(subject).filter(|_| resumes && !self.talk_live(subject));
+        if let Some((runner, id)) = read.filter(unlisted) {
+            self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+            self.awaiting.push(subject.clone());
+            let past = self.past_wanted(subject);
+            effects.push(Effect::ReadSession { runner, id, past });
         }
     }
 
@@ -11069,11 +11217,18 @@ impl Model {
     /// Files `line` as a captured task. `None` if it has no title, or one too long to keep:
     /// nothing is filed.
     pub(crate) fn file_line(&mut self, line: &str, known: Option<compose::Known>) -> Option<TaskId> {
-        self.file_titled(line, known, None)
+        self.file_titled(line, known, None, false)
     }
 
     /// As `file_line`. `title`: the task's title, whatever the line's is; its tags are the line's.
-    fn file_titled(&mut self, line: &str, known: Option<compose::Known>, title: Option<String>) -> Option<TaskId> {
+    /// `cut`: a first line too long for a title is cut, as the box's own is (a device's).
+    pub(super) fn file_titled(
+        &mut self,
+        line: &str,
+        known: Option<compose::Known>,
+        title: Option<String>,
+        cut: bool,
+    ) -> Option<TaskId> {
         let mut draft = match &known {
             Some(known) => self.draft_knowing(line, known, false),
             None => self.draft(line),
@@ -11087,7 +11242,7 @@ impl Model {
         if own {
             self.with_picks(&mut draft);
         }
-        if own && !made_up {
+        if (own || cut) && !made_up {
             compose::cut_title(&mut draft, MAX_TITLE);
         }
         if draft.title.is_empty() || draft.title.chars().count() > MAX_TITLE {
@@ -13089,8 +13244,8 @@ impl Model {
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
-        use crate::notice::Kind::{SettingsProblem, SettingsRestart, SettingsRetired};
-        let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRetired | SettingsRestart);
+        use crate::notice::Kind::{SettingsProblem, SettingsRestart};
+        let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRestart);
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
@@ -13117,6 +13272,17 @@ impl Model {
     /// What the toast says of `settings.json`: its first problem, or the keys that need a restart.
     pub fn settings_line(&self) -> Option<String> {
         self.settings_file.line()
+    }
+
+    /// A retired key or flag in `settings.json`, on the Settings pane's header alone: nothing is
+    /// wrong, so it needs no toast. e.g. `settings.json: paste_confirm is retired …`.
+    pub fn settings_flag(&self, pane: PaneId) -> Option<String> {
+        (self.settings_pane == Some(pane)).then(|| self.settings_warning()).flatten()
+    }
+
+    /// The retired key or flag `settings.json` names, wherever it shows.
+    pub fn settings_warning(&self) -> Option<String> {
+        self.settings_file.warning()
     }
 
     /// What kind of notice `settings_line` is.
@@ -14067,6 +14233,7 @@ mod tests {
         Action::RepoRemove { .. },
         Action::OpenRepo { .. },
         Action::RepoClick { .. },
+        Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
@@ -14376,6 +14543,14 @@ mod tests {
         Action::ZoomPlace { .. },
         Action::ZoomTidy,
         Action::TalkAsk { .. },
+        Action::RemoteAnswer { .. },
+        Action::RemoteInput { .. },
+        Action::RemoteMessage { .. },
+        Action::RemoteStop { .. },
+        Action::RemoteSendNow { .. },
+        Action::RemoteSnooze { .. },
+        Action::RemoteTask { .. },
+        Action::RemoteCity { .. },
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
@@ -14568,6 +14743,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
@@ -14985,6 +15161,14 @@ mod tests {
             Action::OfferDismiss { window: 9 },
             Action::OfferList { pane: 1 },
             Action::OfferGone { window: 9 },
+            Action::RemoteAnswer { task: 1, ticket: 1, run: 1, answers: vec![vec![0]] },
+            Action::RemoteInput { pane: 1, text: text() },
+            Action::RemoteMessage { task: 1, text: text() },
+            Action::RemoteStop { task: 1 },
+            Action::RemoteSendNow { task: 1 },
+            Action::RemoteSnooze { task: 1, until: 9 },
+            Action::RemoteTask { line: text(), known: Default::default() },
+            Action::RemoteCity { task: 1 },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -15541,6 +15725,7 @@ mod tests {
                 m.update(Action::Split { axis: Right, kind: Kind::Empty });
                 sneak(&mut m, 3);
                 let refused = match action {
+                    _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -15722,6 +15907,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
@@ -15757,6 +15943,8 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } => false,
+                    // A device's alone: refused from anyone else.
+                    _ if remote::sent_by_devices(action) => false,
                     // Of a feature off (`pane_tabs` in these tests): it does nothing.
                     _ if action.feature().is_some_and(|feature| !m.features.on(feature)) => false,
                     _ => origin == Origin::User,
@@ -16306,6 +16494,25 @@ mod tests {
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
         assert_eq!(tab_titles(&m).last(), Some(&"Settings"));
+    }
+
+    #[test]
+    fn a_retired_setting_is_flagged_on_the_settings_pane_never_toasted() {
+        let mut m = Model::default();
+        let retired = r#"{"paste_confirm": "never", "tasks_view": "project"}"#;
+        let effects = m.update(Action::SettingsRead { text: retired.into(), written: false }.sent_by(Origin::System));
+        // It applies, and says nothing on the toast.
+        assert!(matches!(&effects[..], [Effect::ApplySettings { .. }]), "{effects:?}");
+        assert_eq!((m.settings_line(), m.tasks_view), (None, TasksView::Project));
+        // Only the Settings pane's header flags it.
+        assert_eq!(m.settings_flag(1), None);
+        m.update(Action::EditSettings);
+        let pane = m.settings_pane.expect("the Settings pane");
+        assert!(m.settings_flag(pane).is_some_and(|flag| flag.contains("paste_confirm")));
+        assert_eq!(m.settings_flag(pane + 1), None);
+        // Removed: the flag goes.
+        m.update(Action::SettingsRead { text: "{}".into(), written: false }.sent_by(Origin::System));
+        assert_eq!(m.settings_flag(pane), None);
     }
 
     #[test]
@@ -17529,9 +17736,9 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         let click = |path: &str| Action::RepoClick { path: path.into(), axis: Right };
-        // No task there: a terminal in a workspace of its own, named for the folder, its default.
+        // No task there: an empty workspace of its own, named for the folder, its default.
         m.update(click("/code/app-2"));
-        assert_eq!((m.space(), m.pane(1).and_then(|p| p.cwd.as_deref())), (&WORKSPACE, Some("/code/app-2")));
+        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 0));
         assert_eq!((m.space_title(m.space()), m.space_worktree(m.space())), ("app-2".into(), Some("/code/app-2")));
         // Two tasks in the repository, one dismissed: the live one's space is selected, its agent not started.
         for line in ["older >app", "newer >app"] {
@@ -17541,18 +17748,56 @@ mod tests {
         assert_eq!(m.repo_task("/code/app"), Some(1));
         let effects = m.update(click("/code/app"));
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
-        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 1));
+        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 0));
         // Again from its hidden space: it comes back.
         m.update(Action::SpaceHide { index: None });
         m.update(click("/code/app"));
         assert_eq!(m.space(), &task_space(1));
         // The row's Terminal word: a terminal there anyway, in the task's empty tab.
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
-        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 2));
+        assert_eq!((m.space(), m.panes.len()), (&task_space(1), 1));
         // The worktree's click: its workspace again, though a task works there too.
         m.update(Action::TaskFromLine { line: "third >app-2".into(), known: Default::default(), open: false });
         m.update(click("/code/app-2"));
-        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 2));
+        assert_eq!((m.space(), m.panes.len()), (&WORKSPACE, 1));
+    }
+
+    /// The user's → on a repository: its workspace, the new-task box open there for that
+    /// repository, though the workspace's default is another; a client's is refused.
+    #[test]
+    fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        // No workspace yet: one of its own, its terminal, the box over it.
+        m.update(arrow("/code/app-2"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&WORKSPACE, Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo, None, "the workspace's own place: nothing to pick");
+        // A task in that workspace (its default still `app-2`) works in `app`: `app`'s → goes
+        // there, the box picks `app`.
+        keys(&mut m, "fix >app");
+        m.update(Action::ComposeSubmit { open: true });
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!(
+            (m.space(), m.space_worktree(m.space()), m.mode()),
+            (&task_space(1), Some("/code/app-2"), Mode::Compose)
+        );
+        assert_eq!(m.compose_picked.repo.as_deref(), Some("app"));
+        // A line the user wrote stays as it is.
+        keys(&mut m, "mine");
+        m.update(Action::SpaceSelect { index: 0 });
+        m.update(arrow("/code/app"));
+        assert_eq!((line(&m), m.mode()), ("mine", Mode::Compose));
+        // A client's opens nothing over the user's work.
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        m.update(arrow("/code/app").sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -17564,8 +17809,8 @@ mod tests {
     }
 
     /// The owner: a workspace "can carry a worktree (doesn't have to)". The user's click on a
-    /// checkout no workspace has makes one for it, named for its branch, a terminal there; the
-    /// click again selects it.
+    /// checkout no workspace has makes one for it, named for its branch, empty; the click again
+    /// selects it.
     #[test]
     fn a_repos_click_makes_a_workspace_of_that_worktree_and_selects_it_again() {
         let mut m = Model::default();
@@ -17574,8 +17819,15 @@ mod tests {
         m.update(click("/code/app-2"));
         let made = (m.space().clone(), m.space_title(m.space()), m.space_worktree(m.space()).map(String::from));
         assert_eq!(made, (WORKSPACE, "fix/login".into(), Some("/code/app-2".into())));
-        assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
+        assert!(m.panes.is_empty(), "no terminal: the user opens one");
         assert_eq!(m.workbooks.list[0].worktree.as_deref(), Some("/code/app-2"), "kept in its file");
+        // Left empty, it stays: the click again selects it.
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(click("/code/app-2"));
+        assert_eq!((m.space(), m.workbooks.list.len(), m.panes.len()), (&WORKSPACE, 1, 0));
+        // A terminal the user opens there starts in it.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        assert_eq!(m.pane(1).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
         // Again, from Home: the same one; nothing is made or opened.
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(click("/code/app-2"));
@@ -17722,7 +17974,7 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
+        assert_eq!(m.compose_status().as_deref(), Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc"));
         let cwd = |effects: &[Effect], id: TaskId| {
             effects.iter().find_map(|effect| match effect {
                 Effect::StartAgent { task: Subject::Task(task), cwd, .. } if *task == id => cwd.clone(),
@@ -18719,9 +18971,9 @@ mod tests {
         assert_eq!(m.list_rows(), rows);
         m.update(Action::ListMove { delta: -2 }); // wraps to the last row
         assert_eq!(m.list, Some(2));
-        // Opening the row: a terminal in the worktree, and the keyboard goes to it.
-        assert_eq!(m.update(Action::ListChoose { axis: Down }), [Effect::Opened(1)]);
-        assert_eq!((m.pane(1).unwrap().cwd.as_deref(), m.mode()), (Some("/code/app-2"), Mode::Normal));
+        // Opening the row: the worktree's empty workspace, no terminal.
+        assert_eq!(m.update(Action::ListChoose { axis: Down }), []);
+        assert_eq!((m.space_worktree(m.space()), m.panes.len(), m.mode()), (Some("/code/app-2"), 0, Mode::Normal));
     }
 
     #[test]
@@ -21179,11 +21431,6 @@ mod tests {
         m.update(read.sent_by(Origin::System));
         assert!(m.kept_transcript(&astray).is_some());
         assert_eq!(faces(&m, &astray), None, "never another's");
-        // No page to draw it without `web_conversation`: nothing read.
-        let off = Features::all().with(Feature::PlaceBox, false).with(Feature::WebConversation, false);
-        m.update(Action::SetFeatures { features: off });
-        assert_eq!(m.talks_kept_read(), []);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         // Native: its own transcript, none read from its file.
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
         assert_eq!(m.talks_kept_read(), []);
@@ -23219,7 +23466,7 @@ mod tests {
             fresh: false,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
-        // Made: the list as read again, and a terminal there in a workspace named for it.
+        // Made: the list as read again, and an empty workspace named for it, the worktree its default.
         let mut repos = listed();
         repos[0].worktrees.push(repos::Worktree {
             name: "fix-zoom".into(),
@@ -23235,8 +23482,8 @@ mod tests {
             repos,
         };
         assert_eq!(m.refusal(&made, Origin::Socket), Some(repos::USERS_ALONE));
-        assert_eq!(m.update(made.sent_by(Origin::System)), [Effect::Opened(1)]);
-        assert_eq!((m.pane(1).and_then(|p| p.cwd.as_deref()), m.space()), (Some(path), &WORKSPACE));
+        assert_eq!(m.update(made.sent_by(Origin::System)), []);
+        assert_eq!((m.space_worktree(m.space()), m.space()), (Some(path), &WORKSPACE));
         assert_eq!(m.space_title(m.space()), "fix-zoom");
     }
 
@@ -24518,6 +24765,7 @@ mod tests {
                 m.update(Action::QuitAsked { running: vec![running(1, "sleep")] });
                 let user = origin == Origin::User;
                 let refused = match action {
+                    _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -24699,6 +24947,7 @@ mod tests {
                     | Action::TaskAwait { .. }
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
