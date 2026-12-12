@@ -3,7 +3,8 @@
 Status: proposed. Nothing of the design below is built. A smaller dev transport is, behind the
 `remote` flag: [Dev transport (2026-12-10)](#dev-transport-2026-12-10), which overrides the
 sections it names until the design below replaces it.
-Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
+Guidelines for the app that uses it: [vr-app.md](vr-app.md). How each device asks agents to
+present: [presentation.md](presentation.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
