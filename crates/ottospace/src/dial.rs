@@ -255,9 +255,7 @@ impl Workspace {
     pub(crate) fn chip_badge(&self) -> f32 {
         let Some(chip) = self.model.agent_chip() else { return 0. };
         let both = chip.task.task().is_some() && self.dial_of(&chip.task).is_some();
-        // The badge as drawn: wider than `MARK` for letters that do not fit it (`B207`).
-        let badge = chip.task.task().map_or(MARK, |id| self.task_badge_width(id, MARK));
-        10. + badge + if both { MARK + 4. } else { 0. } + 2. * CHIP_EDGE
+        10. + MARK + if both { MARK + 4. } else { 0. } + 2. * CHIP_EDGE
     }
 
     /// What the state reply says of the agent chip: the core's, and where it was drawn (`rect`,

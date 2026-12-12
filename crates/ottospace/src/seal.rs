@@ -155,9 +155,7 @@ impl Workspace {
             .text_color(rgb(theme::BACKGROUND))
             .opacity(frame.badge)
             .child("✓");
-        // Centred as drawn: a badge of long letters is wider than tall.
-        let wide = self.task_badge_width(task, side);
-        let at = div().absolute().left(c.x - px(wide / 2.)).top(c.y - px(side / 2.)).w(px(wide)).h(px(side));
+        let at = div().absolute().left(c.x - px(side / 2.)).top(c.y - px(side / 2.)).size(px(side));
         Some(at.child(badge).child(tick).into_any_element())
     }
 }

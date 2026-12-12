@@ -283,6 +283,16 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     }
 }
 
+/// One file's patch from a review base, for a remote device: `None` binary or no line changed;
+/// `Err` what kept it unread (`TooLarge`, `Unreadable`).
+pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
+    match read_base_diff(path, base, roots) {
+        (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
+        (Read::Binary | Read::NoChange, _) => Ok(None),
+        (read, _) => Err(read),
+    }
+}
+
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
 fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
@@ -694,16 +704,18 @@ impl Workspace {
             },
         };
         let (_, dir) = name_and_dir(path);
+        // Under 1, the city behind its tab shows through (`city_behind`); its fades as see-through.
+        let opacity = self.model.pane_opacity(id);
         let body = match shown {
             Some(Body::Markdown(blocks)) => {
                 let of = Links::File { pane: id, dir };
-                let at = format!("viewer:{id}");
+                let (at, through) = (format!("viewer:{id}"), 1. - opacity);
                 let blocks = blocks.clone();
                 // Each block a child of the scrolled list: a `#link` scrolls to its block.
                 let drawn = blocks
                     .iter()
                     .enumerate()
-                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, &[], cx)));
+                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, &[], through, cx)));
                 div()
                     .id(ElementId::Name(format!("viewer-md:{id}").into()))
                     .size_full()
@@ -803,8 +815,6 @@ impl Workspace {
             _ => return said("Reading…".into()),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
-        // Under 1, the city behind its tab shows through (`city_behind`); its fades as see-through.
-        let opacity = self.model.pane_opacity(id);
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));

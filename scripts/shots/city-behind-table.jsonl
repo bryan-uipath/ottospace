@@ -1,0 +1,14 @@
+# A markdown table wider than its file viewer, over the city behind its tab (`city_behind`,
+# `opacity` 0.6): its right edge fades as see-through as the pane, not into opaque background (#874).
+{"write":"home/settings.json","text":"{\"opacity\": 0.6}"}
+{"tree":"repos/app","files":1500}
+{"write":"repos/app/wide.md","text":"# A wide table\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\nMade-up text above the table.\n\n| Name | Owner | Region | Status | Started | Finished | Latency p50 | Latency p95 | Errors | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n| made-up alpha | team one | north west | running | 2026-01-02 09:00 | 2026-01-02 10:00 | 120 ms | 340 ms | 3 | a long made-up note |\n| made-up beta | team two | south east | stopped | 2026-01-03 09:00 | 2026-01-03 11:00 | 90 ms | 280 ms | 0 | another made-up note |\n| made-up gamma | team three | central | running | 2026-01-04 09:00 | 2026-01-04 12:00 | 150 ms | 410 ms | 7 | yet another made-up note |\n"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"click":"bar:close"}
+{"cmd":"open_file","path":"{ROOT}/repos/app/wide.md"}
+{"until":"city.picture","exists":true}
+{"settle":1000}
+{"shot":"over-60"}

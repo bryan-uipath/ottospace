@@ -78,10 +78,14 @@ pub struct Drawer {
     pub editor: Option<crate::editor::Editor>,
     /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
     pub texts: crate::chat_select::Texts,
-    /// What the conversation's page was sent and reported (`chat_page`, `web_conversation`).
+    /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
+    /// The same for the new-task box's page (`chat_page::task_box`).
+    pub task_box: std::cell::RefCell<crate::chat_page::Sent>,
+    /// ⌘N's key as bound, for the box's closed line.
+    pub task_box_key: std::cell::RefCell<String>,
 }
 
 /// A new session's id: a random (version 4) UUID. `None`: no random bytes could be read.
@@ -662,12 +666,17 @@ impl Workspace {
     /// A task's badge with its letters (`Model::badges`), its identity colour,
     /// its state's dot. `None`: no such task, or it is dismissed.
     pub(crate) fn task_badge(&self, id: TaskId, size: f32) -> Option<Div> {
-        self.task_badge_of(id, size, true)
+        let task = self.model.tasks.live(id)?;
+        let mono = self.mono(id)?;
+        Some(badge(&mono, theme::identity(task.colour), task.group().map(theme::task), size))
     }
 
-    /// As `task_badge`, with no state's dot: where another mark says the state.
+    /// A Repos row's task badge: where it works, as its rail row's (`task_glyph`), with no state's
+    /// dot: the row's own dot says the state.
     pub(crate) fn task_badge_plain(&self, id: TaskId, size: f32) -> Option<Div> {
-        self.task_badge_of(id, size, false)
+        let task = self.model.tasks.live(id)?;
+        let (pr, glyph) = self.model.task_where(task);
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), rgb(theme::identity(task.colour)), None, size))
     }
 
     /// A task's badge on the top row, its state in its border (`Model::task_activity`, at least
@@ -695,7 +704,7 @@ impl Workspace {
         }
         // Where it works, as its rail row's badge (`task_glyph`).
         let (pr, glyph) = self.model.task_where(task);
-        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size, size))
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -714,42 +723,20 @@ impl Workspace {
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
         let state = task.group().map(theme::task);
-        badge_with(icon, rgb(theme::identity(task.colour)), state, size, size)
-    }
-
-    /// How wide a task's badge is drawn (`badge_width`), for a row that keeps room for it.
-    pub(crate) fn task_badge_width(&self, id: TaskId, size: f32) -> f32 {
-        self.mono(id).map_or(size, |mono| badge_width(&mono, size))
-    }
-
-    fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {
-        let task = self.model.tasks.live(id)?;
-        let mono = self.mono(id)?;
-        Some(badge(&mono, theme::identity(task.colour), task.group().filter(|_| state).map(theme::task), size))
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
     }
 }
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
-/// its corner. A task's look in the drawer; the top row and its row draw where it works (`where_icon`).
+/// its corner. A task's look in the drawer; the top row, its row and Repos draw where it works (`where_icon`).
 pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }
 
 /// `badge`, its border any colour: a working one's breathes.
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
-    let text = div().text_size(px(badge_text(size))).text_color(rgb(theme::TEXT)).child(mono.to_string());
-    badge_with(text.into_any_element(), border, state, size, badge_width(mono, size))
-}
-
-fn badge_text(size: f32) -> f32 {
-    (size * 0.4).max(9.)
-}
-
-/// A badge's width: its square, or wider for letters that do not fit it (`B207` at 16 points).
-fn badge_width(mono: &str, size: f32) -> f32 {
-    // A small digit or capital is about 0.62 em; 4 points: the border. Two letters keep the square.
-    let letters = ottospace_core::talk::monogram_letters(mono) as f32;
-    (letters * badge_text(size) * 0.62 + 4.).max(size).ceil()
+    let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
+    badge_with(text.into_any_element(), border, state, size)
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
@@ -768,7 +755,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32, width: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -781,7 +768,7 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size:
         .bg(rgb(theme::SELECTED))
         .child(content);
     // The dot is the square's sibling: a border is painted over its own children.
-    div().relative().flex_none().h(px(size)).w(px(width)).child(square).children(state.map(|state| {
+    div().relative().flex_none().size(px(size)).child(square).children(state.map(|state| {
         // Where it was inside the square: insets start inside a border, 2 points of it.
         let at = px(2. - dot / 2.);
         div()
@@ -941,7 +928,7 @@ impl Workspace {
     fn talk_where(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dir = self.agent_dir(subject)?;
         let said = self.header_says_where(subject);
-        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, cx));
+        let pr = self.chat_checkout(subject).filter(|_| !said).and_then(|c| self.pr_marker("talk-pr", &c, true, cx));
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(&dir, home.as_deref());
         let tip: gpui::SharedString = place.full.clone().into();
@@ -1463,13 +1450,15 @@ impl Workspace {
             "transcript_left": self.model.transcript_left(),
             "agents": agents,
             "native": self.chats_snapshot(),
-            // The transcript as a page (`web_conversation`): on, loaded, its rows' counts. No word.
+            // The transcript as a page (the web build): on, loaded, its rows' counts. No word.
             "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
             }),
             // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
+            // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
+            "task_box_page": self.box_page_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
             "note": self.model.talk_note(),

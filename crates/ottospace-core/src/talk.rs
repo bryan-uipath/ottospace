@@ -151,12 +151,6 @@ pub fn monograms(titles: &[&str]) -> Vec<String> {
     out
 }
 
-/// How many letters a monogram draws: its graphemes. e.g. `B12` 3; `Á` with its accents 1.
-pub fn monogram_letters(mono: &str) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
-    mono.graphemes(true).count()
-}
-
 /// A width asked for (a drag of the drawer's edge), as one it may have.
 pub fn width(asked: f32) -> f32 {
     crate::layout_file::bounded(asked, MIN_WIDTH, MAX_WIDTH, WIDTH)

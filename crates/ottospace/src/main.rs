@@ -105,6 +105,7 @@ mod dictate_card;
 mod dictate_live;
 mod divider;
 mod drawer_rail;
+mod ear;
 mod editor;
 mod event_log;
 mod explorer_pane;
@@ -141,6 +142,7 @@ mod progress;
 mod projects;
 mod prs;
 mod record;
+mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
@@ -173,10 +175,12 @@ mod typing;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod watchdog;
 mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
+mod whisper;
 mod words;
 mod workbook;
 mod worktree;
@@ -1254,6 +1258,10 @@ struct Workspace {
     key_pending: Option<serde_json::Value>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
+    /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
+    window_seen: Option<(bool, bool)>,
+    /// Hidden waits in a row (`stall::Verdict::HiddenWait`), so a busy hidden window does not fill the log.
+    hidden_log: event_log::Streak,
     /// The displays last told to the core, and the main window's (`watch_displays`).
     displays_told: Option<(Vec<ottospace_core::model::displays::Display>, Option<String>)>,
     /// When the displays last changed: a display new since waits for 1 s of quiet.
@@ -1511,6 +1519,8 @@ struct Workspace {
     /// Test runs: the pid of the one app that may be hosted.
     host_only: Option<i32>,
     control: Option<Receiver<Call>>,
+    /// Remote devices' listener (`remote` flag).
+    remote: remote::Listener,
     /// The accessibility overlay's last read. Drawn while `model.ax_overlay` is on.
     ax_overlay: Option<ax_debug::Overlay>,
     /// The meeting timeline's feed reader and what it draws.
@@ -1720,6 +1730,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                whisper::quit();
                 async {}
             }),
         ];
@@ -1791,6 +1802,7 @@ impl Workspace {
                         cx.quit();
                     }
                     this.serve_control(window, cx);
+                    this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
@@ -2130,6 +2142,8 @@ impl Workspace {
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
+            window_seen: None,
+            hidden_log: event_log::Streak::default(),
             displays_told: None,
             displays_changed: None,
             displays_on: None,
@@ -2265,6 +2279,7 @@ impl Workspace {
             gallery: None,
             host_only,
             control,
+            remote: remote::Listener::default(),
             ax_overlay: None,
             timeline: calendar::Timeline::start(),
             listen_feed: None,
@@ -2302,6 +2317,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.chat_page_heard(window, cx);
+                        this.box_page_heard(window, cx);
                         cx.notify();
                         (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
@@ -2394,6 +2410,7 @@ impl Workspace {
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
         self.chat_page_soon(cx);
+        self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -2429,6 +2446,7 @@ impl Workspace {
             ottospace_core::model::rail::DRAWER_USERS,
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::NEW_TASK_USERS,
             ottospace_core::tasks::CLEAR_USERS,
             ottospace_core::model::decisions::USERS_ALONE,
         ];
@@ -2582,6 +2600,11 @@ impl Workspace {
                     drop(self.native_input(task, answers));
                 }
                 Effect::AgentInterrupt { task } => drop(self.native_input(task, NativeInput::Interrupt)),
+                Effect::RemoteInput { pane, text } => {
+                    if let Some(terminal) = self.terminals.get(pane) {
+                        terminal.write_remote(text.clone().into_bytes());
+                    }
+                }
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -3012,6 +3035,14 @@ impl Workspace {
                 cx.notify();
                 continue;
             }
+            if let Some(asked) = self.remote.filed(call) {
+                // Read too late: the device was told 503 and may ask again, so nothing is filed.
+                if !asked.expired() {
+                    let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
+                    self.remote_filed(asked.reply, line, known, window, cx);
+                }
+                continue;
+            }
             let Some(at) = self.filing.iter().position(|(number, _, _)| *number == call) else { continue };
             let (_, filing, reply) = self.filing.remove(at);
             let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
@@ -3189,6 +3220,7 @@ impl Workspace {
             || !self.launching.is_empty()
             || !self.settling.is_empty()
             || !self.filing.is_empty()
+            || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
             || self.dragging.is_some()
@@ -3288,8 +3320,21 @@ impl Workspace {
         let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
+        // 1 or 0: a bug report keeps a line's numbers only.
+        let key = window.is_window_active();
+        if self.window_seen != Some((shown, key)) {
+            self.window_seen = Some((shown, key));
+            let (visible, key) = (u8::from(shown), u8::from(key));
+            event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
+        }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
+            stall::Verdict::HiddenWait => {
+                if let Some(n) = self.hidden_log.stall(now) {
+                    event_log::event("hidden_wait", serde_json::json!({ "key": u8::from(key), "n": n }));
+                }
+            }
             stall::Verdict::Kick { stalled, first } => {
                 let stalled = stalled.map(|waited| waited.as_millis() as u64);
                 trace::record("redraw", serde_json::json!({ "stalled_ms": stalled, "first": first }));
@@ -5017,6 +5062,8 @@ impl Workspace {
             "confirm_buttons": self.confirm_buttons(),
             // How many problems the last read of `settings.json` found.
             "settings_errors": self.model.settings_errors(),
+            // A retired key or flag it names: flagged on the Settings pane's header, no toast. Null: none.
+            "settings_warning": self.model.settings_warning(),
             // The user's editor on a draft (⌃G): what it edits, never the text. Null: none runs.
             "editor": self.editor_snapshot(),
             // Each hosted window's real frame, in the same global coordinates as `parking`.
@@ -5274,7 +5321,10 @@ impl Workspace {
                     "picker:>",
                     "picker:@",
                 ];
-                let mut drawn = ids.iter().filter_map(|id| Some((id.to_string(), rect(self.controls.bounds(id)?)))).collect::<BTreeMap<_, _>>();
+                // The page's readout (`chat_page::task_box`): each option drawn, and the worktree toggle.
+                let read = ['#', '>', '@'].into_iter().flat_map(|mark| (0..=ottospace_core::model::pickers::READ_SHOWN + 1).map(move |n| format!("read:{mark}:{n}")));
+                let ids = ids.into_iter().map(str::to_string).chain(read).chain(["pick:worktree".to_string()]);
+                let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
                     drawn.insert("picker-list".into(), rect(self.field.borrow().menu));
@@ -7073,6 +7123,14 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
+    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
+    /// reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -7468,7 +7526,7 @@ impl Workspace {
     }
 
     /// The bar's header, the same for every section: its name, + where the section can add
-    /// something, and ← to collapse the bar into the rail.
+    /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
@@ -7497,14 +7555,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
-            .child(self.sidebar_pin_button(cx))
-            .child(
-                self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::CloseSidebar, this.input, window, cx);
-                    }),
-                ),
-            );
+            .child(self.sidebar_pin_button(cx));
         header.id("bar-head")
     }
 
@@ -8161,7 +8212,7 @@ impl Workspace {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);
-        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, cx));
+        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, false, cx));
         let room = pr.as_ref().map_or(6., |(_, width)| width + 14.);
         // Words, as on a session's row: the icons said too little.
         let button = |name: &'static str, label: &'static str, tip: &'static str| {
@@ -8345,11 +8396,11 @@ impl Workspace {
             pulsing.set(pulsing.get() || (dot.pulse.is_some() && !done));
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
-            let badge_room = match dot.task.or(task) {
-                Some(id) if badge.is_some() => self.task_badge_width(id, 16.) + 8.,
-                _ => 0.,
-            };
-            let pr = self.pr_marker("repo-pr", &checkout.path, cx).or_else(|| self.merged_marker(&checkout.path, cx));
+            let badge_room = if badge.is_some() { 24. } else { 0. };
+            // The badge's PR icon is the mark's: the mark keeps only its number and sign.
+            let pr = self
+                .pr_marker("repo-pr", &checkout.path, badge.is_none(), cx)
+                .or_else(|| self.merged_marker(&checkout.path, cx));
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8579,8 +8630,8 @@ impl Workspace {
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
-    /// `task-pr:<id>` on a task's row, whose badge draws the icon (`task_glyph`): there no icon.
-    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `task-pr:<id>` on a task's row. `iconed`: false where a task's badge beside it draws the icon.
+    fn pr_marker(&self, of: &str, path: &str, iconed: bool, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());
@@ -8591,7 +8642,6 @@ impl Workspace {
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
-        let iconed = !of.starts_with("task-pr");
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
         let state = if summary.draft { theme::MUTED } else { theme::PICK };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
@@ -8707,14 +8757,14 @@ impl Workspace {
             let tip = ("icons/trash.svg", "Stop listing this repository (nothing on disk is touched)");
             self.icon_word(format!("repo-remove:{}", repo.path), tip, click, cx)
         });
-        // Always shown at its end: → goes to its own folder, as a click on that row (folded or not).
+        // Always shown at its end: → goes to its own folder (folded or not), the new-task box open there.
         let go = {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.dispatch(Action::RepoClick { path: path.clone(), axis }, this.input, window, cx);
+                this.repo_new_task(path.clone(), axis, window, cx);
             };
-            let tip = ("icons/go.svg", "Go to its own folder's workspace");
+            let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
@@ -8772,6 +8822,8 @@ impl Workspace {
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
         let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
+        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
@@ -8903,6 +8955,7 @@ impl Workspace {
                     .gap_2()
                     .items_center()
                     .children(clip)
+                    .children(flag)
                     .children(hint)
                     .children(word)
                     .children(edit)
@@ -9358,6 +9411,12 @@ impl Workspace {
         // The one name typed in an item on the top row, drawn once.
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
+        // The header's click opens its closed conversation (`space_click`): the chip is the selected space's.
+        let header_reopens = header && self.model.agent_chip().is_some_and(|chip| chip.space.is_some());
+        // The header's name typed: its field takes the press.
+        let header_typed = header
+            && matches!((&self.model.mark_input, &selected),
+                (Some(MarkInput::Workbook { workbook, .. }), Owner::Workbook { id }) if workbook == id);
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
@@ -9376,7 +9435,7 @@ impl Workspace {
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
-            let reopens = on && header && self.model.agent_chip().is_some();
+            let reopens = on && header_reopens;
             let tip: SharedString = if reopens {
                 format!(
                     "{title}
@@ -9569,6 +9628,8 @@ Open the conversation (⌘⇧R)"
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
                 .child(mark(&self.marks, Mark::Space(place)))
                 .children(heard)
+                // As the header, where its work is comes first: a long title gives way, not the repository.
+                .children(if on { std::mem::take(&mut context) } else { Vec::new() })
                 .children(lead)
                 .children((!small || renaming).then(|| match if renaming { field.take() } else { None } {
                     Some(field) => div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK)).child(field),
@@ -9577,7 +9638,6 @@ Open the conversation (⌘⇧R)"
                         if header { name.flex_initial().min_w_0() } else { name.flex_1() }
                     }
                 }))
-                .children(on.then(|| context.take()).flatten())
                 .children(
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
@@ -9674,6 +9734,7 @@ Open the conversation (⌘⇧R)"
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
+        let held = !header || header_typed || header_reopens;
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
@@ -9707,13 +9768,14 @@ Open the conversation (⌘⇧R)"
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
-                    // The window is not moved from here: a press on a space is the space's.
+                    // The window is not moved from here: a press on a space is the space's. The
+                    // header's title moves it, unless its click reopens the conversation or a name is typed.
                     .child(
                         canvas(
-                            |b, _, _| {
+                            move |b, _, _| {
                                 let (o, s) = (b.origin, b.size);
                                 let rect = [o.x, o.y, s.width, s.height].map(|v| f64::from(f32::from(v)));
-                                ottospace_mac::window::set_held_titlebar(rect);
+                                ottospace_mac::window::set_held_titlebar(if held { rect } else { [0.; 4] });
                             },
                             |_, _, _, _| {},
                         )
@@ -9764,23 +9826,31 @@ Open the conversation (⌘⇧R)"
         }
     }
 
-    /// The header's context (`pane_tabs`): after the title, its checkout, repository › worktree,
-    /// quiet, whole on hover; and, for the right, its pull request.
-    fn header_where(&self, cx: &mut Context<Self>) -> (Option<AnyElement>, Option<AnyElement>) {
-        let Some(checkout) = self.header_checkout() else { return (None, None) };
+    /// The header's context (`pane_tabs`): its checkout, repository › worktree, whole on hover;
+    /// and, for the right, its pull request.
+    fn header_where(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<AnyElement>) {
+        let Some(checkout) = self.header_checkout() else { return (Vec::new(), None) };
         let checkout = checkout.as_str();
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let place = self.model.where_at(checkout, home.as_deref());
         let tip: SharedString = place.full.clone().into();
-        let sep = || div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
-        let mut names = [place.repo, place.worktree].into_iter().flatten();
-        let Some(first) = names.next() else { return (None, None) };
-        let parts = std::iter::once(div().child(first)).chain(names.flat_map(|n| [sep(), div().child(n)]));
-        let place = div().id("top-where").flex_shrink().min_w_0().overflow_hidden().flex().items_center().gap_1();
-        let place = place.pl_3().text_xs().text_color(rgb(theme::MUTED)).children(parts);
-        let place = place.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
-        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
-        (Some(place.into_any_element()), pr)
+        let tooltip = move |_: &mut Window, cx: &mut App| AnyView::from(cx.new(|_| Tooltip(tip.clone())));
+        let Some(name) = place.repo else { return (Vec::new(), None) };
+        // The repository stands out (a raised chip) and is never cut: the worktree and the title give way.
+        let repo = div().id("top-where").flex_none().px_1p5().rounded_sm().bg(rgb(theme::RAISED)).text_sm();
+        let repo = repo.font_weight(FontWeight::SEMIBOLD).text_color(rgb(theme::TEXT)).child(name);
+        let mut parts = vec![repo.tooltip(tooltip.clone()).into_any_element()];
+        // The worktree, quiet; its › goes with it.
+        parts.extend(place.worktree.map(|name| {
+            let sep = div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›");
+            let worktree = div().id("top-where-worktree").flex_shrink().min_w_0().overflow_hidden().flex();
+            let worktree = worktree.items_center().gap_1().pr_1().text_xs().text_color(rgb(theme::MUTED));
+            worktree.child(sep).child(cut_text(name)).tooltip(tooltip).into_any_element()
+        }));
+        let pr = self
+            .pr_marker("top-pr", checkout, true, cx)
+            .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
+        (parts, pr)
     }
 
     /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -11102,6 +11172,8 @@ impl Render for Workspace {
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();
+        // The new-task box's page (`chat_page::task_box`).
+        self.box_page_sync(cx);
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -11466,6 +11538,10 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "mcp") {
         mcp::main();
     }
+    // `ottospace remote`: the remote devices' token and URLs.
+    if args.get(1).is_some_and(|a| a == "remote") {
+        std::process::exit(remote::print_info());
+    }
     // Started from a task agent's shell (a dev build): that pass is its, not for our children.
     // SAFETY: no thread has started yet.
     unsafe { std::env::remove_var(pass::VAR) };
@@ -11553,6 +11629,8 @@ fn main() {
         cx.bind_keys(keymap());
         // A change of the displays may leave GPUI drawing on none (`stall`).
         display::watch();
+        // A main thread that stops answering, logged with its stacks (`watchdog`).
+        watchdog::arm();
         // The menu bar lists the same actions; the app-level ones are handled here.
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &About, cx| {

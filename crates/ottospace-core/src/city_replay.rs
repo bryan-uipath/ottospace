@@ -37,8 +37,6 @@ impl Replay {
             model.update(act.sent_by(Origin::User));
         }
         model.update(Action::AgentStarted { task: TASK, session: None, at: 0 }.sent_by(Origin::System));
-        // The click opened a terminal: closed, the tab is the floor.
-        model.update(Action::Close { pane: None }.sent_by(Origin::User));
         Self { model }
     }
 
