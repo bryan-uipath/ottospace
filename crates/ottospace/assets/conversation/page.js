@@ -696,19 +696,21 @@
       mic.appendChild(icon("mic", "ti"));
       tools.appendChild(mic);
     }
-    // Each dropdown: its mark in its tag's colour, what ↵ uses, ▾; a click opens its list.
+    // Each dropdown: its mark in its tag's colour, what ↵ uses, ▾; a click opens its list. One row:
+    // short of room their names cut, where's first (`.picks`).
+    const picks = el("span", "picks");
     const pick = (cls, mark, label, id, tip) => {
       const p = ctl(el("span", "pick" + cls), id);
       if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
-      tools.appendChild(p);
+      picks.appendChild(p);
       return p;
     };
-    if (t.picks.length) tools.appendChild(el("span", "sep"));
+    if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
-      pick("", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
+      pick(p.mark === ">" ? " where" : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
       if (p.mark === ">" && t.worktree != null) {
         const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
         w.lastChild.textContent = "⇄";
