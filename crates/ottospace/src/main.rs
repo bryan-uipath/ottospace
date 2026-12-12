@@ -9324,6 +9324,12 @@ impl Workspace {
         // The one name typed in an item on the top row, drawn once.
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
+        // The header's click opens its closed conversation (`space_click`): the chip is the selected space's.
+        let header_reopens = header && self.model.agent_chip().is_some_and(|chip| chip.space.is_some());
+        // The header's name typed: its field takes the press.
+        let header_typed = header
+            && matches!((&self.model.mark_input, &selected),
+                (Some(MarkInput::Workbook { workbook, .. }), Owner::Workbook { id }) if workbook == id);
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
@@ -9342,7 +9348,7 @@ impl Workspace {
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
-            let reopens = on && header && self.model.agent_chip().is_some();
+            let reopens = on && header_reopens;
             let tip: SharedString = if reopens {
                 format!(
                     "{title}
@@ -9640,7 +9646,7 @@ Open the conversation (⌘⇧R)"
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
-        let held = !header || typed || self.model.agent_chip().is_some();
+        let held = !header || header_typed || header_reopens;
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
