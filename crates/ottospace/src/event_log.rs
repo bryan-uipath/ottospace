@@ -168,6 +168,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "window_display" => &["display", "size"],
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
+        // The main thread not answering the watchdog's ping (`watchdog`); `sampled`: `stall.txt` written.
+        "main_stalled" => &["ms", "n", "sampled"],
+        "main_resumed" => &["ms", "n"],
+        "watchdog_failed" => &[],
         "host_failed" | "give_back_failed" => &["window"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],

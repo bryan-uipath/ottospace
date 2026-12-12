@@ -173,6 +173,7 @@ mod typing;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod watchdog;
 mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
@@ -11519,6 +11520,8 @@ fn main() {
         cx.bind_keys(keymap());
         // A change of the displays may leave GPUI drawing on none (`stall`).
         display::watch();
+        // A main thread that stops answering, logged with its stacks (`watchdog`).
+        watchdog::arm();
         // The menu bar lists the same actions; the app-level ones are handled here.
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &About, cx| {

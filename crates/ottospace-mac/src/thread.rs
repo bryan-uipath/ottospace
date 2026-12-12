@@ -3,6 +3,18 @@
 
 unsafe extern "C" {
     fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    static _dispatch_main_q: std::ffi::c_void;
+    fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+}
+
+/// Runs `work` on the main thread once its run loop drains the main queue: from any thread.
+/// A main thread that is busy runs it late, which is how a watchdog sees it busy.
+pub fn on_main(work: fn()) {
+    extern "C" fn call(context: *mut std::ffi::c_void) {
+        let work: fn() = unsafe { std::mem::transmute(context) };
+        work();
+    }
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, work as *mut std::ffi::c_void, call) }
 }
 
 /// `QOS_CLASS_USER_INITIATED` (`<sys/qos.h>`): above default, below the main thread's.
