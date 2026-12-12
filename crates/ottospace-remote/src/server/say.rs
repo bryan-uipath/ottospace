@@ -97,12 +97,13 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
     }
     let seq = shared.seq();
     let routed = shared.ask_for(Ask::Say { text: text.clone(), context, propose }, ROUTE_TIMEOUT);
-    let (decision, line, apply, echo) = match routed {
+    let (decision, line, apply, echo, show) = match routed {
         Some(Reply::Json(200, body)) => (
             body["decision"].clone(),
             body["line"].as_str().map(str::to_string),
             body["apply"] == true,
             body["text"].clone(),
+            body["show"].clone(),
         ),
         // The shell's own reply, its words already beside it.
         Some(Reply::Json(status, body)) => return http::response(status, &body.to_string()),
@@ -110,11 +111,12 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
         _ => return said(503, "the router did not answer"),
     };
     let done = |did: &str, task: Value, created: bool| {
-        let body = json!({ "text": echo, "did": did, "task": task, "created": created, "decision": decision });
+        let body =
+            json!({ "text": echo, "did": did, "task": task, "created": created, "decision": decision, "show": show });
         stamped(200, body, seq, &shared.epoch)
     };
     if propose {
-        return stamped(200, json!({ "text": echo, "decision": decision }), seq, &shared.epoch);
+        return stamped(200, json!({ "text": echo, "decision": decision, "show": show }), seq, &shared.epoch);
     }
     // Carried out as the device's own request would be: the same checks, again. One the Mac does
     // not carry out (a message to a task not looked at) is the device's to confirm.
@@ -127,7 +129,9 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
         Some("new_task") => line.and_then(|line| new_task(&json!({ "text": line, "repo": decision["repo"] }))),
         _ => None,
     };
-    let Some(ask) = ask else { return done("none", Value::Null, false) };
+    // A reply's words are the device's to show; anything else not carried out is `none`.
+    let kept = if decision["do"] == "reply" { "reply" } else { "none" };
+    let Some(ask) = ask else { return done(kept, Value::Null, false) };
     let created = matches!(ask, Ask::NewTask { .. });
     match shared.ask(ask) {
         Some(Reply::Json(200, body)) => {
@@ -135,10 +139,10 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
             done(if created { "new_task" } else { "message" }, task, created)
         }
         Some(Reply::Json(status, mut body)) => {
-            body["decision"] = decision;
+            (body["decision"], body["show"]) = (decision, show);
             with_text(status, body, &echo)
         }
-        _ => with_text(503, json!({ "error": http::reason(503), "decision": decision }), &echo),
+        _ => with_text(503, json!({ "error": http::reason(503), "decision": decision, "show": show }), &echo),
     }
 }
 

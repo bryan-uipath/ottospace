@@ -324,7 +324,10 @@ A box:
 ## Say
 
 `POST say`, or `POST say?propose=1`. What the user said, with what they looked at; a router on the
-Mac (a small model with no tools) decides one thing. Its decision is checked on the Mac before
+Mac (a small model with no tools) decides one thing. It is told the open tasks and, for a device
+with `read`, their titles and the newest messages of the looked-at task's conversation (12, the
+last 600 characters of each, a pass in them hidden; a reply still streaming left out), all as
+untrusted data. Its decision is checked on the Mac before
 anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
 does.
 
@@ -346,26 +349,46 @@ The decision, by `do`:
 
 | `do` | Fields | Meaning |
 |---|---|---|
-| `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, never the router's. Applied only when `task` is `context.task`; any other is a proposal (`did: "none"`) for the device to confirm |
-| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start`. `text` is the user's words, never the router's: it picks the title, repository, agent and priority. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
+| `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, or what they asked the router to pass on |
+| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start`. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
+| `reply` | `task` (number or null), `text` (string, 400 characters at most) | Words for the user (a summary, what a task waits for): shown or said, nothing done. Needs `read` |
 | `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
+
+**Carried out at once** only when the text is the user's own words (case, spacing and a
+sentence's punctuation aside; then sent exactly as said): a message to `context.task`, or a new
+task whose title is of their words too. Words
+the router wrote, and a message to any other task, are a proposal: `did: "none"`, for the device
+to show, hold, and send by `show.route`. The router reads titles and the looked-at conversation,
+which can steer it: what it wrote is never sent unseen.
 
 The reply:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `text` | string | The words, so the device keeps them: a pass or the token in them hidden (`[hidden]`), as in every reply; a message is sent as said |
-| `did` | string | `message`, `new_task` or `none`. Absent with `propose` |
+| `did` | string | `message`, `new_task`, `reply` or `none`. Absent with `propose` |
 | `task` | number or null | The task messaged or made. Absent with `propose` |
 | `created` | bool | A new task. Absent with `propose` |
-| `decision` | Decision | As above. With `propose`, nothing was done: the device may send it with those routes |
+| `decision` | Decision | As above. With `propose`, nothing was done |
+| `show` | | What the device shows before it carries a proposal out (below) |
+
+`show`, all a dialog needs:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `action` | string | `message`, `new_task`, `reply`, `none` |
+| `task` | number or null | The task acted on, or a reply is about |
+| `title` | string or null | That task's title (only with `read`); a new task's |
+| `text` | string | The words that go, the reply, or why nothing is done |
+| `route`, `body` | string, object, or null | `POST` `body` to `route` to carry it out, as the device's own request; null: nothing to carry out, or the words hold a pass (hidden here: say them looking at the task) |
 
 `403` before anything is heard or routed: the device has neither `answer` nor `start` (with
 `propose` too). `503` at once: another `say` is being routed (one at a time; send it again).
 
 `403` the decision needs a grant the device lacks; a route's own refusal as it is carried out
 (`404`, `409`, `422`) is that route's status. Both have `decision` and `text` beside `error`. `503`:
-the router failed, `text` beside `error`; or it took over 40 s, `error` alone. Nothing done.
+the router failed, `text` beside `error`; or it took over 40 s, `error` alone. Nothing done. An error
+has no `show` but with a `decision`: the device shows its `error`.
 
 ## Changes
 

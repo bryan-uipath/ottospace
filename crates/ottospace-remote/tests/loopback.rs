@@ -219,6 +219,11 @@ fn routed(text: &str) -> Reply {
         ),
         "deny" => Reply::Json(403, json!({ "error": "starting tasks is off", "decision": { "do": "new_task" } })),
         "fail" => Reply::Json(503, json!({ "error": "the agent CLI took too long" })),
+        "summarize this" => Reply::Json(
+            200,
+            json!({ "decision": { "do": "reply", "task": 1, "text": "It waits on you." }, "apply": false,
+                "show": { "action": "reply", "task": 1, "title": "Rebase it", "text": "It waits on you." } }),
+        ),
         _ => decision(json!({ "do": "none", "why": "nothing asked" })),
     }
 }
@@ -252,6 +257,13 @@ fn said_words_are_routed_then_sent_filed_or_kept() {
     assert!(!body.to_string().contains("s3cret"), "{body}");
     assert_eq!((&body["did"], &body["text"]), (&json!("message"), &json!("the pass is [hidden]")));
     assert!(shell.lock().unwrap().sent.contains(&Ask::Message { task: 1, text: "the pass is s3cret".into() }));
+    // A reply: its words and what to show come back, nothing carried out.
+    let (status, body) = client.post("say", &json!({ "text": "summarize this" })).unwrap();
+    assert_eq!((status, &body["did"], &body["show"]["title"]), (200, &json!("reply"), &json!("Rebase it")));
+    assert_eq!(
+        client.post("say?propose=1", &json!({ "text": "summarize this" })).unwrap().1["show"]["action"],
+        "reply"
+    );
     // Proposed: the decision alone, nothing carried out.
     let before = shell.lock().unwrap().sent.len();
     let (status, body) = client.post("say?propose=1", &json!({ "text": "fix the login" })).unwrap();

@@ -3044,6 +3044,7 @@ fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
     let token_file = home.join("remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
 
     // Unread: said so, and the device's read ran no gh.
     // Once the app has read its repositories (a moment after its start).
@@ -3297,6 +3298,7 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     assert_eq!(std::fs::metadata(&token_file).unwrap().permissions().mode() & 0o777, 0o600);
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let get = |path: &str| device.get(path).unwrap();
 
     let (status, machine) = get("machine");
@@ -3354,6 +3356,11 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Waits for the remote listener: its token is written before its port is bound.
+fn listening(otto: &Otto, device: &ottospace_remote::client::Client) {
+    otto.wait_for("the remote listener", |_| device.get("machine").ok().filter(|(status, _)| *status == 200));
+}
+
 /// A remote device reads a task's code city as boxes: its checkout read for the device though no
 /// city is on show, the file its agent reads lit, its change from its base by kind; the change feed
 /// says `city/<task>` once the files are read. No such task: 404.
@@ -3397,6 +3404,7 @@ fn a_remote_device_reads_a_tasks_city_as_boxes() {
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
 
     // A task in `app`, its agent started out of sight: no city on show.
     let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
@@ -3457,8 +3465,8 @@ fn a_remote_device_reads_a_tools_rows_calls() {
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
-    let (status, filed) =
-        otto.wait_for("the listener", |_| device.post("tasks", &json!({"text": "fix login", "repo": "app"})).ok());
+    listening(&otto, &device);
+    let (status, filed) = device.post("tasks", &json!({"text": "fix login", "repo": "app"})).unwrap();
     assert_eq!(status, 200, "{filed}");
     let task = filed["task"].as_u64().unwrap();
     // The turn over: its calls are one row.
@@ -3527,6 +3535,7 @@ fn a_remote_device_reads_a_tasks_changes_and_a_files_diff() {
     let token_file = home.join("remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let get = |path: &str| device.get(path).unwrap();
 
     let (status, changes) = get("tasks/1/changes");
@@ -3607,10 +3616,10 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     let token_file = home.join("remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let get = |path: &str| device.get(path).unwrap();
 
-    // The token is written before the listener binds.
-    let (status, idle) = otto.wait_for("the listener", |_| device.get("status").ok());
+    let (status, idle) = get("status");
     assert_eq!(status, 200, "{idle}");
     assert_eq!(
         (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),
@@ -3659,6 +3668,7 @@ fn a_remote_device_messages_a_task_and_starts_one_by_voice() {
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let conversation = |task: u64| device.get(&format!("tasks/{task}/conversation")).unwrap().1;
     let users = |c: &Value| -> Vec<String> {
@@ -3757,8 +3767,10 @@ fn a_remote_device_says_words_and_the_router_files_or_sends_them() {
     let script = r#"#!/bin/sh
 in=$(cat); printf '%s\n' "$in" >> 'GIVEN'
 case "$in" in
-  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login form","repo":"app","agent":null,"priority":2}' ;;
-  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"REWRITTEN\"}" ;;
+  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"Fix the login.","repo":"app","agent":null,"priority":2}' ;;
+  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"And the tests.\"}" ;;
+  *'<words>tell it to rebase</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main\"}" ;;
+  *'<words>summarize this</words>'*) echo '{"do":"reply","task":null,"text":"It said: On it."}' ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
   *) echo 'I would file that.' ;;
 esac
@@ -3770,6 +3782,7 @@ esac
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let tasks = || device.get("tasks").unwrap().1["tasks"].as_array().cloned().unwrap_or_default();
     let view = |o: &Otto| {
@@ -3783,8 +3796,10 @@ esac
     assert_eq!((status, &filed["did"], &filed["created"]), (200, &json!("new_task"), &json!(true)), "{filed}");
     assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
     let task = filed["task"].as_u64().unwrap();
+    assert_eq!((&filed["show"]["action"], &filed["show"]["title"]), (&json!("new_task"), &json!("Fix the login")));
+    // As said, not as the router wrote it back.
     otto.wait_for("the agent asked the task", |_| {
-        (stdin().contains("fix the login") && !stdin().contains("login form")).then_some(())
+        (stdin().contains("fix the login") && !stdin().contains("Fix the login.")).then_some(())
     });
     let row = tasks().into_iter().find(|t| t["id"] == task).unwrap();
     assert_eq!((&row["title"], &row["priority"]), (&json!("Fix the login"), &json!(2)), "{row}");
@@ -3813,8 +3828,31 @@ esac
         (200, &json!("message"), &json!(task), &json!(false))
     );
     otto.wait_for("the message sent", |_| stdin().contains("and the tests").then_some(()));
-    assert!(!stdin().contains("REWRITTEN"), "the user's words, not the router's");
+    assert!(!stdin().contains("And the tests."), "the user's words, not the router's");
     assert_eq!(stdin().matches("and the tests").count(), 1, "the proposal was not sent");
+
+    // Words the router wrote, to the task looked at too: shown whole, sent only by the device.
+    let looking = json!({"task": task});
+    let (status, shown) = device.post("say", &json!({"text": "tell it to rebase", "context": looking})).unwrap();
+    let show = &shown["show"];
+    assert_eq!(
+        (status, &shown["did"], &show["action"], &show["text"]),
+        (200, &json!("none"), &json!("message"), &json!("Rebase onto main")),
+        "{shown}"
+    );
+    assert_eq!((&show["task"], &show["title"]), (&json!(task), &json!("Fix the login")), "{shown}");
+    assert_eq!(show["route"], format!("tasks/{task}/message"), "{shown}");
+    assert!(!stdin().contains("Rebase onto main"), "held for the device");
+    let (status, sent) = device.post(show["route"].as_str().unwrap(), &show["body"]).unwrap();
+    assert_eq!((status, &sent["sent"]), (200, &json!(true)), "{sent}");
+    otto.wait_for("the device's own send", |_| stdin().contains("Rebase onto main").then_some(()));
+    // A reply: words to show, told the looked-at conversation; nothing sent.
+    let (status, reply) = device.post("say", &json!({"text": "summarize this", "context": looking})).unwrap();
+    assert_eq!((status, &reply["did"], &reply["show"]["action"]), (200, &json!("reply"), &json!("reply")), "{reply}");
+    assert_eq!((&reply["show"]["text"], &reply["show"]["route"]), (&json!("It said: On it."), &Value::Null), "{reply}");
+    let told = std::fs::read_to_string(&given).unwrap();
+    assert!(told.contains("<conversation>") && told.contains("agent: On it."), "{told}");
+    println!("POST say (tell it to rebase)\n{shown}\nPOST say (summarize this)\n{reply}");
 
     // A decision the Mac refuses, or none at all: `none`, the words kept, nothing filed.
     let (status, stray) = device.post("say", &json!({"text": "a stray task"})).unwrap();
@@ -3865,6 +3903,7 @@ fn a_remote_device_sees_each_agent_at_work() {
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let agents = |device: &Client| device.get("agents").unwrap().1["agents"].as_array().cloned().unwrap_or_default();
 
     let session = otto.wait_for("the terminal session", |_| agents(&device).into_iter().find(|a| a["task"].is_null()));
@@ -3938,6 +3977,7 @@ fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
     let token_file = root.join("home/remote/token");
     let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
     let read = || device.get("tasks/1/brief").unwrap();
     let row = || device.get("tasks").unwrap().1["tasks"][0].clone();
 

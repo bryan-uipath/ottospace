@@ -579,22 +579,26 @@ custom headers.
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
   and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
-  candidates: the open tasks (id, title, state; titles fenced), the repository names, the saved
+  candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
   `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
-  `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
   message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
   priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
   own paths (`POST tasks/<id>/message`, `POST tasks`, their checks again), so it changes nothing
   the Mac shows; `?propose=1` applies nothing and gives the decision, for the device to apply
-  with those routes. **No confused deputy**: the router sees other tasks' titles and could be
-  steered by one, so a `message` is applied only to the task the device named as looked at
-  (`context.task`); to any other (or with none named) it is a proposal (`did: "none"` with the
-  decision), the device's to confirm and send. A message's text, and a new task's, is always the user's own
-  words, never the router's: it picks a new task's title, repository, agent and priority, and a
-  title with a tag in it is refused (the line's last tag would outrank the checked field). The
-  reply's `text` passes the replies' gate, as the decision does. **Caps**: a device with neither `answer` nor `start` is `403` before its
+  with those routes. **No confused deputy**: for a device with `read` the router sees other tasks'
+  titles and the looked-at task's newest messages (a pass in them hidden first), and could be
+  steered by either. So only the user's own words are carried out at once (a message to
+  `context.task`, or a new task titled in their words, whose text says what they said:
+  `same_words`, `of_words`). Words the router wrote, and a
+  message to any other task, are a proposal (`did: "none"`): the reply's `show` says the action,
+  the task and its title, the exact text, and the request (`route`, `body`) that carries it out;
+  the device shows it, holds it (its own cancel window), and sends it itself. A `reply` is words
+  to show (a summary), nothing done, for a device with `read`. A title with a tag in it is
+  refused (the line's last tag would outrank the checked field). The reply's `text` passes the
+  replies' gate, as the decision does. **Caps**: a device with neither `answer` nor `start` is `403` before its
   clip is heard or the router runs, `propose` too; one router at a time, another `say` `503` at
   once, never queued; a call the device has stopped waiting for (40 s) runs no router. Neither
   words nor answer are logged. `POST say` only,
