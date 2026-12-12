@@ -9,5 +9,6 @@
 {"cmd":"close"}
 {"click":"bar:close"}
 {"cmd":"open_file","path":"{ROOT}/repos/app/wide.md"}
-{"settle":3000}
+{"until":"city.picture","exists":true}
+{"settle":1000}
 {"shot":"over-60"}

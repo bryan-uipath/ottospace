@@ -704,10 +704,12 @@ impl Workspace {
             },
         };
         let (_, dir) = name_and_dir(path);
+        // Under 1, the city behind its tab shows through (`city_behind`); its fades as see-through.
+        let opacity = self.model.pane_opacity(id);
         let body = match shown {
             Some(Body::Markdown(blocks)) => {
                 let of = Links::File { pane: id, dir };
-                let (at, through) = (format!("viewer:{id}"), 1. - self.model.pane_opacity(id));
+                let (at, through) = (format!("viewer:{id}"), 1. - opacity);
                 let blocks = blocks.clone();
                 // Each block a child of the scrolled list: a `#link` scrolls to its block.
                 let drawn = blocks
@@ -813,8 +815,6 @@ impl Workspace {
             _ => return said("Reading…".into()),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
-        // Under 1, the city behind its tab shows through (`city_behind`); its fades as see-through.
-        let opacity = self.model.pane_opacity(id);
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
