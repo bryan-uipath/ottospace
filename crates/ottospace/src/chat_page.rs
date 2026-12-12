@@ -135,6 +135,8 @@ pub(crate) struct Sent {
     clicks: u64,
     /// A push is asked for once this update is done (`chat_page_soon`).
     due: bool,
+    /// The new-task box's page: its last push was the box open (not its idle line).
+    box_open: bool,
 }
 
 impl Sent {
@@ -1109,7 +1111,7 @@ impl Workspace {
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
-        let page = self.web.chat_body(ChatHost::Talk)?;
+        let page = self.web.chat_body(ChatHost::Talk, true)?;
         // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
         // takes the pointer; else the native drawer alone.
         let shown = self.chat_page_shown();
@@ -1258,7 +1260,7 @@ impl Workspace {
         if let Some(stop) = self.web.chat_stopped(host) {
             return Some(self.page_stop_body(Some(pane), stop, cx));
         }
-        let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
+        let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
         // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
@@ -1655,7 +1657,7 @@ impl Workspace {
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::Pick { .. } | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),

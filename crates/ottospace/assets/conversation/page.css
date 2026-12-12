@@ -211,16 +211,15 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
 .t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
-.readout { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; padding: 8px 12px 2px; border-top: 1px solid var(--border); font-size: 12px; }
-.readout .k { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); padding-top: 3px; }
-.readout .v { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.readout .opt { font: 12px var(--sans); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
-.readout .opt:hover { color: var(--fg); border-color: var(--border-2); }
-.readout .opt.on { color: var(--fg); border-color: rgba(34,211,238,.45); background: rgba(8,51,68,.55); box-shadow: 0 0 10px -4px rgba(34,211,238,.8); }
-.readout .opt.more { color: var(--subtle); border-style: dashed; }
-.readout .opt.wt { margin-left: 6px; font: 11px var(--mono); }
-.tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 .tools .sp { flex: 1; }
+.tools .sep { width: 1px; height: 14px; margin: 0 6px; background: var(--border-2); flex: none; }
+.tools .pick { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 200px; height: 22px; margin-right: 4px; padding: 0 7px; border: 1px solid var(--border-2); border-radius: 5px; font: 12px var(--mono); color: var(--fg-2); cursor: pointer; }
+.tools .pick:hover { color: var(--fg); border-color: var(--brand-hi); }
+.tools .pick .l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools .pick .m, .tools .pick .v { flex: none; }
+.tools .pick .v { color: var(--subtle); font-size: 10px; }
+.tools .pick.wt { flex: none; }
 .tools .ib { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 5px; color: var(--muted); cursor: pointer; font: 12px var(--mono); }
 .tools .ib:hover { color: var(--fg); background: var(--overlay); }
 .tools .ib.on { color: var(--brand-hi); }

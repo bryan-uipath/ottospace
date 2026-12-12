@@ -16,8 +16,8 @@ const MARGIN: f32 = 24.;
 /// How dark the dim over the panes is.
 const DIM: f32 = 0.45;
 
-/// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, and the pane it
-/// grows into (a new task's, `pane_tabs`).
+/// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, the pane it
+/// grows into (a new task's, `pane_tabs`), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
 pub(crate) struct Flying {
     left: Instant,
     since: Option<Instant>,
@@ -25,7 +25,11 @@ pub(crate) struct Flying {
     line: String,
     grow: bool,
     into: Option<PaneId>,
+    page: bool,
 }
+
+/// What the box was before a step: its bounds, line, whether at an empty place's foot, whether the page.
+pub(crate) type Before = (Bounds<Pixels>, String, bool, bool);
 
 /// The ghost playing, if one is, and the frames it asked for (`counts.fly_frames`, test runs; a
 /// grow into a pane's `counts.task_fill_frames`).
@@ -37,29 +41,34 @@ pub(crate) struct Fly {
 }
 
 impl Workspace {
-    /// Before a step: the open box's bounds, line, and whether it is at an empty place's foot.
-    pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String, bool)> {
-        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten()?;
-        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed()))
+    /// Before a step: the open box's bounds, line, whether it is at an empty place's foot, and whether the page.
+    /// None while the box is laid out unseen, its page not painted yet: no ghost of a box never shown.
+    pub(crate) fn fly_before(&self) -> Option<Before> {
+        let unseen = self.box_page_unseen();
+        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten();
+        let at = at.filter(|_| !unseen)?;
+        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed(), self.box_page_shown()))
     }
 
     /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);
     /// else ↵ that filed its task grows into the drawer; Esc, ⇧↵, ⌘↵ or a click outside fade. At an
     /// empty place's foot only the grow plays: the place shows a fade blurred. Handed to the drawer
     /// still open (⌃G's editor, the flag off): none.
-    pub(crate) fn fly_after(
-        &mut self,
-        before: Option<(Bounds<Pixels>, String, bool)>,
-        entered: bool,
-        into: Option<PaneId>,
-    ) {
-        let Some((from, line, placed)) = before.filter(|_| self.model.compose.is_none()) else { return };
+    pub(crate) fn fly_after(&mut self, before: Option<Before>, entered: bool, into: Option<PaneId>) {
+        let Some((from, line, placed, page)) = before.filter(|_| self.model.compose.is_none()) else { return };
         let grow = into.is_some() || entered && !self.model.drawer_collapsed();
         if placed && into.is_none() {
             return;
         }
-        self.fly.now =
-            Some(Flying { left: Instant::now(), since: into.is_none().then(Instant::now), from, line, grow, into });
+        self.fly.now = Some(Flying {
+            left: Instant::now(),
+            since: into.is_none().then(Instant::now),
+            from,
+            line,
+            grow,
+            into,
+            page,
+        });
     }
 
     /// The dim, the centred box over it, and the ghost of one leaving. None at rest with no box.
@@ -134,6 +143,9 @@ impl Workspace {
         };
         let from = flying.from;
         let mix = |a: Pixels, b: Pixels| a + (b - a) * frame.at;
+        // The page's box: its border and its field's padding and size (`mockup.css`), not the native box's.
+        let (edge, pad_x, pad_y) =
+            if flying.page { (theme::BORDER_STRONG, 12., 10.) } else { (theme::COMPOSE, 12., 12.) };
         let ghost = div()
             .absolute()
             .left(mix(from.origin.x, to.origin.x))
@@ -144,10 +156,12 @@ impl Workspace {
             .overflow_hidden()
             .bg(rgb(theme::RAISED))
             .border_1()
-            .border_color(rgb(theme::COMPOSE))
+            .border_color(rgb(edge))
             .opacity(frame.alpha)
-            .p_3()
-            .text_sm()
+            .px(px(pad_x))
+            .py(px(pad_y))
+            .when(flying.page, |d| d.text_size(px(14.)))
+            .when(!flying.page, |d| d.text_sm())
             .text_color(rgb(theme::TEXT))
             .child(flying.line.clone());
         let dim = div().absolute().size_full().bg(hsla(0., 0., 0., DIM * frame.dim));

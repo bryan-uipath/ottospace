@@ -646,11 +646,10 @@
     return box;
   }
 
-  // The new-task box (`TaskBox`, design C): closed, one line; open, its lines, chips, field, the
-  // readout's rows, the tools and Start, the hint. Each control by its native id.
+  // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
+  // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const ROW = { ">": "Where", "@": "Who", "#": "Project" };
-  const NONE = { ">": "no repository", "#": "no project", "@": "default" };
+  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -684,27 +683,6 @@
     if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
-    const rows = t.readout ? t.readout.rows : [];
-    if (rows.length) {
-      const r = ctl(el("div", "readout"), "compose-tags");
-      for (const row of rows) {
-        r.appendChild(el("span", "k", ROW[row.mark] || row.mark));
-        const v = el("span", "v");
-        row.options.forEach((o, n) => {
-          const e = ctl(el("span", "opt" + (o.lit ? " on" : ""), o.name == null ? NONE[row.mark] : o.name), "read:" + row.mark + ":" + n);
-          e.dataset.pick = row.mark; e.dataset.name = o.name == null ? "" : o.name; e.dataset.none = o.name == null ? "1" : "";
-          v.appendChild(e);
-        });
-        if (row.more) { const m = ctl(el("span", "opt more", "more ▾"), "picker:" + row.mark); m.dataset.more = row.mark; v.appendChild(m); }
-        if (row.mark === ">" && t.worktree != null) {
-          const w = ctl(el("span", "opt wt" + (t.worktree ? " on" : ""), (t.worktree ? "new worktree" : "this checkout") + " ⇄"), "pick:worktree");
-          w.dataset.act = "worktree"; w.title = "This checkout or a new worktree · ⌥⌘N";
-          v.appendChild(w);
-        }
-        r.appendChild(v);
-      }
-      c.appendChild(r);
-    }
     const tools = ctl(el("div", "tools"), "compose-edge");
     for (const tool of t.tools) {
       const b = ctl(el("span", "ib", TOOL[tool.id] ? null : "?"), tool.id);
@@ -717,6 +695,25 @@
       mic.dataset.act = "mic"; mic.title = "Dictate · Right ⌥";
       mic.appendChild(icon("mic", "ti"));
       tools.appendChild(mic);
+    }
+    // Each dropdown: its mark in its tag's colour, what ↵ uses, ▾; a click opens its list.
+    const pick = (cls, mark, label, id, tip) => {
+      const p = ctl(el("span", "pick" + cls), id);
+      if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      p.appendChild(el("span", "l", label));
+      p.appendChild(el("span", "v", "▾"));
+      p.title = tip;
+      tools.appendChild(p);
+      return p;
+    };
+    if (t.picks.length) tools.appendChild(el("span", "sep"));
+    for (const p of t.picks) {
+      pick("", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
+      if (p.mark === ">" && t.worktree != null) {
+        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+        w.lastChild.textContent = "⇄";
+        w.dataset.act = "worktree";
+      }
     }
     tools.appendChild(el("span", "sp"));
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
@@ -1377,10 +1374,9 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
-    const pk = t.closest("[data-pick]"), mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || o || img || c || k || mi || pk || mo || tl || ch) e.preventDefault();
+    const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
+    if (act || q || b || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
-    if (pk) return post({ t: "pick", mark: pk.dataset.pick, name: pk.dataset.none ? null : pk.dataset.name });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });
