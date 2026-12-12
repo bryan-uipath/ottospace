@@ -3757,8 +3757,10 @@ fn a_remote_device_says_words_and_the_router_files_or_sends_them() {
     let script = r#"#!/bin/sh
 in=$(cat); printf '%s\n' "$in" >> 'GIVEN'
 case "$in" in
-  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login form","repo":"app","agent":null,"priority":2}' ;;
-  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"REWRITTEN\"}" ;;
+  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"Fix the login.","repo":"app","agent":null,"priority":2}' ;;
+  *'<words>and the tests</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"And the tests.\"}" ;;
+  *'<words>tell it to rebase</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main\"}" ;;
+  *'<words>summarize this</words>'*) echo '{"do":"reply","task":null,"text":"It said: On it."}' ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
   *) echo 'I would file that.' ;;
 esac
@@ -3783,8 +3785,10 @@ esac
     assert_eq!((status, &filed["did"], &filed["created"]), (200, &json!("new_task"), &json!(true)), "{filed}");
     assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
     let task = filed["task"].as_u64().unwrap();
+    assert_eq!((&filed["show"]["action"], &filed["show"]["title"]), (&json!("new_task"), &json!("Fix the login")));
+    // As said, not as the router wrote it back.
     otto.wait_for("the agent asked the task", |_| {
-        (stdin().contains("fix the login") && !stdin().contains("login form")).then_some(())
+        (stdin().contains("fix the login") && !stdin().contains("Fix the login.")).then_some(())
     });
     let row = tasks().into_iter().find(|t| t["id"] == task).unwrap();
     assert_eq!((&row["title"], &row["priority"]), (&json!("Fix the login"), &json!(2)), "{row}");
@@ -3813,8 +3817,30 @@ esac
         (200, &json!("message"), &json!(task), &json!(false))
     );
     otto.wait_for("the message sent", |_| stdin().contains("and the tests").then_some(()));
-    assert!(!stdin().contains("REWRITTEN"), "the user's words, not the router's");
+    assert!(!stdin().contains("And the tests."), "the user's words, not the router's");
     assert_eq!(stdin().matches("and the tests").count(), 1, "the proposal was not sent");
+
+    // Words the router wrote, to the task looked at too: shown whole, sent only by the device.
+    let looking = json!({"task": task});
+    let (status, shown) = device.post("say", &json!({"text": "tell it to rebase", "context": looking})).unwrap();
+    let show = &shown["show"];
+    assert_eq!(
+        (status, &shown["did"], &show["action"], &show["text"]),
+        (200, &json!("none"), &json!("message"), &json!("Rebase onto main")),
+        "{shown}"
+    );
+    assert_eq!((&show["task"], &show["title"]), (&json!(task), &json!("Fix the login")), "{shown}");
+    assert_eq!(show["route"], format!("tasks/{task}/message"), "{shown}");
+    assert!(!stdin().contains("Rebase onto main"), "held for the device");
+    let (status, sent) = device.post(show["route"].as_str().unwrap(), &show["body"]).unwrap();
+    assert_eq!((status, &sent["sent"]), (200, &json!(true)), "{sent}");
+    otto.wait_for("the device's own send", |_| stdin().contains("Rebase onto main").then_some(()));
+    // A reply: words to show, told the looked-at conversation; nothing sent.
+    let (status, reply) = device.post("say", &json!({"text": "summarize this", "context": looking})).unwrap();
+    assert_eq!((status, &reply["did"], &reply["show"]["action"]), (200, &json!("reply"), &json!("reply")), "{reply}");
+    assert_eq!((&reply["show"]["text"], &reply["show"]["route"]), (&json!("It said: On it."), &Value::Null), "{reply}");
+    let told = std::fs::read_to_string(&given).unwrap();
+    assert!(told.contains("<conversation>") && told.contains("agent: On it."), "{told}");
 
     // A decision the Mac refuses, or none at all: `none`, the words kept, nothing filed.
     let (status, stray) = device.post("say", &json!({"text": "a stray task"})).unwrap();

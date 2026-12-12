@@ -70,7 +70,7 @@ impl Workspace {
             remote_say::Context { task: context.task, pane: context.pane, repo: context.repo, note: context.note };
         // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
-        let input = self.model.remote_say_input(&text, &context);
+        let input = self.model.remote_say_input(&text, &context, grants);
         let reply = call.reply;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
@@ -107,8 +107,13 @@ impl Workspace {
         };
         let (decision, apply) = self.model.remote_say_decide(&answer, words, context, self.remote.grants());
         if !propose && apply && !decision.allowed(self.remote.grants()) {
-            return Reply::Json(403, json!({ "error": "this device may not do that", "decision": decision }));
+            let show = self.model.remote_say_shown(&decision, self.remote.grants());
+            return Reply::Json(
+                403,
+                json!({ "error": "this device may not do that", "decision": decision, "show": show }),
+            );
         }
-        Reply::Json(200, json!({ "decision": decision, "line": decision.line(), "apply": apply }))
+        let show = self.model.remote_say_shown(&decision, self.remote.grants());
+        Reply::Json(200, json!({ "decision": decision, "line": decision.line(), "apply": apply, "show": show }))
     }
 }
