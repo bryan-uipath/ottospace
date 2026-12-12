@@ -29,6 +29,8 @@ pub enum Ask {
     Agents,
     Conversation(u32),
     Workspace(u32),
+    /// A task's code city, as boxes.
+    City(u32),
     Terminal(u32),
     Status,
     /// A task's changed files; one of them's diff, by its path from the checkout's top.
@@ -412,6 +414,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Agents => read(Ask::Agents),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::Workspace(task) => read(Ask::Workspace(task)),
+        Route::City(task) => read(Ask::City(task)),
         Route::Terminal(pane) => read(Ask::Terminal(pane)),
         Route::Status => read(Ask::Status),
         Route::TaskChanges(task) => read(Ask::TaskChanges(task)),
