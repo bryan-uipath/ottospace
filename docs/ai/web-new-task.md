@@ -52,7 +52,8 @@ Chosen: C.
 ## See-through
 
 - The page paints transparent where it does not paint (as the drawer over the city, `clear`). The
-  box's surface is `rgba(24,24,27,a)`: the city or the panes show through it.
+  box's surface is opaque, `#18181b` (the native box's `RAISED`): a tint (`a` .86) let the text under
+  it through and was hard to read.
 - **Blur is the shell's, not the page's.** A windowless Chromium page never sees what GPUI draws
   under it, so CSS `backdrop-filter` blurs nothing. A frosted look needs the shell to draw a blurred
   copy of what is under the box's rect first (the city's picture is ours; panes are not), or no blur:

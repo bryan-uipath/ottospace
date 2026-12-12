@@ -1,0 +1,13 @@
+# The new-routine box as a page (`routines`; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`) over a pane full of text: opaque, the text
+# under it hidden. Made-up lines.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; for i in $(seq 1 60); do echo \"line $i: the text under the box should not show through it\"; done\r"}
+{"settle":800}
+{"cmd":"section","section":"routines"}
+{"settle":800}
+{"click":"routines-empty:add"}
+{"settle":2000}
+{"shot":"box"}
