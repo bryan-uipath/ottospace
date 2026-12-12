@@ -3884,15 +3884,15 @@ fn a_remote_device_says_to_a_router_kept_between_says() {
     let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
     (settings["features"], settings["remote"]) = (json!({"remote": true, "say_warm": true}), json!({"port": port}));
     std::fs::write(&settings_file, settings.to_string()).unwrap();
-    // The kept router's stand-in: a line in, a result's line out; "end it" ends it after its answer.
+    // The kept router's stand-in: a line in, a result's line out; "end it" ends it unanswered.
     let (kept, cold) = (root.join("kept"), root.join("cold"));
     let script = r#"#!/bin/sh
 n=0
 while IFS= read -r line; do
   n=$((n + 1))
+  case "$line" in *'end it'*) exit 0 ;; esac
   printf '{"type":"system","subtype":"init"}\n'
   printf '{"type":"result","is_error":false,"result":"{\\"do\\":\\"none\\",\\"why\\":\\"kept %s say %s\\"}"}\n' "$$" "$n"
-  case "$line" in *'end it'*) exit 0 ;; esac
 done
 "#;
     std::fs::write(&kept, script).unwrap();
@@ -3917,8 +3917,8 @@ done
     let (first, second) = (say("one"), say("two"));
     let pid = first.split(' ').nth(1).unwrap_or_default().to_string();
     assert_eq!((first, second), (format!("kept {pid} say 1"), format!("kept {pid} say 2")));
-    // It ends: the next say is another's first.
-    assert_eq!(say("end it"), format!("kept {pid} say 3"));
+    // It ends on a say: that one goes to a router started for it, the next is another's first.
+    assert_eq!(say("end it"), "cold");
     let again = say("three");
     assert!(again.ends_with(" say 1") && again != format!("kept {pid} say 1"), "{again}");
     drop(otto);

@@ -83,6 +83,11 @@ fn translate(words: &str, folder: &str, shell: &str) -> Result<String, String> {
 /// `argv` (a `claude -p` with no tools), told `input`: its raw answer. Waits: off the main thread.
 /// Also the summarizer's (`task_names`).
 pub(crate) fn no_tools_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
+    answer(no_tools_command(argv, name)?, input)
+}
+
+/// The command that runs `argv` (a `claude -p` with no tools), unstarted.
+pub(crate) fn no_tools_command(argv: ottospace_agents::Argv, name: &str) -> Result<Command, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
     // an empty folder of its own (`name`), never a pane's: no repository's `.claude` (its hooks) or
@@ -91,7 +96,7 @@ pub(crate) fn no_tools_answer(argv: ottospace_agents::Argv, input: &str, name: &
     std::fs::create_dir_all(&empty).map_err(|why| format!("{name}'s folder: {why}"))?;
     let mut command = Command::new(crate::terminal::login_shell());
     command.args(["-lic", script, name]).args(&args).envs(path).current_dir(empty);
-    answer(command, input)
+    Ok(command)
 }
 
 /// The badge's colour and word.

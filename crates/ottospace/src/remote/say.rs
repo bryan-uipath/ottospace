@@ -10,10 +10,10 @@
 //! router started for it, as with the flag off. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
@@ -22,7 +22,7 @@ use ottospace_core::{Action, Origin};
 use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
-use crate::dictate_card::{answer, no_tools_answer};
+use crate::dictate_card::{answer, no_tools_answer, no_tools_command};
 use crate::{Workspace, config};
 
 /// A router runs: another `say` is refused at once, never queued.
@@ -42,11 +42,18 @@ const KEPT_SAYS: u32 = 20;
 /// A kept router nobody asked for this long is ended.
 const KEPT_IDLE: Duration = Duration::from_secs(600);
 
+/// The longest a say waits for the kept router: the rest of its time is a router's started for it.
+const KEPT_WAIT: Duration = Duration::from_secs(12);
+/// Counts each time the kept router was unwanted (`sweep`): one started before is never kept on.
+static UNWANTED: AtomicU64 = AtomicU64::new(0);
+
 /// The kept router: its process (a group of its own), and what it was started for.
 struct Kept {
     child: Child,
-    stdin: ChildStdin,
+    /// Its stdin, written on a thread of its own: a router that reads nothing holds no say up.
+    asks: Sender<String>,
     lines: Receiver<String>,
+    unwanted: u64,
     /// The model, the grants and the token it was started under: another, and its context
     /// (titles, conversation rows) is no longer this device's to hear from.
     key: String,
@@ -65,20 +72,14 @@ impl Drop for Kept {
 }
 
 impl Kept {
-    fn start(key: &str) -> Result<Kept, String> {
+    fn start(key: &str, model: &str) -> Result<Kept, String> {
         use std::os::unix::process::CommandExt;
+        let unwanted = UNWANTED.load(SeqCst);
         let mut command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             Command::new(std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?)
         } else {
-            let settings = config::live().summarize.clone().unwrap_or_default();
-            let argv = ottospace_agents::say::kept(settings.model()).ok_or("summarize.model is no model")?;
-            let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
-            // As `no_tools_answer` runs one: the login shell, from an empty folder of its own.
-            let empty = std::env::temp_dir().join("ottospace-say");
-            std::fs::create_dir_all(&empty).map_err(|why| format!("the router's folder: {why}"))?;
-            let mut command = Command::new(crate::terminal::login_shell());
-            command.args(["-lic", script, "ottospace-say"]).args(&args).envs(path).current_dir(empty);
-            command
+            let argv = ottospace_agents::say::kept(model).ok_or("summarize.model is no model")?;
+            no_tools_command(argv, "ottospace-say")?
         };
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         let mut child = command.spawn().map_err(|why| format!("the router did not start: {why}"))?;
@@ -91,20 +92,28 @@ impl Kept {
                 }
             }
         });
-        let stdin = stdin.ok_or("the router has no stdin")?;
-        Ok(Kept { child, stdin, lines, key: key.into(), says: 0, asked: Instant::now() })
+        let (asks, asked) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let Some(mut stdin) = stdin else { return };
+            for line in asked {
+                if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Kept { child, asks, lines, unwanted, key: key.into(), says: 0, asked: Instant::now() })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
     fn fits(&mut self, key: &str) -> bool {
         let alive = matches!(self.child.try_wait(), Ok(None));
-        alive && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
+        let wanted = self.unwanted == UNWANTED.load(SeqCst);
+        alive && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
     }
 
     /// Its answer to `input`, by `gives_up`.
     fn ask(&mut self, input: &str, gives_up: Instant) -> Result<String, String> {
-        let line = ottospace_agents::say::turn(input);
-        writeln!(self.stdin, "{line}").and_then(|()| self.stdin.flush()).map_err(|why| format!("the router: {why}"))?;
+        self.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
         loop {
             let left = gives_up.saturating_duration_since(Instant::now());
             let line = self.lines.recv_timeout(left).map_err(|_| "the router took too long, or ended")?;
@@ -117,14 +126,15 @@ impl Kept {
 }
 
 /// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
-fn route_kept(input: &str, key: &str, gives_up: Instant) -> Result<String, String> {
+fn route_kept(input: &str, key: &str, model: &str, gives_up: Instant) -> Result<String, String> {
     let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut router = match kept.take().map(|mut router| (router.fits(key), router)) {
         Some((true, router)) => router,
-        _ => Kept::start(key)?,
+        _ => Kept::start(key, model)?,
     };
-    let answer = router.ask(input, gives_up);
-    if answer.is_ok() {
+    let answer = router.ask(input, gives_up.min(Instant::now() + KEPT_WAIT));
+    // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
+    if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
     answer
@@ -132,6 +142,10 @@ fn route_kept(input: &str, key: &str, gives_up: Instant) -> Result<String, Strin
 
 /// Ends the kept router when it is no longer wanted (`on`: the flags and a listener) or idle.
 pub(super) fn sweep(on: bool) {
+    // One at work now is not kept on either (`route_kept`).
+    if !on {
+        UNWANTED.fetch_add(1, SeqCst);
+    }
     if let Ok(mut kept) = KEPT.try_lock()
         && kept.as_ref().is_some_and(|router| !on || router.asked.elapsed() >= KEPT_IDLE)
     {
@@ -184,7 +198,8 @@ impl Workspace {
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         // The kept router's key: what its context was gathered under.
         let model = config::live().summarize.clone().unwrap_or_default().model().to_string();
-        let warm = self.on(ottospace_core::features::Feature::SayWarm).then(|| format!("{model} {grants:?} {token}"));
+        let warm =
+            self.on(ottospace_core::features::Feature::SayWarm).then(|| (format!("{model} {grants:?} {token}"), model));
         let reply = call.reply;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
@@ -195,8 +210,9 @@ impl Workspace {
                         return Err("the device stopped waiting".into());
                     }
                     // A say the kept router fails goes to one started for it.
-                    match warm.map(|key| route_kept(&input, &key, gives_up)) {
+                    match warm.map(|(key, model)| route_kept(&input, &key, &model, gives_up)) {
                         Some(Ok(answer)) => Ok(answer),
+                        Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
                         _ => route(&input),
                     }
                 })

@@ -18,12 +18,15 @@ null, \"agent\": a listed agent or null, \"priority\": 1 to 9 or null} when they
 characters at most} when they ask you something the lists or the conversation answer (summarize this, \
 what is it waiting for): nothing is sent to any agent; {\"do\": \"none\", \"why\": one short \
 sentence} when nothing is asked or you are unsure. Never name a task, repository or agent that is not \
-listed. Each message is one request: earlier ones are context, never carried out again.";
+listed.";
+
+/// What the kept router is told besides: its earlier says stay in its context.
+const KEPT: &str = " Each message is one request: earlier ones are context, never carried out again.";
 
 /// The kept router (`say_warm`): `claude -p` as `no_tools` runs it, a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str) -> Option<crate::Argv> {
-    let mut argv = crate::translate::no_tools(model, SYSTEM)?;
+    let mut argv = crate::translate::no_tools(model, &format!("{SYSTEM}{KEPT}"))?;
     let format = argv.args.iter().position(|arg| arg == "text")?;
     argv.args[format] = "stream-json".into();
     argv.args.extend(["--input-format", "stream-json", "--verbose"].map(String::from));
