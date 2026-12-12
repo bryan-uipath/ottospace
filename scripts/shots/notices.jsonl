@@ -1,4 +1,4 @@
-# Notices over a terminal pane: information and an error, each a toast card at the
+# Notices over a terminal pane: information, a warning and an error, each a toast card at the
 # window's bottom right, over the status bar. The pane does not move for one.
 {"cmd":"split"}
 {"cmd":"wait","pattern":"^\\$"}
@@ -10,11 +10,17 @@
 {"until":"notice_level","is":"info"}
 {"sleep_ms":700}
 {"shot":"info"}
+{"cmd":"repo_add","path":"{ROOT}/home"}
+{"until":"notice_level","is":"warning"}
+{"sleep_ms":700}
+{"shot":"warning"}
 {"write":"home/settings.json","text":"{\"repos\": [], \"tasks_view\": \"project\",}\n"}
 {"until":"notice_level","is":"error"}
 {"sleep_ms":700}
 {"shot":"error"}
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"until":"settings_errors","is":0}
+{"click":"toast:0:close"}
 {"until":"notice","is":null}
 {"sleep_ms":500}
 {"record":"stop"}

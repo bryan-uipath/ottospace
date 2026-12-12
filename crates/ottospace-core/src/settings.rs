@@ -656,6 +656,9 @@ impl Watch {
         // At start what is right applies, as `Settings::read` says: that is what was applied.
         let started = self.started.get_or_insert_with(|| settings.clone());
         self.problems = problems;
+        // Each read's, a wrong one's too: the header never flags a key already removed.
+        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
+            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         if !self.problems.is_empty() {
             return None;
         }
@@ -663,8 +666,6 @@ impl Watch {
             started.repos.clone_from(&settings.repos);
         }
         self.restart = restart_keys(started, &settings);
-        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
-            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         Some(settings)
     }
 
@@ -1351,6 +1352,9 @@ mod tests {
         assert_eq!((watch.errors(), watch.line(), watch.warning().as_deref()), (0, None, Some(RETIRED)));
         assert!(watch.read(r#"{"paste_confirm": "never", "tasks_view": "project"}"#, false).is_some());
         assert_eq!(watch.warning().as_deref(), Some(RETIRED_PASTE));
+        // Removed in a save that is wrong elsewhere: the warning goes, the problem stays.
+        assert_eq!(watch.read(r#"{"tasks_view": "bogus"}"#, false), None);
+        assert_eq!((watch.errors(), watch.warning()), (1, None));
         assert_eq!(read(r#"{"calendar_refresh_minutes": 0}"#).1.len(), 1);
         assert_eq!(read(r#"{"calendar_notify": false}"#).0.calendar_notify, Some(false));
         assert_eq!(read(r#"{"calendar_notify_for": "links"}"#).0.calendar_notify_for, Some(NotifyFor::Links));
