@@ -36,7 +36,8 @@ fn route(input: &str) -> Result<String, String> {
         return answer(Command::new(stand_in), input);
     }
     let settings = config::live().summarize.clone().unwrap_or_default();
-    let argv = ottospace_agents::say::claude(settings.model()).ok_or("summarize.model is no model")?;
+    let argv = ottospace_agents::translate::no_tools(settings.model(), ottospace_agents::say::SYSTEM)
+        .ok_or("summarize.model is no model")?;
     no_tools_answer(argv, input, "ottospace-say")
 }
 
