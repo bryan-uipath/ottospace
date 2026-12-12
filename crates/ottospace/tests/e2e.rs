@@ -3560,7 +3560,8 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
     let get = |path: &str| device.get(path).unwrap();
 
-    let (status, idle) = get("status");
+    // The token is written before the listener binds.
+    let (status, idle) = otto.wait_for("the listener", |_| device.get("status").ok());
     assert_eq!(status, 200, "{idle}");
     assert_eq!(
         (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),
