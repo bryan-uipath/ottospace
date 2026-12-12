@@ -4,7 +4,6 @@
 use super::worktrees::Making;
 use super::{Effect, Model, PaneId, Subject};
 use crate::bug::{self, Report};
-use crate::model::Kind;
 use crate::tasks::State;
 
 impl Model {
@@ -29,24 +28,7 @@ impl Model {
         // What lies over the workspace gives way; a live app is parked, under the report.
         self.clear_overlays();
         self.leave(effects);
-        let kind = |id: PaneId| {
-            let word = match &self.pane(id)?.kind {
-                Kind::Terminal => "terminal",
-                Kind::App { .. } => "app",
-                Kind::File { .. } => "file",
-                Kind::Explorer { .. } => "explorer",
-                Kind::Review { .. } => "review",
-                Kind::Empty => "empty",
-                Kind::Slot { .. } => "slot",
-                Kind::Decision => "decision",
-                Kind::Web { .. } => "web",
-                Kind::WebTools { .. } => "web_tools",
-                Kind::Page { .. } => "page",
-                Kind::Conversation { .. } => "conversation",
-                Kind::Inspector { .. } => "inspector",
-            };
-            Some(word.to_string())
-        };
+        let kind = |id: PaneId| Some(self.pane(id)?.kind.name().to_string());
         let panes = panes.into_iter().filter_map(|(id, rect)| Some((id, kind(id)?, rect))).collect();
         let mut report = Report::new(word, size, controls, panes);
         report.picture = picture;
@@ -139,6 +121,7 @@ mod tests {
     use crate::bug::RepoFacts;
     use crate::edit::Edit;
     use crate::layout::Axis::Right;
+    use crate::model::Kind;
     use crate::model::{Action, Mode, Origin};
 
     const WORD: &str = "k3f9a2c41b7d";

@@ -204,10 +204,10 @@ export type Feature =
   | "place_box"
   | "skills"
   | "suggested_reply"
-  | "web_conversation"
   | "changes"
   | "diff_comments"
-  | "side_questions";
+  | "side_questions"
+  | "whisper";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -2660,7 +2660,7 @@ export type NoticeLevel = "info" | "warning" | "meeting" | "error";
 
 /** A toast card: one notice. */
 export interface ToastCard {
-  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_retired`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
+  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
   kind: string;
   level: NoticeLevel;
   /** A meeting's is `Meeting started`: its title is never in the state. */
@@ -2754,6 +2754,8 @@ export interface Snapshot {
   confirm_buttons: Rect[];
   /** How many problems the last read of `settings.json` found: the first is in `notice`. */
   settings_errors: number;
+  /** A retired key or flag `settings.json` names: flagged on the Settings pane's header, never toasted. Null: none. */
+  settings_warning: string | null;
   /** The user's editor on a draft, or null while none runs. */
   editor: Editor | null;
   /** Each hosted window's real frame, by pane id. */
@@ -2965,13 +2967,15 @@ export interface Snapshot {
      */
     native: { chats: Record<string, NativeChat>; opened: ("web" | "file")[] };
     /**
-     * The transcript as a page (`web_conversation`, the web build): `on` (the flag on, Chromium
+     * The transcript as a page (the web build): `on` (Chromium
      * running), `ready` (the page loaded), its rows' counts once sent, and how many controls it
      * reported. Never a word.
      */
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
+    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
+    task_box_page: ChatPage & { shown: boolean };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the

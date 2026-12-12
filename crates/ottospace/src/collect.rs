@@ -192,10 +192,15 @@ pub(crate) fn task_dir(task: TaskId, name: &str) -> Option<PathBuf> {
 /// A word nobody can guess, 24 letters and digits: for a draft's task's folder and its brief's
 /// fence. 96 bits from the system's random source. `None`: that could not be read.
 pub(crate) fn new_word() -> Option<String> {
+    random_hex(12).ok()
+}
+
+/// `bytes` from the system's random source, as hex.
+pub(crate) fn random_hex(bytes: usize) -> std::io::Result<String> {
     use std::io::Read;
-    let mut bytes = [0u8; 12];
-    std::fs::File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut bytes)).ok()?;
-    Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    let mut buf = vec![0u8; bytes];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    Ok(buf.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// macOS's `O_NONBLOCK` and `O_NOFOLLOW`: opening a pipe does not wait, and a link is not followed.
