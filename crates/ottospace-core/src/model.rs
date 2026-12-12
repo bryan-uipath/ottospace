@@ -2310,6 +2310,23 @@ pub enum Action {
         task: TaskId,
         text: String,
     },
+    /// A remote device stops task `task`'s running turn, as Esc in its conversation does: its
+    /// queue held until the user or a device sends. Only a device with `answer`.
+    RemoteStop {
+        task: TaskId,
+    },
+    /// A remote device sends task `task`'s queue now, as its Send now does: into the turn where
+    /// its runner takes that, else the turn stopped and the queue first. Only a device with
+    /// `answer`; to an agent that asks nothing, `control` too.
+    RemoteSendNow {
+        task: TaskId,
+    },
+    /// A remote device snoozes task `task` until `until` (ms since 1970, the shell's clock), as
+    /// `TaskSnooze`. Only a device with `answer`.
+    RemoteSnooze {
+        task: TaskId,
+        until: u64,
+    },
     /// A remote device's new task from `line`, as the new-task box files and starts one (a long
     /// first line cut into the title, the rest asked whole), in no worktree and with the view
     /// left alone. `known`: what the shell read for the line. Only a device with `start`.
@@ -3523,6 +3540,9 @@ impl Action {
             | Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::QuickPill { .. } => false,
@@ -3775,6 +3795,9 @@ impl Action {
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. } => Some(Feature::Remote),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
@@ -7546,6 +7569,9 @@ impl Model {
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. } => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
@@ -14496,6 +14522,9 @@ mod tests {
         Action::RemoteAnswer { .. },
         Action::RemoteInput { .. },
         Action::RemoteMessage { .. },
+        Action::RemoteStop { .. },
+        Action::RemoteSendNow { .. },
+        Action::RemoteSnooze { .. },
         Action::RemoteTask { .. },
         Action::RemoteCity { .. },
         Action::TalkDenyNote,
@@ -15111,6 +15140,9 @@ mod tests {
             Action::RemoteAnswer { task: 1, ticket: 1, run: 1, answers: vec![vec![0]] },
             Action::RemoteInput { pane: 1, text: text() },
             Action::RemoteMessage { task: 1, text: text() },
+            Action::RemoteStop { task: 1 },
+            Action::RemoteSendNow { task: 1 },
+            Action::RemoteSnooze { task: 1, until: 9 },
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
         ];

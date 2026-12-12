@@ -25,8 +25,8 @@ pub struct Grants {
 }
 
 /// Why a device's other action is refused.
-pub const REFUSED: &str = "a remote device may only read, answer a question card, message a task's agent, start a \
-                           task, or type in a terminal with control";
+pub const REFUSED: &str = "a remote device may only read, answer a question card, message, stop or snooze a task, \
+                           start a task, or type in a terminal with control";
 /// Why a remote action from the user, a client or a timer is refused.
 pub const REMOTES_ALONE: &str = "only a remote device sends a remote action";
 
@@ -37,6 +37,9 @@ pub fn sent_by_devices(action: &Action) -> bool {
         Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
     )
@@ -46,7 +49,15 @@ pub fn sent_by_devices(action: &Action) -> bool {
 pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
     match origin {
         Origin::Remote(grants) => match action {
-            Action::RemoteAnswer { .. } | Action::RemoteMessage { .. } if grants.answer => None,
+            Action::RemoteAnswer { .. }
+            | Action::RemoteMessage { .. }
+            | Action::RemoteStop { .. }
+            | Action::RemoteSendNow { .. }
+            | Action::RemoteSnooze { .. }
+                if grants.answer =>
+            {
+                None
+            }
             Action::RemoteTask { .. } if grants.start => None,
             Action::RemoteInput { .. } if grants.control => None,
             Action::RemoteCity { .. } if grants.read => None,
@@ -78,6 +89,10 @@ pub enum Refused {
     Full,
     /// The task is done: only the user opens it again.
     Done,
+    /// No turn runs: nothing to stop.
+    Idle,
+    /// Nothing to send now: no queue, a card waits, or its agent does not run.
+    Unqueued,
     /// The task's agent asks nothing (`bypassPermissions`, or an armed routine's run that asks
     /// for it): telling it what to do is as strong as a shell, a device's only with `control`.
     Unasked,
@@ -572,6 +587,43 @@ impl Model {
         Ok(())
     }
 
+    /// Whether a device's stop of task `task`'s turn would be taken: one runs, in a native
+    /// conversation whose agent is not stopping already.
+    pub fn remote_stop_check(&self, task: TaskId) -> Result<(), Refused> {
+        self.tasks.live(task).ok_or(Refused::NotFound)?;
+        let subject = Subject::Task(task);
+        if self.talk_view(&subject) != transcript::View::Native {
+            return Err(Refused::Terminal);
+        }
+        if self.is_ending(&subject) {
+            return Err(Refused::Stopping);
+        }
+        let runs = self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some());
+        if runs { Ok(()) } else { Err(Refused::Idle) }
+    }
+
+    /// Whether a device's send-now of task `task`'s queue would be taken: as its Send now
+    /// (`queue_sends`), and to an agent that asks nothing only with `control`.
+    pub fn remote_send_now_check(&self, task: TaskId, grants: Grants) -> Result<(), Refused> {
+        self.tasks.live(task).ok_or(Refused::NotFound)?;
+        let subject = Subject::Task(task);
+        if self.talk_view(&subject) != transcript::View::Native {
+            return Err(Refused::Terminal);
+        }
+        if !self.queue_sends(&subject) {
+            return Err(Refused::Unqueued);
+        }
+        if !grants.control && self.remote_unasked(task) {
+            return Err(Refused::Unasked);
+        }
+        Ok(())
+    }
+
+    /// Whether a device's snooze of task `task` would be taken: an open task.
+    pub fn remote_snooze_check(&self, task: TaskId) -> Result<(), Refused> {
+        if self.tasks.live(task).ok_or(Refused::NotFound)?.undone() { Ok(()) } else { Err(Refused::Done) }
+    }
+
     /// Task `task`'s agent asks nothing: it runs in `bypassPermissions`, or would start so.
     pub(super) fn remote_unasked(&self, task: TaskId) -> bool {
         let subject = Subject::Task(task);
@@ -648,6 +700,26 @@ impl Model {
                         .for_each(|queued| queued.device = true);
                 }
                 self.remote_start(task, grants, effects);
+            }
+            Action::RemoteStop { task } => {
+                if self.remote_stop_check(task).is_err() {
+                    return;
+                }
+                let subject = Subject::Task(task);
+                if let Some(chat) = self.chat_mut(&subject) {
+                    chat.held = true;
+                }
+                effects.push(Effect::AgentInterrupt { task: subject });
+            }
+            Action::RemoteSendNow { task } => {
+                if self.remote_send_now_check(task, grants).is_ok() {
+                    self.queue_send_all(&Subject::Task(task), !grants.control, effects);
+                }
+            }
+            Action::RemoteSnooze { task, until } => {
+                if self.remote_snooze_check(task).is_ok() {
+                    self.tasks.snooze_unsaid(task, until);
+                }
             }
             Action::RemoteTask { line, known } => {
                 if let Some(id) = self.file_titled(&line, Some(known), None, true) {
@@ -972,6 +1044,70 @@ mod tests {
         // The composer's text on the Mac is the device's to see.
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: "half a tho".into() } });
         assert_eq!(m.remote_conversation(1).unwrap().draft, "half a tho");
+    }
+
+    #[test]
+    fn a_device_stops_a_turn_sends_the_queue_now_and_snoozes_a_task() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+        let subject = Subject::Task(1);
+        m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let turn = |m: &mut Model, event: Event| {
+            m.update(Action::AgentEvents { task: subject.clone(), events: vec![event], at: 2 }.sent_by(Origin::System))
+        };
+        let device = Origin::Remote(Grants { control: false, ..ALL });
+        let (stop, send) = (Action::RemoteStop { task: 1 }, Action::RemoteSendNow { task: 1 });
+        // Idle, with no queue: nothing to stop, nothing to send.
+        turn(&mut m, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed });
+        assert_eq!(m.remote_stop_check(1), Err(Refused::Idle));
+        assert_eq!(m.remote_send_now_check(1, ALL), Err(Refused::Unqueued));
+        assert_eq!(m.update(stop.clone().sent_by(device)), vec![]);
+        assert_eq!(m.update(send.clone().sent_by(device)), vec![]);
+        assert_eq!(m.remote_stop_check(9), Err(Refused::NotFound));
+        // A turn runs, a message queued: send now puts it into the turn, or stops the turn for it.
+        turn(&mut m, Event::TurnStarted);
+        m.update(message(1, "later").sent_by(device));
+        assert_eq!(m.remote_send_now_check(1, ALL), Ok(()));
+        let effects = m.update(send.sent_by(device));
+        let sent = Effect::AgentSend { task: subject.clone(), text: "later".into() };
+        let stopped = Effect::AgentInterrupt { task: subject.clone() };
+        assert!(effects == vec![sent] || effects == vec![stopped.clone()], "{effects:?}");
+        // Stop: the turn interrupted, its queue held.
+        assert_eq!(m.remote_stop_check(1), Ok(()));
+        assert_eq!(m.update(stop.clone().sent_by(device)), vec![stopped]);
+        assert!(m.remote_conversation(1).unwrap().held);
+        // Only with `answer`; nobody else's.
+        assert_eq!(refusal(&stop, Origin::Remote(READ)), Some(REFUSED));
+        assert_eq!(refusal(&stop, Origin::Socket), Some(REMOTES_ALONE));
+        // Snoozed until then; a done task is not.
+        let snooze = Action::RemoteSnooze { task: 1, until: 5_000 };
+        assert_eq!(refusal(&snooze, Origin::Remote(READ)), Some(REFUSED));
+        // The user's Undo stays theirs: it takes back their hold, not the device's snooze.
+        m.update(Action::TaskAdd {
+            title: "Other".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        m.update(Action::TaskHold { id: 2 });
+        m.update(snooze.sent_by(device));
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        m.update(Action::TaskUndo);
+        assert_eq!(m.tasks.get(2).map(|task| task.state), Some(State::Triaged), "the hold taken back");
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        for state in [State::Done, State::Cleaned] {
+            m.tasks.list[0].state = state;
+            assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
+        }
+        assert_eq!(m.remote_snooze_check(9), Err(Refused::NotFound));
     }
 
     #[test]

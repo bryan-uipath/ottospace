@@ -680,6 +680,9 @@ says its `text` beside the error, so the device keeps the words.
 | `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
 | `POST terminals/<pane>/input` `{"text":"ls\r"}` | Typed into the terminal (`control`). `{"typed":true}` |
 | `POST tasks/<id>/message` `{"text":"and run the tests"}` | To its agent, as its composer's ↵ (`answer`). `{"sent":true}` |
+| `POST tasks/<id>/queue/send` | Its queued messages now, as its Send now (`answer`). `{"sent":true}`; `409` nothing to send |
+| `POST tasks/<id>/stop` | Its running turn stopped, as Esc (`answer`). `{"stopped":true}`; `409` no turn runs |
+| `POST tasks/<id>/snooze` `{"minutes":30}` | Off the inbox until then (`answer`; 1 to 10,080). `{"snoozed":true,"until":…}` |
 | `POST tasks` `{"text":"fix the login","repo":"app"}` | A new task, as the new-task box's ↵ (`start`; `repo` optional). `{"task":2}` |
 | `POST voice?task=<id>`, `POST voice` | A clip (`Content-Type: audio/wav`), heard on the Mac, then a message to `id`, or a new task. `{"text":"…","task":2,"created":true}` |
 | `POST say[?propose=1]` `{"text":"…","context":{"task":1,"pane":3,"repo":"app","note":"…"}}`, or a clip with `?task=&pane=&repo=&note=` (URL-encoded) | Routed on the Mac to a message, a new task or nothing (`answer` or `start` for what it decides). `{"text":"…","did":"message","task":1,"created":false,"decision":{…}}`; with `propose`, `{"text":"…","decision":{…}}` |

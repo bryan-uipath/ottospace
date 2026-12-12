@@ -2206,6 +2206,10 @@ const MAKERS: &[Make] = &[
         task: g.task(),
         text: g.rng.pick(&["go on", "  ", "rebase it\nthen test"]).to_string(),
     },
+    // A device stops a task's turn, sends its queue now, snoozes it (or a stray one).
+    |g| Action::RemoteStop { task: g.task() },
+    |g| Action::RemoteSendNow { task: g.task() },
+    |g| Action::RemoteSnooze { task: g.task(), until: g.m.now.saturating_add(60_000) },
     |g| {
         let line = g.line();
         Action::RemoteTask { known: g.known(&line), line }
@@ -6249,6 +6253,9 @@ impl Run {
                 action,
                 Action::RemoteAnswer { .. }
                     | Action::RemoteMessage { .. }
+                    | Action::RemoteStop { .. }
+                    | Action::RemoteSendNow { .. }
+                    | Action::RemoteSnooze { .. }
                     | Action::RemoteTask { .. }
                     | Action::RemoteCity { .. }
             )
@@ -7198,8 +7205,9 @@ impl Run {
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
+                    // Or its stop of the turn, or its queue sent now.
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
-                        && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } if Subject::Task(*t) == *task);
+                        && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
                         && task.task().is_some_and(|id| queued_before.contains(&id));
