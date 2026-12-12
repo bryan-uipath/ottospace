@@ -96,7 +96,30 @@ fn shown_name(name: Option<&str>) -> String {
     name.map(str::to_string).or_else(named).unwrap_or_else(|| "your editor".into())
 }
 
+impl Editor {
+    /// Nothing drawn yet: the shell still reads its profile, or the editor starts.
+    fn starting(&self) -> bool {
+        !self.terminal.exited() && self.terminal.output_seq() == 0
+    }
+}
+
 impl Workspace {
+    /// The spinner over the editor's terminal while it starts; still under Reduce Motion.
+    fn editor_starting(&self) -> AnyElement {
+        let calm = crate::dial::calm();
+        let frame = if calm { 0 } else { (crate::now_ms() / 100 % 10) as usize };
+        let next = self.sweep.now(calm).map(|(_, next)| next);
+        let glyph = div()
+            .relative()
+            .font_family(terminal::font_family())
+            .text_color(rgb(theme::PRIMARY))
+            .child(ottospace_core::transcript::SPINNER[frame].to_string())
+            .children(next);
+        let words = format!("Starting {}…", shown_name(None));
+        let line = div().flex().gap_2().text_sm().text_color(rgb(theme::MUTED)).child(glyph).child(words);
+        div().absolute().inset_0().flex().items_center().justify_center().child(line).into_any_element()
+    }
+
     /// The core asked for the editor on `text`: the file, then the editor in the drawer's terminal.
     pub(crate) fn open_editor(&mut self, text: &str) -> Result<(), String> {
         let file = write_draft(text).map_err(|err| format!("editor: {err}"))?;
@@ -219,6 +242,8 @@ impl Workspace {
                 .size_full()
         });
         let opening = grid.is_none().then(|| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Opening…"));
+        // Until the editor draws (a login shell's profile can take seconds): a spinner, not a blank screen.
+        let starting = self.drawer.editor.as_ref().filter(|editor| editor.starting()).map(|_| self.editor_starting());
         div()
             .flex_1()
             .min_h_0()
@@ -235,6 +260,7 @@ impl Workspace {
                     .child(record)
                     .children(grid)
                     .children(opening)
+                    .children(starting)
                     .child(self.controls.mark("talk:editor-terminal".to_string()))
                     .on_mouse_down(
                         MouseButton::Left,

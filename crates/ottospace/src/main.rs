@@ -2061,6 +2061,8 @@ impl Workspace {
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
         // A crashed run's drafts are deleted, not restored.
         editor::sweep();
+        // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        terminal::warm_env();
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {

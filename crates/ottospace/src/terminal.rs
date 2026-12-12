@@ -374,10 +374,21 @@ impl Terminal {
     /// else `vi`, as the login shell sets them. The shell splits the variable itself, so
     /// `code -w` works (zsh is told to split as POSIX shells do, and none expands a glob).
     /// Open Settings and ⌃G's message both run it.
+    /// Once the login shell's environment is read (`warm_env`), the editor starts at once in it
+    /// under `/bin/sh`: an interactive profile can take seconds, and the editor showed blank meanwhile.
     pub fn edit(file: &str, vars: &[(&str, String)]) -> io::Result<Self> {
         const EDIT: &str = "if [ -n \"$ZSH_VERSION\" ]; then setopt shwordsplit noglob; else set -f; fi; \
                             exec ${VISUAL:-${EDITOR:-vi}} \"$1\"";
-        Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None)
+        let warm = SHELL_ENV.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Read again for the next one: a profile changed since is picked up.
+        warm_env();
+        let Some(warm) = warm else {
+            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None);
+        };
+        let mut all: Vec<(&str, String)> = warm.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+        all.extend(vars.iter().cloned());
+        let argv = ["-c", EDIT, "ottospace-editor", file].map(str::to_string).to_vec();
+        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None)
     }
 
     /// Runs `program` with `args` directly, no shell: a timed run's throwaway `cat` (`typing`).
@@ -1361,6 +1372,49 @@ fn selected_text<T>(term: &Term<T>) -> Option<String> {
     term.selection_to_string().map(|raw| clip::copy_text(&raw)).filter(|text| !text.is_empty())
 }
 
+/// The login shell's environment (`warm_env`), for the editor (`Terminal::edit`).
+static SHELL_ENV: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
+static WARMING: AtomicBool = AtomicBool::new(false);
+
+/// Where a profile's own output ends and `env -0`'s begins.
+const ENV_MARK: &[u8] = b"\0ottospace-env\0";
+
+/// Reads the environment the login shell makes (as `Terminal::script` runs it), on a thread of
+/// its own, one read at a time: the next editor starts in it without waiting on the profile.
+pub(crate) fn warm_env() {
+    if WARMING.swap(true, Acquire) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let (shell, flags) = match std::env::var("OTTOSPACE_SHELL") {
+            Ok(test) => (test, "-c"),
+            Err(_) => (login_shell(), "-lic"),
+        };
+        let read = std::process::Command::new(shell)
+            .args([flags, "printf '\\000ottospace-env\\000'; exec /usr/bin/env -0"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        if let Some(env) = read.ok().filter(|out| out.status.success()).and_then(|out| shell_env(&out.stdout)) {
+            *SHELL_ENV.lock().unwrap_or_else(|e| e.into_inner()) = Some(env);
+        }
+        WARMING.store(false, Release);
+    });
+}
+
+/// `env -0`'s variables after `ENV_MARK`, without the shell's own (`PWD`, `SHLVL`) or what
+/// `program_env` sets. `None`: no mark (the shell failed before printing it).
+fn shell_env(out: &[u8]) -> Option<Vec<(String, String)>> {
+    const OWN: [&str; 8] = ["PWD", "OLDPWD", "SHLVL", "_", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
+    let at = out.windows(ENV_MARK.len()).position(|w| w == ENV_MARK)?;
+    let vars = out[at + ENV_MARK.len()..].split(|b| *b == 0).filter_map(|var| {
+        let var = String::from_utf8_lossy(var);
+        let (name, value) = var.split_once('=')?;
+        (!name.is_empty() && !OWN.contains(&name)).then(|| (name.to_string(), value.to_string()))
+    });
+    Some(vars.collect())
+}
+
 /// The user's `$SHELL` if it reads `exec "$@"` as a POSIX shell does, else zsh: e.g. fish
 /// names its arguments otherwise.
 pub(crate) fn login_shell() -> String {
@@ -1658,6 +1712,15 @@ fn paint_art(pieces: &[cell_art::Piece], origin: gpui::Point<Pixels>, color: Hsl
 
 #[cfg(test)]
 mod tests {
+    /// The profile's own output before the mark is dropped, as are the shell's own variables.
+    #[test]
+    fn the_shell_env_is_what_follows_its_mark() {
+        let out = b"welcome\0x=1\0ottospace-env\0EDITOR=vim\0PWD=/tmp\0A=b=c\0TERM=dumb\0";
+        let env = super::shell_env(out).unwrap();
+        assert_eq!(env, [("EDITOR".into(), "vim".into()), ("A".into(), "b=c".into())]);
+        assert_eq!(super::shell_env(b"EDITOR=vim\0"), None);
+    }
+
     use super::*;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::vte::ansi::StdSyncHandler;

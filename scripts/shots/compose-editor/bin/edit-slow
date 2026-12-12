@@ -1,0 +1,4 @@
+#!/bin/sh
+# The stand-in editor, 3 s late: as behind a slow login profile.
+sleep 3
+exec "$(dirname "$0")/edit" "$@"
