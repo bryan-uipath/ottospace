@@ -240,6 +240,11 @@ pub struct Look<'a> {
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
 /// a run of calls is one group, open only by the user's hand).
 pub fn view(t: &Transcript, look: &Look) -> View {
+    around(t, look, rows(t, look))
+}
+
+/// The view's rows, the part that grows with the transcript.
+pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     let mine = |item: &&Item| match (look.drilled, &item.entry) {
         (None, _) => true,
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
@@ -278,6 +283,12 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         rows.extend(row(all[n], look));
         n += 1;
     }
+    rows
+}
+
+/// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
+/// again per key, a long transcript's echo was late).
+pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
     let working = t.turn.as_ref().map(|turn| Working {
         label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
         elapsed_ms: look.now.saturating_sub(turn.since),
@@ -2065,6 +2076,23 @@ mod tests {
                 Row::Answer { .. } => "answer",
             })
             .collect()
+    }
+
+    /// The last push's rows, around the transcript as of now, are its view made again: a key's
+    /// push keeps them; the thinking line's clock still moves.
+    #[test]
+    fn the_last_rows_around_the_transcript_are_its_view() {
+        let (closed, open) = (|_: u64| false, |_: u64| true);
+        let mut t = transcript();
+        t.turn = Some(Turn { since: 1_000, from: 0, tool: Some("Grep".into()), tokens: None });
+        for look in [look(&closed, &closed), look(&open, &open)] {
+            let rows = rows(&t, &look);
+            assert_eq!(around(&t, &look, rows.clone()), view(&t, &look));
+            let later = Look { now: look.now + 5_000, ..look };
+            let kept = around(&t, &later, rows);
+            assert_eq!(kept.working, view(&t, &later).working);
+            assert_eq!(kept.working.map(|w| w.elapsed_ms), Some(65_000));
+        }
     }
 
     /// A message's images ride on its row for the shell to draw; the page's JSON never names them.

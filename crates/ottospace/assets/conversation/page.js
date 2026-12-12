@@ -1292,6 +1292,23 @@
     });
   };
 
+  // The stream's controls near the view: its rows stack in order, so the first is found by halving
+  // and the rest read until one is below it. Not every control of a long transcript, each key.
+  function streamControls(clip) {
+    const kids = stream.children, slack = 40;
+    let lo = 0, hi = kids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (kids[mid].getBoundingClientRect().bottom < clip.top - slack) lo = mid + 1; else hi = mid;
+    }
+    const out = [];
+    for (let i = lo; i < kids.length && kids[i].getBoundingClientRect().top <= clip.bottom + slack; i++) {
+      if (kids[i].dataset.control) out.push(kids[i]);
+      out.push(...kids[i].querySelectorAll("[data-control]"));
+    }
+    return out;
+  }
+
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
   let reporting = false;
   function report() {
@@ -1302,7 +1319,9 @@
       const view = document.body.getBoundingClientRect(), out = [];
       placeTip();
       const clip = scroll.getBoundingClientRect();
-      for (const e of document.querySelectorAll("[data-control]")) {
+      // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
+      const all = [...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...foot.querySelectorAll("[data-control]"), latestEl];
+      for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
         const calls = e.closest("details > .calls");
