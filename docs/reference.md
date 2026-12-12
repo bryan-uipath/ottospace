@@ -753,8 +753,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   Name saved agents otherwise.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
-  alone, `codex` or `codex-gpt-6-astra` names the runner too; read as a routine's: `claude/opus`, an
-  alias, runs Claude's default model; a link is read as its file), its
+  alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
+  `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file), its
   body the agent's instructions. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
@@ -1788,7 +1788,7 @@ Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` 
 `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A saved
-agent's `model:` reads the same way. A run asks
+agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
