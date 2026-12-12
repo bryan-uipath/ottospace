@@ -7466,7 +7466,7 @@ impl Workspace {
     }
 
     /// The bar's header, the same for every section: its name, + where the section can add
-    /// something, and ← to collapse the bar into the rail.
+    /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
@@ -7495,14 +7495,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
-            .child(self.sidebar_pin_button(cx))
-            .child(
-                self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::CloseSidebar, this.input, window, cx);
-                    }),
-                ),
-            );
+            .child(self.sidebar_pin_button(cx));
         header.id("bar-head")
     }
 

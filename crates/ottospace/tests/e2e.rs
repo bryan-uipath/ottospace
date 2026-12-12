@@ -6261,7 +6261,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     let (reply, labels) = sneak(&otto);
     let ids: Vec<&str> = labels.keys().map(String::as_str).collect();
     let row = format!("repo:{repo}");
-    for id in ["rail:tasks", "rail:repos", "bar:add", "bar:close", row.as_str()] {
+    for id in ["rail:tasks", "rail:repos", "bar:add", row.as_str()] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
     assert!(ids.contains(&"top:new_workspace") && !ids.iter().any(|id| id.starts_with("space:")), "{ids:?}");
@@ -6315,7 +6315,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     // icons, which have no room beside them and keep a corner off the icon in their middle.
     let of = |id: &str| targets.iter().find(|t| t["source"]["id"] == id).unwrap_or_else(|| panic!("no {id}"));
     // A key's pill may take its button's corner when the row is full: the key names it.
-    for id in ["top:new_workspace", "bar:add", "bar:close"] {
+    for id in ["top:new_workspace", "bar:add"] {
         assert!(!meet(rect(&of(id)["frame"]), rect(&of(id)["pill"])), "{}", of(id));
     }
     for id in ["rail:tasks", "rail:repos"] {
@@ -6358,11 +6358,11 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "sneak");
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "list");
 
-    // A client's label on a rail icon opens its section, where the task has a row; its × closes it.
+    // A client's label on a rail icon opens its section, where the task has a row; again closes it.
     let reply = sneak_to(&otto, "rail:tasks");
     assert_eq!((&reply["sneak"], &reply["state"]["sidebar"]), (&Value::Null, &json!("tasks")), "{reply}");
     assert!(sneak(&otto).1.contains_key("task:1"));
-    assert_eq!(sneak_to(&otto, "bar:close")["state"]["sidebar"], Value::Null);
+    assert_eq!(sneak_to(&otto, "rail:tasks")["state"]["sidebar"], Value::Null);
 
     // A client's label on the task's row or node on the home screen opens its space: its tab is
     // the first, Home having none.
@@ -10063,17 +10063,16 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The owner: "for both the left pane and right pane we should have a <- and -> slide in arrow".
-/// The sidebar's ← collapses it into the left rail; ⌘⇧L opens it on the section open last. No
-/// expand button (the owner): a click on a section's cell opens it, on the open one closes it.
+/// A click on a section's cell opens the sidebar, on the open one collapses it into the left rail;
+/// ⌘⇧L opens it on the section open last. Its header has no ← (the owner: the rail toggles it).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_sidebar_collapses_into_the_left_rail_and_opens_on_the_section_open_last() {
-    // No slide: the sidebar's ← is read where it comes to rest.
     let otto = Otto::launch_with("sidebar-slide", &OVERLAYS);
     otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
-    assert!(otto.user_click(at(otto.control("bar:close"), 0.5, 0.5))["state"]["sidebar"].is_null());
+    assert!(otto.control_opt("bar:close").is_none(), "no ← in the header");
+    assert!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"].is_null());
     assert_eq!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"], "tasks");
     assert!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"].is_null());
     assert_eq!(otto.user_key("cmd-shift-l")["state"]["sidebar"], "tasks");
@@ -10542,7 +10541,7 @@ fn the_tasks_cell_is_marked_while_a_task_needs_you_whichever_section_is_open() {
         let header = o.drawn()["bar_header"].clone();
         (header.is_array() && last.replace(header.clone()) == header).then_some(())
     });
-    let closed = otto.user_click(at(otto.control("bar:close"), 0.5, 0.5));
+    let closed = otto.user_click(at(otto.control("rail:repos"), 0.5, 0.5));
     assert!(closed["state"]["sidebar"].is_null());
     assert!(inside(&closed["tasks_dot"]), "{} in {cell:?}", closed["tasks_dot"]);
     let running = otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "running"}));

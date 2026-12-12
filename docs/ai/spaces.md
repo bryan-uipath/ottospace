@@ -495,7 +495,7 @@ should have shortcut keys visible there"; "we should always have the right rail 
   sidebar stays a client's to open and close (`section`), as before.
 - **Kept**: `layout.json` keeps the conversation's `open` (the drawer collapsed on it or not) and
   the section; the sidebar's last section is not kept.
-- **Sneak and controls**: `talk:talk-close`, `listen-collapse`, `bar:close`.
+- **Sneak and controls**: `talk:talk-close`, `listen-collapse`.
 - Property rules: the tasks by urgency, each once, then the transcript, there exactly while it
   can be had; sections in order; the transcript selected while shown; the keys on the rail only on an
   item of it; after another's step in the same space an item still on the rail stays selected,

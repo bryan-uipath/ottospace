@@ -1,5 +1,5 @@
-//! The arrows that slide the sidebar and the drawer into their rails and out again: one button
-//! for both sides. Its key is in its tooltip only (the owner: shortcuts of small buttons in tooltips).
+//! The arrows that slide the drawer into its rail and out over the panes. Its key is in its
+//! tooltip only (the owner: shortcuts of small buttons in tooltips).
 
 use gpui::{AnyView, Context, Div, ElementId, MouseButton, Stateful, Window, prelude::*};
 use ottospace_core::Action;
@@ -9,8 +9,7 @@ use crate::{Tooltip, Workspace, ui};
 /// The arrows: `|←` slides toward the left edge, `→|` toward the right.
 pub(crate) const LEFT: &str = "icons/slide-left.svg";
 pub(crate) const RIGHT: &str = "icons/slide-right.svg";
-/// The sidebar's key and the drawer's, as their tooltips say.
-pub(crate) const SIDEBAR_KEY: &str = "⌘⇧L";
+/// The drawer's key, as its tooltip says.
 pub(crate) const DRAWER_KEY: &str = "⌘⇧R";
 /// The drawer pulled out over the panes, `|←`, and back, `|→`; its key.
 const PULL: &str = "icons/slide-left.svg";

@@ -1,7 +1,7 @@
-# The arrows that collapse the sidebar and the drawer into their rails (keys in tooltips only):
+# The drawer's arrow that collapses it into its rail (key in its tooltip only):
 # open; the transcript, then collapsed by ⌘⇧R (it records on); opened again on a task by its
-# rail item; collapsed by a click on that item, opened again; each header's arrow hovered; collapsed by the conversation's →;
-# the sidebar collapsed by its ←, both rails left.
+# rail item; collapsed by a click on that item, opened again; its arrow hovered; collapsed by the conversation's →;
+# the sidebar collapsed by its rail icon (its header has no arrow), both rails left.
 # Made-up task; the fixture's lines stand in for the sound.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
 {"click":"top:new_workspace"}
@@ -33,12 +33,9 @@
 {"hover":"talk:talk-close"}
 {"settle":300}
 {"shot":"hover-drawer"}
-{"hover":"bar:close"}
-{"settle":300}
-{"shot":"hover-sidebar"}
 {"click":"talk:talk-close"}
 {"settle":300}
 {"shot":"collapsed"}
-{"click":"bar:close"}
+{"click":"rail:tasks"}
 {"settle":300}
 {"shot":"both-collapsed"}
