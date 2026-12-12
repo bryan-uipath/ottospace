@@ -364,6 +364,17 @@ pub fn nothing_to_merge(branch: &Branch) -> bool {
     !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().filter(|pr| pr.merged()).any(|pr| at_head(&pr)))
 }
 
+/// A linked worktree's merged pull request, by its branch's own read, while none of its is open:
+/// the one at its commit, else the newest. e.g. #721 merged, the worktree kept: its row says #721 merged.
+pub fn merged(branch: &Branch) -> Option<&Pr> {
+    let ours: Vec<&Pr> = branch.prs.iter().flatten().filter(|pr| ours(pr, branch)).collect();
+    let at_head = |pr: &&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
+    if ours.iter().any(|pr| pr.open()) {
+        return None;
+    }
+    ours.into_iter().filter(|pr| pr.merged()).max_by_key(|pr| (at_head(pr), pr.number))
+}
+
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
 /// `ssh://git@github.com/o/r`, `https://github.com/o/r.git`. None for any other host or shape.
 pub fn slug(url: &str) -> Option<String> {
@@ -613,6 +624,31 @@ mod tests {
             assert_eq!(number(&prs, b), want, "{case}");
         }
         assert_eq!(number(&[from(1, "org", false, "x")], &branch(None, false)), None, "not on github.com");
+    }
+
+    #[test]
+    fn a_worktrees_merged_pull_request_is_its_own_at_its_commit_else_the_newest() {
+        let as_ = |pr: Pr, state: &str| Pr { state: Some(state.into()), ..pr };
+        let branch = |prs: Option<Vec<Pr>>| Branch {
+            path: "/code/app".into(),
+            name: "fix".into(),
+            slug: Some("org/app".into()),
+            oid: Some("aaa".into()),
+            prs,
+            ..Branch::default()
+        };
+        let number = |prs: Option<Vec<Pr>>| merged(&branch(prs)).map(|pr| pr.number);
+        assert_eq!(number(None), None, "unread");
+        assert_eq!(number(Some(vec![as_(from(1, "org", false, "x"), "CLOSED")])), None, "closed unmerged");
+        assert_eq!(number(Some(vec![as_(from(1, "mallory", true, "aaa"), "MERGED")])), None, "a fork's");
+        let one = as_(from(1, "org", false, "x"), "MERGED");
+        assert_eq!(number(Some(vec![one.clone(), as_(from(2, "org", false, "y"), "OPEN")])), None, "one still open");
+        assert_eq!(number(Some(vec![one.clone(), as_(from(3, "org", false, "y"), "MERGED")])), Some(3), "the newest");
+        assert_eq!(
+            number(Some(vec![as_(from(3, "org", false, "y"), "MERGED"), as_(from(1, "org", false, "aaa"), "MERGED")])),
+            Some(1),
+            "at its commit"
+        );
     }
 
     #[test]

@@ -129,7 +129,7 @@ fn branch_prs(gh: &Path, repo: &str, name: &str) -> Option<Vec<Pr>> {
     let mut list = command(gh);
     list.current_dir(repo)
         .args(["pr", "list", "--head", name, "--state", "all", "--limit", "30", "--json"])
-        .arg("number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository");
+        .arg("number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url");
     let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok)?;
     prs::parse(&said.out).ok()
 }

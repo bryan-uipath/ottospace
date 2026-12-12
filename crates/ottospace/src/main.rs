@@ -4412,6 +4412,7 @@ impl Workspace {
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
+                row["merged"] = serde_json::json!(self.model.checkout_merged(&checkout.path).map(|pr| pr.number));
                 // Ready to delete (`worktree_done`): × in its dot's place.
                 let done = self.model.worktree_done(&checkout.path);
                 row["done"] = done.into();
@@ -8343,8 +8344,11 @@ impl Workspace {
             pulsing.set(pulsing.get() || (dot.pulse.is_some() && !done));
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
-            let badge_room = if badge.is_some() { 24. } else { 0. };
-            let pr = self.pr_marker("repo-pr", &checkout.path, cx);
+            let badge_room = match dot.task.or(task) {
+                Some(id) if badge.is_some() => self.task_badge_width(id, 16.) + 8.,
+                _ => 0.,
+            };
+            let pr = self.pr_marker("repo-pr", &checkout.path, cx).or_else(|| self.merged_marker(&checkout.path, cx));
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8608,6 +8612,35 @@ impl Workspace {
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation(); // not a click on the row
+                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+            }));
+        Some((marker, width))
+    }
+
+    /// A worktree's merged pull request (`checkout_merged`): the merge icon and `#N` in violet; a
+    /// click opens it. e.g. a kept worktree whose #721 merged.
+    fn merged_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+        let number = format!("#{}", self.model.checkout_merged(path)?.number);
+        let width = 7. * number.len() as f32 + 16.;
+        let tip = format!("{number} merged");
+        let path = path.to_string();
+        let marker = div()
+            .id(ElementId::Name(format!("repo-pr:{path}").into()))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_0p5()
+            .rounded_sm()
+            .text_xs()
+            .line_height(px(17.))
+            .text_color(rgb(theme::MERGED))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(svg().path("icons/merged.svg").size(px(12.)).flex_none().text_color(rgb(theme::MERGED)))
+            .child(number)
+            .child(self.controls.mark(format!("repo-pr:{path}")))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row
                 this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);

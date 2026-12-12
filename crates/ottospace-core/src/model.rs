@@ -7484,7 +7484,8 @@ impl Model {
                 }
             }
             Action::PrOpen { path } => {
-                if let Some(url) = self.checkout_pr(&path).and_then(crate::prs::Pr::link) {
+                let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
+                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
@@ -13343,6 +13344,14 @@ impl Model {
         let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
         let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+    }
+
+    /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
+    pub fn checkout_merged(&self, path: &str) -> Option<&crate::prs::Pr> {
+        if self.checkout_pr(path).is_some() {
+            return None;
+        }
+        crate::prs::merged(self.checkout_branch(path)?)
     }
 
     /// The branch checked out at `path` as last read with its pull requests, if it is the one

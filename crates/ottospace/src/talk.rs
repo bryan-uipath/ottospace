@@ -695,7 +695,7 @@ impl Workspace {
         }
         // Where it works, as its rail row's badge (`task_glyph`).
         let (pr, glyph) = self.model.task_where(task);
-        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size, size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -714,7 +714,12 @@ impl Workspace {
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
         let state = task.group().map(theme::task);
-        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size, size)
+    }
+
+    /// How wide a task's badge is drawn (`badge_width`), for a row that keeps room for it.
+    pub(crate) fn task_badge_width(&self, id: TaskId, size: f32) -> f32 {
+        self.mono(id).map_or(size, |mono| badge_width(&mono, size))
     }
 
     fn task_badge_of(&self, id: TaskId, size: f32, state: bool) -> Option<Div> {
@@ -732,8 +737,18 @@ pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> D
 
 /// `badge`, its border any colour: a working one's breathes.
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
-    let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
-    badge_with(text.into_any_element(), border, state, size)
+    let text = div().text_size(px(badge_text(size))).text_color(rgb(theme::TEXT)).child(mono.to_string());
+    badge_with(text.into_any_element(), border, state, size, badge_width(mono, size))
+}
+
+fn badge_text(size: f32) -> f32 {
+    (size * 0.4).max(9.)
+}
+
+/// A badge's width: its square, or wider for letters that do not fit it (`B207` at 16 points).
+fn badge_width(mono: &str, size: f32) -> f32 {
+    // A small digit or capital is about 0.62 em; 8 points: the border and a little air.
+    (mono.chars().count() as f32 * badge_text(size) * 0.62 + 8.).max(size).ceil()
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
@@ -752,7 +767,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32, width: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -765,7 +780,7 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size:
         .bg(rgb(theme::SELECTED))
         .child(content);
     // The dot is the square's sibling: a border is painted over its own children.
-    div().relative().flex_none().size(px(size)).child(square).children(state.map(|state| {
+    div().relative().flex_none().h(px(size)).w(px(width)).child(square).children(state.map(|state| {
         // Where it was inside the square: insets start inside a border, 2 points of it.
         let at = px(2. - dot / 2.);
         div()
