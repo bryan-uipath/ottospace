@@ -174,7 +174,7 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
 - **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
 - The native header and context dot are not drawn while the page's header shows
-  (`chat_page_heads`); the cover draws the native one until the page painted.
+  (`chat_page_heads`); until the page painted, its ground covers it (the native one past `COVER_WAIT`).
 - Not yet: Reopen on a done task (no action), a row's own calls in the hover.
 
 ## The page draws on the app's frames
@@ -197,8 +197,8 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   `displayLayer:`), not at the next display-link tick (below).
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
-- The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
-  drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
+- The warm page opens with the flag, sized from the drawer until laid out; its ground (the native
+  drawer past `COVER_WAIT`) is drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
   conversation: a resize after draws its last frame stretched until the new one, as before. Off
   show its clock and spinners wait (`__shown`) and its messages draw nothing.
 
@@ -263,7 +263,7 @@ again, so no page swap. A session with no id known yet (Codex's, until found) or
 "Not shown". Its messages' images are not kept (a city's follow keeps none).
 
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
-the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
+its ground covers it meanwhile (the native drawer past `COVER_WAIT`). Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
 for it: a click shows before its push (8 ms there), a key's push carries the foot alone (1.4 ms).
 
@@ -280,7 +280,7 @@ Each with a test that fails when it does not hold.
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
-| First paint fast, no blank flash | page kept warm (below), the native drawer over it until it drew its rows: `scripts/chat-latency --first` |
+| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows (the native drawer past `COVER_WAIT`): `scripts/chat-latency --first` |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
 Dictation is kept exactly: Right Option, the mic, strip, cancel and keep controls, the ⇧ variant,

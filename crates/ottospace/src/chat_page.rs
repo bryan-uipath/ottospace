@@ -1145,9 +1145,6 @@ impl Workspace {
                 };
                 body.child(canvas(|_, _, _| {}, paint).absolute().size_0())
             });
-        if !footed {
-            return Some(body.into_any_element());
-        }
         // The page draws the field; the keys and the input method stay the window's (`chat_key`),
         // so the input method asks here, at the field the page drew, its caret where it drew it.
         let active = self.model.field().is_some_and(|(of, _)| of == "talk");
@@ -1172,6 +1169,10 @@ impl Workspace {
         .top_0()
         .left_0()
         .size_full();
+        if !footed {
+            // Not painted yet, under its ground (`Sent::cover`): it takes the keys meanwhile.
+            return Some(body.when(!shown, |body| body.child(input)).into_any_element());
+        }
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         // Dictation as the native composer's, over the page: the ring round the field, the strip
         // floating above the composer.
