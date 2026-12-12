@@ -347,12 +347,14 @@ pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> Strin
         }
     };
     format!(
-        "Your task is to write a new ottospace routine from the user's request. A routine is a Markdown \
+        "Your task is to write new ottospace routines from the user's request: one, or as many as it asks \
+         for (e.g. port each of a folder of routines). A routine is a Markdown \
          file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
-         Write exactly one new file, {dir}/<name>.md, <name> lowercase words joined by hyphens, not one of: \
-         {taken}. Check that no file has that path first: never overwrite one. Write nothing else: never edit another routine, routines.json or settings, and never \
+         Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
+         its own, not one of: \
+         {taken}. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
-         Its frontmatter, YAML between --- lines:\n\
+         Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
          - description: one line, what it watches for and why\n\
          - trigger: with cron: \"m h dom mon dow\", five fields, local time (\"30 7 * * 1-5\": weekdays at \
@@ -366,8 +368,8 @@ pub(crate) fn authoring(dir: &str, taken: &[String], skills: &[String]) -> Strin
          soon) and immediate (harm is ongoing), and what its report shows. ottospace tells each run how \
          to write its verdict and report: do not repeat that.{skills}\n\n\
          If the schedule or what to check is unclear, ask the user one question with your recommendation \
-         before writing. Once written, read the file back, then reply with its path, its schedule in \
-         plain words, and that the user arms it with the circle on its row in Routines, or runs it once \
+         before writing. Once written, read each file back, then reply with each one's path and schedule in \
+         plain words, and that the user arms one with the circle on its row in Routines, or runs it once \
          with its play button."
     )
 }
@@ -1214,6 +1216,8 @@ mod tests {
         assert!(authoring("/r", &[], &["gh-triage".into()]).contains("skills for the routine: gh-triage"));
         assert!(authoring("/r", &["ci".into(), "ci-check".into()], &[]).contains("not one of: ci, ci-check."));
         assert!(authoring("/r", &[], &[]).contains("not one of: none yet."));
+        // A draft may write several routines (a port of a folder), never overwrite one.
+        assert!(authoring("/r", &[], &[]).contains("one new file per routine"));
     }
 
     #[test]
