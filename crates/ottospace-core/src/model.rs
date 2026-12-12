@@ -4661,6 +4661,8 @@ pub enum Effect {
     NameTask {
         id: TaskId,
         title: String,
+        /// The secretary (`Model::secretary`), or why none runs.
+        by: Result<agents::OneShot, String>,
     },
     /// Ask the summarizer what task `id` needs, from its agent's reply keyed `item` (its last words,
     /// `reply`): `TaskNeeds` with the answer.
@@ -4668,6 +4670,7 @@ pub enum Effect {
         id: TaskId,
         item: u64,
         reply: String,
+        by: Result<agents::OneShot, String>,
     },
     /// Ask the summarizer for task `id`'s brief at its reply keyed `item` (`task_summaries`): `input`
     /// is ready to send, fenced (`Model::brief_input`). `TaskSummarized` with the answer.
@@ -4677,12 +4680,14 @@ pub enum Effect {
         item: u64,
         input: String,
         suggest: bool,
+        by: Result<agents::OneShot, String>,
     },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
+        by: Result<agents::OneShot, String>,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
@@ -5347,6 +5352,9 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
+    /// The secretary's model where `secretary.md` names none: `summarize.model`, then
+    /// `dictation.translate_model` (haiku by default).
+    legacy_models: (String, String),
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5809,6 +5817,7 @@ impl Default for Model {
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
+            legacy_models: ("haiku".into(), "haiku".into()),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -10196,6 +10205,13 @@ impl Model {
         joined(self.routine_authoring(task), saved.map(str::to_string))
     }
 
+    /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
+    /// summarizer's (names, needs lines, briefs).
+    pub fn secretary(&self, translate: bool) -> Result<agents::OneShot, String> {
+        let (summarize, dictation) = &self.legacy_models;
+        agents::secretary(&self.saved_agents, if translate { dictation } else { summarize })
+    }
+
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
     /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
     pub(crate) fn agent_kind(&self, name: &str) -> String {
@@ -13228,6 +13244,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
+            self.legacy_models = legacy_models(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13237,6 +13254,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
+        self.legacy_models = legacy_models(&settings);
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
@@ -13837,6 +13855,12 @@ impl Model {
 /// `agent_commands` and `account_switch`, by runner.
 type Commands = std::collections::BTreeMap<RunnerId, String>;
 /// `summarize.hosts`: where a brief's links may go beside GitHub.
+/// `summarize.model` and `dictation.translate_model`, haiku where unset.
+fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
+    let summarize = settings.summarize.clone().unwrap_or_default().model().to_string();
+    (summarize, settings.dictation.clone().unwrap_or_default().model().to_string())
+}
+
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {
     settings.summarize.as_ref().map(|s| s.hosts.clone()).unwrap_or_default()
 }

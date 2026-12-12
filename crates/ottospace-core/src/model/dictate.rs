@@ -101,7 +101,12 @@ impl Model {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
                     if !ask {
-                        effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                        effects.push(Effect::Translate {
+                            pane,
+                            card: id,
+                            words: words.clone(),
+                            by: self.secretary(true),
+                        });
                     }
                     self.dictate_card = Some(Card { id, pane, words, stage });
                 }
@@ -190,7 +195,7 @@ impl Model {
         match (card.stage, enter) {
             (Stage::Ask, true) => {
                 effects.push(Effect::SaveTranslate { on: true });
-                effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                effects.push(Effect::Translate { pane, card: id, words: words.clone(), by: self.secretary(true) });
                 self.dictate_card = Some(Card { id, pane, words, stage: Stage::Translating });
             }
             (Stage::Ask, false) => {
@@ -395,7 +400,12 @@ mod tests {
         // Never asked: the question, nothing sent until yes.
         assert_eq!(system(&mut m, card(true)), []);
         assert_eq!(stage(&m), Some(Stage::Ask));
-        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into() };
+        let translate = |card| Effect::Translate {
+            pane: 1,
+            card,
+            words: "show the log".into(),
+            by: Ok(crate::agents::OneShot { runner: crate::runner::RunnerId::Claude, model: "haiku".into() }),
+        };
         assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate(0)]);
         // A client's answer is refused; the shell's is the card's.
         let answer = |card, command: &str, risk: &str| Action::DictateTranslated {

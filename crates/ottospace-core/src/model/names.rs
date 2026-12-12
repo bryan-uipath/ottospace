@@ -49,7 +49,7 @@ impl Model {
         }
         for (id, title) in self.names_wanted().collect::<Vec<_>>() {
             self.naming.push(id);
-            effects.push(Effect::NameTask { id, title });
+            effects.push(Effect::NameTask { id, title, by: self.secretary(false) });
         }
     }
 
@@ -137,7 +137,7 @@ impl Model {
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
             self.needs_asked.push((id, item));
             if !self.features.on(Feature::TaskSummaries) {
-                effects.push(Effect::SummarizeNeeds { id, item, reply });
+                effects.push(Effect::SummarizeNeeds { id, item, reply, by: self.secretary(false) });
                 continue;
             }
             let (input, urls) = self.brief_input(id);
@@ -152,7 +152,7 @@ impl Model {
             self.briefs.retain(|(task, _, _)| *task != id);
             self.brief_urls.push((id, item, urls));
             let suggest = self.features.on(Feature::SuggestedReply);
-            effects.push(Effect::SummarizeTask { id, item, input, suggest });
+            effects.push(Effect::SummarizeTask { id, item, input, suggest, by: self.secretary(false) });
         }
     }
 
@@ -412,6 +412,7 @@ fn tail(text: &str, most: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use crate::agents::{OneShot, Saved};
     use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
     use crate::tasks::{Assign, State};
@@ -435,13 +436,39 @@ mod tests {
     }
 
     #[test]
+    fn the_secretarys_file_picks_who_names_a_task_over_the_setting() {
+        let by = |m: &mut Model, title: &str| {
+            add(m, title, State::NeedsYou);
+            let effects = m.update(Action::Tick { now: 5 });
+            effects.into_iter().find_map(|e| if let Effect::NameTask { by, .. } = e { Some(by) } else { None })
+        };
+        let model = |by: Option<Result<OneShot, String>>| by.and_then(Result::ok).map(|one| one.model);
+        let mut m = Model::default();
+        let text = r#"{"summarize": {"model": "sonnet"}}"#.into();
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        assert_eq!(model(by(&mut m, LONG)), Some("sonnet".into()));
+        let secretary = |runner: &str, model: &str| Saved::new("secretary".into(), Some(runner), Some(model), "");
+        m.update(
+            Action::SetSavedAgents { saved: vec![secretary("claude", "claude-opus-5-5")] }.sent_by(Origin::System),
+        );
+        assert_eq!(model(by(&mut m, &format!("{LONG} again"))), Some("claude-opus-5-5".into()));
+        // A runner that can read files: why, to the shell, which says it as the answer.
+        m.update(Action::SetSavedAgents { saved: vec![secretary("codex", "gpt-6-luna")] }.sent_by(Origin::System));
+        assert!(by(&mut m, &format!("{LONG} once more")).is_some_and(|by| by.is_err()));
+    }
+
+    #[test]
     fn a_long_title_is_named_once_at_the_next_tick_and_its_row_draws_the_name() {
         let mut m = Model::default();
         // Asked only on a tick: every path carries a tick's effects out (a restore's at start too).
         assert!(asked(&add(&mut m, LONG, State::NeedsYou)).is_empty());
         assert!(m.due(5));
         let effects = m.update(Action::Tick { now: 5 });
-        assert!(effects.contains(&Effect::NameTask { id: 1, title: LONG.into() }));
+        assert!(effects.contains(&Effect::NameTask {
+            id: 1,
+            title: LONG.into(),
+            by: Ok(crate::agents::OneShot { runner: crate::runner::RunnerId::Claude, model: "haiku".into() })
+        }));
         // Asked: not again, answered or not, and no tick is due for it.
         assert!(!m.due(5) && tick(&mut m).is_empty());
         named(&mut m, 1, Ok("\"Snooze loses focus\".\n".into()));
