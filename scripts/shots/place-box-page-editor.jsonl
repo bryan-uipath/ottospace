@@ -1,8 +1,8 @@
-# ⌃G in the box at an empty place's foot, drawn as a page (the web bundle): the line in a stand-in
-# editor that starts 3 s late, as behind a slow login profile. While it starts, a spinner says so
-# (before: a blank box). ↵ in it saves and quits; the text is back in the box.
-# place-box-page-editor/ is a link to code-city/; the editor is compose-editor's.
-{"env":{"OTTOSPACE_E2E_WEB":"1","VISUAL":"{REPO}/scripts/shots/compose-editor/bin/edit-slow"}}
+# ⌃G in the box at an empty place's foot, drawn as a page (the web bundle), behind a login shell
+# 3 s slow (compose-editor's stand-ins). The first ⌃G, before the shell was read ahead: a spinner
+# while it starts (before: a blank box). ↵ saves and quits. The next ⌃G: the editor at once.
+# place-box-page-editor/ is a link to code-city/.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SHELL":"{REPO}/scripts/shots/compose-editor/bin/slow-shell","VISUAL":"{REPO}/scripts/shots/compose-editor/bin/edit"}}
 {"cmd": "task_new", "line": "tidy the notes"}
 {"tree": "repos/notes", "files": 400}
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
@@ -21,7 +21,7 @@
 {"shot": "typed"}
 {"cmd": "key", "keys": "ctrl-g", "as": "user"}
 {"settle": 800}
-{"shot": "starting"}
+{"shot": "first"}
 {"sleep_ms": 3500}
 {"settle": 500}
 {"shot": "editing"}
@@ -29,3 +29,7 @@
 {"until": "editor", "is": null}
 {"settle": 1000}
 {"shot": "returned"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "ctrl-g", "as": "user"}
+{"settle": 800}
+{"shot": "next"}

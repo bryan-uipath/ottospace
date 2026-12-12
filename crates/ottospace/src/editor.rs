@@ -22,6 +22,10 @@ pub struct Editor {
     file: PathBuf,
     /// The program it runs, once the shell has exec'd it.
     name: Option<String>,
+    /// Started cold (`Terminal::edit_launched`): the login shell first, then the editor.
+    cold: bool,
+    /// The first program seen in it while cold: the shell, until it execs the editor.
+    launcher: Option<String>,
 }
 
 impl Drop for Editor {
@@ -97,25 +101,21 @@ fn shown_name(name: Option<&str>) -> String {
 }
 
 impl Editor {
-    /// Nothing drawn yet: the shell still reads its profile, or the editor starts.
+    /// Cold, nothing drawn yet and the shell not yet exec'd: it reads its profile. Not an editor
+    /// that draws nothing here (`code -w`, its own window).
     fn starting(&self) -> bool {
-        !self.terminal.exited() && self.terminal.output_seq() == 0
+        self.cold
+            && self.terminal.output_seq() == 0
+            && self.launcher.is_some()
+            && self.terminal.program() == self.launcher
     }
 }
 
 impl Workspace {
     /// The spinner over the editor's terminal while it starts; still under Reduce Motion.
     fn editor_starting(&self) -> AnyElement {
-        let calm = crate::dial::calm();
-        let frame = if calm { 0 } else { (crate::now_ms() / 100 % 10) as usize };
-        let next = self.sweep.now(calm).map(|(_, next)| next);
-        let glyph = div()
-            .relative()
-            .font_family(terminal::font_family())
-            .text_color(rgb(theme::PRIMARY))
-            .child(ottospace_core::transcript::SPINNER[frame].to_string())
-            .children(next);
-        let words = format!("Starting {}…", shown_name(None));
+        let glyph = self.spinner_glyph(crate::dial::calm());
+        let words = "Starting your editor…";
         let line = div().flex().gap_2().text_sm().text_color(rgb(theme::MUTED)).child(glyph).child(words);
         div().absolute().inset_0().flex().items_center().justify_center().child(line).into_any_element()
     }
@@ -123,8 +123,9 @@ impl Workspace {
     /// The core asked for the editor on `text`: the file, then the editor in the drawer's terminal.
     pub(crate) fn open_editor(&mut self, text: &str) -> Result<(), String> {
         let file = write_draft(text).map_err(|err| format!("editor: {err}"))?;
-        let started = Terminal::edit(&file.to_string_lossy(), &[]);
-        let editor = Editor { terminal: started.map_err(|err| format!("editor: {err}"))?, file, name: None };
+        let (terminal, warm) =
+            Terminal::edit_launched(&file.to_string_lossy(), &[]).map_err(|err| format!("editor: {err}"))?;
+        let editor = Editor { terminal, file, name: None, cold: !warm, launcher: None };
         self.drawer.editor = Some(editor);
         Ok(())
     }
@@ -136,6 +137,9 @@ impl Workspace {
         let Some(editor) = &mut self.drawer.editor else { return };
         if shown {
             editor.terminal.fit(self.drawer.body.get().size, self.cell);
+        }
+        if editor.cold && editor.launcher.is_none() {
+            editor.launcher = editor.terminal.program();
         }
         let shells = ["sh", "bash", "zsh", "dash", "fish", "login"];
         if let Some(name) = editor.terminal.program().filter(|name| !shells.contains(&name.as_str())) {
