@@ -402,6 +402,9 @@ impl Workspace {
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
+            Ask::ToolCalls { task, group } => {
+                model.remote_tool_calls(task, group).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
+            }
             Ask::Workspace(task) => self.remote_workspace(task).map_or(refused(Refused::NotFound), ok),
             Ask::City(task) => {
                 // Followed: its checkout is read, on show or not (`Model::remote_city_dirs`).

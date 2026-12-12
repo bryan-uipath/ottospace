@@ -717,7 +717,7 @@ GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
   {"kind":"user","text":"fix the login"},
   {"kind":"assistant","text":"Looking at the form.","streaming":false},
-  {"kind":"tools","title":"Read 3 files","calls":3,"running":0,"failed":0},
+  {"kind":"tools","group":41,"title":"Read 3 files","calls":3,"running":0,"failed":0},
   {"kind":"tool","tool":"Bash","label":"cargo test","state":"running"},
   {"kind":"note","text":"..."},
   {"kind":"notice","notice":{"notice":"interrupted"}}],

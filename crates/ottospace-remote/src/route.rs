@@ -18,6 +18,8 @@ pub enum Route {
     Agents,
     /// `GET tasks/<id>/conversation`.
     Conversation(u32),
+    /// One `tools` row's calls, by its `group`.
+    ToolCalls { task: u32, group: u64 },
     /// `GET tasks/<id>/workspace`: its panes and their tabs, a terminal's screen in each.
     Workspace(u32),
     /// `GET tasks/<id>/city`: its checkout's code city as boxes.
@@ -76,6 +78,9 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["prs"] => (Route::Prs, false),
         ["agents"] => (Route::Agents, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
+        ["tasks", task, "conversation", "tools", group] => {
+            (Route::ToolCalls { task: id(task)?, group: group.parse().map_err(|_| 404u16)? }, false)
+        }
         ["tasks", task, "workspace"] => (Route::Workspace(id(task)?), false),
         ["tasks", task, "city"] => (Route::City(id(task)?), false),
         ["terminals", pane] => (Route::Terminal(id(pane)?), false),
@@ -153,6 +158,9 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/agents"), Ok(Route::Agents));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/conversation/tools/41"), Ok(Route::ToolCalls { task: 3, group: 41 }));
+        assert_eq!(r("GET", "/v1/tok/tasks/3/conversation/tools/x"), Err(404));
+        assert_eq!(r("POST", "/v1/tok/tasks/3/conversation/tools/41"), Err(405));
         assert_eq!(r("GET", "/v1/tok/terminals/5"), Ok(Route::Terminal(5)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/city"), Ok(Route::City(3)));
         assert_eq!(r("GET", "/v1/tok/changes"), Ok(Route::Changes { since: 0, wait_ms: 0, epoch: None }));

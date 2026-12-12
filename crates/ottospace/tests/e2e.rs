@@ -3439,6 +3439,55 @@ fn a_remote_device_reads_a_tasks_city_as_boxes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A remote device opens a `tools` row: the conversation gives the run of calls as one row with
+/// its `group`, and that group's read gives each call (tool, label, state, a command's output's
+/// start), a sub-agent's marked. A group that starts nowhere is not there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tools_rows_calls() {
+    use ottospace_remote::client::Client;
+    let root = support::temp(&format!("ottospace-e2e-remote-tools-{}", std::process::id()));
+    let repo = root.join("repos/app");
+    let (root, _record, env) = native_setup("remote-tools", &row_fixtures(&repo), &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let otto = launch_env("remote-tools", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    let (status, filed) =
+        otto.wait_for("the listener", |_| device.post("tasks", &json!({"text": "fix login", "repo": "app"})).ok());
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    // The turn over: its calls are one row.
+    let row = otto.wait_for("the calls as one row, all ended", |_| {
+        let talk = device.get(&format!("tasks/{task}/conversation")).ok()?.1;
+        let row = talk["entries"].as_array()?.iter().find(|e| e["kind"] == "tools")?.clone();
+        (row["running"] == 0 && talk["doing"].is_null()).then_some(row)
+    });
+    let path = format!("tasks/{task}/conversation/tools/{}", row["group"]);
+    let (status, group) = device.get(&path).unwrap();
+    assert_eq!(status, 200, "{group}");
+    let calls = group["calls"].as_array().unwrap();
+    assert_eq!((&group["group"], &group["title"]), (&row["group"], &row["title"]), "{group}");
+    assert!(calls.len() as u64 >= row["calls"].as_u64().unwrap(), "{group}");
+    let tools: Vec<&str> = calls.iter().filter_map(|c| c["tool"].as_str()).collect();
+    assert!(tools.contains(&"Read") && tools.contains(&"Bash"), "{group}");
+    assert!(calls.iter().any(|c| c["sub"] == true && c["tool"] == "Grep"), "a sub-agent's call: {group}");
+    assert!(calls.iter().any(|c| c["tool"] == "Bash" && c["state"] == "failed"), "{group}");
+    let failed = calls.iter().filter(|c| c["state"] == "failed").count() as u64;
+    assert!(failed >= row["failed"].as_u64().unwrap(), "{group}");
+    println!("GET {path}\n{group}");
+    // No group starts there; no such task.
+    assert_eq!(device.get(&format!("tasks/{task}/conversation/tools/999999")).unwrap().0, 404);
+    assert_eq!(device.get(&format!("tasks/99/conversation/tools/{}", row["group"])).unwrap().0, 404);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Remote devices read a task's changes: its checkout's files changed from the base, then one
 /// file's diff by its percent-encoded path. A path not in the list, or a task with no checkout,
 /// is not there; a new commit moves `changes/<task>` on the feed.
