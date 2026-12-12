@@ -282,6 +282,10 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     if tool.name == "tasks" {
         return said(json!({ "ok": true, "inbox": brief_rows(&parsed["inbox"]) }).to_string(), false);
     }
+    // Its reply is the whole state, other tasks' words too: the agent learns only that it opened.
+    if tool.name == "open_file" {
+        return said(json!({ "ok": true }).to_string(), false);
+    }
     if tool.name != "app_look" {
         return said(reply, false);
     }
@@ -487,6 +491,18 @@ mod tests {
             (json!(true), false),
             "{text}"
         );
+    }
+
+    /// `open_file`'s reply is the whole state: the agent gets only that it opened, no task's words.
+    #[test]
+    fn open_file_says_only_that_it_opened() {
+        let (_dir, socket, _lines) = fake(
+            "open-file",
+            |_| json!({ "ok": true, "state": { "tasks": { "list": [{ "id": 4, "body": "the user's words" }] } } }),
+        );
+        let replies = talk(&socket, Some(PASS), &[tool(1, "open_file", json!({ "path": "/tmp/a.html" }))]);
+        let text = of(&replies, 1)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(text, r#"{"ok":true}"#);
     }
 
     /// An argument a tool does not name never reaches the socket (not `pass`), nor one of another

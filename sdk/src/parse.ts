@@ -586,6 +586,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
+    if (p.source === "file") return { type: "page", page: { source: "file", path: str(p.path, `${at}.page.path`) } };
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
     return { type: "page", page: { source: "report", task: num(p.task, `${at}.page.task`) } };
   }
