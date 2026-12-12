@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::Model;
 use super::city::At;
 use crate::atlas::Atlas;
+use crate::features::Feature;
 use crate::review::Status;
 use crate::scene::{self, Kind};
 use crate::talk::Subject;
@@ -65,14 +66,18 @@ impl Model {
     /// The files task `task`'s agents are at in checkout `dir`, by label (`Lit::label`): as its
     /// space's city lights them, else (no tab of it) as its own agent's.
     fn remote_city_lit(&self, task: TaskId, dir: &str) -> Vec<&str> {
+        self.remote_city_held(task, dir).into_iter().map(|(label, _)| label).collect()
+    }
+
+    /// As `remote_city_lit`, each with whether its call runs still.
+    fn remote_city_held(&self, task: TaskId, dir: &str) -> Vec<(&str, bool)> {
         let tabs = self.space_tabs(&self.task_space(task)).into_iter().map(|at| self.tabs[at].id);
         let tab = tabs.into_iter().find(|id| self.empty_folder(At::Tab(*id)) == Some(dir));
         if let Some(city) = tab.and_then(|id| self.city_of(At::Tab(id))) {
-            return city.lit.iter().map(|lit| lit.label).collect();
+            return city.lit.iter().map(|lit| (lit.label, lit.running)).collect();
         }
         let chat = self.chat(&Subject::Task(task));
-        chat.map(|chat| chat.transcript.files_held(self.now).into_iter().map(|(label, _)| label).collect())
-            .unwrap_or_default()
+        chat.map(|chat| chat.transcript.files_held(self.now)).unwrap_or_default()
     }
 
     /// The checkout task `task`'s city is of; none: no such task, or it works in none listed.
@@ -126,7 +131,8 @@ impl Model {
                     height: round(block.max[1] - block.min[1]),
                     kind,
                     lit: !place.group && lit.contains(&place.id.as_str()),
-                    change: changed[b],
+                    // A removed path with a box is a file made again, uncommitted: no change said.
+                    change: changed[b].filter(|status| *status != Status::Removed),
                 });
                 boxes.len() - 1
             });
@@ -153,12 +159,27 @@ impl Model {
     }
 
     /// The checkouts whose city a device follows: read, their change too, as if on show.
+    /// None with `remote` off: no listener, nothing read for one.
     pub fn remote_city_dirs(&self) -> Vec<&str> {
+        if !self.features.on(Feature::Remote) {
+            return Vec::new();
+        }
         let recent = self.remote_cities.iter().filter(|(_, at)| self.now.saturating_sub(*at) < FOLLOW_MS);
         let mut dirs: Vec<&str> = recent.filter_map(|(task, _)| self.remote_city_dir(*task)).collect();
         dirs.sort_unstable();
         dirs.dedup();
         dirs
+    }
+
+    /// The files lit in followed checkout `dir`, each with whether its call runs still: one lit
+    /// anew, or ended, has the shell read the files again, as a city on show.
+    pub fn remote_city_asked(&self, dir: &str) -> Vec<(&str, bool)> {
+        let recent = self.remote_cities.iter().filter(|(_, at)| self.now.saturating_sub(*at) < FOLLOW_MS);
+        let tasks = recent.filter(|(task, _)| self.remote_city_dir(*task) == Some(dir));
+        let mut lit: Vec<(&str, bool)> = tasks.flat_map(|(task, _)| self.remote_city_held(*task, dir)).collect();
+        lit.sort_unstable();
+        lit.dedup();
+        lit
     }
 
     /// A device read task `task`'s city: followed from now, the oldest let go past the most.
@@ -285,6 +306,12 @@ mod tests {
         assert_eq!(mark(&m), before);
         read_change(&mut m);
         assert!(mark(&m) != before && m.remote_city_mark(9).is_none());
+        // `remote` off: nothing is read for a device.
+        let on = m.features.clone();
+        m.update(Action::SetFeatures { features: Default::default() });
+        assert!(m.remote_city_dirs().is_empty());
+        m.update(Action::SetFeatures { features: on });
+        assert_eq!(m.remote_city_dirs(), ["/code/app"]);
         // Past `FOLLOW_MS` with no read: let go.
         m.now += FOLLOW_MS;
         assert!(m.remote_city_dirs().is_empty());

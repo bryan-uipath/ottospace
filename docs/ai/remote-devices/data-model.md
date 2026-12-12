@@ -280,6 +280,12 @@ draws in 3D itself: the Mac's own layout, not a picture. `404` for a task in no 
 Reading it has the Mac read that checkout while the device follows it (ten minutes from its last
 read). Paths are words: given only here.
 
+Followed: at most 8 tasks' cities at once (the oldest read let go), and none with `remote` off. A
+followed checkout's files are read again when an agent's file there is lit anew or its call ends,
+as a city on show; its change as the Mac's own city reads it (when its bases change). Limits: a
+checkout with no file to show stays `ready: false`; a change of over 5,000 files marks only the
+first 5,000; the reply is whole, never paged (a checkout of 100,000 files is many megabytes).
+
 | Field | Type | Meaning |
 |---|---|---|
 | `task` | number | |

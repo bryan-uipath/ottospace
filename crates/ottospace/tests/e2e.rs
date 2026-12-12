@@ -3408,9 +3408,13 @@ fn a_remote_device_reads_a_tasks_city_as_boxes() {
     let (status, first) = device.get(&path).unwrap();
     assert_eq!(status, 200, "{first}");
     // Read for the device: the feed says so, unless it was read already.
-    let (_, changes) = device.get(&format!("changes?since={seq}&wait=20000")).unwrap();
-    let moved = changes["changed"].as_array().unwrap().contains(&json!(format!("city/{task}")));
-    assert!(moved || first["ready"] == true, "{changes}");
+    if first["ready"] != true {
+        // Another topic may answer the poll first: asked from the same `seq` until the city's does.
+        otto.wait_for("the feed says the city moved", |_| {
+            let changes = device.get(&format!("changes?since={seq}&wait=1000")).unwrap().1;
+            changes["changed"].as_array()?.contains(&json!(format!("city/{task}"))).then_some(())
+        });
+    }
     let city = otto.wait_for("the city lit and changed", |_| {
         let city = device.get(&path).unwrap().1;
         let boxes = city["boxes"].as_array()?.clone();
