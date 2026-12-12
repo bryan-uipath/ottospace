@@ -17,7 +17,7 @@ unsafe extern "C" {
 /// thread. Not the main queue: a modal or a menu's tracking run from a main-queue item holds
 /// that queue while the run loop still turns. A busy main thread runs it late.
 pub fn on_main(work: fn()) {
-    let block = block2::RcBlock::new(move || work());
+    let block = block2::RcBlock::new(work);
     unsafe {
         let main = CFRunLoopGetMain();
         CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &block);
