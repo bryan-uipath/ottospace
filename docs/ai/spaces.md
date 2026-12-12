@@ -220,7 +220,7 @@ main checkout.
   several, the one selected last, then the first on the row. A kept workspace that is closed
   opens, as its row would. None: a NEW kept workspace after the selected one (from Home: at the row's end), named for the
   worktree's branch, else its folder (a repository's own folder: the repository's name), that
-  checkout its default, one tab with a terminal there, selected. From Home too; and the
+  checkout its default, one empty tab (no terminal), selected. From Home too; and the
   Terminal word from Home (`OpenRepo`, Home's rule) gives the workspace it makes the default.
   A worktree the user's + made (`WorktreeAdded`) opens as their click on its row would.
 - **What starts there.** A terminal opened in the workspace with no folder of its own (⌘D, a
@@ -290,7 +290,7 @@ workspace with only a task or worktree, and a workspace with both".
   repository's own folder counts: its default checkout), each held by one workspace at most. A
   task's space is then a workspace with its task set, not another kind: binding is setting a
   field. A click on a Repos row selects the workspace linked to that worktree, else makes one
-  (a terminal there, named for the worktree while it has no task); it no longer opens a tab in
+  (empty, named for the worktree while it has no task); it no longer opens a tab in
   a new workspace. Sessions stay a kind of their own.
 - With the worktree link: a worktree's workspace gives a task started in it its repository,
   unless the line's `>repo` names another.
