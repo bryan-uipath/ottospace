@@ -640,6 +640,10 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   summarizer.
 - A task's changed files' paths and a changed file's lines leave the Mac (`GET tasks/<id>/changes`,
   `.../changes/file`): one read of one task, or of one file the list names; never on the feed.
+- A code city's paths, which the state never names (its `city` gives counts and rects), are in
+  `GET tasks/<id>/city`: one read of one task, each box's path from its checkout's top. A device's
+  read also has the Mac read that checkout's files and change while the device follows it (ten
+  minutes from its last read), city on show or not.
 
 **Routes.** Every path starts `/v1/<token>/`. Every JSON reply adds `seq` (the change count it is
 true at) and `epoch` (random, made each time the listener starts). Errors are
@@ -666,6 +670,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET tasks/<id>/brief` | Its summarized name, needs line and brief, as the app holds them |
 | `GET tasks/<id>/changes` | Its checkout's files changed from its base, as the review list reads them |
 | `GET tasks/<id>/changes/file?path=<percent-encoded>` | One of those files' diff, as hunks of lines (2,000 at most) |
+| `GET tasks/<id>/city` | Its checkout's code city as boxes: each folder and file, where it stands, lit, changed |
 | `GET changes?since=<seq>&wait=<ms>&epoch=<epoch>` | The topics changed after `since`, once one has or `wait` (25 s at most) passed |
 | `GET events?since=<seq>&epoch=<epoch>` | The WebSocket (`Upgrade: websocket`): after `hello`, the topics changed after `since` |
 | `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
@@ -781,6 +786,14 @@ GET tasks/1/changes/file?path=src%2Fa.rs
    {"kind":"remove","old":2,"new":null,"text":"two"},
    {"kind":"add","old":null,"new":2,"text":"TWO"}]}],"seq":4,"epoch":"..."}
 
+GET tasks/1/city
+{"task":1,"ready":true,"size":[1.6,1.0],"boxes":[
+  {"id":0,"parent":null,"path":"src","folder":true,"rect":[0.02,0.02,1.1,0.98],
+   "base":0.0,"height":0.016,"lit":false,"change":null},
+  {"id":1,"parent":0,"path":"src/auth.rs","folder":false,"rect":[0.05,0.05,0.4,0.6],
+   "base":0.016,"height":0.27,"kind":"code","lit":true,"change":"modified"}],
+ "seq":4,"epoch":"..."}
+
 GET changes?since=3&wait=20000
 {"seq":4,"epoch":"...","resync":false,"changed":["cards","tasks","conversation/1","terminal/3"]}
 ```
@@ -795,7 +808,7 @@ GET changes?since=3&wait=20000
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
 - Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
-  `terminal/<pane>`, `changes/<task>`, for
+  `terminal/<pane>`, `changes/<task>`, `city/<task>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
 - `status` moves with its counts alone: the load, sampled every 2 s, would fire it on an idle
@@ -810,6 +823,13 @@ GET changes?since=3&wait=20000
   `repos_prs` is off). Open ones carry title and
   checks; a worktree's merged and closed ones (its branch's own read) only their state. Nothing
   about the default branch's checks is held, so none is given.
+- A city is its task's checkout (as its empty tab's city): `404` for a task in none listed.
+  `ready: false` (no boxes) while the Mac reads its files; topic `city/<task>` moves when they
+  come, when the files lit or its change move. Boxes are the city's own layout (`scene::layout`),
+  in plan units: x across `size[0]`, z into `size[1]`, y up; a building stands on its folder's
+  plinth (`base`). Folders come before what is in them; a folder of one child has no box (its
+  child stands in its place). `id` is this reply's; `path` is a box's for good. A removed file
+  has no box.
 - A conversation's `draft` is its composer's text on the Mac; `queued`, the messages waiting for
   its agent, in the order they go: one the user's ↵ held on the Mac for its start first (`id`
   null), then its queue (a device's go there).

@@ -11,6 +11,7 @@ Machine ── grants
 Task ─┬─ Card            (0 or 1: the question it waits on; id is the task's)
       ├─ Conversation    (1: entries, draft, queued messages)
       ├─ Brief           (1: its summarized name, needs line and brief; fields null until summarized)
+      ├─ City ── Box     (0 or 1: its checkout's folders and files, as boxes)
       ├─ Workspace ── Pane ── Tab ── Screen   (a terminal tab's)
       └─ Task changes ── File diff   (0 or 1: its checkout's files changed from its base)
 Repository               (a name only: what a new task's `repo` takes)
@@ -274,6 +275,40 @@ A `+` is a space, as a form encoder writes one: a `+` in a name is `%2B`.
 | `max_lines` | number | 2,000: the most lines given |
 | `truncated` | bool | Lines past `max_lines`, or past 10,000 rows, or a diff over 5 MB (then no hunks), left out |
 
+## City, box
+
+`GET tasks/<id>/city`. Topic: `city/<task>`. The code city of the task's checkout, as boxes a device
+draws in 3D itself: the Mac's own layout, not a picture. `404` for a task in no listed checkout.
+Reading it has the Mac read that checkout while the device follows it (ten minutes from its last
+read). Paths are words: given only here.
+
+Followed: at most 8 tasks' cities at once (the oldest read let go), and none with `remote` off. A
+followed checkout's files are read again when an agent's file there is lit anew or its call ends,
+as a city on show; its change as the Mac's own city reads it (when its bases change). Limits: a
+checkout with no file to show stays `ready: false`; a change of over 5,000 files marks only the
+first 5,000; the reply is whole, never paged (a checkout of 100,000 files is many megabytes).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `task` | number | |
+| `ready` | bool | Its files are read. False: no boxes yet; `city/<task>` moves when they come |
+| `size` | `[w, d]` | The ground, in plan units (`[1.6, 1]`): x across, z into it, y up |
+| `boxes[]` | Box | Folders before what is in them |
+
+A box:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | number | Its place in `boxes`: this reply's own |
+| `parent` | number or null | The folder box it stands on; null on the ground. A folder of one child has no box: its child stands in its place |
+| `path` | string | From the checkout's top (`src/main.rs`): a box's id for good |
+| `folder` | bool | A folder's plinth; else a file's building |
+| `rect` | `[x0, z0, x1, z1]` | Its footprint |
+| `base`, `height` | number | Where it stands (its folder's top) and how tall it is |
+| `kind` | string | A file's: `code`, `test`, `docs`, `config`, `data`. Absent: a folder, or none matched |
+| `lit` | bool | An agent is at this file now |
+| `change` | string or null | Its change from the checkout's base: `added`, `modified`, `renamed`. A removed file has no box |
+
 ## Say
 
 `POST say`, or `POST say?propose=1`. What the user said, with what they looked at; a router on the
@@ -330,7 +365,7 @@ topics changed after `since` at once, so nothing between the snapshot and the so
 |---|---|
 | `seq` | Counts every change. Each reply says the `seq` it is true at |
 | `epoch` | Made each time the listener starts. Another epoch: read everything again |
-| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, `changes/<task>` |
+| `changed[]` | Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`, `terminal/<pane>`, `changes/<task>`, `city/<task>` |
 | `resync` | True: read everything again. On the socket too, in each `changes` |
 
 A topic says that something changed, never what: the device reads that route again.

@@ -3354,6 +3354,91 @@ fn a_remote_device_reads_tasks_and_types_into_a_tasks_terminal() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A remote device reads a task's code city as boxes: its checkout read for the device though no
+/// city is on show, the file its agent reads lit, its change from its base by kind; the change feed
+/// says `city/<task>` once the files are read. No such task: 404.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_a_tasks_city_as_boxes() {
+    use ottospace_remote::client::Client;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let extra = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let (root, _, env) = native_setup("remote-city", &[], &extra);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q", "-b", "main"]);
+    let write = |file: &str, lines: usize| {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::write(app.join(file), "made-up line\n".repeat(lines)).unwrap();
+    };
+    for (file, lines) in [("src/auth.rs", 40), ("src/ui/mod.rs", 20), ("src/ui/view.rs", 20), ("README.md", 10)] {
+        write(file, lines);
+    }
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    write("src/new.rs", 15);
+    commit("the change");
+    // The agent reads src/auth.rs, and the read does not end.
+    let read =
+        json!({"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {"file_path": app.join("src/auth.rs")}});
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let call = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{read}]}}}}"#);
+    std::fs::write(root.join("fixtures/turn1.jsonl"), format!("{init}\n{call}\n")).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let otto = launch_env("remote-city", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+
+    // A task in `app`, its agent started out of sight: no city on show.
+    let (status, filed) = device.post("tasks", &json!({"text": "fix the login", "repo": "app"})).unwrap();
+    assert_eq!(status, 200, "{filed}");
+    let task = filed["task"].as_u64().unwrap();
+    assert!(otto.call(json!({"cmd": "state"}))["city"].is_null(), "no city on show");
+    let seq = device.get("changes?since=0").unwrap().1["seq"].as_u64().unwrap();
+    let path = format!("tasks/{task}/city");
+    let (status, first) = device.get(&path).unwrap();
+    assert_eq!(status, 200, "{first}");
+    // Read for the device: the feed says so, unless it was read already.
+    if first["ready"] != true {
+        // Another topic may answer the poll first: asked from the same `seq` until the city's does.
+        otto.wait_for("the feed says the city moved", |_| {
+            let changes = device.get(&format!("changes?since={seq}&wait=1000")).unwrap().1;
+            changes["changed"].as_array()?.contains(&json!(format!("city/{task}"))).then_some(())
+        });
+    }
+    let city = otto.wait_for("the city lit and changed", |_| {
+        let city = device.get(&path).unwrap().1;
+        let boxes = city["boxes"].as_array()?.clone();
+        let lit = boxes.iter().any(|b| b["lit"] == true);
+        let changed = boxes.iter().any(|b| b["change"] == "added");
+        (city["ready"] == true && lit && changed).then_some(city)
+    });
+    let boxes = city["boxes"].as_array().unwrap();
+    let by = |path: &str| boxes.iter().find(|b| b["path"] == path).unwrap_or_else(|| panic!("{path}: {city}"));
+    let (src, ui, auth, new) = (by("src"), by("src/ui"), by("src/auth.rs"), by("src/new.rs"));
+    assert_eq!((&src["folder"], &src["parent"]), (&json!(true), &Value::Null), "{city}");
+    assert_eq!((&ui["parent"], &by("src/ui/view.rs")["parent"]), (&src["id"], &ui["id"]), "{city}");
+    assert_eq!((&auth["lit"], &auth["kind"], &auth["change"]), (&json!(true), &json!("code"), &Value::Null), "{city}");
+    assert_eq!((&new["change"], &new["lit"]), (&json!("added"), &json!(false)), "{city}");
+    assert_eq!((&by("README.md")["kind"], &by("README.md")["parent"]), (&json!("docs"), &Value::Null), "{city}");
+    assert!(auth["height"].as_f64() > Some(0.) && auth["rect"].as_array().map(Vec::len) == Some(4), "{city}");
+    println!("GET {path}\n{city}");
+    // No such task: 404. The Mac's own state carries no path.
+    assert_eq!(device.get("tasks/99/city").unwrap().0, 404);
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("src/ui/view.rs"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Remote devices read a task's changes: its checkout's files changed from the base, then one
 /// file's diff by its percent-encoded path. A path not in the list, or a task with no checkout,
 /// is not there; a new commit moves `changes/<task>` on the feed.
@@ -3475,7 +3560,8 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
     let get = |path: &str| device.get(path).unwrap();
 
-    let (status, idle) = get("status");
+    // The token is written before the listener binds.
+    let (status, idle) = otto.wait_for("the listener", |_| device.get("status").ok());
     assert_eq!(status, 200, "{idle}");
     assert_eq!(
         (&idle["working"], &idle["in_terminal"], &idle["needs_you"], &idle["cards"]),
