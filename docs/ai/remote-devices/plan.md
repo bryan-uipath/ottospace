@@ -1,7 +1,7 @@
 # Remote devices: a headset on the home network (design note, 2026-12-07)
 
 Status: proposed. Nothing built. Slice 0's checks decide whether it is built as written.
-Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
+Guidelines for the app that uses it: [vr-app.md](vr-app.md). How each device asks agents to present: [presentation.md](presentation.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may

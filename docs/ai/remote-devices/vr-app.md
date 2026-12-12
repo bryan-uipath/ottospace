@@ -2,7 +2,7 @@
 
 Status: proposed. Nothing built. For whoever builds the Quest app against [plan.md](plan.md): its
 API is there (§5 entities, §6 routes and streams, §7 speech); this note says how to use it and
-what the app must and must not do. What the Quest allows (a Noise library, reading a QR code, a
+what the app must and must not do. How it asks agents to present for it: [presentation.md](presentation.md). What the Quest allows (a Noise library, reading a QR code, a
 microphone stream) is unchecked: plan.md's slice 0.
 
 ## What it is
