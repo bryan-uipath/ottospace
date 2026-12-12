@@ -42,8 +42,11 @@ pub(crate) struct Fly {
 
 impl Workspace {
     /// Before a step: the open box's bounds, line, whether it is at an empty place's foot, and whether the page.
+    /// None while the box is laid out unseen, its page not painted yet: no ghost of a box never shown.
     pub(crate) fn fly_before(&self) -> Option<Before> {
-        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten()?;
+        let unseen = self.box_page_unseen();
+        let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten();
+        let at = at.filter(|_| !unseen)?;
         Some((at, self.model.compose_line()?.clone(), self.model.compose_placed(), self.box_page_shown()))
     }
 

@@ -211,7 +211,7 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
 .t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
-.tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 .tools .sp { flex: 1; }
 .tools .sep { width: 1px; height: 14px; margin: 0 6px; background: var(--border-2); flex: none; }
 .tools .pick { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 200px; height: 22px; margin-right: 4px; padding: 0 7px; border: 1px solid var(--border-2); border-radius: 5px; font: 12px var(--mono); color: var(--fg-2); cursor: pointer; }

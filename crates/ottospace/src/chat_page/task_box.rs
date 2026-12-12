@@ -45,6 +45,11 @@ impl Workspace {
         self.box_page_draws() && self.web.chat_open(ChatHost::Compose) && self.box_page_painted()
     }
 
+    /// The box is laid out but not drawn: its page loaded, not yet painted the state on show (`box_page_or`).
+    pub(crate) fn box_page_unseen(&self) -> bool {
+        self.box_page_draws() && self.drawer.task_box.borrow().ready && !self.box_page_painted()
+    }
+
     /// The page painted the box's state on show: open, a push of it open (`box_open`); closed, its idle line.
     fn box_page_painted(&self) -> bool {
         let open = self.model.compose.is_some();
@@ -305,7 +310,8 @@ impl Workspace {
         let dropdown = (self.model.dropdown().zip(field)).map(|(menu, r)| at(r).child(self.render_dropdown(&menu, cx)));
         let picker = self.model.picker_menu().and_then(|menu| {
             let anchor = rect(&format!("picker:{}", menu.mark)).or(field)?;
-            Some(at(anchor).child(self.picker_list(&menu, false, cx)))
+            // Where's, at the row's left, opens rightward; the later ones leftward, clear of the edge.
+            Some(at(anchor).child(self.picker_list(&menu, menu.mark != '>', cx)))
         });
         let body = body.child(input).children(dropdown).children(picker);
         // Painted: as tall as the page's box. Before: laid out by the native box, both unseen until the
