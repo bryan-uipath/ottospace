@@ -1,10 +1,11 @@
 //! A main thread that stops answering. `stall` runs on the main thread's tick, so a main thread
-//! held by one long update logs nothing. A thread of its own pings the main queue
+//! held by one long update logs nothing. A thread of its own pings the main run loop
 //! (`ottospace_mac::thread::on_main`) and logs `main_stalled` when a ping waits `STALLED`,
 //! `main_resumed` when it runs; the first of a streak also writes `<home>/stall.txt`, the
-//! process's stacks as `/usr/bin/sample` reads them (function names only).
+//! process's stacks as `/usr/bin/sample` reads them (function names only), then `stall_sampled`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -16,17 +17,16 @@ const EVERY: Duration = Duration::from_millis(250);
 /// A ping waiting this long: the main thread is held. Under `stall::STALL`'s 750 ms too: a frame
 /// that waits for a drawable (`-[CAMetalLayer nextDrawable]`) gives up after 1 s, then the next waits.
 const STALLED: Duration = Duration::from_millis(750);
-/// The watchdog's own look this late: the whole process was held (App Nap, sleep), not the main
+/// The watchdog's own look this late: the whole process was held (App Nap, load), not the main
 /// thread alone, so that time is not counted.
 const LATE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
-    Nothing,
     /// Send a ping.
     Ping,
-    /// The ping has waited this long: first said.
-    Stalled(Duration),
+    /// A ping has waited this long: first said. `waiting`: it still waits (a sample can see why).
+    Stalled { waited: Duration, waiting: bool },
     /// The ping of a stall ran, after this long.
     Resumed(Duration),
 }
@@ -37,53 +37,76 @@ pub(crate) struct Watch {
     sent: Option<Instant>,
     said: bool,
     last: Option<Instant>,
+    /// A ping has run: the first waits for the app's start, its window and first frame.
+    warm: bool,
 }
 
 impl Watch {
-    /// Each look, at `now`; `answered`: the waiting ping ran since the last look.
-    pub(crate) fn step(&mut self, now: Instant, answered: bool) -> Verdict {
+    /// Each look, at `now`; `answered`: when the waiting ping ran, if it has since the last look.
+    pub(crate) fn step(&mut self, now: Instant, answered: Option<Instant>) -> Vec<Verdict> {
         let held = self.last.map_or(Duration::ZERO, |last| now - last).saturating_sub(EVERY);
         self.last = Some(now);
-        if answered {
-            let waited = self.sent.take().map_or(Duration::ZERO, |sent| now.saturating_duration_since(sent));
-            return if std::mem::take(&mut self.said) { Verdict::Resumed(waited) } else { Verdict::Nothing };
+        if held >= LATE
+            && let Some(sent) = self.sent.as_mut()
+        {
+            *sent += held;
+        }
+        let mut said = Vec::new();
+        if let Some(at) = answered {
+            let waited = self.sent.take().map_or(Duration::ZERO, |sent| at.saturating_duration_since(sent));
+            // Ran past `STALLED` between two looks: both said, late.
+            if self.warm && !self.said && waited >= STALLED {
+                said.push(Verdict::Stalled { waited, waiting: false });
+            }
+            if self.warm && (self.said || waited >= STALLED) {
+                said.push(Verdict::Resumed(waited));
+            }
+            (self.said, self.warm) = (false, true);
         }
         let Some(sent) = self.sent else {
             self.sent = Some(now);
-            return Verdict::Ping;
+            said.push(Verdict::Ping);
+            return said;
         };
-        let sent = if held >= LATE { sent + held } else { sent };
-        self.sent = Some(sent);
         let waited = now.saturating_duration_since(sent);
-        if !self.said && waited >= STALLED {
+        if self.warm && !self.said && waited >= STALLED {
             self.said = true;
-            return Verdict::Stalled(waited);
+            said.push(Verdict::Stalled { waited, waiting: true });
         }
-        Verdict::Nothing
+        said
     }
 }
 
-static ANSWERED: AtomicBool = AtomicBool::new(false);
+/// When the last ping ran, in ns after `BASE`, plus one; 0: not since read.
+static ANSWERED: AtomicU64 = AtomicU64::new(0);
+static BASE: OnceLock<Instant> = OnceLock::new();
 
-/// Starts the watchdog. Called once the main run loop runs: before, every ping would wait.
+/// Starts the watchdog.
 pub(crate) fn arm() {
-    let spawned = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
+    let base = *BASE.get_or_init(Instant::now);
+    let spawned = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
         let (mut watch, mut streak) = (Watch::default(), event_log::Streak::default());
         loop {
             std::thread::sleep(EVERY);
             let now = Instant::now();
-            match watch.step(now, ANSWERED.swap(false, Ordering::SeqCst)) {
-                Verdict::Nothing => {}
-                Verdict::Ping => ottospace_mac::thread::on_main(|| ANSWERED.store(true, Ordering::SeqCst)),
-                Verdict::Stalled(waited) => {
-                    let Some(n) = streak.stall(now) else { continue };
-                    let sampled = n == 1 && sample();
-                    let ms = waited.as_millis() as u64;
-                    event_log::event("main_stalled", json!({ "ms": ms, "n": n, "sampled": sampled }));
-                }
-                Verdict::Resumed(waited) => {
-                    if let Some(n) = streak.redrawn() {
-                        event_log::event("main_resumed", json!({ "ms": waited.as_millis() as u64, "n": n }));
+            let answered = match ANSWERED.swap(0, Ordering::SeqCst) {
+                0 => None,
+                ns => Some(base + Duration::from_nanos(ns - 1)),
+            };
+            for verdict in watch.step(now, answered) {
+                match verdict {
+                    Verdict::Ping => ottospace_mac::thread::on_main(answer),
+                    Verdict::Stalled { waited, waiting } => {
+                        let Some(n) = streak.stall(now) else { continue };
+                        event_log::event("main_stalled", json!({ "ms": waited.as_millis() as u64, "n": n }));
+                        if n == 1 && waiting {
+                            sample();
+                        }
+                    }
+                    Verdict::Resumed(waited) => {
+                        if let Some(n) = streak.redrawn() {
+                            event_log::event("main_resumed", json!({ "ms": waited.as_millis() as u64, "n": n }));
+                        }
                     }
                 }
             }
@@ -94,24 +117,32 @@ pub(crate) fn arm() {
     }
 }
 
-/// Starts `/usr/bin/sample` on this process for 1 s, into `<home>/stall.txt`, on a thread of its
-/// own so the watchdog sees the stall end. Not in a test run, nor with no home.
-fn sample() -> bool {
+/// The ping, on the main thread.
+fn answer() {
+    let ns = BASE.get().map_or(0, |base| base.elapsed().as_nanos() as u64);
+    ANSWERED.store(ns + 1, Ordering::SeqCst);
+}
+
+/// `/usr/bin/sample` on this process for 1 s, into `<home>/stall.txt`, on a thread of its own so
+/// the watchdog sees the stall end; `stall_sampled` says whether it wrote. Not in a test run, nor
+/// with no home.
+fn sample() {
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        return false;
+        return;
     }
-    let Some(home) = config::get().home.clone() else { return false };
+    let Some(home) = config::get().home.clone() else { return };
     let pid = std::process::id().to_string();
-    let file = home.join("stall.txt");
     let run = move || {
-        let _ = std::process::Command::new("/usr/bin/sample")
+        let ok = std::process::Command::new("/usr/bin/sample")
             .args([pid.as_str(), "1", "-file"])
-            .arg(&file)
+            .arg(home.join("stall.txt"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success());
+        event_log::event("stall_sampled", json!({ "ok": ok }));
     };
-    std::thread::Builder::new().name("stall-sample".into()).spawn(run).is_ok()
+    let _ = std::thread::Builder::new().name("stall-sample".into()).spawn(run);
 }
 
 #[cfg(test)]
@@ -122,39 +153,80 @@ mod tests {
         Duration::from_millis(n)
     }
 
+    /// A watch whose first ping, sent at `start`, has run.
+    fn warm(start: Instant) -> Watch {
+        let mut watch = Watch::default();
+        assert_eq!(watch.step(start, None), [Verdict::Ping]);
+        assert_eq!(watch.step(start + ms(250), Some(start)), [Verdict::Ping]);
+        watch
+    }
+
     #[test]
-    fn a_main_thread_that_answers_is_never_stalled() {
-        let (mut watch, start) = (Watch::default(), Instant::now());
-        assert_eq!(watch.step(start, false), Verdict::Ping);
-        for n in 1..100u64 {
-            let verdict = watch.step(start + ms(250 * n), n % 2 == 1);
-            assert!(matches!(verdict, Verdict::Nothing | Verdict::Ping), "{verdict:?}");
+    fn a_main_thread_that_answers_is_pinged_each_look_and_never_stalled() {
+        let start = Instant::now();
+        let mut watch = warm(start);
+        for n in 2..100u64 {
+            let now = start + ms(250 * n);
+            assert_eq!(watch.step(now, Some(now - ms(240))), [Verdict::Ping]);
         }
     }
 
     #[test]
     fn a_held_ping_is_said_once_then_its_end() {
-        let (mut watch, start) = (Watch::default(), Instant::now());
-        assert_eq!(watch.step(start, false), Verdict::Ping);
+        let start = Instant::now();
+        let mut watch = warm(start);
+        let sent = start + ms(250);
         let mut said = Vec::new();
         for n in 1..=20u64 {
-            let verdict = watch.step(start + ms(250 * n), false);
-            if verdict != Verdict::Nothing {
-                said.push((n, verdict));
-            }
+            said.extend(watch.step(sent + ms(250 * n), None).into_iter().map(|verdict| (n, verdict)));
         }
-        assert_eq!(said, [(3, Verdict::Stalled(ms(750)))]);
-        assert_eq!(watch.step(start + ms(5250), true), Verdict::Resumed(ms(5250)));
-        assert_eq!(watch.step(start + ms(5500), false), Verdict::Ping);
+        assert_eq!(said, [(3, Verdict::Stalled { waited: ms(750), waiting: true })]);
+        let now = sent + ms(5250);
+        assert_eq!(watch.step(now, Some(now - ms(10))), [Verdict::Resumed(ms(5240)), Verdict::Ping]);
+    }
+
+    #[test]
+    fn a_ping_late_between_looks_is_said_with_its_end() {
+        let start = Instant::now();
+        let mut watch = warm(start);
+        let sent = start + ms(250);
+        assert_eq!(watch.step(sent + ms(250), None), []);
+        assert_eq!(watch.step(sent + ms(500), None), []);
+        // Ran at 755 ms; the look at 750 ms came a little early.
+        let said = watch.step(sent + ms(760), Some(sent + ms(755)));
+        let stalled = Verdict::Stalled { waited: ms(755), waiting: false };
+        assert_eq!(said, [stalled, Verdict::Resumed(ms(755)), Verdict::Ping]);
+    }
+
+    #[test]
+    fn the_first_ping_waits_for_the_start() {
+        let (mut watch, start) = (Watch::default(), Instant::now());
+        assert_eq!(watch.step(start, None), [Verdict::Ping]);
+        for n in 1..=8u64 {
+            assert_eq!(watch.step(start + ms(250 * n), None), []);
+        }
+        assert_eq!(watch.step(start + ms(2250), Some(start + ms(2200))), [Verdict::Ping]);
     }
 
     #[test]
     fn a_held_process_is_no_stall() {
-        // The Mac slept 30 s with a ping waiting: the main thread was not the one held.
-        let (mut watch, start) = (Watch::default(), Instant::now());
-        assert_eq!(watch.step(start, false), Verdict::Ping);
-        assert_eq!(watch.step(start + ms(250), false), Verdict::Nothing);
-        assert_eq!(watch.step(start + ms(30_250), false), Verdict::Nothing);
-        assert_eq!(watch.step(start + ms(30_500), true), Verdict::Nothing);
+        // The process was held 30 s with a ping waiting: the main thread was not the one held.
+        let start = Instant::now();
+        let mut watch = warm(start);
+        assert_eq!(watch.step(start + ms(500), None), []);
+        assert_eq!(watch.step(start + ms(30_500), None), []);
+        assert_eq!(watch.step(start + ms(30_750), Some(start + ms(30_700))), [Verdict::Ping]);
+    }
+
+    #[test]
+    fn a_held_process_is_not_counted_in_a_stall() {
+        let start = Instant::now();
+        let mut watch = warm(start);
+        let sent = start + ms(250);
+        let said: Vec<_> = (1..=3u64).flat_map(|n| watch.step(sent + ms(250 * n), None)).collect();
+        assert_eq!(said, [Verdict::Stalled { waited: ms(750), waiting: true }]);
+        // Held 30 s, then the ping runs at once.
+        let now = sent + ms(30_750 + 250);
+        assert_eq!(watch.step(now, Some(now)), [Verdict::Resumed(ms(1000)), Verdict::Ping]);
     }
 }
