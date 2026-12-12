@@ -707,13 +707,13 @@ impl Workspace {
         let body = match shown {
             Some(Body::Markdown(blocks)) => {
                 let of = Links::File { pane: id, dir };
-                let at = format!("viewer:{id}");
+                let (at, through) = (format!("viewer:{id}"), 1. - self.model.pane_opacity(id));
                 let blocks = blocks.clone();
                 // Each block a child of the scrolled list: a `#link` scrolls to its block.
                 let drawn = blocks
                     .iter()
                     .enumerate()
-                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, &[], cx)));
+                    .map(|(n, block)| div().max_w(px(796.)).child(self.block(&of, &at, n, block, &[], through, cx)));
                 div()
                     .id(ElementId::Name(format!("viewer-md:{id}").into()))
                     .size_full()
