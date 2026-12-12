@@ -3,10 +3,18 @@
 //! `ottospace_agents::say`) answers off the main thread, and the core checks its decision
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
+//!
+//! With `say_warm` on the router is one process kept between says (`Kept`): each say a line in,
+//! its answer a line out, the says before it still in its context. Started again after
+//! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
+//! router started for it, as with the flag off. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 
-use std::process::Command;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::time::Instant;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::model::remote_say;
@@ -26,6 +34,108 @@ struct Routing;
 impl Drop for Routing {
     fn drop(&mut self) {
         ROUTING.store(false, SeqCst);
+    }
+}
+
+/// The most says one kept router answers: its context grows with each.
+const KEPT_SAYS: u32 = 20;
+/// A kept router nobody asked for this long is ended.
+const KEPT_IDLE: Duration = Duration::from_secs(600);
+
+/// The kept router: its process (a group of its own), and what it was started for.
+struct Kept {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Receiver<String>,
+    /// The model, the grants and the token it was started under: another, and its context
+    /// (titles, conversation rows) is no longer this device's to hear from.
+    key: String,
+    says: u32,
+    asked: Instant,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // SAFETY: a signal to the group this child leads.
+        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+        let _ = self.child.wait();
+    }
+}
+
+impl Kept {
+    fn start(key: &str) -> Result<Kept, String> {
+        use std::os::unix::process::CommandExt;
+        let mut command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            Command::new(std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?)
+        } else {
+            let settings = config::live().summarize.clone().unwrap_or_default();
+            let argv = ottospace_agents::say::kept(settings.model()).ok_or("summarize.model is no model")?;
+            let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
+            // As `no_tools_answer` runs one: the login shell, from an empty folder of its own.
+            let empty = std::env::temp_dir().join("ottospace-say");
+            std::fs::create_dir_all(&empty).map_err(|why| format!("the router's folder: {why}"))?;
+            let mut command = Command::new(crate::terminal::login_shell());
+            command.args(["-lic", script, "ottospace-say"]).args(&args).envs(path).current_dir(empty);
+            command
+        };
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+        let mut child = command.spawn().map_err(|why| format!("the router did not start: {why}"))?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let (send, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.into_iter().flat_map(|stdout| BufReader::new(stdout).lines()).map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let stdin = stdin.ok_or("the router has no stdin")?;
+        Ok(Kept { child, stdin, lines, key: key.into(), says: 0, asked: Instant::now() })
+    }
+
+    /// Still the router for `key`: alive, not full, not idle too long.
+    fn fits(&mut self, key: &str) -> bool {
+        let alive = matches!(self.child.try_wait(), Ok(None));
+        alive && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
+    }
+
+    /// Its answer to `input`, by `gives_up`.
+    fn ask(&mut self, input: &str, gives_up: Instant) -> Result<String, String> {
+        let line = ottospace_agents::say::turn(input);
+        writeln!(self.stdin, "{line}").and_then(|()| self.stdin.flush()).map_err(|why| format!("the router: {why}"))?;
+        loop {
+            let left = gives_up.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left).map_err(|_| "the router took too long, or ended")?;
+            if let Some(answer) = ottospace_agents::say::answered(&line) {
+                (self.says, self.asked) = (self.says + 1, Instant::now());
+                return answer;
+            }
+        }
+    }
+}
+
+/// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
+fn route_kept(input: &str, key: &str, gives_up: Instant) -> Result<String, String> {
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut router = match kept.take().map(|mut router| (router.fits(key), router)) {
+        Some((true, router)) => router,
+        _ => Kept::start(key)?,
+    };
+    let answer = router.ask(input, gives_up);
+    if answer.is_ok() {
+        *kept = Some(router);
+    }
+    answer
+}
+
+/// Ends the kept router when it is no longer wanted (`on`: the flags and a listener) or idle.
+pub(super) fn sweep(on: bool) {
+    if let Ok(mut kept) = KEPT.try_lock()
+        && kept.as_ref().is_some_and(|router| !on || router.asked.elapsed() >= KEPT_IDLE)
+    {
+        *kept = None;
     }
 }
 
@@ -72,6 +182,9 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
+        // The kept router's key: what its context was gathered under.
+        let model = config::live().summarize.clone().unwrap_or_default().model().to_string();
+        let warm = self.on(ottospace_core::features::Feature::SayWarm).then(|| format!("{model} {grants:?} {token}"));
         let reply = call.reply;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
@@ -81,7 +194,11 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    route(&input)
+                    // A say the kept router fails goes to one started for it.
+                    match warm.map(|key| route_kept(&input, &key, gives_up)) {
+                        Some(Ok(answer)) => Ok(answer),
+                        _ => route(&input),
+                    }
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, _| {

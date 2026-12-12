@@ -577,7 +577,12 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
+  and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
+  (2026-12-12) that process is kept between says, a line of JSON in and out (measured, haiku: a
+  router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after its
+  first); it remembers earlier says, and is started again after 20 says, 10 idle minutes, a
+  failure, or another model, grants or token (a device that lost `read` must not hear earlier
+  titles back). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of

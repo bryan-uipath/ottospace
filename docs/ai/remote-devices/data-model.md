@@ -331,6 +331,13 @@ untrusted data. Its decision is checked on the Mac before
 anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
 does.
 
+The router is started for each say (about 4 s). With the `say_warm` flag it is one process kept
+between says (about 0.5 s a say after the first): it then remembers the says before it, their
+words, titles and conversation rows, which may help it ("the other one", "as I said") and may
+steer it, as any of its input may; what it decides is checked the same. It is started again
+after 20 says, 10 idle minutes, a failure, or another model, set of grants or token, and ended
+with the listener.
+
 The request, one of:
 
 - JSON: `{"text", "context"?}`.
