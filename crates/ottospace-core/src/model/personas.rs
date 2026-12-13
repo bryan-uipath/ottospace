@@ -59,7 +59,18 @@ impl Model {
         let secretary = Persona { name: SECRETARY.into(), kind: Kind::Secretary, detail, broken, tasks: Vec::new() };
         // `secretary.md` is the secretary; a `worker.md` is a saved agent until the worker is a persona (step 5).
         let saved = self.saved_agents.iter().filter(|saved| !saved.name.eq_ignore_ascii_case(SECRETARY)).map(|saved| {
-            let (detail, broken) = what(agents::Agent { runner: saved.runner, model: saved.model.clone() });
+            // As it starts: no model of its own takes the default's, if the default's runner is its.
+            let start = agents::launch(
+                Some(&saved.name),
+                self.default_agent(),
+                &self.models,
+                &self.saved_agents,
+                String::new(),
+            );
+            let (detail, broken) = what(agents::Agent {
+                runner: start.as_ref().map(|start| start.runner),
+                model: start.and_then(|start| start.model),
+            });
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new() }
         });
         let mut personas: Vec<Persona> = [worker, secretary].into_iter().chain(saved).collect();

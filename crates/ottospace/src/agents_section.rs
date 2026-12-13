@@ -6,7 +6,7 @@ use ottospace_core::features::Feature;
 use ottospace_core::model::personas::{Kind, Persona};
 use ottospace_core::theme;
 
-use crate::{Mark, Workspace, cut_text, mark, open_task, rect, row_meta, sidebar_row};
+use crate::{Mark, Workspace, cut_text, mark, open_task, rect, row_meta, sidebar_row, task_title_cells};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -22,7 +22,7 @@ impl Workspace {
                 let row = sidebar_row(("agent-task", id as usize), self.model.list == Some(at)).pl(px(22.));
                 let row = row
                     .child(dot)
-                    .child(cut_text(task.row_title().to_string()).flex_1())
+                    .children(task_title_cells(task, self.on(Feature::TaskNames)))
                     .child(mark(&self.marks, Mark::AgentRow(at)))
                     .on_click(open_task(id, cx));
                 children.push(row.into_any_element());
