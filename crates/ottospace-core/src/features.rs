@@ -122,20 +122,18 @@ impl Feature {
 
     pub fn stage(self) -> Stage {
         match self {
+            Feature::SideQuestions | Feature::Whisper | Feature::Remote | Feature::Agents => Stage::Experimental,
             Feature::Routines
+            | Feature::PlaceBox
             | Feature::AxMode
-            | Feature::TaskNames
-            | Feature::TaskSummaries
             | Feature::CommentAnywhere
+            | Feature::TaskNames
+            | Feature::PaneTabs
+            | Feature::TaskSummaries
             | Feature::Skills
-            | Feature::Agents
             | Feature::SuggestedReply
             | Feature::Changes
-            | Feature::DiffComments
-            | Feature::SideQuestions
-            | Feature::Whisper
-            | Feature::Remote => Stage::Experimental,
-            Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
+            | Feature::DiffComments => Stage::Preview,
         }
     }
 
@@ -357,15 +355,16 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs]), "the previews today");
+        let experimental = [Feature::SideQuestions, Feature::Whisper, Feature::Remote, Feature::Agents];
+        assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
 
     #[test]
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
-            Features::from_settings(&set(&[("routines", true)])),
-            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs])
+            Features::from_settings(&set(&[("whisper", true)])),
+            Features::default().with(Feature::Whisper, true)
         );
         assert_eq!(
             Features::from_settings(&set(&[
@@ -375,7 +374,16 @@ mod tests {
                 ("pane_tabs", false)
             ]))
             .0,
-            [Feature::AxMode]
+            [
+                Feature::AxMode,
+                Feature::CommentAnywhere,
+                Feature::TaskNames,
+                Feature::TaskSummaries,
+                Feature::Skills,
+                Feature::SuggestedReply,
+                Feature::Changes,
+                Feature::DiffComments
+            ]
         );
         assert_eq!(
             Features::all().with(Feature::Routines, false),
@@ -453,17 +461,17 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("routines", false),
+                    ("routines", true),
                     ("place_box", true),
-                    ("ax_mode", false),
-                    ("comment_anywhere", false),
-                    ("task_names", false),
+                    ("ax_mode", true),
+                    ("comment_anywhere", true),
+                    ("task_names", true),
                     ("pane_tabs", true),
-                    ("task_summaries", false),
-                    ("skills", false),
-                    ("suggested_reply", false),
-                    ("changes", false),
-                    ("diff_comments", false),
+                    ("task_summaries", true),
+                    ("skills", true),
+                    ("suggested_reply", true),
+                    ("changes", true),
+                    ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
@@ -481,7 +489,7 @@ mod tests {
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: true }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: false }]);
             assert!(m.palette.is_none());
         }
     }

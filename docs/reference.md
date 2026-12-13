@@ -1677,7 +1677,7 @@ not a JSON object, every default applies.
 ## Features
 
 Parts that are not ready to be on for everyone are behind a flag, in `features` in the settings:
-`{ "features": { "routines": true } }`. Off, a feature is absent, not greyed out: no rail cell, no
+`{ "features": { "whisper": true } }`. Off, a feature is absent, not greyed out: no rail cell, no
 section, its keys do nothing, its commands and menu items are not listed, and its socket requests
 answer `feature off: <name>`. What it keeps on disk stays: turned on again, it is all there.
 Palette ▸ Features… lists each flag with its name, id, stage, description and whether it is on; choosing one turns it the
@@ -1688,17 +1688,17 @@ then does nothing (a toast says so). A preference is a normal setting.
 
 | Feature | Stage | Default | What it is |
 | --- | --- | --- | --- |
-| `routines` | Experimental | off | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
+| `routines` | Preview | on | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
-| `ax_mode` | Experimental | off | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
-| `comment_anywhere` | Experimental | off | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
-| `task_names` | Experimental | off | Short task names: A task whose title is too long for its row is named in a few words by your claude (the secretary: agents/secretary.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
+| `ax_mode` | Preview | on | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
+| `comment_anywhere` | Preview | on | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
+| `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the secretary: agents/secretary.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
-| `task_summaries` | Experimental | off | Task summaries: When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
-| `skills` | Experimental | off | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
-| `suggested_reply` | Experimental | off | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
-| `changes` | Experimental | off | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
-| `diff_comments` | Experimental | off | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
+| `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
+| `skills` | Preview | on | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
+| `suggested_reply` | Preview | on | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
+| `changes` | Preview | on | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
+| `diff_comments` | Preview | on | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |

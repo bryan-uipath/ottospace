@@ -1585,10 +1585,10 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"routines": true, "tabs": true, "ax_mode": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "ax_mode": "yes"}}"#);
         assert_eq!(
             settings.features(),
-            crate::features::Features::default().with(crate::features::Feature::Routines, true)
+            crate::features::Features::default().with(crate::features::Feature::Whisper, true)
         );
         // In either order: the workspace's serde_json may keep the file's.
         let mut wrong = wrong;
@@ -1607,21 +1607,12 @@ mod tests {
         let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
-        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
-        let set = with_feature(text, "ax_mode", true).unwrap();
+        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
+        let set = with_feature(text, "remote", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
-        let both = crate::features::Features::all()
-            .with(crate::features::Feature::TaskNames, false)
-            .with(crate::features::Feature::TaskSummaries, false)
-            .with(crate::features::Feature::CommentAnywhere, false)
-            .with(crate::features::Feature::Skills, false)
-            .with(crate::features::Feature::SuggestedReply, false)
-            .with(crate::features::Feature::Changes, false)
-            .with(crate::features::Feature::DiffComments, false)
-            .with(crate::features::Feature::SideQuestions, false)
-            .with(crate::features::Feature::Whisper, false)
-            .with(crate::features::Feature::Remote, false)
-            .with(crate::features::Feature::Agents, false);
+        let both = crate::features::Features::default()
+            .with(crate::features::Feature::Whisper, true)
+            .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),
