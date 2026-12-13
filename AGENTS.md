@@ -308,7 +308,7 @@ Design note: `docs/ai/attention/plan.md`.
     `shown_p99`, each picture's render `render_p50`, `render_p95`, `live`, the pictures made for its place `made`, its place's paints `paints`, the new
     pictures seen there (painted, or presented) `new`, `boxes`). `counts.city_reads`: the reads, a city on show or not;
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
-    `counts.city_fade_frames`: the frames a first picture's fade-in over the lattice asked for, and
+    `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
     `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none

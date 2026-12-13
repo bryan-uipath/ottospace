@@ -1916,6 +1916,9 @@ repository's tab, opened from Repos or `open_repo`, keeps its checkout after its
 closes), its space's (a task's checkout, a workspace's default worktree). Only a checkout listed
 in Repos; Home has none and keeps its lattice, and so does a pane under 320 × 220 points. Places
 of one folder and size share one picture, and a folder's files are read once for all of them.
+The city stands on a grid drawn on its ground. Before its folder is read the grid shows alone, faded in;
+the city then rises out of it, its districts and buildings growing and the camera easing back if
+towers need the room, with no swap in between (at once under Reduce Motion).
 In the city a folder is a district, a plinth standing on its parent's, its top edge lit,
 a street apart from its neighbours and a shade lighter per tier (a folder with one
 child is none of its own: `src/main/java` is one district), a file a building on it, of glass (its faces see-through, its edges whole), in its folder's
@@ -1995,7 +1998,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   dropped before the layout, they take no room, move nothing and count toward no limit. Read off
   the main thread with the status bar's hardened git, only in a checkout listed in Repos, when
   the tab comes on show and when the lit files change. No timer. Over 600,000 files, 64 MB of
-  names or 60 seconds: no city, the lattice stays. A read of a tab that closes stops.
+  names or 60 seconds: no city, its grid alone stays. A read of a tab that closes stops.
 - Level of detail: a folder whose files would be under about 2 px on screen stands as one block
   (as tall as its files on average, lit if an agent is at one of them); its files grow out of it
   as the camera nears (past about 3 px), at once under Reduce Motion. Turning the camera changes
@@ -2019,7 +2022,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   point it looks at. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
   zooms about the pointer (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
   moved camera shows Reset view at the place's corner, which brings back the fitted view (from
-  above a corner, 38° down, the city's middle 0.6 of the way down the place, the room over it for
+  above a corner, 38° down, the city's middle 0.66 of the way down the place, the room over it for
   beams, names and agents), eased (at once under Reduce Motion). Pitch stays between 12° and 80°, zoom between a building filling the tab and
   the whole city, the point looked at over the city. Each place that shows a city (a tab, an empty pane) has its own camera: turning one turns no other. A new place starts
   from the checkout's camera last used, and that one is kept across closing the tab and a restart
