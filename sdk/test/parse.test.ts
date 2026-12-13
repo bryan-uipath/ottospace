@@ -161,6 +161,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    agents_bar: { on: false, rows: [] },
     changes_bar: {
       on: false,
       checkout: false,

@@ -1702,10 +1702,16 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
+| `agents` | Experimental | off | Agents: Your agents on the left rail: the worker (the default agent), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
   empty. On, see [Routines](#routines) (design: [routines.md](ai/routines.md)).
+- `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
+  state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
+  the secretary and each saved agent, each with its runner and model (the secretary's refusal in red),
+  then the undone tasks it works: a task's `@agent` naming a saved agent is that agent's, any other the
+  worker's. A task's click opens its conversation.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 

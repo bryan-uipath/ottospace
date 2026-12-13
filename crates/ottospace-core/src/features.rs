@@ -43,10 +43,11 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
+    Agents,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 14] = [
+pub const ALL: [Feature; 15] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -61,6 +62,7 @@ pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
+    Feature::Agents,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -108,6 +110,7 @@ impl Feature {
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
+            Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
             Feature::Changes => "changes",
             Feature::DiffComments => "diff_comments",
@@ -125,6 +128,7 @@ impl Feature {
             | Feature::TaskSummaries
             | Feature::CommentAnywhere
             | Feature::Skills
+            | Feature::Agents
             | Feature::SuggestedReply
             | Feature::Changes
             | Feature::DiffComments
@@ -151,6 +155,7 @@ impl Feature {
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
+            Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
             Feature::Changes => "Changes",
             Feature::DiffComments => "Diff comments",
@@ -188,6 +193,9 @@ impl Feature {
             }
             Feature::TaskSummaries => {
                 "When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
+            }
+            Feature::Agents => {
+                "Your agents on the left rail: the worker (the default agent), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
@@ -228,6 +236,7 @@ impl Feature {
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
+            Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::Changes => "feature off: changes",
             Feature::DiffComments => "feature off: diff_comments",
@@ -383,7 +392,8 @@ mod tests {
                 Feature::DiffComments,
                 Feature::SideQuestions,
                 Feature::Whisper,
-                Feature::Remote
+                Feature::Remote,
+                Feature::Agents
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -401,10 +411,11 @@ mod tests {
                 .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
-                .with(Feature::Remote, true),
+                .with(Feature::Remote, true)
+                .with(Feature::Agents, true),
             Features::all()
         );
-        let list = " remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -455,7 +466,8 @@ mod tests {
                     ("diff_comments", false),
                     ("side_questions", false),
                     ("whisper", false),
-                    ("remote", false)
+                    ("remote", false),
+                    ("agents", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -480,7 +492,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

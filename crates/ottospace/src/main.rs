@@ -69,6 +69,7 @@ use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
 
 mod agent_mode;
+mod agents_section;
 mod app_wheel;
 mod apps;
 mod ax_debug;
@@ -626,6 +627,7 @@ impl AssetSource for Assets {
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
+            "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
@@ -778,10 +780,11 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 8] = [
+const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
+    (Section::Agents, "icons/agents.svg", "Agents"),
     (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
@@ -837,6 +840,8 @@ enum Mark {
     Routine(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A row of the Agents section, a persona's or a task's, by its place in the list.
+    AgentRow(usize),
     /// A row of the Changes section, by its place in the list.
     Change(usize),
     /// A chip of the Changes section's stack strip, by its place.
@@ -5192,6 +5197,7 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            "agents_bar": self.agents_bar(),
             // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
             "changes_bar": self.changes_bar(),
@@ -7794,6 +7800,7 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
+            Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
         };
         let width = self.slides.sidebar;
@@ -11253,6 +11260,7 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::AgentRow(_)
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

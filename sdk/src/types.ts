@@ -192,7 +192,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -207,7 +207,8 @@ export type Feature =
   | "changes"
   | "diff_comments"
   | "side_questions"
-  | "whisper";
+  | "whisper"
+  | "agents";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1258,6 +1259,28 @@ export interface SkillRow {
   broken: boolean;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
+}
+
+export interface AgentsBar {
+  /** The `agents` flag is on. */
+  on: boolean;
+  /** The worker, the secretary, then each saved agent. */
+  rows: AgentRow[];
+}
+
+export interface AgentRow {
+  name: string;
+  kind: "worker" | "secretary" | "saved";
+  /** What it runs (`claude haiku`), or why it runs nothing. */
+  detail: string;
+  /** It runs nothing: `detail` says why. */
+  broken: boolean;
+  /** Its tasks not done. */
+  tasks: number[];
+  /** Where its row was drawn, while the section shows it. */
+  row: Rect | null;
+  /** Where each task's row was drawn, in `tasks`' order. */
+  task_rows: (Rect | null)[];
 }
 
 export interface ChangesBar {
@@ -2845,6 +2868,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;

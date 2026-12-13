@@ -673,6 +673,8 @@ pub enum Section {
     Calendar,
     /// The projects folder's projects. Only while `projects_dir` is set.
     Projects,
+    /// The agents: the worker, the secretary and the saved ones, each with its tasks.
+    Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
@@ -685,6 +687,7 @@ impl Section {
     /// The flag the section is behind, if any.
     pub fn feature(self) -> Option<Feature> {
         match self {
+            Section::Agents => Some(Feature::Agents),
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
@@ -698,6 +701,7 @@ impl Section {
             Section::Repos => "repos",
             Section::Projects => "projects",
             Section::Tasks => "tasks",
+            Section::Agents => "agents",
             Section::Routines => "routines",
             Section::Skills => "skills",
             Section::Calendar => "calendar",
@@ -712,6 +716,7 @@ impl Section {
             Section::Repos => "Repos",
             Section::Projects => "Projects",
             Section::Tasks => "Tasks",
+            Section::Agents => "Agents",
             Section::Routines => "Routines",
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
@@ -3824,6 +3829,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
+            Action::ToggleSection { section: Section::Agents } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ChangesBase { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
@@ -5102,6 +5108,7 @@ pub mod goto;
 mod names;
 pub mod offers;
 pub mod overlay;
+pub mod personas;
 mod pick;
 pub mod pickers;
 mod place_box;
@@ -8563,7 +8570,7 @@ impl Model {
                         self.changes_open(row, effects);
                     }
                 }
-                Some(ListRow::RoutineFile(_)) | None => {}
+                Some(ListRow::RoutineFile(_) | ListRow::Agent(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -12924,6 +12931,7 @@ impl Model {
                 self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
+            Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }

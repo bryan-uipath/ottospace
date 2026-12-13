@@ -12,7 +12,7 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 
 ## Decisions
 
-Planned, not built, past the stack's first two steps: an alias model, and `secretary.md` picking
+Planned, not built, past the stack's steps 1, 2 and 4: an alias model, and `secretary.md` picking
 the summarizer's, translator's and a device's say router's model (`Model::secretary`, asked as each job starts).
 
 | Question | Decision | Why |
@@ -35,7 +35,8 @@ the summarizer's, translator's and a device's say router's model (`Model::secret
 3. `feat(agents): codex runs one-shot jobs`. Adds `RunnerSpec.one_shot`, only with a verified
    tool-free mode.
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag. Adds
-   `Model::agent_rows`: each persona, its tasks, and the secretary's jobs in flight.
+   `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
+   The secretary's jobs in flight are not shown yet.
 5. `feat(agents): worker persona`. `default_agent` may name any persona, `Task.persona` is added,
    and personas come first in the agent picker.
 6. `feat(agents): customize, reset, and + writes an agent through an agent`: `AgentNew` (as
