@@ -13,7 +13,7 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 ## Decisions
 
 Planned, not built, past the stack's first two steps: an alias model, and `secretary.md` picking
-the summarizer's and translator's model (`Model::secretary`, the effects' `by`).
+the summarizer's, translator's and a device's say router's model (`Model::secretary`, asked as each job starts).
 
 | Question | Decision | Why |
 |---|---|---|

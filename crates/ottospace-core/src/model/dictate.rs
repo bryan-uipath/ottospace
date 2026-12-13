@@ -100,14 +100,15 @@ impl Model {
                 if self.dictate_open(&Target::Terminal(pane)) {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
-                    if !ask {
-                        effects.push(Effect::Translate {
-                            pane,
-                            card: id,
-                            words: words.clone(),
-                            by: self.secretary(true),
-                        });
-                    }
+                    // A secretary that cannot translate: why, never a question or a call.
+                    let stage = match self.secretary(true) {
+                        Err(why) => Stage::Failed(why),
+                        Ok(_) if !ask => {
+                            effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                            stage
+                        }
+                        Ok(_) => stage,
+                    };
                     self.dictate_card = Some(Card { id, pane, words, stage });
                 }
             }
@@ -193,9 +194,12 @@ impl Model {
         let Some(card) = self.dictate_card.take() else { return };
         let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
+            (Stage::Ask, true) if let Err(why) = self.secretary(true) => {
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Failed(why) })
+            }
             (Stage::Ask, true) => {
                 effects.push(Effect::SaveTranslate { on: true });
-                effects.push(Effect::Translate { pane, card: id, words: words.clone(), by: self.secretary(true) });
+                effects.push(Effect::Translate { pane, card: id, words: words.clone() });
                 self.dictate_card = Some(Card { id, pane, words, stage: Stage::Translating });
             }
             (Stage::Ask, false) => {
@@ -391,6 +395,22 @@ mod tests {
     }
 
     #[test]
+    fn a_secretary_that_cannot_translate_says_why_and_asks_nothing() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let secretary = crate::agents::Saved::new("secretary".into(), Some("codex"), Some("gpt-6-luna"), "");
+        system(&mut m, Action::SetSavedAgents { saved: vec![secretary] });
+        for ask in [true, false] {
+            // No question (its yes would be kept), no call: the card says why; ↵ types as said.
+            assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), ask }), []);
+            let stage = m.dictate_card.as_ref().map(|card| card.stage.clone());
+            assert!(matches!(&stage, Some(Stage::Failed(why)) if why.contains("codex")), "{stage:?}");
+            let typed = m.update(Action::DictateCardKey { enter: true });
+            assert_eq!(typed, [Effect::DictateType { pane: 1, words: "show the log".into(), as_said: true }]);
+        }
+    }
+
+    #[test]
     fn the_card_asks_once_then_its_enter_inserts_a_command_and_a_red_one_on_a_second_enter() {
         let mut m = Model::default();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
@@ -400,12 +420,7 @@ mod tests {
         // Never asked: the question, nothing sent until yes.
         assert_eq!(system(&mut m, card(true)), []);
         assert_eq!(stage(&m), Some(Stage::Ask));
-        let translate = |card| Effect::Translate {
-            pane: 1,
-            card,
-            words: "show the log".into(),
-            by: Ok(crate::agents::OneShot { runner: crate::runner::RunnerId::Claude, model: "haiku".into() }),
-        };
+        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into() };
         assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate(0)]);
         // A client's answer is refused; the shell's is the card's.
         let answer = |card, command: &str, risk: &str| Action::DictateTranslated {

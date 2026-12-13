@@ -129,7 +129,6 @@ impl Workspace {
         pane: PaneId,
         card: u64,
         words: String,
-        by: Result<OneShot, String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -137,6 +136,7 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
+        let by = self.model.secretary(true);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {

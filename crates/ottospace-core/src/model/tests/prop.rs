@@ -6734,7 +6734,7 @@ impl Run {
                     ensure!(user, "{origin:?}'s {action:?} answered the card's question");
                 }
                 // A name is asked for only of a task whose title is too long and that has none.
-                Effect::NameTask { id, title, .. } => {
+                Effect::NameTask { id, title } => {
                     let task = m.tasks.get(*id);
                     let wants =
                         task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
@@ -6751,7 +6751,7 @@ impl Run {
                 }
                 // A brief likewise, with `task_summaries`, its input's links kept to judge its answer;
                 // a suggested reply asked for only with `suggested_reply`.
-                Effect::SummarizeTask { id, item, input, suggest, .. } => {
+                Effect::SummarizeTask { id, item, input, suggest } => {
                     let wants = m.needs_wanted().any(|(task, at, _)| (task, at) == (*id, *item));
                     let asked = m.needs_asked.contains(&(*id, *item));
                     let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);

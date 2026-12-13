@@ -757,8 +757,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file), its
   body the agent's instructions. One named `secretary` runs ottospace's own short jobs (task
   names, needs lines, briefs, dictation's commands) in place of `summarize.model` and
-  `dictation.translate_model`; only `runner: claude` (it runs with no tools), else those jobs say why
-  and run none; its body is not used there. `@bob` starts that runner and model, told those instructions:
+  `dictation.translate_model`; only `runner: claude` (it runs with no tools); another runner's runs
+  none of them (dictation's card says why); its body is not used there. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
   skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read

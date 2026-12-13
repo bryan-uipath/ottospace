@@ -4661,8 +4661,6 @@ pub enum Effect {
     NameTask {
         id: TaskId,
         title: String,
-        /// The secretary (`Model::secretary`), or why none runs.
-        by: Result<agents::OneShot, String>,
     },
     /// Ask the summarizer what task `id` needs, from its agent's reply keyed `item` (its last words,
     /// `reply`): `TaskNeeds` with the answer.
@@ -4670,7 +4668,6 @@ pub enum Effect {
         id: TaskId,
         item: u64,
         reply: String,
-        by: Result<agents::OneShot, String>,
     },
     /// Ask the summarizer for task `id`'s brief at its reply keyed `item` (`task_summaries`): `input`
     /// is ready to send, fenced (`Model::brief_input`). `TaskSummarized` with the answer.
@@ -4680,14 +4677,12 @@ pub enum Effect {
         item: u64,
         input: String,
         suggest: bool,
-        by: Result<agents::OneShot, String>,
     },
     /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
-        by: Result<agents::OneShot, String>,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
@@ -5354,6 +5349,7 @@ pub struct Model {
     brief_hosts: Vec<String>,
     /// The secretary's model where `secretary.md` names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
+    #[serde(skip)]
     legacy_models: (String, String),
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
@@ -5817,7 +5813,7 @@ impl Default for Model {
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
-            legacy_models: ("haiku".into(), "haiku".into()),
+            legacy_models: legacy_models(&crate::settings::Settings::default()),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -10206,7 +10202,8 @@ impl Model {
     }
 
     /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
-    /// summarizer's (names, needs lines, briefs).
+    /// summarizer's (names, needs lines, briefs, a device's say). Asked as each job starts, so a
+    /// queued one follows an edit.
     pub fn secretary(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
         agents::secretary(&self.saved_agents, if translate { dictation } else { summarize })

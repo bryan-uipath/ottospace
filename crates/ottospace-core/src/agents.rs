@@ -132,7 +132,7 @@ pub struct OneShot {
 /// Who runs a short job: `secretary.md` if there is one, else `legacy` (the job's own setting,
 /// `summarize.model`, `dictation.translate_model`). Only a runner that runs with no tools takes
 /// untrusted text: Claude (`--tools ""`). A file with no model: `legacy`'s.
-pub fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+pub(crate) fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     let Some(file) = find(SECRETARY, saved) else {
         return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
     };

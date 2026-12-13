@@ -60,43 +60,34 @@ impl Workspace {
         }
         type Done = Box<dyn FnOnce(Result<String, String>) -> Action>;
         let summarize_env = "OTTOSPACE_SUMMARIZE";
-        type Job = (String, fn(&str) -> Option<ottospace_agents::Argv>, &'static str, Done);
-        let (job, by): (Job, _) = match self.naming.remove(0) {
-            Effect::NameTask { id, title, by } => (
-                (
-                    ottospace_agents::summarize::input(&title),
-                    ottospace_agents::summarize::claude,
-                    summarize_env,
-                    Box::new(move |answer| Action::TaskNamed { id, answer }),
-                ),
-                by,
+        let (input, system, stand_in, done): (String, fn(&str) -> _, &str, Done) = match self.naming.remove(0) {
+            Effect::NameTask { id, title } => (
+                ottospace_agents::summarize::input(&title),
+                ottospace_agents::summarize::claude,
+                summarize_env,
+                Box::new(move |answer| Action::TaskNamed { id, answer }),
             ),
-            Effect::SummarizeNeeds { id, item, reply, by } => (
-                (
-                    ottospace_agents::summarize::reply_input(&reply),
-                    ottospace_agents::summarize::needs,
-                    summarize_env,
-                    Box::new(move |answer| Action::TaskNeeds { id, item, answer }),
-                ),
-                by,
+            Effect::SummarizeNeeds { id, item, reply } => (
+                ottospace_agents::summarize::reply_input(&reply),
+                ottospace_agents::summarize::needs,
+                summarize_env,
+                Box::new(move |answer| Action::TaskNeeds { id, item, answer }),
             ),
             // The flag as it is now: turned off while queued, not asked.
-            Effect::SummarizeTask { id, item, input, suggest, by } => (
-                (
-                    input,
-                    if suggest && self.on(Feature::SuggestedReply) {
-                        ottospace_agents::summarize::brief_suggesting
-                    } else {
-                        ottospace_agents::summarize::brief
-                    },
-                    "OTTOSPACE_TASK_SUMMARY",
-                    Box::new(move |answer| Action::TaskSummarized { id, item, answer }),
-                ),
-                by,
+            Effect::SummarizeTask { id, item, input, suggest } => (
+                input,
+                if suggest && self.on(Feature::SuggestedReply) {
+                    ottospace_agents::summarize::brief_suggesting
+                } else {
+                    ottospace_agents::summarize::brief
+                },
+                "OTTOSPACE_TASK_SUMMARY",
+                Box::new(move |answer| Action::TaskSummarized { id, item, answer }),
             ),
             _ => return self.name_next(window, cx),
         };
-        let (input, system, stand_in, done) = job;
+        // Asked as it starts, not when queued: an edit of `secretary.md` meanwhile holds.
+        let by = self.model.secretary(false);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { summarize(&input, system, stand_in, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
