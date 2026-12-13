@@ -1207,6 +1207,8 @@
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   // The push waiting for its frame to say it drew; each group's open, as drawn.
   let drew = null;
+  // The rows' order last placed (`window.chat`).
+  let placed = "";
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
@@ -1214,7 +1216,7 @@
     const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1248,16 +1250,31 @@
     if (droppedEl && !patch.dropped) { droppedEl.remove(); droppedEl = null; }
     if (patch.dropped) {
       droppedEl = droppedEl || el("div", "dropped");
-      droppedEl.textContent = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+      const said = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+      if (droppedEl.textContent !== said) droppedEl.textContent = said;
     }
-    let at = 0;
-    const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
-    if (patch.dropped && droppedEl) place(droppedEl);
-    for (const id of order) place(rows.get(id).el);
-    if (workingEl) workingEl.remove();
+    // The rows' places, only when their order changed: a key's push (the composer alone) leaves them.
+    const placing = order.join() + "|" + !!patch.dropped;
+    if (placing !== placed) {
+      let at = 0;
+      const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
+      if (patch.dropped && droppedEl) place(droppedEl);
+      for (const id of order) place(rows.get(id).el);
+      placed = placing;
+    }
+    // The working line kept while its words are (its shimmer runs on), its clock from this push.
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.tokens === working.tokens;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
-    workingEl = working ? think(working) : null;
-    if (workingEl) { stream.appendChild(workingEl); tick(); }
+    if (!same) {
+      if (workingEl) workingEl.remove();
+      workingEl = working ? think(working) : null;
+      if (workingEl) stream.appendChild(workingEl);
+    } else {
+      // Its glyph as `still` says now: a turn waiting on the user draws ●.
+      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      if (g.textContent !== now) g.textContent = now;
+    }
+    if (workingEl) tick();
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
