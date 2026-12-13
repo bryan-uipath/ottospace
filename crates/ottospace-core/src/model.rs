@@ -13520,6 +13520,12 @@ impl Model {
         crate::prs::merged(self.checkout_branch(path)?)
     }
 
+    /// Every pull request of the branch checked out at `path`, as its merged mark's hover lists
+    /// them (`prs::history`). Titles are other people's text: never in the state.
+    pub fn checkout_history(&self, path: &str) -> Vec<String> {
+        self.checkout_branch(path).map(crate::prs::history).unwrap_or_default()
+    }
+
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
     /// listed now.
     pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {

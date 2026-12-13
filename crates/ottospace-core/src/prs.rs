@@ -362,6 +362,26 @@ pub fn nothing_to_merge(branch: &Branch) -> bool {
     !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
 }
 
+/// The merged mark's hover: each of the branch's own pull requests, newest first, titles cleaned
+/// and cut short. e.g. `#120 merged, at this commit · Fix the old scroll`, `#97 closed · First try`.
+pub(crate) fn history(branch: &Branch) -> Vec<String> {
+    let mut ours: Vec<&Pr> = branch.prs.iter().flatten().filter(|pr| ours(pr, branch)).collect();
+    ours.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    let line = |pr: &&Pr| {
+        let state = match pr.state.as_deref() {
+            Some("MERGED") => "merged",
+            Some("OPEN") => "open",
+            Some("CLOSED") => "closed",
+            _ => "state unknown",
+        };
+        let here = if at_head(pr, branch) { ", at this commit" } else { "" };
+        let title = shown(pr.title.as_deref().unwrap_or(""), 80);
+        let title = if title.is_empty() { String::new() } else { format!(" · {title}") };
+        format!("#{} {state}{here}{title}", pr.number)
+    };
+    ours.iter().map(line).collect()
+}
+
 /// Whether `pr`'s head is the checkout's commit.
 fn at_head(pr: &Pr, branch: &Branch) -> bool {
     branch.oid.is_some() && pr.head_ref_oid == branch.oid
@@ -651,6 +671,25 @@ mod tests {
             Some(1),
             "at its commit"
         );
+    }
+
+    #[test]
+    fn the_merged_marks_hover_lists_the_branchs_own_pull_requests_newest_first() {
+        let with = |pr: Pr, state: &str, title: &str| Pr { state: Some(state.into()), title: Some(title.into()), ..pr };
+        let branch = Branch {
+            path: "/code/app".into(),
+            name: "fix".into(),
+            slug: Some("org/app".into()),
+            oid: Some("aaa".into()),
+            prs: Some(vec![
+                with(from(97, "org", false, "x"), "CLOSED", "First\ntry"),
+                with(from(120, "org", false, "aaa"), "MERGED", "Fix the old scroll"),
+                with(from(130, "mallory", true, "y"), "OPEN", "a fork's"),
+            ]),
+            ..Branch::default()
+        };
+        assert_eq!(history(&branch), ["#120 merged, at this commit · Fix the old scroll", "#97 closed · First try"]);
+        assert!(history(&Branch::default()).is_empty(), "unread");
     }
 
     #[test]

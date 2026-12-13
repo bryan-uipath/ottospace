@@ -8671,11 +8671,11 @@ impl Workspace {
     }
 
     /// A worktree's merged pull request (`checkout_merged`): the merge icon and `#N` in violet; a
-    /// click opens it. e.g. a kept worktree whose #721 merged.
+    /// click opens it, its hover lists all of the branch's. e.g. a kept worktree whose #721 merged.
     fn merged_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         let number = format!("#{}", self.model.checkout_merged(path)?.number);
         let width = 7. * number.len() as f32 + 16.;
-        let tip = format!("{number} merged");
+        let tip = self.model.checkout_history(path).join("\n");
         let path = path.to_string();
         let marker = div()
             .id(ElementId::Name(format!("repo-pr:{path}").into()))
