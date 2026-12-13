@@ -2400,6 +2400,8 @@ function confirm(value: unknown, at: string): Confirm {
     close: orNull(num)(o.close, `${at}.close`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
+    // An older app has none.
+    delete_all: o.delete_all === undefined ? [] : list(str)(o.delete_all, `${at}.delete_all`),
     // An older app has neither field.
     discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
     done: o.done === undefined ? null : orNull(num)(o.done, `${at}.done`),

@@ -987,6 +987,8 @@ actions!(ottospace, [QuickNote]);
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
 actions!(ottospace, [AddToRepos]);
+// Every worktree ready to delete, asked once (`Action::WorktreesDelete`).
+actions!(ottospace, [DeleteDoneWorktrees]);
 // The next start is empty: the layout is not kept this run.
 actions!(ottospace, [StartFresh]);
 // What the capture key does, from the menu.
@@ -2445,7 +2447,7 @@ impl Workspace {
         // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
         let checkout =
             matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
-        if checkout || matches!(action, Action::WorktreeDelete { .. }) {
+        if checkout || matches!(action, Action::WorktreeDelete { .. } | Action::WorktreesDelete) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a
@@ -7568,6 +7570,7 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
             .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
+            .children((section == Section::Repos).then(|| self.repos_clean_button(cx)).flatten())
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
@@ -7577,6 +7580,35 @@ impl Workspace {
             }))
             .child(self.sidebar_pin_button(cx));
         header.id("bar-head")
+    }
+
+    /// Repos' header, while any worktree is ready to delete (`done_worktrees`): `3 done`, which
+    /// asks to delete them all (Delete Done Worktrees…). None: nothing drawn.
+    fn repos_clean_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let n = self.model.done_worktrees().len();
+        let tip = format!(
+            "Delete the {n} done worktree{}…: merged at their commit, or their task done",
+            if n == 1 { "" } else { "s" }
+        );
+        let button = div()
+            .id("bar-clean")
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(px(theme::CONTROL))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
+            .child(svg().path("icons/trash.svg").size(px(theme::ICON_SM)).flex_none().text_color(rgb(theme::MUTED)))
+            .child(format!("{n} done"))
+            .child(self.controls.mark("bar:clean"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(
+                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::WorktreesDelete, this.input, window, cx))),
+            );
+        (n > 0).then_some(button)
     }
 
     /// The header's +: a new task in Tasks, a repository to list in Repos.
@@ -10972,6 +11004,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &MarkPane, window, cx| this.toggle_mark(MarkOf::Pane(None), window, cx)))
             .on_action(cx.listener(|this, _: &MarkTab, window, cx| this.toggle_mark(MarkOf::Tab(None), window, cx)))
             .on_action(cx.listener(|this, _: &AddToRepos, window, cx| this.add_focused_folder(window, cx)))
+            .on_action(cx.listener(|this, _: &DeleteDoneWorktrees, window, cx| {
+                drop(this.dispatch(Action::WorktreesDelete, this.input, window, cx))
+            }))
             .on_action(cx.listener(|this, _: &StartFresh, window, cx| {
                 drop(this.dispatch(Action::StartFresh, this.input, window, cx))
             }))

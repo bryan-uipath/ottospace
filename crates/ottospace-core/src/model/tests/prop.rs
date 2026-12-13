@@ -2442,6 +2442,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
+    |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },

@@ -243,6 +243,8 @@ pub struct Confirm {
     pub edited: Option<PaneId>,
     /// Not the quit question: "Delete the worktree of <branch>?" for the linked one at this path.
     pub delete: Option<String>,
+    /// Not the quit question: "Delete N done worktrees?" for these linked ones (`done_worktrees`).
+    pub delete_all: Vec<String>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -295,6 +297,7 @@ impl Confirm {
             _ if self.close.is_some() => ("Cancel", "Close workspace"),
             _ if self.done.is_some() => ("Cancel", "Done, close workspace"),
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
+            _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ => ("Cancel", "Quit"),
         };
@@ -325,6 +328,9 @@ impl Confirm {
         if self.delete.is_some() {
             return "Delete this worktree?".into();
         }
+        if let n @ 1.. = self.delete_all.len() {
+            return if n == 1 { "Delete 1 done worktree?".into() } else { format!("Delete {n} done worktrees?") };
+        }
         if self.discard.is_some() {
             return "Remove this worktree?".into();
         }
@@ -333,7 +339,7 @@ impl Confirm {
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
     pub fn destroys(&self) -> bool {
-        self.delete.is_some() || self.discard.is_some()
+        self.delete.is_some() || !self.delete_all.is_empty() || self.discard.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -2519,6 +2525,9 @@ pub enum Action {
     WorktreeDelete {
         path: String,
     },
+    /// Delete Done Worktrees… (the palette, the Repos header): "Delete N done worktrees?" first,
+    /// for every one `worktree_done` marks. The user's alone.
+    WorktreesDelete,
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -3401,6 +3410,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
@@ -4096,6 +4106,7 @@ impl Action {
             | Action::CloneDone { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
+            | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
@@ -5473,6 +5484,9 @@ pub struct Model {
     /// The user's worktree deletes git is at: path, repository, branch.
     #[serde(skip)]
     pub(crate) deleting: Vec<worktrees::Deleting>,
+    /// Delete Done Worktrees…'s results while git is at them (`worktrees::Swept`).
+    #[serde(skip)]
+    pub(crate) swept: Option<worktrees::Swept>,
     /// The clone dialog, while open. Never in the state: what is typed may name a private repository.
     #[serde(skip)]
     pub clone: Option<crate::clone::Dialog>,
@@ -5872,6 +5886,7 @@ impl Default for Model {
             workbooks: Workbooks::default(),
             row_menu: None,
             deleting: Vec::new(),
+            swept: None,
             clone: None,
             cloning: None,
             clone_asks: 0,
@@ -6560,7 +6575,7 @@ impl Model {
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             // A removed directory cannot be brought back: only the user asks, and answers.
-            Action::WorktreeDelete { .. } => Some(repos::DELETE_USERS),
+            Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(repos::DELETE_USERS),
             Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(Confirm::destroys) => {
                 Some(repos::DELETE_USERS)
@@ -7514,6 +7529,9 @@ impl Model {
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
+        // "Delete N done worktrees?" keeps those still done; it goes with the last.
+        let all: Vec<String> =
+            self.confirm.iter().flat_map(|c| &c.delete_all).filter(|p| self.worktree_done(p)).cloned().collect();
         let discard = self.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let panes = &self.panes;
@@ -7528,6 +7546,10 @@ impl Model {
                 None if let Some(path) = &confirm.unlist => self.repos.iter().any(|r| r.path == *path),
                 // "Delete this worktree?" goes once it is not listed, or something works in it.
                 None if confirm.delete.is_some() => deletable,
+                None if !confirm.delete_all.is_empty() => {
+                    confirm.delete_all = all;
+                    !confirm.delete_all.is_empty()
+                }
                 // "Remove this worktree?" goes once its task is not done, or the worktree went.
                 None if confirm.discard.is_some() => discardable,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
@@ -7643,6 +7665,7 @@ impl Model {
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
+            Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
@@ -9091,6 +9114,11 @@ impl Model {
             {
                 self.confirm = None;
                 self.worktree_delete(path, effects);
+            }
+            // Yes to "Delete N done worktrees?".
+            Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
+                let paths = self.confirm.take().map(|c| c.delete_all).unwrap_or_default();
+                self.worktrees_delete(paths, effects);
             }
             // Yes to "Unlist this repository?".
             Action::QuitConfirm
@@ -14510,6 +14538,7 @@ mod tests {
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
+        Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::LocalDay { .. },
         Action::TalkToggle,
@@ -15031,6 +15060,7 @@ mod tests {
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
+            Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
             Action::TalkToggle,
@@ -15974,7 +16004,7 @@ mod tests {
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
-                    Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
@@ -23553,6 +23583,135 @@ mod tests {
         assert_eq!(m.update(open), [Effect::OpenPr { url: "https://github.com/o/app/pull/9".into() }]);
     }
 
+    /// `/code/app` with three linked worktrees: `a` and `b` merged at their commits, `c` the same
+    /// but locked (by another tool); the pull requests read.
+    fn merged_three() -> Model {
+        let mut m = Model::default();
+        let tree = |n: &str, locked: bool| repos::Worktree {
+            name: format!("app-{n}"),
+            path: format!("/code/app-{n}"),
+            branch: Some(n.into()),
+            locked,
+        };
+        let trees = vec![tree("a", false), tree("b", false), tree("c", true)];
+        m.update(Action::SetRepos {
+            repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: trees }],
+        });
+        let branch = |n: &str, state: &str, oid: &str| crate::prs::Branch {
+            path: format!("/code/app-{n}"),
+            name: n.into(),
+            slug: Some("o/app".into()),
+            oid: Some("head".into()),
+            prs: Some(vec![crate::prs::Pr {
+                number: 1,
+                state: Some(state.into()),
+                head_ref_name: Some(n.into()),
+                head_ref_oid: Some(oid.into()),
+                head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+                head_repository: Some(crate::prs::Named { name: "app".into() }),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let branches =
+            vec![branch("a", "MERGED", "head"), branch("b", "MERGED", "head"), branch("c", "MERGED", "head")];
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches }.sent_by(Origin::System));
+        m
+    }
+
+    #[test]
+    fn a_worktree_whose_pull_request_merged_at_its_commit_is_done_whoever_made_it() {
+        let mut m = merged_three();
+        // Merged at its commit, nothing in it: done. Locked by another tool: never.
+        assert_eq!(m.done_worktrees(), ["/code/app-a", "/code/app-b"]);
+        // A commit since the merge, or one still open: not done.
+        let later = |m: &mut Model, state: &str, oid: &str| {
+            let branch = crate::prs::Branch {
+                path: "/code/app-a".into(),
+                name: "a".into(),
+                slug: Some("o/app".into()),
+                oid: Some("head".into()),
+                prs: Some(vec![crate::prs::Pr {
+                    number: 2,
+                    state: Some(state.into()),
+                    head_ref_name: Some("a".into()),
+                    head_ref_oid: Some(oid.into()),
+                    head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+                    head_repository: Some(crate::prs::Named { name: "app".into() }),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            m.update(
+                Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![branch] }
+                    .sent_by(Origin::System),
+            );
+        };
+        later(&mut m, "MERGED", "older");
+        assert!(!m.worktree_done("/code/app-a"), "a local commit after the merge");
+        later(&mut m, "OPEN", "head");
+        assert!(!m.worktree_done("/code/app-a"), "one open");
+        // An older open one only the repository's open list knows: not done.
+        let mut m = merged_three();
+        let (_, _, branches) = m.prs[0].clone();
+        let open = crate::prs::Pr {
+            number: 2,
+            state: Some("OPEN".into()),
+            head_ref_oid: Some("old".into()),
+            ..branches[0].prs.clone().unwrap_or_default()[0].clone()
+        };
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![open], branches }.sent_by(Origin::System));
+        assert_eq!(m.done_worktrees(), ["/code/app-b"]);
+        // A task working there: not done.
+        let mut m = merged_three();
+        m.update(Action::TaskFromLine { line: "zoom >app-a".into(), known: Default::default(), open: false });
+        m.update(Action::TaskSetState { id: 1, state: State::Running });
+        assert_eq!(m.done_worktrees(), ["/code/app-b"]);
+    }
+
+    #[test]
+    fn delete_done_worktrees_asks_once_deletes_each_without_force_and_tells_once() {
+        let mut m = merged_three();
+        let ask = Action::WorktreesDelete;
+        assert_eq!(m.refusal(&ask, Origin::Socket), Some(repos::DELETE_USERS));
+        m.update(ask);
+        let confirm = m.confirm.clone().unwrap_or_default();
+        assert_eq!(
+            (confirm.delete_all.clone(), confirm.title(), confirm.destroys(), confirm.quits()),
+            (vec!["/code/app-a".to_string(), "/code/app-b".into()], "Delete 2 done worktrees?".into(), true, false)
+        );
+        assert_eq!(confirm.answers().map(|a| a.label), ["Keep them", "Delete worktrees"]);
+        // Yes: git removes each, no `--force`; their branches stay.
+        let remove = |n: &str| Effect::RemoveWorktree {
+            task: None,
+            repo: "/code/app".into(),
+            path: format!("/code/app-{n}"),
+            force: None,
+        };
+        assert_eq!(m.update(Action::QuitConfirm), [remove("a"), remove("b")]);
+        assert!(m.confirm.is_none());
+        // One toast once git is done with both; a kept one is named with git's reason.
+        let removed = |n: &str, kept: Option<&str>| {
+            Action::WorktreeRemoved {
+                task: None,
+                path: format!("/code/app-{n}"),
+                kept: kept.map(String::from),
+                changes: 0,
+            }
+            .sent_by(Origin::System)
+        };
+        assert_eq!(m.update(removed("a", None)), [Effect::ReadRepos]);
+        let why = "Kept the worktree: 2 uncommitted changes";
+        assert_eq!(
+            m.update(removed("b", Some(why))),
+            [Effect::Told { text: format!("Deleted 1 worktree, kept 1 · b: {why}") }]
+        );
+        // None done: says so, no question.
+        let mut none = Model::default();
+        assert_eq!(none.update(Action::WorktreesDelete), [Effect::Notice { text: repos::NONE_DONE.into() }]);
+        assert!(none.confirm.is_none());
+    }
+
     #[test]
     fn a_task_rows_pull_request_takes_the_place_of_its_age() {
         let mut m = Model::default();
@@ -24978,7 +25137,7 @@ mod tests {
                     Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
                     Action::ComposePen => Some(capture::USERS_ALONE),
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
-                    Action::WorktreeDelete { .. } => Some(crate::repos::DELETE_USERS),
+                    Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
