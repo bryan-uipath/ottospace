@@ -591,7 +591,9 @@ impl Model {
             Some(_) => owners.all(finished) && branch.is_some_and(crate::prs::nothing_to_merge),
             None => branch.is_some_and(crate::prs::merged_at_head),
         };
+        // The repository's open list knows one of its: not done (its own read keeps only 30).
         ready
+            && self.checkout_pr(path).is_none()
             && !session
             && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
             && self.deletable(path)
@@ -633,17 +635,18 @@ impl Model {
         self.confirm = Some(super::Confirm { delete_all: paths, ..super::Confirm::default() });
     }
 
-    /// Yes to "Delete N done worktrees?": each still deletable, as Delete worktree…'s yes; one toast.
+    /// Yes to "Delete N done worktrees?": each still done, as Delete worktree…'s yes; one toast.
     pub(crate) fn worktrees_delete(&mut self, paths: Vec<String>, effects: &mut Vec<Effect>) {
         for path in paths {
-            if self.worktree_delete(path, effects) {
+            if self.worktree_done(&path) && self.worktree_delete(path, effects) {
                 if let Some(d) = self.deleting.last_mut() {
                     d.swept = true;
                 }
             }
         }
+        // A batch still on its way: this one's join its toast.
         if self.deleting.iter().any(|d| d.swept) {
-            self.swept = Some(Swept::default());
+            self.swept.get_or_insert_default();
         }
     }
 
@@ -703,23 +706,22 @@ impl Model {
         self.swept_told(effects);
     }
 
-    /// Once git is done with all of Delete Done Worktrees…'s: one toast. e.g. "Deleted 5 worktrees ·
-    /// their branches are kept", and a notice for those kept: "Kept 1: fix/x: <git's reason>".
+    /// Once git is done with all of Delete Done Worktrees…'s: one toast (a notice from git's
+    /// reply would be no one's). e.g. "Deleted 5 worktrees · their branches are kept",
+    /// "Deleted 1 worktree, kept 1 · fix/x: <git's reason>".
     fn swept_told(&mut self, effects: &mut Vec<Effect>) {
         if self.deleting.iter().any(|d| d.swept) {
             return;
         }
         let Some(Swept { gone, kept, why }) = self.swept.take() else { return };
-        if gone > 0 {
-            let what = if gone == 1 {
-                "1 worktree · its branch is kept".into()
-            } else {
-                format!("{gone} worktrees · their branches are kept")
-            };
-            effects.push(Effect::Told { text: format!("Deleted {what}") });
-        }
-        if let Some(why) = why {
-            effects.push(Effect::Notice { text: format!("Kept {}: {} · {why}", kept.len(), kept.join(", ")) });
-        }
+        let text = match (gone, why) {
+            (1, None) => "Deleted 1 worktree · its branch is kept".into(),
+            (_, None) => format!("Deleted {gone} worktrees · their branches are kept"),
+            (_, Some(why)) => {
+                let s = if gone == 1 { "" } else { "s" };
+                format!("Deleted {gone} worktree{s}, kept {} · {}: {why}", kept.len(), kept.join(", "))
+            }
+        };
+        effects.push(Effect::Told { text });
     }
 }

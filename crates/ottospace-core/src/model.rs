@@ -7522,9 +7522,9 @@ impl Model {
         // The quit question's agents and drafts, as they are now.
         let rows = self.confirm.as_ref().is_some_and(Confirm::quits).then(|| (self.quit_agents(), self.unsent()));
         let deletable = self.confirm.as_ref().and_then(|c| c.delete.as_deref()).is_some_and(|p| self.deletable(p));
-        // "Delete N done worktrees?" keeps those still deletable; it goes with the last.
+        // "Delete N done worktrees?" keeps those still done; it goes with the last.
         let all: Vec<String> =
-            self.confirm.iter().flat_map(|c| &c.delete_all).filter(|p| self.deletable(p)).cloned().collect();
+            self.confirm.iter().flat_map(|c| &c.delete_all).filter(|p| self.worktree_done(p)).cloned().collect();
         let discard = self.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let panes = &self.panes;
@@ -23641,6 +23641,17 @@ mod tests {
         assert!(!m.worktree_done("/code/app-a"), "a local commit after the merge");
         later(&mut m, "OPEN", "head");
         assert!(!m.worktree_done("/code/app-a"), "one open");
+        // An older open one only the repository's open list knows: not done.
+        let mut m = merged_three();
+        let (_, _, branches) = m.prs[0].clone();
+        let open = crate::prs::Pr {
+            number: 2,
+            state: Some("OPEN".into()),
+            head_ref_oid: Some("old".into()),
+            ..branches[0].prs.clone().unwrap_or_default()[0].clone()
+        };
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![open], branches }.sent_by(Origin::System));
+        assert_eq!(m.done_worktrees(), ["/code/app-b"]);
         // A task working there: not done.
         let mut m = merged_three();
         m.update(Action::TaskFromLine { line: "zoom >app-a".into(), known: Default::default(), open: false });
@@ -23683,10 +23694,7 @@ mod tests {
         let why = "Kept the worktree: 2 uncommitted changes";
         assert_eq!(
             m.update(removed("b", Some(why))),
-            [
-                Effect::Told { text: "Deleted 1 worktree · its branch is kept".into() },
-                Effect::Notice { text: format!("Kept 1: b · {why}") },
-            ]
+            [Effect::Told { text: format!("Deleted 1 worktree, kept 1 · b: {why}") }]
         );
         // None done: says so, no question.
         let mut none = Model::default();

@@ -2178,9 +2178,10 @@ fn done_worktrees_are_deleted_together_after_one_question() {
     assert_eq!(confirm["delete_all"], json!(paths), "{confirm}");
     // ⌘↵: the clean one goes, the dirty one stays and git's reason is said; both branches stay.
     otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
-    let said = |o: &Otto| Some(o.drawn()).filter(|s| s["notice"].as_str().is_some_and(|n| n.starts_with("Kept 1")));
+    let said =
+        |o: &Otto| Some(o.drawn()).filter(|s| top_card(s)["text"].as_str().is_some_and(|n| n.starts_with("Deleted")));
     let state = otto.wait_for("one toast for both", said);
-    assert_eq!(state["notice"], "Kept 1: dirty · Kept the worktree: 1 uncommitted change");
+    assert_eq!(top_card(&state)["text"], "Deleted 1 worktree, kept 1 · dirty: Kept the worktree: 1 uncommitted change");
     assert!(!tree("clean").exists() && tree("dirty").join("notes.md").exists() && tree("locked").exists());
     for branch in ["clean", "dirty"] {
         let mut verify = Command::new("git");

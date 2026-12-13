@@ -400,8 +400,7 @@ pub(crate) fn merged(branch: &Branch) -> Option<&Pr> {
 /// Whether a linked worktree's own pull request merged at its commit, and none of its is open.
 /// e.g. #721 merged at HEAD → true; merged, then a local commit → false; never had one → false.
 pub(crate) fn merged_at_head(branch: &Branch) -> bool {
-    let ours = || branch.prs.iter().flatten().filter(|pr| ours(pr, branch));
-    !ours().any(Pr::open) && ours().any(|pr| pr.merged() && at_head(pr, branch))
+    merged(branch).is_some_and(|pr| at_head(pr, branch))
 }
 
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
