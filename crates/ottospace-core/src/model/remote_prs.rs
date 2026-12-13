@@ -109,7 +109,8 @@ impl Model {
         let shown = |text: &Option<String>| text.as_deref().map(|t| prs::shown(t, TITLE));
         PrRow {
             number: pr.number,
-            title: shown(&pr.title),
+            // A shut one's title is the Repos hover's alone (`prs::history`): a device gets none.
+            title: (state == PrState::Open).then(|| shown(&pr.title)).flatten(),
             state,
             draft: pr.is_draft,
             branch: shown(&pr.head_ref_name),
@@ -201,7 +202,7 @@ mod tests {
         };
         let state = |pr: Pr, s: &str| Pr { state: Some(s.into()), ..pr };
         let old = vec![
-            state(pr(3, "old", "o"), "MERGED"),
+            state(Pr { title: Some("Internal migration".into()), ..pr(3, "old", "o") }, "MERGED"),
             state(pr(5, "old", "o"), "CLOSED"),
             state(pr(6, "old", "mallory"), "MERGED"),
         ];
@@ -243,6 +244,7 @@ mod tests {
             (&json["prs"][0]["state"], &json["prs"][0]["checks"]),
             (&serde_json::json!("open"), &serde_json::json!("failing"))
         );
+        assert_eq!(app.prs[3].title, None, "a merged one's title stays on this Mac");
         assert!(!m.remote_prs()[1].read);
     }
 
