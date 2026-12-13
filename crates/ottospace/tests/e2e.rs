@@ -27222,13 +27222,25 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     use std::os::unix::fs::PermissionsExt;
     let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // The summarizer's stand-in: keeps each title it was given, answers one made-up name.
-    let given = dir.join("given");
+    // The summarizer's stand-in: keeps each title it was given and its model, answers one made-up name.
+    let (given, model) = (dir.join("given"), dir.join("model"));
     let summarize = dir.join("summarize");
-    let body = format!("#!/bin/sh\ncat >> '{}'\necho '\"Snooze loses focus.\"'\n", given.display());
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_SECRETARY_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
+        given.display(),
+        model.display()
+    );
     std::fs::write(&summarize, body).unwrap();
     std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "task_names"), ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap())];
+    // The secretary's file picks its model over `summarize.model`.
+    let home = user_folder("task-names", r#"{"summarize": {"model": "haiku"}}"#);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    let env = [
+        ("OTTOSPACE_FEATURES", "task_names"),
+        ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+    ];
     let otto = Otto::launch_with("task-names", &env);
     let long = "hi, can you help me investigate why the made-up snooze button loses focus";
     otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
@@ -27241,6 +27253,9 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     // One call, for the long title alone, fenced.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent, format!("<title>{long}</title>\n"));
+    assert_eq!(std::fs::read_to_string(&model).unwrap(), "sonnet");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

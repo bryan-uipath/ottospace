@@ -4,7 +4,6 @@
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
 
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Instant;
 
@@ -14,8 +13,9 @@ use ottospace_core::{Action, Origin};
 use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
+use crate::Workspace;
 use crate::dictate_card::{answer, no_tools_answer};
-use crate::{Workspace, config};
+use ottospace_core::agents::OneShot;
 
 /// A router runs: another `say` is refused at once, never queued.
 static ROUTING: AtomicBool = AtomicBool::new(false);
@@ -29,15 +29,15 @@ impl Drop for Routing {
     }
 }
 
-/// The router's raw answer to `input`. Waits: off the main thread.
-fn route(input: &str) -> Result<String, String> {
+/// The router's raw answer to `input`, from the secretary `by`. Waits: off the main thread.
+fn route(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
+    let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
-        return answer(Command::new(stand_in), input);
+        return answer(crate::task_names::stand_in_for(stand_in, &by), input);
     }
-    let settings = config::live().summarize.clone().unwrap_or_default();
-    let argv = ottospace_agents::translate::no_tools(settings.model(), ottospace_agents::say::SYSTEM)
-        .ok_or("summarize.model is no model")?;
+    let argv = ottospace_agents::translate::no_tools(&by.model, ottospace_agents::say::SYSTEM)
+        .ok_or("the secretary's model is no model")?;
     no_tools_answer(argv, input, "ottospace-say")
 }
 
@@ -73,6 +73,7 @@ impl Workspace {
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
+        let by = self.model.secretary(false);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
                 .background_executor()
@@ -81,7 +82,7 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    route(&input)
+                    route(&input, by)
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, _| {

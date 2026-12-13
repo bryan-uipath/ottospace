@@ -119,6 +119,33 @@ impl Saved {
     }
 }
 
+/// The persona that runs ottospace's own short jobs (names, needs lines, briefs, dictation).
+pub const SECRETARY: &str = "secretary";
+
+/// A one-shot job's agent: its runner and model, as the CLI takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OneShot {
+    pub runner: RunnerId,
+    pub model: String,
+}
+
+/// Who runs a short job: `secretary.md` if there is one, else `legacy` (the job's own setting,
+/// `summarize.model`, `dictation.translate_model`). Only a runner that runs with no tools takes
+/// untrusted text: Claude (`--tools ""`). A file with no model: `legacy`'s.
+pub(crate) fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+    let Some(file) = find(SECRETARY, saved) else {
+        return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
+    };
+    match file.runner {
+        Some(RunnerId::Claude) => {
+            let model = file.model.clone().unwrap_or_else(|| legacy.to_string());
+            Ok(OneShot { runner: RunnerId::Claude, model })
+        }
+        Some(runner) => Err(format!("secretary.md: {} cannot run with no tools yet; only claude can", runner.name())),
+        None => Err("secretary.md names no runner".into()),
+    }
+}
+
 /// `model:`'s first candidate's model for `runner`, if a name and no runner's: `claude/opus@high` →
 /// `opus`. Another runner's (`codex/gpt-6-astra`) or no runner's (`/haiku`) prefix: `None`.
 fn alias(runner: RunnerId, model: &str) -> Option<String> {
@@ -1036,6 +1063,21 @@ mod tests {
                 assert!(pair.len() == 2 && value, "{tag:?}: {args:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_secretary_is_its_file_else_the_jobs_setting_and_only_a_runner_with_no_tools() {
+        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
+        assert_eq!(secretary(&[], "haiku"), one("haiku"));
+        let file = |runner, model| [Saved::new("Secretary".into(), runner, model, "")];
+        assert_eq!(secretary(&file(Some("claude"), Some("sonnet")), "haiku"), one("sonnet"));
+        assert_eq!(secretary(&file(None, Some("claude-sonnet-5-5")), "haiku"), one("claude-sonnet-5-5"));
+        // No model: the job's own.
+        assert_eq!(secretary(&file(Some("claude"), None), "haiku"), one("haiku"));
+        // Codex can read files: refused, never a quiet fallback.
+        let codex = secretary(&file(Some("codex"), Some("gpt-6-luna")), "haiku");
+        assert!(codex.is_err_and(|why| why.contains("codex")));
+        assert!(secretary(&file(None, None), "haiku").is_err());
     }
 
     #[test]

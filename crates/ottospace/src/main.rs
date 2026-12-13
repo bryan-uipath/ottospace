@@ -2066,6 +2066,8 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
+        // Before the first tick: a job asked at start must follow `secretary.md`.
+        model.update(Action::SetSavedAgents { saved: tags::saved_agents() }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let mut this = Self {
             model,
