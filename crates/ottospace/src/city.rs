@@ -604,7 +604,16 @@ impl std::hash::Hash for Changes {
     }
 }
 
+/// The plan of a place whose folder is not read yet: no files, its grid alone, which its city
+/// then rises from (`Key::grid`).
+static EMPTY: std::sync::LazyLock<Arc<Atlas>> = std::sync::LazyLock::new(Arc::default);
+
 impl Key {
+    /// A picture of the grid alone, its folder not read yet.
+    fn grid(&self) -> bool {
+        self.plan == Arc::as_ptr(&EMPTY) as usize
+    }
+
     fn view(&self) -> View {
         let [yaw, pitch, zoom, x, z, lift] = self.view.map(f32::from_bits);
         View { yaw, pitch, zoom, pan: [x, z], lift }
@@ -1323,7 +1332,11 @@ fn make(
             (layout, tints, changed, None, None)
         }
     };
-    let mut scene = layout.scene(&key.view());
+    // A frame of its rise: its camera eased from the grid's it rises from (`Layout::rising`).
+    let mut scene = match key.rise {
+        1000 => layout.scene(&key.view()),
+        rise => layout.rising(&key.view(), f32::from(rise) / 1000.),
+    };
     // The changes layer (`review`): each changed building's kind, by block, once a layout.
     scene.changes = changed;
     // Its boxes' colours and delays, once a layout: a camera move only places them.
@@ -1527,7 +1540,9 @@ impl Drawn {
     /// buildings are, in window points.
     fn snapshot(&self, floor: Floor, reads: usize) -> serde_json::Value {
         let place = self.places.get(&floor);
-        let made = place.and_then(|place| self.picture(place));
+        // The grid alone (its folder not read yet) is no city: `grid`, and no picture.
+        let all = place.and_then(|place| self.picture(place));
+        let made = all.filter(|made| !made.key.grid());
         let (scale, failed) = (place.map(|place| place.scale), place.and_then(|place| self.failure(place)));
         let [x, y, w, h] = rect(place.map(|place| place.bounds).unwrap_or_default());
         let lit: Vec<[f32; 4]> = (made.iter().flat_map(|made| &made.lit))
@@ -1576,7 +1591,8 @@ impl Drawn {
         }));
         serde_json::json!({
             "on": on(floor), "places": made.map(|made| made.places), "groups": made.map(|made| made.groups),
-            "picture": made.map(|made| made.key.render_size()), "bounds": [x, y, w, h], "scale": scale,
+            "picture": made.map(|made| made.key.render_size()), "grid": all.is_some_and(|made| made.key.grid()),
+            "bounds": [x, y, w, h], "scale": scale,
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
@@ -1834,6 +1850,9 @@ impl Workspace {
         let moving = easing || wheeled || self.model.camera_moving(at);
         // Not read yet (or too large): the place is still laid out, so its size is known.
         let plan = self.city.held.get(city.dir).cloned();
+        // Not read yet: its grid alone (`EMPTY`), where its city will rise.
+        let read = plan.is_some();
+        let plan = plan.or_else(|| Some(EMPTY.clone()));
         // The checkout's own name: a file in its root is labelled with it.
         let folder =
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1973,6 +1992,17 @@ impl Workspace {
             place.and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
                 || place.and_then(|place| place.asked.as_ref()).is_some_and(|asked| asked.dir != dir && kept(asked))
         };
+        // Its grid comes from the GPU (`EMPTY`) and its city rises from it: no flat lattice before
+        // it, which it would replace in a jump. The lattice only where no picture can be made: a
+        // place too small, or no GPU.
+        let lattice = {
+            let drawn = drawn.borrow();
+            let place = drawn.places.get(&floor);
+            match place.is_some_and(|place| place.small || drawn.failure(place).is_some()) {
+                true => lattice,
+                false => div().into_any_element(),
+            }
+        };
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2092,7 +2122,7 @@ impl Workspace {
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
                 let first = place.waited && place.first_ms.is_none() && !place.rise_off;
-                if key.is_some() && first && place.rise.is_none() && !crate::dial::calm() {
+                if read && key.is_some() && first && place.rise.is_none() && !crate::dial::calm() {
                     place.rise = Some(Instant::now());
                 }
                 let share = place.rise.map(|at| at.elapsed().as_secs_f32() / RISE.as_secs_f32());
@@ -3041,7 +3071,10 @@ fn paint(
         window.paint_quad(fill(bounds, Hsla::from(rgb(theme::BACKGROUND)).opacity(1. - faded * faded)));
         window.request_animation_frame();
     }
-    let first_ms = first_ms.or_else(|| laid.map(|laid| laid.elapsed().as_millis() as u64));
+    // The grid alone is no first picture: its city's, rising from it, is.
+    let grid = shown.grid();
+    let first_ms =
+        if grid { first_ms } else { first_ms.or_else(|| laid.map(|laid| laid.elapsed().as_millis() as u64)) };
     let clear = hints.dilate(px(CLEAR));
     if hints.size.width > px(0.) {
         // Faint wide pills under tighter ones: about 0.5 dark over the hints, so the city dims
@@ -3053,6 +3086,17 @@ fn paint(
                 fill(hints.dilate(px(d)), Hsla::from(rgb(theme::BACKGROUND)).opacity(0.04)).corner_radii(pill),
             );
         }
+    }
+    // The grid alone: nothing over it (no names, beams or agents). Its city waited for its read,
+    // and rises from it.
+    if grid {
+        if let Some(made) = drawn.pictures.get_mut(&shown) {
+            (made.used, made.painted) = (Instant::now(), true);
+        }
+        if let Some(place) = drawn.places.get_mut(&floor) {
+            (place.shown, place.fade, place.waited, place.glimmer) = (Some(shown), fade, true, glimmer);
+        }
+        return;
     }
     let style = window.text_style();
     let shape = |text: &str, color: Hsla, size: f32, window: &mut Window| {
@@ -4371,6 +4415,42 @@ mod tests {
                 print_stage(name, v);
             }
         }
+    }
+
+    /// A folder not read yet draws its grid alone (`EMPTY`): a picture with no box, its lines on it.
+    #[test]
+    fn an_empty_plan_draws_the_grid_alone() {
+        let Ok(gpu) = Gpu::new() else { return };
+        let key = Key {
+            dir: "made-up".into(),
+            plan: Arc::as_ptr(&EMPTY) as usize,
+            lit: Vec::new(),
+            size: (400, 250),
+            glass: true,
+            rise: 1000,
+            view: {
+                let v = View::default();
+                [v.yaw, v.pitch, v.zoom, v.pan[0], v.pan[1], v.lift].map(f32::to_bits)
+            },
+            lower: scene::LOWER.to_bits(),
+            folders: Vec::new(),
+            moving: false,
+            detail_at: 0,
+            calm: false,
+            live: false,
+            walls: Some(200),
+            kinds: true,
+            changes: Changes::default(),
+        };
+        assert!(key.grid());
+        let (made, _) =
+            make(&gpu, &key, &EMPTY, &mut Layouts::new(), None, None, Instant::now(), None, &mut Vec::new())
+                .expect("the grid's picture");
+        assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
+        let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
+        let bg = crate::city_gpu::rgb(theme::BACKGROUND).map(|c| (c * 255.).round() as i32);
+        let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
+        assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }
 
     /// A slow zoom from the whole city to a few files, a frame each 16 ms, as levels of detail

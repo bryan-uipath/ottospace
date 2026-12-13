@@ -467,9 +467,25 @@ impl Layout {
     /// The city seen from `view`: its boxes as laid out, cut down only for the fitted view, lifted
     /// or not (a moved one cuts nothing: `clear_sight`). Nothing is laid out again.
     pub fn scene(&self, view: &View) -> Scene {
+        self.scene_fitted(view, self.fit)
+    }
+
+    /// `scene` at share `t` (0 to 1) of its rise: its camera eased from its ground's fit alone,
+    /// the grid shown while its folder was read (an empty plan's), to its own. The grid it grows
+    /// from moves back as its towers rise, never in a jump.
+    pub fn rising(&self, view: &View, t: f32) -> Scene {
+        let ground = self.fit.and_then(|fit| frame(&self.blocks[..1], self.aspect, fit.lower));
+        let eased = self.fit.zip(ground).map(|(fit, ground)| {
+            let t = 1. - (1. - t.clamp(0., 1.)).powi(3);
+            Fit { distance: ground.distance + (fit.distance - ground.distance) * t, ..fit }
+        });
+        self.scene_fitted(view, eased.or(self.fit))
+    }
+
+    fn scene_fitted(&self, view: &View, fit: Option<Fit>) -> Scene {
         let mut blocks = self.blocks.clone();
         let layers = self.layers.clone();
-        let Some(fit) = self.fit else {
+        let Some(fit) = fit else {
             return Scene {
                 blocks,
                 camera: None,
@@ -749,8 +765,8 @@ pub fn risen(t: f32, delay: f32) -> f32 {
 impl Scene {
     /// When each box starts to rise, a share of the rise: buildings by their top-level
     /// district, the one with most buildings first (0), the one with fewest last (`STAGGER`),
-    /// those on no district with the first; ground and districts never rise (-1: they are
-    /// there from the start, the footprints the buildings grow on).
+    /// those on no district with the first; districts with the first, out of the grid (0); the
+    /// ground never (-1: the renderer draws the grid in its place).
     pub fn rise_delays(&self) -> Vec<f32> {
         let mut sizes: Vec<(usize, usize)> = Vec::new();
         let rising = self.blocks.iter().filter(|b| matches!(b.kind, Kind::Building | Kind::Lit(_)));
@@ -767,7 +783,8 @@ impl Scene {
         (self.blocks.iter())
             .map(|b| match b.kind {
                 Kind::Building | Kind::Lit(_) => b.district.map_or(0., |d| rank(d) / last * STAGGER),
-                _ => -1.,
+                Kind::Plate(_) => 0.,
+                Kind::Ground => -1.,
             })
             .collect()
     }
@@ -1093,8 +1110,8 @@ mod tests {
     }
 
     /// A city rises district by district, the one with most buildings first and the one with
-    /// fewest last; ground and districts stand from the start; a building grows from nothing to
-    /// its height, eased.
+    /// fewest last; districts grow with the first, the ground stands; a building grows from nothing
+    /// to its height, eased.
     #[test]
     fn the_largest_district_rises_first_on_standing_footprints() {
         let mut files: Vec<(String, u64)> = (0..9).map(|i| (format!("big/f{i}.rs"), 900)).collect();
@@ -1112,7 +1129,8 @@ mod tests {
         assert!(of("small/").iter().all(|d| *d == STAGGER));
         assert_eq!(of("root.rs"), [0.]);
         for (b, d) in s.blocks.iter().zip(&delays) {
-            assert_eq!(*d < 0., matches!(b.kind, Kind::Ground | Kind::Plate(_)), "{b:?}");
+            assert_eq!(*d < 0., b.kind == Kind::Ground, "{b:?}");
+            assert!(!matches!(b.kind, Kind::Plate(_)) || *d == 0., "{b:?}");
         }
         assert_eq!((risen(0., 0.), risen(1., STAGGER), risen(STAGGER, STAGGER)), (0., 1., 0.));
         assert!(risen(0.3, 0.) > 0.3, "eased out: fast first");
@@ -1340,6 +1358,28 @@ mod tests {
             let (_, y) = camera.project(camera.target).unwrap();
             assert!((MARGIN - 1e-4..=1. - MARGIN + 1e-4).contains(&y), "{lower} {lift}: {y}");
         }
+    }
+
+    /// A rising city's camera starts at its ground's fit, the grid's while the folder was read
+    /// (an empty plan's), and ends at its own: nearer at first, never past it.
+    #[test]
+    fn a_rising_citys_camera_eases_from_the_grids_to_its_own() {
+        // Few files: tall towers (`TOWER`), in a narrow place.
+        let few = city(&[("a/x.rs", 900), ("a/y.rs", 120_000), ("b/z.rs", 60_000), ("r.md", 2000)]);
+        let laid = layout(&few, &[], 1.1, LOWER);
+        let grid = layout(&Atlas::default(), &[], 1.1, LOWER).scene(&View::default()).fit.unwrap();
+        let own = laid.scene(&View::default()).fit.unwrap();
+        let at = |t: f32| laid.rising(&View::default(), t).fit.unwrap();
+        assert!(
+            grid.distance < own.distance,
+            "towers need the camera further back: {} {}",
+            grid.distance,
+            own.distance
+        );
+        assert!((at(0.).distance - grid.distance).abs() < 1e-5 && at(0.).target == grid.target);
+        assert_eq!(at(1.), own);
+        let mid = at(0.5).distance;
+        assert!(mid > grid.distance && mid < own.distance && mid > (grid.distance + own.distance) / 2., "eased out");
     }
 
     /// At the lowest lift the picture is as low as it goes: a drag back up moves it at once.

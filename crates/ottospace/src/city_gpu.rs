@@ -41,6 +41,10 @@ const GLASS: f32 = 0.8;
 /// An unchanged building under the changes layer (`review`): glass this see-through, its colours
 /// most of the way to the ground's, so the changed ones stand out.
 const DIMMED_GLASS: f32 = 0.35;
+/// The ground's grid, drawn in place of the ground: a line each this many plan units (the plan is
+/// 1 deep: 8 cells), in the empty place's lattice's colour, this opaque near the camera.
+const CELL: f32 = 0.125;
+const GRID_ALPHA: f32 = 0.55;
 
 const SHADER: &str = r#"
 struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
@@ -133,6 +137,40 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // Glass: the faces see-through, the edges whole.
     return vec4(mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit)), max(in.alpha, line));
 }
+
+// The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
+// eye's distance from what it looks at), drawn under the boxes, the city standing on it.
+const GRID: vec4<f32> = vec4<f32>({GRID});
+const CELL: f32 = {CELL};
+const QUAD = array<vec2<f32>, 6>(vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., -1.), vec2(1., 1.), vec2(-1., 1.));
+
+struct GridOut {
+    @builtin(position) at: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
+@vertex
+fn vs_grid(@builtin(vertex_index) i: u32) -> GridOut {
+    let r = frame.eye.w * 3.;
+    let world = vec3(frame.eye.x + QUAD[i].x * r, 0., frame.eye.z + QUAD[i].y * r);
+    var out: GridOut;
+    out.at = frame.matrix * vec4(world, 1.);
+    out.world = world;
+    return out;
+}
+
+@fragment
+fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
+    // A line about a device pixel wide at any distance; gone where the lines crowd (far off) and
+    // fading with distance, as the lattice's do.
+    let cell = in.world.xz / CELL;
+    let step = max(fwidth(cell), vec2(1e-6));
+    let to = abs(fract(cell - 0.5) - 0.5) / step;
+    let line = 1. - min(min(to.x, to.y), 1.);
+    let crowd = 1. - smoothstep(0.15, 0.4, max(step.x, step.y));
+    let far = pow(max(1. - distance(in.world, frame.eye.xyz) / (frame.eye.w * 2.5), 0.), 1.6);
+    return vec4(GRID.rgb, GRID.a * line * crowd * far);
+}
 "#;
 
 /// Text in the world (`city_text`): a glyph's quad from its corner and sides, its field sampled,
@@ -219,6 +257,8 @@ pub struct Gpu {
     pipeline: wgpu::RenderPipeline,
     /// For glass buildings: blended over what is drawn, writing no depth, drawn last, far first.
     glass: wgpu::RenderPipeline,
+    /// The ground's grid (`vs_grid`): drawn after the solid boxes, under the glass.
+    grid: wgpu::RenderPipeline,
     /// The frame's uniform (camera, eye, fog, background, light: 32 floats), bound once.
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -314,7 +354,8 @@ impl Boxes {
             solid: Vec::new(),
             glass: Vec::new(),
         };
-        for (i, b) in scene.blocks.iter().enumerate() {
+        // The ground is the grid's (`vs_grid`): no box.
+        for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
             let alpha = match see_through(i, b) {
                 true if review => DIMMED_GLASS,
                 true => GLASS,
@@ -382,7 +423,14 @@ impl Gpu {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("city"),
             source: wgpu::ShaderSource::Wgsl(
-                SHADER.replace("{STAGGER}", &format!("{:?}", ottospace_core::scene::STAGGER)).into(),
+                SHADER
+                    .replace("{STAGGER}", &format!("{:?}", ottospace_core::scene::STAGGER))
+                    .replace("{CELL}", &format!("{CELL:?}"))
+                    .replace("{GRID}", &{
+                        let [r, g, b] = rgb(theme::PRIMARY);
+                        format!("{r:?}, {g:?}, {b:?}, {GRID_ALPHA:?}")
+                    })
+                    .into(),
             ),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -445,6 +493,38 @@ impl Gpu {
             })
         };
         let (glass, pipeline) = (pipeline(true), pipeline(false));
+        // The grid: blended, under what stands on it (depth tested), writing no depth.
+        let grid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("grid"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_grid"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_grid"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let uniform = buffer(&device, &[0.; 32], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -452,7 +532,7 @@ impl Gpu {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         let (kept, text) = Default::default();
-        Ok(Self { instance, device, queue, pipeline, glass, uniform, group, layout, kept, text })
+        Ok(Self { instance, device, queue, pipeline, glass, grid, uniform, group, layout, kept, text })
     }
 
     /// `text`'s width in ems as drawn (`city_text::Text::width`); none if it cannot be drawn.
@@ -747,7 +827,7 @@ impl Gpu {
         let reach = [d * 0.75, d * 1.6, 0.85, 0.];
         let bg = rgb(theme::BACKGROUND);
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
-        frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], 0.]);
+        frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
@@ -829,11 +909,16 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            let instances_all = instances.slice(..bytes_of.len() as u64);
-            pass.set_vertex_buffer(0, instances_all);
-            pass.draw(0..36, 0..solid_count);
+            // An empty plan (the grid alone, while a folder is read) has no box: no slice of none.
+            let instances_all = (!bytes_of.is_empty()).then(|| instances.slice(..bytes_of.len() as u64));
+            if let Some(all) = instances_all {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_vertex_buffer(0, all);
+                pass.draw(0..36, 0..solid_count);
+            }
+            pass.set_pipeline(&self.grid);
+            pass.draw(0..6, 0..1);
             let glass = solid_count..solid_count + clear.len() as u32;
             // Text over the solid boxes, under the glass.
             if let Some(TextGpu { pipeline, group, instances: Some(instances), .. }) = text.filter(|_| under > 0) {
@@ -841,10 +926,12 @@ impl Gpu {
                 pass.set_bind_group(1, group, &[]);
                 pass.set_vertex_buffer(0, instances.slice(..));
                 pass.draw(0..6, 0..under);
-                pass.set_vertex_buffer(0, instances_all);
             }
-            pass.set_pipeline(&self.glass);
-            pass.draw(0..36, glass);
+            if let Some(all) = instances_all.filter(|_| !glass.is_empty()) {
+                pass.set_pipeline(&self.glass);
+                pass.set_vertex_buffer(0, all);
+                pass.draw(0..36, glass);
+            }
             // Labels last, over everything: no depth test.
             if let Some(TextGpu { on_top, group, instances: Some(instances), .. }) = text.filter(|_| over > 0) {
                 pass.set_pipeline(on_top);
