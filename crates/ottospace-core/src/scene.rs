@@ -162,8 +162,11 @@ pub const PITCH_RANGE: (f32, f32) = (12., 80.);
 /// Zoom is kept between these: near enough that a building of a small city fills the tab, and
 /// the fitted view (the whole city with its margin).
 pub const ZOOM_RANGE: (f32, f32) = (0.05, 1.);
-/// Lift is kept within this, either way: the point looked at stays in the picture.
+/// Lift is kept up to this: the point looked at stays in the picture.
 pub const LIFT_MAX: f32 = 0.5;
+/// And down no further than the camera's shift goes (`Fit::camera`): past it a drag down moved
+/// nothing, and a drag back nothing until it came back (e.g. -0.5 with the shift stopped at -0.3).
+pub const LIFT_LOWEST: f32 = LOWER - (0.5 - MARGIN);
 
 impl Default for View {
     fn default() -> Self {
@@ -182,7 +185,7 @@ impl View {
             pitch: or(self.pitch, fitted.pitch).clamp(PITCH_RANGE.0, PITCH_RANGE.1),
             zoom: or(self.zoom, 1.).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1),
             pan: [or(self.pan[0], 0.).clamp(-WIDE / 2., WIDE / 2.), or(self.pan[1], 0.).clamp(-0.5, 0.5)],
-            lift: or(self.lift, 0.).clamp(-LIFT_MAX, LIFT_MAX),
+            lift: or(self.lift, 0.).clamp(LIFT_LOWEST, LIFT_MAX),
         }
     }
 
@@ -1141,7 +1144,7 @@ mod tests {
 
     #[test]
     fn a_hovering_agent_stays_in_the_picture_under_any_camera() {
-        let lifts = [-LIFT_MAX, LIFT_MAX].map(|lift| View { lift, ..View::default() });
+        let lifts = [LIFT_LOWEST, LIFT_MAX].map(|lift| View { lift, ..View::default() });
         let views =
             [View { zoom: 0.3, ..View::default() }, View { pitch: 80., ..View::default() }].into_iter().chain(lifts);
         let panned = View { pan: [3., -2.], yaw: 70., lift: 0.3, ..View::default() };
@@ -1278,7 +1281,7 @@ mod tests {
         assert_eq!(View::default().zoomed(1e-6, [0., 0.]).zoom, ZOOM_RANGE.0);
         assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
         assert_eq!(View::default().panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
-        assert_eq!(View::default().panned(0., 0., -9.).lift, -LIFT_MAX);
+        assert_eq!(View::default().panned(0., 0., -9.).lift, LIFT_LOWEST);
         let nan = View { yaw: f32::NAN, pitch: f32::INFINITY, zoom: f32::NAN, pan: [f32::NAN, 1.], lift: f32::NAN };
         assert_eq!(nan.clamped(), View { pan: [0., 0.5], ..View::default() });
         for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0.1])] {
@@ -1332,11 +1335,24 @@ mod tests {
     #[test]
     fn a_lift_keeps_the_point_looked_at_in_the_picture() {
         let fit = scene(&many(), &[], 1.6, &View::default()).fit.unwrap();
-        for (lower, lift) in [(-0.2, LIFT_MAX), (0.3, -LIFT_MAX), (LOWER, LIFT_MAX), (LOWER, -LIFT_MAX)] {
+        for (lower, lift) in [(-0.2, LIFT_MAX), (0.3, LIFT_LOWEST), (LOWER, LIFT_MAX), (LOWER, LIFT_LOWEST)] {
             let camera = Fit { lower, ..fit }.camera(&View { lift, ..View::default() }, 1.6);
             let (_, y) = camera.project(camera.target).unwrap();
             assert!((MARGIN - 1e-4..=1. - MARGIN + 1e-4).contains(&y), "{lower} {lift}: {y}");
         }
+    }
+
+    /// At the lowest lift the picture is as low as it goes: a drag back up moves it at once.
+    #[test]
+    fn a_drag_back_from_the_lowest_lift_moves_the_picture() {
+        let fit = scene(&many(), &[], 1.6, &View::default()).fit.unwrap();
+        let y = |view: View| {
+            let camera = fit.camera(&view, 1.6);
+            camera.project(camera.target).unwrap().1
+        };
+        let lowest = View::default().panned(0., 0., -9.);
+        assert!(y(lowest.panned(0., 0., -0.1)) == y(lowest), "already as low as it goes");
+        assert!(y(lowest.panned(0., 0., 0.05)) < y(lowest) - 0.04, "the drag back moves it");
     }
 
     /// The hit test holds from any view; a view the user moved cuts no building down.
