@@ -7634,7 +7634,8 @@ impl Model {
                 }
             }
             Action::PrOpen { path } => {
-                if let Some(url) = self.checkout_pr(&path).and_then(crate::prs::Pr::link) {
+                let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
+                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
@@ -13537,6 +13538,20 @@ impl Model {
         let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
         let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+    }
+
+    /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
+    pub fn checkout_merged(&self, path: &str) -> Option<&crate::prs::Pr> {
+        if self.checkout_pr(path).is_some() {
+            return None;
+        }
+        crate::prs::merged(self.checkout_branch(path)?)
+    }
+
+    /// Every pull request of the branch checked out at `path`, as its merged mark's hover lists
+    /// them (`prs::history`). Titles are other people's text: never in the state.
+    pub fn checkout_history(&self, path: &str) -> Vec<String> {
+        self.checkout_branch(path).map(crate::prs::history).unwrap_or_default()
     }
 
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
@@ -23475,6 +23490,43 @@ mod tests {
         // A read with nothing to match (gh off, or failed) leaves no marks, and nothing kept.
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: Vec::new() });
         assert!(m.prs.is_empty());
+    }
+
+    #[test]
+    fn a_worktree_with_no_open_pull_request_shows_and_opens_its_merged_one() {
+        let mut m = Model::default();
+        let mut repos = listed();
+        repos[0].worktrees[0].branch = Some("fix/zoom".into());
+        m.update(Action::SetRepos { repos });
+        let pr = |number: u32, state: &str| crate::prs::Pr {
+            number,
+            state: Some(state.into()),
+            head_ref_name: Some("fix/zoom".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            url: Some(format!("https://github.com/o/app/pull/{number}")),
+            ..Default::default()
+        };
+        let read = |open: Vec<crate::prs::Pr>, own: Vec<crate::prs::Pr>| Action::SetPrs {
+            repo: "/code/app".into(),
+            prs: open,
+            branches: vec![crate::prs::Branch {
+                path: "/code/app-2".into(),
+                name: "fix/zoom".into(),
+                slug: Some("o/app".into()),
+                prs: Some(own),
+                ..Default::default()
+            }],
+        };
+        // Merged, none open: its row's mark, and the user's click opens it.
+        m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
+        let open = Action::PrOpen { path: "/code/app-2".into() };
+        assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
+        // A new one open on the branch: that one is the row's, and none merged.
+        m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2"), None);
+        assert_eq!(m.update(open), [Effect::OpenPr { url: "https://github.com/o/app/pull/9".into() }]);
     }
 
     #[test]

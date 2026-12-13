@@ -1,0 +1,8 @@
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh"}}
+# A worktree whose pull request merged (canvas-app-4, #120): the merge icon and its number in
+# violet (read with the open list, so drawn with it), beside the open ones' marks; a click opens it.
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"until":"repos_bar.2.rows.0.pr.look","is":"pending"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"marks"}

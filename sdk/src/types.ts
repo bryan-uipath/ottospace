@@ -1365,6 +1365,8 @@ export interface CheckoutRow {
   label: string;
   /** Its open pull request (read with gh), by numbers and kinds only; null if none. */
   pr: PullRequest | null;
+  /** Its merged pull request's number, while it has no open one (its branch's own read); null if none. */
+  merged: number | null;
   /** Its dot: `working` while an agent or a session works there, `needs_you` while a task there needs the user, else `idle`. */
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
