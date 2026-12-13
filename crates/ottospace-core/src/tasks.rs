@@ -173,13 +173,14 @@ pub struct RunFold {
 }
 
 /// A task row's badge, by where it works: `Pr` (its checkout's open pull request, coloured by
-/// its look), `Branch` (a linked worktree of its own, no pull request yet), else `Folder`
-/// (a repository's own checkout, or no checkout).
+/// its look), `Branch` (a linked worktree of its own, no pull request yet), `Routine` (a routine's
+/// run: told apart from the user's own tasks), else `Folder` (a repository's own checkout, or no checkout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glyph {
     Pr,
     Branch,
+    Routine,
     Folder,
 }
 

@@ -10,7 +10,13 @@ impl Model {
     /// no pane, or one empty pane alone (⌘T's). Not Home's screen, which has its own line, nor a
     /// first run's, whose box is the drawer's.
     pub fn box_place(&self) -> Option<u32> {
-        if !self.features.on(Feature::PlaceBox) || self.welcome() {
+        self.features.on(Feature::PlaceBox).then(|| self.empty_place()).flatten()
+    }
+
+    /// `box_place`, flag or not: where the user's open box sits at the foot, clear of the
+    /// place's shortcuts (a Repos → into an empty workspace).
+    pub fn empty_place(&self) -> Option<u32> {
+        if self.welcome() {
             return None;
         }
         let at = self.active;
@@ -38,10 +44,16 @@ impl Model {
     /// The user's box is drawn at the foot of the empty place on show, not centred over the panes.
     /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
-        let here = self.box_place();
+        self.compose_at_foot() && self.box_place().is_some()
+    }
+
+    /// Where the box is drawn alone: `compose_placed`, or with the flag off the same box at the
+    /// foot, clear of the place's shortcuts (a Repos → into an empty workspace).
+    pub fn compose_at_foot(&self) -> bool {
         // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
         let own = self.compose_centred && !self.edits_compose();
-        own && self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
+        let here = || self.empty_place();
+        own && self.compose_centred() && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
@@ -174,15 +186,34 @@ mod tests {
         assert!(m.box_place().is_some() && m.compose.is_none());
     }
 
-    /// The flag off: an empty tab opens nothing, and ⌘N's box is centred.
+    /// The flag off: an empty tab opens nothing; ⌘N's box is not the place's, yet is drawn at its
+    /// foot, clear of its shortcuts. Over a pane it is centred.
     #[test]
-    fn the_flag_off_keeps_the_centred_box() {
+    fn the_flag_off_draws_the_box_at_an_empty_places_foot() {
         let mut m = workspace();
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         m.update(Action::NewEmptyTab);
         assert!(m.compose.is_none());
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((m.compose_centred(), m.compose_placed()), (true, false));
+        assert_eq!((m.compose_centred(), m.compose_placed(), m.compose_at_foot()), (true, false, true));
+        m.update(Action::ComposeEscape);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_centred(), m.compose_at_foot()), (true, false));
+    }
+
+    /// The flag off: a Repos → into its new, empty workspace draws the box at the foot, under the
+    /// place's shortcuts (not on a first run, whose box is the drawer's).
+    #[test]
+    fn a_repos_arrow_draws_its_box_at_the_empty_workspaces_foot() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        let repos =
+            vec![crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] }];
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::TaskFromLine { line: "other".into(), known: Default::default(), open: false });
+        m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Axis::Right });
+        assert_eq!((m.panes.len(), m.compose_placed(), m.compose_at_foot()), (0, false, true));
     }
 
     /// A box pinned to another tab (`compose_elsewhere`), over an empty one, stays centred.

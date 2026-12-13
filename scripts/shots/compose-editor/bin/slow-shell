@@ -1,0 +1,8 @@
+#!/bin/sh
+# A login shell behind a slow profile: 3 s before the editor. Its first read ahead fails, so the
+# first ⌃G waits on it and the next one does not.
+case " $* " in
+  *" ottospace-editor "*) sleep 3 ;;
+  *ottospace-env*) [ -e "$OTTOSPACE_HOME/probed" ] || { : >"$OTTOSPACE_HOME/probed"; exit 1; } ;;
+esac
+exec /bin/sh "$@"

@@ -192,7 +192,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -207,7 +207,8 @@ export type Feature =
   | "changes"
   | "diff_comments"
   | "side_questions"
-  | "whisper";
+  | "whisper"
+  | "agents";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -322,8 +323,8 @@ export type PaneKind =
   | { type: "inspector"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
-  /** A page of ottospace's own: a routine run's HTML report, by its task. */
-  | { type: "page"; page: { source: "report"; task: number } };
+  /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
+  | { type: "page"; page: { source: "report"; task: number } | { source: "file"; path: string } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1260,6 +1261,28 @@ export interface SkillRow {
   row: Rect | null;
 }
 
+export interface AgentsBar {
+  /** The `agents` flag is on. */
+  on: boolean;
+  /** The worker, the secretary, then each saved agent. */
+  rows: AgentRow[];
+}
+
+export interface AgentRow {
+  name: string;
+  kind: "worker" | "secretary" | "saved";
+  /** What it runs (`claude haiku`), or why it runs nothing. */
+  detail: string;
+  /** It runs nothing: `detail` says why. */
+  broken: boolean;
+  /** Its tasks not done. */
+  tasks: number[];
+  /** Where its row was drawn, while the section shows it. */
+  row: Rect | null;
+  /** Where each task's row was drawn, in `tasks`' order. */
+  task_rows: (Rect | null)[];
+}
+
 export interface ChangesBar {
   /** The `changes` flag is on. */
   on: boolean;
@@ -1365,6 +1388,8 @@ export interface CheckoutRow {
   label: string;
   /** Its open pull request (read with gh), by numbers and kinds only; null if none. */
   pr: PullRequest | null;
+  /** Its merged pull request's number, while it has no open one (its branch's own read); null if none. */
+  merged: number | null;
   /** Its dot: `working` while an agent or a session works there, `needs_you` while a task there needs the user, else `idle`. */
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
@@ -1398,8 +1423,8 @@ export interface TaskRow {
   fact: string | null;
   /** Its checkout's open pull request, drawn at its right in place of `fact`; null if none. */
   pr: PullRequest | null;
-  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `folder` (a repository's own checkout, or none). */
-  glyph: "pr" | "branch" | "folder";
+  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `routine` (a routine's run), `folder` (a repository's own checkout, or none). */
+  glyph: "pr" | "branch" | "routine" | "folder";
   /** What its session does now (`shell · cargo test`), while it works. */
   live: string | null;
   /** Running, with no call running: its turn's start (ms since 1970), from which the verb drawn in place of `live` is picked. */
@@ -2843,6 +2868,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;

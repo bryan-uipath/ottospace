@@ -646,11 +646,10 @@
     return box;
   }
 
-  // The new-task box (`TaskBox`, design C): closed, one line; open, its lines, chips, field, the
-  // readout's rows, the tools and Start, the hint. Each control by its native id.
+  // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
+  // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const ROW = { ">": "Where", "@": "Who", "#": "Project" };
-  const NONE = { ">": "no repository", "#": "no project", "@": "default" };
+  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -684,27 +683,6 @@
     if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
-    const rows = t.readout ? t.readout.rows : [];
-    if (rows.length) {
-      const r = ctl(el("div", "readout"), "compose-tags");
-      for (const row of rows) {
-        r.appendChild(el("span", "k", ROW[row.mark] || row.mark));
-        const v = el("span", "v");
-        row.options.forEach((o, n) => {
-          const e = ctl(el("span", "opt" + (o.lit ? " on" : ""), o.name == null ? NONE[row.mark] : o.name), "read:" + row.mark + ":" + n);
-          e.dataset.pick = row.mark; e.dataset.name = o.name == null ? "" : o.name; e.dataset.none = o.name == null ? "1" : "";
-          v.appendChild(e);
-        });
-        if (row.more) { const m = ctl(el("span", "opt more", "more ▾"), "picker:" + row.mark); m.dataset.more = row.mark; v.appendChild(m); }
-        if (row.mark === ">" && t.worktree != null) {
-          const w = ctl(el("span", "opt wt" + (t.worktree ? " on" : ""), (t.worktree ? "new worktree" : "this checkout") + " ⇄"), "pick:worktree");
-          w.dataset.act = "worktree"; w.title = "This checkout or a new worktree · ⌥⌘N";
-          v.appendChild(w);
-        }
-        r.appendChild(v);
-      }
-      c.appendChild(r);
-    }
     const tools = ctl(el("div", "tools"), "compose-edge");
     for (const tool of t.tools) {
       const b = ctl(el("span", "ib", TOOL[tool.id] ? null : "?"), tool.id);
@@ -717,6 +695,27 @@
       mic.dataset.act = "mic"; mic.title = "Dictate · Right ⌥";
       mic.appendChild(icon("mic", "ti"));
       tools.appendChild(mic);
+    }
+    // Each dropdown: its mark in its tag's colour, what ↵ uses, ▾; a click opens its list. One row:
+    // short of room their names cut, where's first (`.picks`).
+    const picks = el("span", "picks");
+    const pick = (cls, mark, label, id, tip) => {
+      const p = ctl(el("span", "pick" + cls), id);
+      if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      p.appendChild(el("span", "l", label));
+      p.appendChild(el("span", "v", "▾"));
+      p.title = tip;
+      picks.appendChild(p);
+      return p;
+    };
+    if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
+    for (const p of t.picks) {
+      pick(p.mark === ">" ? " where" : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
+      if (p.mark === ">" && t.worktree != null) {
+        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+        w.lastChild.textContent = "⇄";
+        w.dataset.act = "worktree";
+      }
     }
     tools.appendChild(el("span", "sp"));
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
@@ -1208,6 +1207,8 @@
   // composer when it changed. After its frame, the page says it drew it (`drew`): an echo's time.
   // The push waiting for its frame to say it drew; each group's open, as drawn.
   let drew = null;
+  // The rows' order last placed (`window.chat`).
+  let placed = "";
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
@@ -1215,7 +1216,7 @@
     const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; }
+    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1249,16 +1250,31 @@
     if (droppedEl && !patch.dropped) { droppedEl.remove(); droppedEl = null; }
     if (patch.dropped) {
       droppedEl = droppedEl || el("div", "dropped");
-      droppedEl.textContent = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+      const said = patch.dropped + " earlier entries are not kept here; the session's file has them.";
+      if (droppedEl.textContent !== said) droppedEl.textContent = said;
     }
-    let at = 0;
-    const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
-    if (patch.dropped && droppedEl) place(droppedEl);
-    for (const id of order) place(rows.get(id).el);
-    if (workingEl) workingEl.remove();
+    // The rows' places, only when their order changed: a key's push (the composer alone) leaves them.
+    const placing = order.join() + "|" + !!patch.dropped;
+    if (placing !== placed) {
+      let at = 0;
+      const place = e => { if (stream.children[at] !== e) stream.insertBefore(e, stream.children[at] || null); at++; };
+      if (patch.dropped && droppedEl) place(droppedEl);
+      for (const id of order) place(rows.get(id).el);
+      placed = placing;
+    }
+    // The working line kept while its words are (its shimmer runs on), its clock from this push.
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.tokens === working.tokens;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
-    workingEl = working ? think(working) : null;
-    if (workingEl) { stream.appendChild(workingEl); tick(); }
+    if (!same) {
+      if (workingEl) workingEl.remove();
+      workingEl = working ? think(working) : null;
+      if (workingEl) stream.appendChild(workingEl);
+    } else {
+      // Its glyph as `still` says now: a turn waiting on the user draws ●.
+      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      if (g.textContent !== now) g.textContent = now;
+    }
+    if (workingEl) tick();
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
@@ -1292,6 +1308,23 @@
     });
   };
 
+  // The stream's controls near the view: its rows stack in order, so the first is found by halving
+  // and the rest read until one is below it. Not every control of a long transcript, each key.
+  function streamControls(clip) {
+    const kids = stream.children, slack = 40;
+    let lo = 0, hi = kids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (kids[mid].getBoundingClientRect().bottom < clip.top - slack) lo = mid + 1; else hi = mid;
+    }
+    const out = [];
+    for (let i = lo; i < kids.length && kids[i].getBoundingClientRect().top <= clip.bottom + slack; i++) {
+      if (kids[i].dataset.control) out.push(kids[i]);
+      out.push(...kids[i].querySelectorAll("[data-control]"));
+    }
+    return out;
+  }
+
   // Where each control is, in the page's points, the part on show: the app's sneak labels and tests.
   let reporting = false;
   function report() {
@@ -1302,7 +1335,9 @@
       const view = document.body.getBoundingClientRect(), out = [];
       placeTip();
       const clip = scroll.getBoundingClientRect();
-      for (const e of document.querySelectorAll("[data-control]")) {
+      // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
+      const all = [...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...foot.querySelectorAll("[data-control]"), latestEl];
+      for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
         const calls = e.closest("details > .calls");
@@ -1377,10 +1412,9 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
-    const pk = t.closest("[data-pick]"), mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || o || img || c || k || mi || pk || mo || tl || ch) e.preventDefault();
+    const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
+    if (act || q || b || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
-    if (pk) return post({ t: "pick", mark: pk.dataset.pick, name: pk.dataset.none ? null : pk.dataset.name });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });

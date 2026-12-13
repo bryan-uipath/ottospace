@@ -1930,6 +1930,7 @@ const MAKERS: &[Make] = &[
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
+    |g| Action::OpenPage { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
@@ -2472,6 +2473,9 @@ const MAKERS: &[Make] = &[
             // Sometimes with a space that cleaning drops: still one name.
             name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
             file: format!("{}.md", g.rng.below(6)),
+            // Global, or a repository's: its run works there.
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+            own: g.rng.coin(),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
@@ -2485,7 +2489,11 @@ const MAKERS: &[Make] = &[
             // Two versions of a file: an arm of one is changed by the other.
             hash: format!("h{}", g.rng.below(2)),
         };
-        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let broken = |g: &mut Gen| Broken {
+            file: format!("{}.md", g.rng.below(6)),
+            why: g.text(),
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+        };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
@@ -2531,6 +2539,7 @@ const MAKERS: &[Make] = &[
             at: g.time(),
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
+            file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
         Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
@@ -2988,28 +2997,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
     )
-}
-
-/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
-/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
-fn check_readout(m: &Model) -> Result<(), String> {
-    let Some(readout) = m.compose_readout() else { return Ok(()) };
-    let plan = m.compose_plan().ok_or("a readout with no plan")?;
-    for row in &readout.rows {
-        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
-        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
-        let named = row.options.iter().filter(|o| o.name.is_some()).count();
-        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
-        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
-        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
-            ('@', Some(Some(name))) => {
-                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
-            }
-            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
@@ -3477,7 +3464,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
-    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -7606,10 +7592,14 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
-                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop;
+                // or an `OpenPage` of the file it shows, read again.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
-                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    let again = matches!(&action, Action::OpenPage { path, .. } if pane.is_some_and(|id| {
+                        m.pane(id).map(|p| &p.kind) == Some(&Kind::Page { page: crate::model::web::Page::File { path: path.clone() } })
+                    }));
+                    ensure!(user && reloads || again, "{origin:?}'s {action:?} reloaded {pane:?}");
                     let ours = pane.is_none_or(|id| {
                         matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
                     });

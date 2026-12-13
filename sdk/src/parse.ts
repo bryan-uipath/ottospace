@@ -188,6 +188,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  AgentsBar,
+  AgentRow,
   SkillRow,
   ChangesBar,
   ChangesBase,
@@ -335,7 +337,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills" || value === "changes") return value;
+  if (value === "skills" || value === "changes" || value === "agents") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -501,7 +503,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     current: bool(o.current, `${at}.current`),
     fact: orNull(str)(o.fact, `${at}.fact`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
-    glyph: oneOf(["pr", "branch", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
+    glyph: oneOf(["pr", "branch", "routine", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
     live: orNull(str)(o.live, `${at}.live`),
     thinking: orNull(num)(o.thinking, `${at}.thinking`),
     shimmer: bool(o.shimmer, `${at}.shimmer`),
@@ -586,6 +588,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
+    if (p.source === "file") return { type: "page", page: { source: "file", path: str(p.path, `${at}.page.path`) } };
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
     return { type: "page", page: { source: "report", task: num(p.task, `${at}.page.task`) } };
   }
@@ -1996,6 +1999,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     default: bool(o.default, `${at}.default`),
     label: str(o.label, `${at}.label`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
+    merged: orNull(num)(o.merged, `${at}.merged`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
     done: bool(o.done, `${at}.done`),
@@ -2057,6 +2061,24 @@ function skillsBar(value: unknown, at: string): SkillsBar {
     on: bool(o.on, `${at}.on`),
     workspace: bool(o.workspace, `${at}.workspace`),
     rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function agentsBar(value: unknown, at: string): AgentsBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
+}
+
+function agentRow(value: unknown, at: string): AgentRow {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    kind: oneOf(["worker", "secretary", "saved"] as const, "an agent's kind")(o.kind, `${at}.kind`),
+    detail: str(o.detail, `${at}.detail`),
+    broken: bool(o.broken, `${at}.broken`),
+    tasks: list(num)(o.tasks, `${at}.tasks`),
+    row: orNull(rect)(o.row, `${at}.row`),
+    task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };
 }
 
@@ -2243,7 +2265,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3366,6 +3388,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),

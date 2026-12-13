@@ -44,7 +44,8 @@ impl Model {
             self.naming.retain(|id| tasks.get(*id).is_some_and(|task| task.name.is_some()));
             return;
         }
-        if !ticked {
+        // A refused secretary: nothing asked, so a fixed file asks at the next tick.
+        if !ticked || self.secretary(false).is_err() {
             return;
         }
         for (id, title) in self.names_wanted().collect::<Vec<_>>() {
@@ -131,7 +132,7 @@ impl Model {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
             return;
         }
-        if !ticked {
+        if !ticked || self.secretary(false).is_err() {
             return;
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
@@ -412,6 +413,7 @@ fn tail(text: &str, most: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use crate::agents::Saved;
     use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
     use crate::tasks::{Assign, State};
@@ -432,6 +434,26 @@ mod tests {
 
     fn tick(m: &mut Model) -> Vec<u32> {
         asked(&m.update(Action::Tick { now: 5 }))
+    }
+
+    #[test]
+    fn the_secretarys_file_picks_its_model_over_the_setting_and_a_refused_one_asks_nothing() {
+        let model = |m: &Model| m.secretary(false).ok().map(|one| one.model);
+        let mut m = Model::default();
+        let text = r#"{"summarize": {"model": "sonnet"}}"#.into();
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        assert_eq!(model(&m), Some("sonnet".into()));
+        let secretary = |runner: &str, model: &str| Saved::new("secretary".into(), Some(runner), Some(model), "");
+        let set =
+            |m: &mut Model, saved| m.update(Action::SetSavedAgents { saved: vec![saved] }.sent_by(Origin::System));
+        set(&mut m, secretary("claude", "claude-opus-5-5"));
+        assert_eq!(model(&m), Some("claude-opus-5-5".into()));
+        // A runner that can read files: no title goes out, and none is marked asked.
+        set(&mut m, secretary("codex", "gpt-6-luna"));
+        add(&mut m, LONG, State::NeedsYou);
+        assert!(tick(&mut m).is_empty());
+        set(&mut m, secretary("claude", "haiku"));
+        assert_eq!(tick(&mut m), [1]);
     }
 
     #[test]

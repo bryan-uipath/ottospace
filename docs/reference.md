@@ -42,7 +42,7 @@ running, and the rest of the design is not built: see the
 | Tabs, each with its own split tree | Works today |
 | Pane picker: choose a terminal, a running app, or (once you type) any installed app for a new pane or tab | Works today |
 | Icon rail with a secondary bar | Works today |
-| Repos: each repository's name over its checkouts, one line each (a dot for what happens there: grey while idle, lit in the task's colour while its agent works there (in the working colour for a session no task has), amber while a task there needs you, one short pulse when a commit lands (none under Reduce Motion); the branch; `default` on the repository's own folder; `done` and × in the dot's place on a worktree the new-task box made, once its tasks are done or dismissed, their agents stopped, its branch's pull request merged at its commit (or it never had one; an open one, one closed unmerged, or pull requests not read yet, keep it), and no terminal or session is in it: × asks Delete worktree…'s question (never on a worktree the box did not make: yours, or an outside session's); its open pull request's mark; the badge of a task there not done). The chevron folds a repository (a count while folded, then one dot for its checkouts: amber while a task there needs you, else lit while one works, none while all are idle; no pulse; kept in `layout.json`; shown while a task there runs or needs you). Open a terminal in one. Opt-in, in your order: + in the bar's header (Local folder…, the folder picker, ↵ at once; or From GitHub…: paste `owner/name` or a GitHub link, see the full destination `<clone_dir>/<name>`, ↵ clones it with your `gh` and lists it; refused if that folder is there; it is cloned into a hidden `.ottospace-clone-<name>` beside it and moved into place only once done, never over a folder that came meanwhile; Esc stops a clone and removes that hidden folder, a click outside hides the dialog while it goes on), a dropped folder or Add Folder to Repos adds a repository to the end of `repos`; a name dragged to another place moves it there in `repos` (a pinned one among the pinned; Esc puts it back); a folder of repositories from older settings is one folded group. At a name's end, always: → goes to the repository's own folder, as a click on its `default` row (folded or not), and opens the new-task box there for that repository. On a name under the pointer, + makes a worktree (`worktrees_dir`) and the trash stops listing it (asked first while a task works there; the status bar says nothing on disk changed). A right click on a checkout's row: Open in explorer ([File explorer](#file-explorer)); on a linked worktree's also Delete worktree…, after a question that names its branch and full path (⌘↵ or its red Delete worktree deletes, ↵ alone does nothing; Esc, Keep it, ×, any other key or a click outside keeps it); `git worktree remove`, never `--force`, so a worktree with changes stays and the notice says why; its branch stays; no Undo. Not offered on the repository's own folder; dimmed, why in its tooltip, while a terminal is in it, a task works there (not done, or its agent runs) or it is locked. Lock worktree or Unlock worktree: `git worktree lock` or `unlock` | Works today |
+| Repos: each repository's name over its checkouts, one line each (a dot for what happens there: grey while idle, lit in the task's colour while its agent works there (in the working colour for a session no task has), amber while a task there needs you, one short pulse when a commit lands (none under Reduce Motion); the branch; `default` on the repository's own folder; `done` and × in the dot's place on a worktree the new-task box made, once its tasks are done or dismissed, their agents stopped, its branch's pull request merged at its commit (or it never had one; an open one, one closed unmerged, or pull requests not read yet, keep it), and no terminal or session is in it: × asks Delete worktree…'s question (never on a worktree the box did not make: yours, or an outside session's); its open pull request's mark, else a linked worktree's merged one (a violet merge icon and `#N`; a click opens it); the badge of a task there not done). The chevron folds a repository (a count while folded, then one dot for its checkouts: amber while a task there needs you, else lit while one works, none while all are idle; no pulse; kept in `layout.json`; shown while a task there runs or needs you). Open a terminal in one. Opt-in, in your order: + in the bar's header (Local folder…, the folder picker, ↵ at once; or From GitHub…: paste `owner/name` or a GitHub link, see the full destination `<clone_dir>/<name>`, ↵ clones it with your `gh` and lists it; refused if that folder is there; it is cloned into a hidden `.ottospace-clone-<name>` beside it and moved into place only once done, never over a folder that came meanwhile; Esc stops a clone and removes that hidden folder, a click outside hides the dialog while it goes on), a dropped folder or Add Folder to Repos adds a repository to the end of `repos`; a name dragged to another place moves it there in `repos` (a pinned one among the pinned; Esc puts it back); a folder of repositories from older settings is one folded group. At a name's end, always: → goes to the repository's own folder, as a click on its `default` row (folded or not), and opens the new-task box there for that repository. On a name under the pointer, + makes a worktree (`worktrees_dir`) and the trash stops listing it (asked first while a task works there; the status bar says nothing on disk changed). A right click on a checkout's row: Open in explorer ([File explorer](#file-explorer)); on a linked worktree's also Delete worktree…, after a question that names its branch and full path (⌘↵ or its red Delete worktree deletes, ↵ alone does nothing; Esc, Keep it, ×, any other key or a click outside keeps it); `git worktree remove`, never `--force`, so a worktree with changes stays and the notice says why; its branch stays; no Undo. Not offered on the repository's own folder; dimmed, why in its tooltip, while a terminal is in it, a task works there (not done, or its agent runs) or it is locked. Lock worktree or Unlock worktree: `git worktree lock` or `unlock` | Works today |
 | List mode (⌘⌃E): drive the bar with the keyboard | Works today |
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of ottospace's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
@@ -139,7 +139,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
 | ⌘⇧G | With `changes` on, open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
-| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. Also the ← at the right end of the sidebar's header (its key in the tooltip). Collapsed, a click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
+| ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. A click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
 | ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | What needs you next: [Decisions](#decisions) while a card waits, else the space and chat of the first task that needs you |
@@ -191,7 +191,7 @@ each; a click types its mark at the cursor (spaced from the words beside it) and
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
 
 The box is beside the rest of the window, not over it, and your pointer works there as without
-it. A click that only changes the bar (a rail icon, the bar's ←, a fold, a row's button) leaves
+it. A click that only changes the bar (a rail icon, a fold, a row's button) leaves
 the box its line, its cursor and the keyboard. A click that takes the keyboard elsewhere (a
 tab, a pane, a repository's terminal, a mark, a workbook, a task's conversation, a name or a
 filter typed in the bar) puts the line aside: it is back when the box next opens empty. So do
@@ -753,9 +753,12 @@ review the export PR >canvas-app @codex $code-review /src/export
   Name saved agents otherwise.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
-  alone, `codex` or `codex-gpt-6-astra` names the runner too; read as a routine's: `claude/opus`, an
-  alias, runs Claude's default model; a link is read as its file), its
-  body the agent's instructions. `@bob` starts that runner and model, told those instructions:
+  alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
+  `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file), its
+  body the agent's instructions. One named `secretary` runs ottospace's own short jobs (task
+  names, needs lines, briefs, dictation's commands) in place of `summarize.model` and
+  `dictation.translate_model`; only `runner: claude` (it runs with no tools); another runner's runs
+  none of them (dictation's card says why); its body is not used there. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
   skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read
@@ -1232,6 +1235,11 @@ A ⌘-click opens only markdown, code and text files there; any other file does 
 before. A terminal's ⌘-clicks reuse the one viewer they opened beside it, and the keyboard stays
 in the terminal.
 
+An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
+it as a page right of the focused pane instead, as a routine's report is drawn: its own file,
+`data:`, and `https:` images, fonts, stylesheets and media from public hosts, nothing else. The
+keyboard stays where it was; opened again, it reads its file again.
+
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.
 - It reloads when the file changes on disk (looked at twice a second, read once the change has
@@ -1620,7 +1628,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `projects_dir` | The folder the Projects section lists: each folder in it is a project, its note `README.md`, else `index.md`, else its only or newest `.md`; a lone `.md` file is a project too. Its title is the note's first heading, else its name. Hidden names and links are skipped; at most 500 projects and 200 entries a folder; a note over 256 KB is titled by its name. Only read, while the section is open (on opening, then every 10 s); never written. `~` is expanded; a relative path is inside `~/.ottospace` | none: no section, nothing read |
-| `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×), read with your `gh` (`gh pr list`, read-only) while Repos is open, or a chat on a task in it is (its header marks the pull request; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
+| `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, or a chat on a task in it is (its header marks the pull request; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
 | `session_quiet_minutes` | A task adopted from a session moves to Needs you once the session has been quiet this many minutes. `0`: a quiet session never moves its task | `3` |
@@ -1631,7 +1639,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_mode` | The level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
 | `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with the flag on), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks), `translate_runner` (`claude`, the one that runs with no tools), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
-| `summarize` | Short task names (`task_names` flag): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes). A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its last exchanges and pull request), and `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`) | `claude`, `haiku`, `[]` |
+| `summarize` | Short task names (`task_names` flag): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes); a saved agent `secretary` (`~/.ottospace/agents/secretary.md`, `runner: claude`) wins over it, and over `dictation.translate_model`. A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its last exchanges and pull request), and `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`) | `claude`, `haiku`, `[]` |
 | `remote` | Remote devices (`remote` flag): `port`, `interfaces` (names besides loopback: `en0` for Wi-Fi, a tailnet's `utun4`) and `control` (a device may type into a task's terminals). The token is in `~/.ottospace/remote/token` (0600); `ottospace remote` prints it and the URLs. See [the dev transport](ai/remote-devices/plan.md#dev-transport-2026-12-10) | `7878`, `[]`, `false` |
 | `conversation_view` | How the drawer shows a Claude Code conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick. Codex always shows in a terminal for now | `native` |
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
@@ -1684,9 +1692,9 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Preview | on | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
 | `comment_anywhere` | Preview | on | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task |
-| `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
+| `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the secretary: agents/secretary.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
-| `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
+| `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `skills` | Preview | on | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 | `suggested_reply` | Preview | on | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `changes` | Preview | on | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
@@ -1694,10 +1702,16 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
+| `agents` | Experimental | off | Agents: Your agents on the left rail: the worker (the default agent), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
   empty. On, see [Routines](#routines) (design: [routines.md](ai/routines.md)).
+- `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
+  state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
+  the secretary and each saved agent, each with its runner and model (the secretary's refusal in red),
+  then the undone tasks it works: a task's `@agent` naming a saved agent is that agent's, any other the
+  worker's. A task's click opens its conversation.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 
@@ -1764,19 +1778,25 @@ viewer pane has its path, as any viewer's (design:
 ### Routines
 
 With `routines` on, the left rail has a Routines cell under Tasks. Its list is the routine files
-in `~/.ottospace/routines` and its folders: ottobot's skill format, unchanged, a Markdown file
+in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
+`~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
+repository's own `.ottospace/routines`, under a heading each: Global first, then each repository.
+A repository's routine is titled `<repo>/<name>` and runs in the repository; a file in the
+repository's own folder never runs without asking (`bypassPermissions` there is refused). ottobot's skill
+format, unchanged, a Markdown file
 whose frontmatter has a `trigger:` (`cron:`, `event:` or `watch:`). A `.md` file with no
 `trigger:` is no routine and is skipped. A row shows the routine's name (`name:`, else the file's
 name) and when it fires next: `in 3h` for a cron, in local time; `event every 30m` or
 `watch every 3h` for the others. `bypass` marks a routine whose `permission_mode` is
-`bypassPermissions`. Hover a row for its trigger, model, permissions and file. A file that did not
+`bypassPermissions`. Hover a row for its trigger, model, permissions and file's path. A file that did not
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
-routines folder (a `>repo` or folder in the line: there), and its instructions say how (the
+routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is
+written in its folder in `~/.ottospace/routines`), and its instructions say how (the
 frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
 routine's, and to ask you when the schedule or the check is unclear). It never arms or runs it: the
 new row is unarmed until your ○. Its conversation's `ottospace context` lists `Routine`. Only you
@@ -1788,7 +1808,7 @@ Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` 
 `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A saved
-agent's `model:` reads the same way. A run asks
+agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
@@ -1902,6 +1922,9 @@ repository's tab, opened from Repos or `open_repo`, keeps its checkout after its
 closes), its space's (a task's checkout, a workspace's default worktree). Only a checkout listed
 in Repos; Home has none and keeps its lattice, and so does a pane under 320 × 220 points. Places
 of one folder and size share one picture, and a folder's files are read once for all of them.
+The city stands on a grid drawn on its ground. Before its folder is read the grid shows alone, faded in;
+the city then rises out of it, its districts and buildings growing and the camera easing back if
+towers need the room, with no swap in between (at once under Reduce Motion).
 In the city a folder is a district, a plinth standing on its parent's, its top edge lit,
 a street apart from its neighbours and a shade lighter per tier (a folder with one
 child is none of its own: `src/main/java` is one district), a file a building on it, of glass (its faces see-through, its edges whole), in its folder's
@@ -1981,7 +2004,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   dropped before the layout, they take no room, move nothing and count toward no limit. Read off
   the main thread with the status bar's hardened git, only in a checkout listed in Repos, when
   the tab comes on show and when the lit files change. No timer. Over 600,000 files, 64 MB of
-  names or 60 seconds: no city, the lattice stays. A read of a tab that closes stops.
+  names or 60 seconds: no city, its grid alone stays. A read of a tab that closes stops.
 - Level of detail: a folder whose files would be under about 2 px on screen stands as one block
   (as tall as its files on average, lit if an agent is at one of them); its files grow out of it
   as the camera nears (past about 3 px), at once under Reduce Motion. Turning the camera changes
@@ -2005,7 +2028,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   point it looks at. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
   zooms about the pointer (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
   moved camera shows Reset view at the place's corner, which brings back the fitted view (from
-  above a corner, 38° down, the city's middle 0.6 of the way down the place, the room over it for
+  above a corner, 38° down, the city's middle 0.66 of the way down the place, the room over it for
   beams, names and agents), eased (at once under Reduce Motion). Pitch stays between 12° and 80°, zoom between a building filling the tab and
   the whole city, the point looked at over the city. Each place that shows a city (a tab, an empty pane) has its own camera: turning one turns no other. A new place starts
   from the checkout's camera last used, and that one is kept across closing the tab and a restart

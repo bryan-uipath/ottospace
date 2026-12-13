@@ -600,11 +600,7 @@ impl Workspace {
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its
         // arguments as positional parameters. The script is fixed text.
-        let (shell, flags) = match std::env::var("OTTOSPACE_SHELL") {
-            Ok(test) => (test, "-c"),
-            // Interactive, as the terminal's: a `PATH` set in `.zshrc` finds the program too.
-            Err(_) => (crate::terminal::login_shell(), "-lic"),
-        };
+        let (shell, flags) = crate::terminal::script_shell();
         let mut command = Command::new(shell);
         command.args([flags, script, "ottospace-agent"]).args(&argv);
         command.envs(path);
@@ -1178,15 +1174,27 @@ impl Workspace {
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
                 let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces; its header, which the page draws):
-                // never a blank or stretched frame.
+                // Until it painted this conversation at its size, its ground covers it; past
+                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
+                // draws): never a stretched frame, nor the old drawer flashing before the page.
+                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
+                if let Some(wait) = wait {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        drop(this.update(cx, |_, cx| cx.notify()));
+                    })
+                    .detach();
+                }
                 let cover = (!shown).then(|| {
+                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
+                    if !native {
+                        return ground;
+                    }
                     let header = heads.then(|| self.talk_header(subject, cx)).flatten();
                     let native = div().size_full().flex().flex_col().children(header);
                     let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
-                    div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
+                    ground.child(native)
                 });
                 return div()
                     .relative()
@@ -1780,7 +1788,11 @@ impl Workspace {
     /// A running call's spinner, on the working line's frames (`ui::Sweep`) while it sweeps; still
     /// when it does not (Reduce Motion, waiting on the user, a background shell after its turn).
     fn spinner(&self, subject: &Subject) -> Div {
-        let still = self.working_still(subject);
+        self.spinner_glyph(self.working_still(subject))
+    }
+
+    /// The braille spinner, turning on the working line's frames unless `still`.
+    pub(crate) fn spinner_glyph(&self, still: bool) -> Div {
         let frame = if still { 0 } else { (crate::now_ms() / 100 % 10) as usize };
         let next = self.sweep.now(still).map(|(_, next)| next);
         let glyph = ottospace_core::transcript::SPINNER[frame];
