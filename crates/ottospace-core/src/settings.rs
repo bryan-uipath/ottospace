@@ -142,9 +142,16 @@ pub struct Settings {
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
+    /// What hears transcripts and dictation (`whisper` flag): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    #[serde(default)]
+    pub speech: Option<crate::speech::Speech>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
+    /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
+    /// "control": false}`. It listens on loopback and those interfaces only.
+    #[serde(default)]
+    pub remote: Option<Remote>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
@@ -452,6 +459,7 @@ impl Settings {
                 return Err(not_a_model(&format!("{:?}", summarize.model())));
             }
         }
+        crate::speech::whisper_model(settings.speech.as_ref())?;
         if let Some(id) = settings.agent_models.as_ref().and_then(AgentModels::wrong) {
             return Err(not_a_model(&format!("{id:?}")));
         }
@@ -656,6 +664,9 @@ impl Watch {
         // At start what is right applies, as `Settings::read` says: that is what was applied.
         let started = self.started.get_or_insert_with(|| settings.clone());
         self.problems = problems;
+        // Each read's, a wrong one's too: the header never flags a key already removed.
+        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
+            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         if !self.problems.is_empty() {
             return None;
         }
@@ -663,8 +674,6 @@ impl Watch {
             started.repos.clone_from(&settings.repos);
         }
         self.restart = restart_keys(started, &settings);
-        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
-            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         Some(settings)
     }
 
@@ -677,31 +686,27 @@ impl Watch {
         self.problems.len()
     }
 
-    /// What kind of notice `line` is: a problem; a restart to ask for; else a retired key or
-    /// flag (nothing is wrong, the file applies).
+    /// What kind of notice `line` is: a problem, else a restart to ask for.
     pub fn kind(&self) -> Kind {
-        match (self.problems.is_empty(), self.restart.is_empty()) {
-            (false, _) => Kind::SettingsProblem,
-            (true, false) => Kind::SettingsRestart,
-            (true, true) => Kind::SettingsRetired,
-        }
+        if self.problems.is_empty() { Kind::SettingsRestart } else { Kind::SettingsProblem }
     }
 
-    /// The status bar's line: the first problem and how many more, else the keys that need a
+    /// The toast's line: the first problem and how many more, else the keys that need a
     /// restart. `None`: nothing to say.
     pub fn line(&self) -> Option<String> {
         let more = self.problems.len().saturating_sub(1);
         match self.problems.first() {
             Some(first) if more > 0 => Some(format!("{first} (+{more} more)")),
             Some(first) => Some(first.clone()),
-            None if !self.restart.is_empty() => {
-                Some(format!("settings.json: restart to apply {}", self.restart.join(", ")))
-            }
-            None => self
-                .retired
-                .map(String::from)
-                .or_else(|| self.flags_retired.first().map(|why| format!("settings.json: features: {why}"))),
+            None => (!self.restart.is_empty())
+                .then(|| format!("settings.json: restart to apply {}", self.restart.join(", "))),
         }
+    }
+
+    /// A retired key or flag: nothing is wrong, the file applies. No toast: the Settings pane flags it.
+    pub fn warning(&self) -> Option<String> {
+        let flag = || self.flags_retired.first().map(|why| format!("settings.json: features: {why}"));
+        self.retired.map(String::from).or_else(flag)
     }
 }
 
@@ -753,6 +758,31 @@ pub struct Dictation {
     /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
     #[serde(default)]
     pub translate_model: Option<String>,
+}
+
+/// Remote devices' dev transport (`remote` flag; `docs/ai/remote-devices/plan.md`, "Dev transport").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remote {
+    /// The port, on every address. Default: `DEFAULT_PORT`.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The network interfaces it listens on besides loopback, by name: `["en0"]` (Wi-Fi),
+    /// `["utun4"]` (a tailnet). None: loopback alone.
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    /// A device may type into a task's terminals: as strong as a shell as you, to anyone on the
+    /// network who has the token. Default: false.
+    #[serde(default)]
+    pub control: Option<bool>,
+}
+
+impl Remote {
+    pub const DEFAULT_PORT: u16 = 7878;
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(Self::DEFAULT_PORT)
+    }
 }
 
 /// What names tasks (`task_names` flag): a few words for a long title; and briefs them
@@ -813,8 +843,12 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
+        // Read at each start.
+        speech: _,
         // Read each time a task is named.
         summarize: _,
+        // Read each time the listener is looked at (every frame).
+        remote: _,
         agent_mode: _,
         capture_key,
         return_double_cmd,
@@ -1349,12 +1383,15 @@ mod tests {
             let wrong = read(&format!(r#"{{"calendar_workday": "{bad}"}}"#)).1;
             assert!(wrong.len() == 1 && wrong[0].contains("\"HH:MM-HH:MM\""), "{bad}: {wrong:?}");
         }
-        // Retired: read, so the rest of the file applies; the status bar says to remove it.
+        // Retired: read, so the rest of the file applies; a warning, not a toast.
         let mut watch = Watch::default();
         assert!(watch.read(r#"{"calendar_window_hours": 8, "tasks_view": "project"}"#, false).is_some());
-        assert_eq!((watch.errors(), watch.line().as_deref(), watch.kind()), (0, Some(RETIRED), Kind::SettingsRetired));
+        assert_eq!((watch.errors(), watch.line(), watch.warning().as_deref()), (0, None, Some(RETIRED)));
         assert!(watch.read(r#"{"paste_confirm": "never", "tasks_view": "project"}"#, false).is_some());
-        assert_eq!(watch.line().as_deref(), Some(RETIRED_PASTE));
+        assert_eq!(watch.warning().as_deref(), Some(RETIRED_PASTE));
+        // Removed in a save that is wrong elsewhere: the warning goes, the problem stays.
+        assert_eq!(watch.read(r#"{"tasks_view": "bogus"}"#, false), None);
+        assert_eq!((watch.errors(), watch.warning()), (1, None));
         assert_eq!(read(r#"{"calendar_refresh_minutes": 0}"#).1.len(), 1);
         assert_eq!(read(r#"{"calendar_notify": false}"#).0.calendar_notify, Some(false));
         assert_eq!(read(r#"{"calendar_notify_for": "links"}"#).0.calendar_notify_for, Some(NotifyFor::Links));
@@ -1560,7 +1597,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, web_conversation, changes, diff_comments, side_questions"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
@@ -1581,7 +1618,9 @@ mod tests {
             .with(crate::features::Feature::SuggestedReply, false)
             .with(crate::features::Feature::Changes, false)
             .with(crate::features::Feature::DiffComments, false)
-            .with(crate::features::Feature::SideQuestions, false);
+            .with(crate::features::Feature::SideQuestions, false)
+            .with(crate::features::Feature::Whisper, false)
+            .with(crate::features::Feature::Remote, false);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),

@@ -1,4 +1,4 @@
-# The permission card in the page (`web_conversation`, the web bundle: `--bin
+# The permission card in the page (the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.1: an edit asked (`edit`, its
 # change in the card), allowed with a; a push asked, its Deny's words typed in the card (`note`),
 # denied with them, both folded into rows (`answered`); a read outside the session's folders asked, why it asks said (`why`).

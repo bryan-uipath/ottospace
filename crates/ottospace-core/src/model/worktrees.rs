@@ -10,6 +10,9 @@ use crate::sessions;
 use crate::tasks::TaskId;
 use crate::workbook::Workbook;
 
+/// Why a client's → on a repository is refused: it opens the box over the user's work.
+pub const NEW_TASK_USERS: &str = "only the user opens a new task from a repository's →";
+
 /// How often a folder an agent moved into, that the Repos list does not hold yet, is looked for
 /// again (ms), and for how long: a worktree made a moment ago may not be read yet.
 pub(crate) const MOVE_RETRY_MS: u64 = 2_000;
@@ -436,8 +439,8 @@ impl Model {
     }
 
     /// A Repos row's click: the workspace of that checkout (`repo_space`), else, the user's, a
-    /// new workspace for it (named by `checkout_title`, the checkout its default) with a
-    /// terminal there, selected. A client's opens a terminal as `OpenRepo` does.
+    /// new workspace for it (named by `checkout_title`, the checkout its default), empty,
+    /// selected: the user opens a terminal if they want one. A client's opens a terminal as `OpenRepo` does.
     pub(crate) fn repo_click(&mut self, path: String, axis: Axis, user: bool, effects: &mut Vec<Effect>) {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
@@ -456,25 +459,42 @@ impl Model {
                     self.set_front(task);
                 }
             }
-            None if user => self.repo_workspace(path, axis, effects),
+            None if user => self.repo_workspace(path, effects),
             None => self.act(super::Action::OpenRepo { path, axis }, effects),
         }
     }
 
-    /// A new workspace for a listed checkout, after the selected space, selected, with a
-    /// terminal there: the checkout is its default.
-    fn repo_workspace(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+    /// A new workspace for a listed checkout, after the selected space, selected, empty: the
+    /// checkout is its default, so its city shows and a terminal opened there starts in it.
+    fn repo_workspace(&mut self, path: String, effects: &mut Vec<Effect>) {
         let Some(name) = self.checkout_title(&path) else { return };
         let of = self.stray_workspace(Some(name));
         if let Owner::Workbook { id } = of {
-            self.workbooks.set_worktree(id, Some(path.clone()));
+            self.workbooks.set_worktree(id, Some(path));
         }
         // After the selected workspace; from Home, at the row's end, as what Home makes goes.
         let after = self.spaces.iter().position(|space| space.of == *self.space() && space.of != Owner::Home);
         self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), Space::new(of.clone()));
         self.list = None;
         self.open_space(of, effects);
-        self.open_terminal_at(axis, Some(path), effects);
+    }
+
+    /// The user's → on a repository: its workspace (`repo_click`), then the new-task box there
+    /// (as ⌘N). An empty line gets the repository picked when the workspace's own place is
+    /// another (its default `web`, a task there in `app`); a line the user wrote stays as it is.
+    /// A capture draft keeps the box: only the workspace opens.
+    pub(crate) fn repo_new_task(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+        self.repo_click(path.clone(), axis, true, effects);
+        let open = super::Action::OpenCompose { text: String::new() };
+        if self.capture.is_some() || self.waits(&open).is_some() {
+            return;
+        }
+        self.act(open, effects);
+        let empty = self.compose_line().is_some_and(|line| line.is_empty());
+        if empty && self.shared_place().0.as_deref() != Some(path.as_str()) {
+            let name = self.repos.iter().find(|repo| repo.path == path).map(|repo| repo.name.clone());
+            self.compose_pick('>', name);
+        }
     }
 
     /// The worktree a task's row and rail item name while its workspace's tasks work in more

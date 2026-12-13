@@ -1,4 +1,4 @@
-# The composer as the page (`web_conversation`, mockup §3; the web bundle: `--bin
+# The composer as the page (mockup §3; the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`): a draft typed, then two messages queued while
 # a turn runs, docked in the composer, one hovered. The stand-in `claude` as chat-stop's.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
