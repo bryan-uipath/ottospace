@@ -9994,7 +9994,8 @@ impl Model {
         let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
         let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
         (taken.sort(), taken.dedup());
-        Some(crate::routines::authoring(&dir, &taken, &task.skills))
+        let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
+        Some(crate::routines::authoring(&dir, &taken, room, &task.skills))
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
