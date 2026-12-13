@@ -22,6 +22,8 @@ const MAX_ADDRESS: usize = 8192;
 pub enum Page {
     /// A routine run's `report.html` (`routines::report_path`).
     Report { task: crate::tasks::TaskId },
+    /// An HTML file an agent opened (`OpenPage`): its absolute path.
+    File { path: String },
 }
 
 /// A step through a page's history, or a reload.
@@ -314,7 +316,7 @@ impl Model {
     /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
     /// has an HTML one.
     pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
-        let Page::Report { task } = &page;
+        let Page::Report { task } = &page else { return };
         if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
             return;
         }
@@ -326,9 +328,29 @@ impl Model {
         }
     }
 
-    /// What a page's header says in place of an address: `report · made-up-ci`.
+    /// `OpenPage`: a new page pane right of `beside` (default: the focused pane), taking no keyboard:
+    /// an agent shows the person a page, it never takes their typing. One showing it already reads its
+    /// file again (the agent rewrote it). A `beside` not on show: nothing, no tab switched.
+    pub(crate) fn page_file_open(&mut self, path: String, beside: Option<PaneId>, effects: &mut Vec<Effect>) {
+        if !crate::viewer::sound(&path) || beside.is_some_and(|id| !self.shown_panes().contains(&id)) {
+            return;
+        }
+        let page = Page::File { path };
+        if let Some(id) = self.page_pane(&page) {
+            return effects.push(Effect::PageReload { pane: Some(id) });
+        }
+        let keyboard = self.focused;
+        let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
+        self.focused = keyboard.or(Some(id));
+        effects.push(Effect::Opened(id));
+    }
+
+    /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
     pub fn page_title(&self, page: &Page) -> String {
-        let Page::Report { task } = page;
+        let task = match page {
+            Page::Report { task } => task,
+            Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
+        };
         let run = self.tasks.get(*task);
         let name = run.map(|t| t.routine.as_deref().map_or_else(|| t.title.clone(), crate::routines::shown));
         let name = name.unwrap_or_default();
@@ -629,6 +651,33 @@ mod tests {
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(1 << 8), RendererEnd::Exited(1));
         assert_eq!((RendererEnd::signal(0x80 | 11), RendererEnd::signal(9)), (11, 9));
+    }
+
+    #[test]
+    fn a_clients_page_opens_right_of_the_focused_pane_and_leaves_it_the_keyboard() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let typing = m.focused;
+        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None };
+        assert_eq!(m.refusal(&open, Origin::Socket), None);
+        m.update(open.clone().sent_by(Origin::Socket));
+        let page = Page::File { path: "/tmp/brief/index.html".into() };
+        let id = m.page_pane(&page).expect("a page pane");
+        assert_eq!(m.focused, typing, "the keyboard stays");
+        assert_eq!(m.page_title(&page), "index.html");
+        // Right of the focused pane: the last leaf.
+        assert_eq!(m.layout.as_ref().map(|l| l.leaves().last().copied()), Some(Some(id)));
+        // Again: the one pane, read again, no second.
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::PageReload { pane: Some(id) }]);
+        assert_eq!(m.panes.iter().filter(|p| p.kind == Kind::Page { page: page.clone() }).count(), 1);
+        // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
+        let hidden = m.focused;
+        m.update(Action::NewTab);
+        let panes = m.panes.len();
+        m.update(Action::OpenPage { path: "index.html".into(), beside: None }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99) }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden }.sent_by(Origin::Socket));
+        assert_eq!(m.panes.len(), panes);
     }
 
     #[test]
