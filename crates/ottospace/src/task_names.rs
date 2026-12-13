@@ -10,23 +10,32 @@ use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::{Action, Effect, Origin};
 
+use crate::Workspace;
 use crate::dictate_card::{answer, no_tools_answer};
-use crate::{Workspace, config};
+use ottospace_core::agents::OneShot;
 
-/// `input` to the summarizer told `system` (`summarize::claude`, `needs` or `brief`): its raw
+/// `input` to the secretary `by` told `system` (`summarize::claude`, `needs` or `brief`): its raw
 /// answer. In a test run, the program `stand_in` names. Waits: off the main thread.
 fn summarize(
     input: &str,
     system: fn(&str) -> Option<ottospace_agents::Argv>,
     stand_in: &str,
+    by: Result<OneShot, String>,
 ) -> Result<String, String> {
+    let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var(stand_in).map_err(|_| "no summarizer in a test run")?;
-        return answer(Command::new(stand_in), input);
+        return answer(stand_in_for(stand_in, &by), input);
     }
-    let settings = config::live().summarize.clone().unwrap_or_default();
-    let argv = system(settings.model()).ok_or("summarize.model is no model")?;
+    let argv = system(&by.model).ok_or("the secretary's model is no model")?;
     no_tools_answer(argv, input, "ottospace-summarize")
+}
+
+/// A test run's stand-in for the secretary, told its model (`OTTOSPACE_SECRETARY_MODEL`).
+pub(crate) fn stand_in_for(program: String, by: &OneShot) -> Command {
+    let mut command = Command::new(program);
+    command.env("OTTOSPACE_SECRETARY_MODEL", &by.model);
+    command
 }
 
 impl Workspace {
@@ -77,8 +86,10 @@ impl Workspace {
             ),
             _ => return self.name_next(window, cx),
         };
+        // Asked as it starts, not when queued: an edit of `secretary.md` meanwhile holds.
+        let by = self.model.secretary(false);
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { summarize(&input, system, stand_in) }).await;
+            let answer = cx.background_executor().spawn(async move { summarize(&input, system, stand_in, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(done(answer), Origin::System, window, cx);
                 this.name_next(window, cx);

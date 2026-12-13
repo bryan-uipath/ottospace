@@ -1,6 +1,6 @@
 # The new-task box as a page (the web bundle: `--bin
-# target/web/ottospace.app/Contents/MacOS/ottospace`), design C: ⌘N's box over two panes, empty,
-# typed with tags, a WHERE option clicked, `more ▾`'s list. Made-up lines and repositories.
+# target/web/ottospace.app/Contents/MacOS/ottospace`): ⌘N's box over two panes, empty, typed with
+# tags, where's dropdown, who's. Made-up lines and repositories.
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"write":"repos/app/README.md","text":"app\n"}
 {"commit":"repos/app"}
@@ -24,10 +24,11 @@
 {"settle":1000}
 {"shot":"typed"}
 {"cmd":"key","keys":"space","as":"user"}
-{"click":{"rect":"compose_rects.read:>:1"}}
+# Where's dropdown: its list, native over the page until slice 3.
+{"click":{"rect":"compose_rects.picker:>"}}
 {"settle":1000}
 {"shot":"picked"}
-# WHO's more ▾: the agent's list, native over the page until slice 3.
+{"cmd":"key","keys":"escape","as":"user"}
 {"click":{"rect":"compose_rects.picker:@"}}
 {"settle":800}
 {"shot":"more"}

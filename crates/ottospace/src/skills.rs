@@ -174,11 +174,7 @@ fn heading(runner: Group, count: usize) -> impl IntoElement {
 
 /// A skill's hover: its description, where it really is when linked, why it did not read, its file.
 fn tip(skill: &Skill, home: &str) -> String {
-    // Only at a `/`: home `/Users/ann` does not shorten `/Users/anna/x`.
-    let short = |path: &str| match path.strip_prefix(home).filter(|rest| !home.is_empty() && rest.starts_with('/')) {
-        Some(rest) => format!("~{rest}"),
-        None => path.to_string(),
-    };
+    let short = |path: &str| crate::routines::short(path, home);
     let description = Some(skill.description.clone()).filter(|d| !d.is_empty());
     let linked = skill.source.as_deref().map(|source| format!("Linked from {}", short(source)));
     let why = skill.why.as_ref().map(|why| format!("Can't read: {why}"));

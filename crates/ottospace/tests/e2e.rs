@@ -4953,6 +4953,13 @@ fn open_settings_edits_the_file_and_the_status_bar_says_what_is_wrong_until_it_i
     };
     let reply = otto.wait_for("the setting applied", applied);
     assert_eq!((&reply["notice"], &reply["settings_errors"]), (&Value::Null, &json!(0)));
+    // A retired key: it applies, no toast; the Settings pane's header flags it.
+    std::fs::write(&file, r#"{"tasks_view": "project", "paste_confirm": "never"}"#).unwrap();
+    let flagged =
+        |o: &Otto| Some(o.call(json!({"cmd": "state"}))).filter(|reply| reply["settings_warning"].is_string());
+    let reply = otto.wait_for("the retired key flagged", flagged);
+    assert!(reply["settings_warning"].as_str().unwrap().contains("paste_confirm"), "{}", reply["settings_warning"]);
+    assert_eq!((&reply["notice"], &reply["toast"]), (&Value::Null, &Value::Null));
     // A key read only at start: said to need a restart.
     std::fs::write(&file, r#"{"tasks_view": "project", "terminal": {"font_size": 15}}"#).unwrap();
     let restart = |o: &Otto| {
@@ -6110,6 +6117,7 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
     std::fs::create_dir_all(home.join("agents")).unwrap();
     let file = "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nMade-up instructions: answer as \"Bob\".\n";
     std::fs::write(home.join("agents/bob.md"), file).unwrap();
+    std::fs::write(home.join("agents/sec.md"), "---\nrunner: claude\nmodel: haiku\n---\n").unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
@@ -6126,6 +6134,14 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         rows.into_iter().find(|row| row["name"] == "bob")
     });
     assert_eq!(row["detail"], "saved agent · codex gpt-6-astra");
+    while otto.user_key("escape")["mode"] == "compose" {}
+    // A Claude alias is kept, not the runner's default.
+    otto.call(json!({"cmd": "compose", "text": "fix @se"}));
+    let row = otto.wait_for("sec's row", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["compose_menu"]["rows"].as_array()?.clone();
+        rows.into_iter().find(|row| row["name"] == "sec")
+    });
+    assert_eq!(row["detail"], "saved agent · claude haiku");
     while otto.user_key("escape")["mode"] == "compose" {}
 
     // Filed: Codex's skill is a tag, Claude's stays in the title.
@@ -7168,7 +7184,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     let (reply, labels) = sneak(&otto);
     let ids: Vec<&str> = labels.keys().map(String::as_str).collect();
     let row = format!("repo:{repo}");
-    for id in ["rail:tasks", "rail:repos", "bar:add", "bar:close", row.as_str()] {
+    for id in ["rail:tasks", "rail:repos", "bar:add", row.as_str()] {
         assert!(ids.contains(&id), "no label for {id}: {ids:?}");
     }
     assert!(ids.contains(&"top:new_workspace") && !ids.iter().any(|id| id.starts_with("space:")), "{ids:?}");
@@ -7222,7 +7238,7 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     // icons, which have no room beside them and keep a corner off the icon in their middle.
     let of = |id: &str| targets.iter().find(|t| t["source"]["id"] == id).unwrap_or_else(|| panic!("no {id}"));
     // A key's pill may take its button's corner when the row is full: the key names it.
-    for id in ["top:new_workspace", "bar:add", "bar:close"] {
+    for id in ["top:new_workspace", "bar:add"] {
         assert!(!meet(rect(&of(id)["frame"]), rect(&of(id)["pill"])), "{}", of(id));
     }
     for id in ["rail:tasks", "rail:repos"] {
@@ -7265,11 +7281,11 @@ fn sneak_mode_labels_the_controls_and_a_typed_label_clicks_one() {
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "sneak");
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-;"}))["mode"], "list");
 
-    // A client's label on a rail icon opens its section, where the task has a row; its × closes it.
+    // A client's label on a rail icon opens its section, where the task has a row; again closes it.
     let reply = sneak_to(&otto, "rail:tasks");
     assert_eq!((&reply["sneak"], &reply["state"]["sidebar"]), (&Value::Null, &json!("tasks")), "{reply}");
     assert!(sneak(&otto).1.contains_key("task:1"));
-    assert_eq!(sneak_to(&otto, "bar:close")["state"]["sidebar"], Value::Null);
+    assert_eq!(sneak_to(&otto, "rail:tasks")["state"]["sidebar"], Value::Null);
 
     // A client's label on the task's row or node on the home screen opens its space: its tab is
     // the first, Home having none.
@@ -10973,18 +10989,15 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The owner: "for both the left pane and right pane we should have a <- and -> slide in arrow".
-/// The sidebar's ← collapses it into the left rail; ⌘⇧L opens it on the section open last. No
-/// expand button (the owner): a click on a section's cell opens it, on the open one closes it.
+/// A click on a section's cell opens the sidebar, on the open one collapses it into the left rail;
+/// ⌘⇧L opens it on the section open last. Its header has no ← (the owner: the rail toggles it).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_sidebar_collapses_into_the_left_rail_and_opens_on_the_section_open_last() {
-    // No slide: the sidebar's ← is read where it comes to rest.
     let otto = Otto::launch_with("sidebar-slide", &OVERLAYS);
     otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
-    assert!(otto.user_click(at(otto.control("bar:close"), 0.5, 0.5))["state"]["sidebar"].is_null());
-    assert_eq!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"], "tasks");
+    assert!(otto.control_opt("bar:close").is_none(), "no ← in the header");
     assert!(otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5))["state"]["sidebar"].is_null());
     assert_eq!(otto.user_key("cmd-shift-l")["state"]["sidebar"], "tasks");
     assert!(otto.user_key("cmd-shift-l")["state"]["sidebar"].is_null());
@@ -11452,7 +11465,7 @@ fn the_tasks_cell_is_marked_while_a_task_needs_you_whichever_section_is_open() {
         let header = o.drawn()["bar_header"].clone();
         (header.is_array() && last.replace(header.clone()) == header).then_some(())
     });
-    let closed = otto.user_click(at(otto.control("bar:close"), 0.5, 0.5));
+    let closed = otto.user_click(at(otto.control("rail:repos"), 0.5, 0.5));
     assert!(closed["state"]["sidebar"].is_null());
     assert!(inside(&closed["tasks_dot"]), "{} in {cell:?}", closed["tasks_dot"]);
     let running = otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "running"}));
@@ -16341,10 +16354,9 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The new-task box as a page (design C, `docs/ai/web-new-task.md`): ⌘N's box
-/// over a pane is the page once it painted, the user's keys typing into its field; WHERE's options
-/// are its readout's, one click each (no repository, then the repository); Start starts it. A
-/// client's click picks nothing.
+/// The new-task box as a page (`docs/ai/web-new-task.md`): ⌘N's box over a pane is the page once
+/// it painted, the user's keys typing into its field; its where dropdown opens the repositories'
+/// list (the repository, then no repository); Start starts it. A client's click opens nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_page_types_picks_and_starts() {
@@ -16360,20 +16372,25 @@ fn the_new_task_box_page_types_picks_and_starts() {
     let typed = otto.user_key("f i x space i t");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
     assert_eq!(page(&otto)["foot"]["draft"], true);
-    // WHERE: app, then no repository. A client's click picks nothing.
-    let rects = otto.wait_for("the readout drawn", |o| {
+    // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
+    let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));
-        state["compose_rects"].get("read:>:1").map(|_| state["compose_rects"].clone())
+        state["compose_rects"].get("picker:@").map(|_| state["compose_rects"].clone())
     });
     let dir = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_plan"]["dir"].clone();
     let app = |o: &Otto| dir(o).as_str().is_some_and(|d| d.contains("app"));
-    otto.user_click(at(rect(&rects["read:>:0"]), 0.5, 0.5));
-    otto.wait_for("app", |o| app(o).then_some(()));
-    let none = at(rect(&rects["read:>:1"]), 0.5, 0.5);
-    otto.click(none, 1);
+    let list = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_rects"].get("picker-list").cloned();
+    let place = at(rect(&rects["picker:>"]), 0.5, 0.5);
+    otto.click(place, 1);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(app(&otto), "a client's click: {}", dir(&otto));
-    otto.user_click(none);
+    assert!(list(&otto).is_none(), "a client's click opens no list");
+    otto.user_click(place);
+    otto.wait_for("where's list", list);
+    otto.user_key("down enter");
+    otto.wait_for("app", |o| app(o).then_some(()));
+    otto.user_click(place);
+    otto.wait_for("where's list", list);
+    otto.user_key("up enter");
     otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
     // Start: the task begins, the box gone.
     let start = otto
@@ -16769,10 +16786,10 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
 
 /// Each key typed one at a time, its echo's time (key to the frame that shows it) by the app's
 /// own measure (`drawer.page.echo`): the web bundle `bin`'s page composer, or with Chromium not
-/// started its native one.
-fn echo_times(bin: &Path, web: bool) -> Value {
+/// started its native one; the transcript `turn`'s.
+fn echo_times(bin: &Path, web: bool, turn: String) -> Value {
     let name = if web { "echo-page" } else { "echo-native" };
-    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let fixtures = vec![("turn1.jsonl", turn)];
     let (otto, root, _) = chat_replied(name, bin, web, &fixtures, "", &[]);
     if web {
         page_field(&otto);
@@ -16805,8 +16822,8 @@ fn echo_times(bin: &Path, web: bool) -> Value {
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
     let Some(bin) = web_bin() else { return };
     let slow = slow_page(&bin, "echo-refresh");
-    let native = echo_times(&bin, false);
-    let page = echo_times(&bin, true);
+    let native = echo_times(&bin, false, said("Planned."));
+    let page = echo_times(&bin, true, said("Planned."));
     eprintln!("echo ms: native {native}, page {page}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
     match slow {
@@ -16824,6 +16841,23 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
     }
 }
 
+/// A key's echo in the page is about as fast in a long transcript (the 400 entries kept: replies and
+/// groups of calls) as in a short one: a key pushes the composer alone, and the page measures only
+/// the controls in view. Before: p50 4 ms more (each key made every row again, 5 ms in a dev build);
+/// after, 1-2 ms. On a runner that cannot draw the page at 60 Hz (`slow_page`), 3 ms scaled to its rate.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
+    let Some(bin) = web_bin() else { return };
+    let slow = slow_page(&bin, "echo-long-refresh");
+    let short = echo_times(&bin, true, said("Planned."));
+    let long = echo_times(&bin, true, calls_turn(200));
+    eprintln!("echo ms: short {short}, long {long}");
+    let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
+    let times = slow.map_or(1., |short| at(&short, "p50") / (1000. / 60.));
+    assert!(at(&long, "p50") <= at(&short, "p50") + 3. * times, "long {long} vs short {short}, {times:.1}x");
+}
+
 /// The median frame of a page drawn at 60 Hz, a little slack.
 const SMOOTH: f64 = 17.5;
 /// The 95th percentile of one missed refresh at most: halfway to two missed (a missed one is 33 ms,
@@ -16839,6 +16873,29 @@ fn long_turn(n: usize) -> String {
         let text = format!("Made-up step {n} of the run.\n\n```rust\nfn step_{n}() {{\n{}\n}}\n```", code.join("\n"));
         let block = json!({"type": "text", "text": text});
         turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
+    }
+    turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
+    turn.join("\n")
+}
+
+/// Made-up stream-json: `n` rounds of a reply and three shell calls, each with output.
+fn calls_turn(n: usize) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
+    let mut turn = Vec::new();
+    for n in 0..n {
+        let text = format!(
+            "Made-up step {n}: **reading** [a link](https://example.com/{n}).\n\n```rust\nfn step_{n}() {{}}\n```"
+        );
+        let block = json!({"type": "text", "text": text});
+        turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{block}]}}}}"#));
+        for c in 0..3 {
+            let id = format!("toolu_{n}_{c}");
+            let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": format!("ls made-up-{n}-{c}")}});
+            turn.push(format!(r#"{{"type":"assistant",{S},"message":{{"content":[{call}]}}}}"#));
+            let out: Vec<String> = (0..30).map(|i| format!("made-up line {i}")).collect();
+            let result = json!({"type": "tool_result", "tool_use_id": id, "content": out.join("\n")});
+            turn.push(format!(r#"{{"type":"user",{S},"message":{{"content":[{result}]}}}}"#));
+        }
     }
     turn.push(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string());
     turn.join("\n")
@@ -27169,13 +27226,25 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     use std::os::unix::fs::PermissionsExt;
     let dir = support::temp(&format!("ottospace-e2e-task-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // The summarizer's stand-in: keeps each title it was given, answers one made-up name.
-    let given = dir.join("given");
+    // The summarizer's stand-in: keeps each title it was given and its model, answers one made-up name.
+    let (given, model) = (dir.join("given"), dir.join("model"));
     let summarize = dir.join("summarize");
-    let body = format!("#!/bin/sh\ncat >> '{}'\necho '\"Snooze loses focus.\"'\n", given.display());
+    let body = format!(
+        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_SECRETARY_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
+        given.display(),
+        model.display()
+    );
     std::fs::write(&summarize, body).unwrap();
     std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "task_names"), ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap())];
+    // The secretary's file picks its model over `summarize.model`.
+    let home = user_folder("task-names", r#"{"summarize": {"model": "haiku"}}"#);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    let env = [
+        ("OTTOSPACE_FEATURES", "task_names"),
+        ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+    ];
     let otto = Otto::launch_with("task-names", &env);
     let long = "hi, can you help me investigate why the made-up snooze button loses focus";
     otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
@@ -27188,6 +27257,9 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     // One call, for the long title alone, fenced.
     let sent = std::fs::read_to_string(&given).unwrap();
     assert_eq!(sent, format!("<title>{long}</title>\n"));
+    assert_eq!(std::fs::read_to_string(&model).unwrap(), "sonnet");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

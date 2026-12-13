@@ -181,13 +181,13 @@ impl Feature {
                 "Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task"
             }
             Feature::TaskNames => {
-                "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
+                "A task whose title is too long for its row is named in a few words by your claude (the secretary: agents/secretary.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
             }
             Feature::PaneTabs => {
                 "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
             }
             Feature::TaskSummaries => {
-                "When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
+                "When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"

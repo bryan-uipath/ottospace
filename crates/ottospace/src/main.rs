@@ -2066,6 +2066,8 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
+        // Before the first tick: a job asked at start must follow `secretary.md`.
+        model.update(Action::SetSavedAgents { saved: tags::saved_agents() }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let mut this = Self {
             model,
@@ -3316,7 +3318,8 @@ impl Workspace {
             let size = on.map(|id| size_of(display::bounds(id)));
             event_log::event("window_display", serde_json::json!({ "display": on, "size": size }));
         }
-        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
+        // GPUI's own too: a page's paint, a hover, an animation or a scene not presented owes a frame.
+        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output || window.wants_frame();
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
         // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
@@ -5060,6 +5063,8 @@ impl Workspace {
             "confirm_buttons": self.confirm_buttons(),
             // How many problems the last read of `settings.json` found.
             "settings_errors": self.model.settings_errors(),
+            // A retired key or flag it names: flagged on the Settings pane's header, no toast. Null: none.
+            "settings_warning": self.model.settings_warning(),
             // The user's editor on a draft (⌃G): what it edits, never the text. Null: none runs.
             "editor": self.editor_snapshot(),
             // Each hosted window's real frame, in the same global coordinates as `parking`.
@@ -5317,9 +5322,7 @@ impl Workspace {
                     "picker:>",
                     "picker:@",
                 ];
-                // The page's readout (`chat_page::task_box`): each option drawn, and the worktree toggle.
-                let read = ['#', '>', '@'].into_iter().flat_map(|mark| (0..=ottospace_core::model::pickers::READ_SHOWN + 1).map(move |n| format!("read:{mark}:{n}")));
-                let ids = ids.into_iter().map(str::to_string).chain(read).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
@@ -6836,6 +6839,8 @@ impl Workspace {
                 let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
                 return Some(at + headings);
             }
+            // A heading over each group of routines.
+            Some(Section::Routines) => return Some(at + routines::headings_to(&self.model.routines.ordered(), at)),
             Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
@@ -7522,7 +7527,7 @@ impl Workspace {
     }
 
     /// The bar's header, the same for every section: its name, + where the section can add
-    /// something, and ← to collapse the bar into the rail.
+    /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
@@ -7551,14 +7556,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
-            .child(self.sidebar_pin_button(cx))
-            .child(
-                self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::CloseSidebar, this.input, window, cx);
-                    }),
-                ),
-            );
+            .child(self.sidebar_pin_button(cx));
         header.id("bar-head")
     }
 
@@ -7921,7 +7919,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().flex_none().size(px(8.)).child(ui::fold_mark(fold.open).size_full()))
-            .child(cut_text(format!("{name} · {said}")).flex_1())
+            .child(cut_text(format!("{} · {said}", ottospace_core::routines::shown(&name))).flex_1())
             .child(self.controls.mark(format!("run-fold:{name}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RoutineFold { name: name.clone() }, this.input, window, cx);
@@ -8215,7 +8213,7 @@ impl Workspace {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);
-        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, cx));
+        let pr = at.and_then(|path| self.pr_marker(&format!("task-pr:{id}"), &path, false, cx));
         let room = pr.as_ref().map_or(6., |(_, width)| width + 14.);
         // Words, as on a session's row: the icons said too little.
         let button = |name: &'static str, label: &'static str, tip: &'static str| {
@@ -8400,7 +8398,8 @@ impl Workspace {
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
-            let pr = self.pr_marker("repo-pr", &checkout.path, cx);
+            // The badge's PR icon is the mark's: the mark keeps only its number and sign.
+            let pr = self.pr_marker("repo-pr", &checkout.path, badge.is_none(), cx);
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8630,8 +8629,8 @@ impl Workspace {
     /// amber dot (waiting) or a red dot (failing).
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
-    /// `task-pr:<id>` on a task's row, whose badge draws the icon (`task_glyph`): there no icon.
-    fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `task-pr:<id>` on a task's row. `iconed`: false where a task's badge beside it draws the icon.
+    fn pr_marker(&self, of: &str, path: &str, iconed: bool, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
         let pr = self.model.checkout_pr(path)?;
         let (summary, card) = (pr.summary(), pr.card());
@@ -8642,7 +8641,6 @@ impl Workspace {
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
-        let iconed = !of.starts_with("task-pr");
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
         let state = if summary.draft { theme::MUTED } else { theme::PICK };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
@@ -8794,6 +8792,8 @@ impl Workspace {
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
         let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
+        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
@@ -8925,6 +8925,7 @@ impl Workspace {
                     .gap_2()
                     .items_center()
                     .children(clip)
+                    .children(flag)
                     .children(hint)
                     .children(word)
                     .children(edit)
@@ -9380,6 +9381,12 @@ impl Workspace {
         // The one name typed in an item on the top row, drawn once.
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Workbook { .. }));
         let mut field = typed.then(|| self.render_field("name", cx));
+        // The header's click opens its closed conversation (`space_click`): the chip is the selected space's.
+        let header_reopens = header && self.model.agent_chip().is_some_and(|chip| chip.space.is_some());
+        // The header's name typed: its field takes the press.
+        let header_typed = header
+            && matches!((&self.model.mark_input, &selected),
+                (Some(MarkInput::Workbook { workbook, .. }), Owner::Workbook { id }) if workbook == id);
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
@@ -9398,7 +9405,7 @@ impl Workspace {
             let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
             let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
-            let reopens = on && header && self.model.agent_chip().is_some();
+            let reopens = on && header_reopens;
             let tip: SharedString = if reopens {
                 format!(
                     "{title}
@@ -9697,6 +9704,7 @@ Open the conversation (⌘⇧R)"
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
+        let held = !header || header_typed || header_reopens;
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
@@ -9730,13 +9738,14 @@ Open the conversation (⌘⇧R)"
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
-                    // The window is not moved from here: a press on a space is the space's.
+                    // The window is not moved from here: a press on a space is the space's. The
+                    // header's title moves it, unless its click reopens the conversation or a name is typed.
                     .child(
                         canvas(
-                            |b, _, _| {
+                            move |b, _, _| {
                                 let (o, s) = (b.origin, b.size);
                                 let rect = [o.x, o.y, s.width, s.height].map(|v| f64::from(f32::from(v)));
-                                ottospace_mac::window::set_held_titlebar(rect);
+                                ottospace_mac::window::set_held_titlebar(if held { rect } else { [0.; 4] });
                             },
                             |_, _, _, _| {},
                         )
@@ -9808,7 +9817,9 @@ Open the conversation (⌘⇧R)"
             let worktree = worktree.items_center().gap_1().pr_1().text_xs().text_color(rgb(theme::MUTED));
             worktree.child(sep).child(cut_text(name)).tooltip(tooltip).into_any_element()
         }));
-        let pr = self.pr_marker("top-pr", checkout, cx).map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
+        let pr = self
+            .pr_marker("top-pr", checkout, true, cx)
+            .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (parts, pr)
     }
 

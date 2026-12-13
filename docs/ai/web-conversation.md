@@ -28,7 +28,8 @@ of its own.
 - Over the city (`city_behind`): a conversation pane is see-through at `opacity`, as a terminal
   (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
   windowless pages paint transparent where the page does not); the window's background under it is
-  the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
+  the dim, as under a terminal; the transcript's cards (messages, groups, code) take a faint
+  lift the city shows through, the composer stays raised. GPUI makes the IOSurface's premultiplied colour
   straight before its blend (in the fork's `main`), so glows and text edges keep their
   brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
@@ -272,7 +273,7 @@ Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
+| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms; in a long transcript (400 entries of replies and calls) `a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript`: p50 ≤ a short one's + 3 ms (a key pushes the composer alone; the page measures only the controls in view). Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`: the newest row drawn over the composer; scrolled up, a row's rect unchanged as rows come; an opened row's and group's head's before and after. Done |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |

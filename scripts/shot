@@ -40,6 +40,8 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "stage":true: all of it staged, not committed (a staged change)
   {"kill_renderers":true}     SIGKILL the app's Chromium renderers (the web bundle): its pages crash
   {"record":"start"}          with --record: what the recording covers (default: all of it)
+  {"measure":"city.bounds"}   with --record: each frame's brightness in that rect of the state, and its
+                              change from the frame before: <out>/<scenario>.frames.tsv, the jumps and flashes said
   {"controls":true}           print the named controls on screen (for writing scenarios)
   {"print":"repos_bar"}       print a part of the state (for writing scenarios)
 
@@ -570,6 +572,64 @@ def frame_png(frames_dir, path, since_ms):
                     "-frames:v", "1", path], check=True)
 
 
+# A frame whose brightness moves this much (0-255) from the one before is a jump; one that jumps
+# and comes back within `FLASH_MS` is a flash (e.g. 10 -> 40 -> 11: one frame lit).
+JUMP = 3.0
+FLASH_MS = 100
+# Brightness sampled every this many pixels each way: about 10,000 a frame.
+SAMPLE = 8
+
+
+def lumas(raw, w, rect):
+    """Luma (0-255) of every `SAMPLE`th pixel of `rect` ([x, y, w, h], pixels) in a BGRA frame."""
+    x0, y0 = max(0, int(rect[0])), max(0, int(rect[1]))
+    x1, y1 = min(w, int(rect[0] + rect[2])), min(len(raw) // (w * 4), int(rect[1] + rect[3]))
+    if x0 >= x1 or y0 >= y1:
+        raise Failed(f"the rect {rect} is outside the {w}-wide frame")
+    out = []
+    for y in range(y0, y1, SAMPLE):
+        row = y * w * 4
+        a, b = row + x0 * 4, row + x1 * 4
+        blue, green, red = (raw[a + c:b:4 * SAMPLE] for c in range(3))
+        out.extend((2 * r + 5 * g + bl) >> 3 for bl, g, r in zip(blue, green, red))
+    return out
+
+
+def measure(frames_dir, rect, out_base):
+    """Each frame's mean luma in `rect` and its change from the frame before, to a TSV. Returns a
+    line about it: the biggest changes, the jumps (over `JUMP`) and the flashes among them."""
+    rows = read_frames(frames_dir)
+    if not rows:
+        raise Failed("the recording has no frames to measure")
+    start, table, last = rows[0]["ms"], [], None
+    for row in rows:
+        with open(os.path.join(frames_dir, f"{row['n']}.bgra"), "rb") as f:
+            now = lumas(f.read(), row["w"], rect)
+        mean = sum(now) / max(1, len(now))
+        # The mean change of each sampled pixel: a swap of one picture for another of the same
+        # brightness still counts.
+        change = sum(abs(a - b) for a, b in zip(now, last)) / max(1, len(now)) if last else 0.0
+        table.append((row["ms"] - start, mean, change))
+        last = now
+    with open(out_base + ".frames.tsv", "w") as f:
+        f.write("ms\tluma\tchange\n")
+        f.writelines(f"{ms}\t{luma:.2f}\t{change:.2f}\n" for ms, luma, change in table)
+    # Rounded: a step of exactly `JUMP` is one.
+    step = lambda i: round(abs(table[i][1] - table[i - 1][1]), 6)
+    jumps = [i for i in range(1, len(table)) if step(i) >= JUMP]
+    # Frames come only when something changed: a lit frame held for seconds is no flash.
+    flashes = [i for i in jumps if i + 1 < len(table) and table[i + 1][0] - table[i][0] <= FLASH_MS
+               and abs(table[i + 1][1] - table[i - 1][1]) < step(i) / 2]
+    top = sorted(range(1, len(table)), key=lambda i: -table[i][2])[:3]
+    said = ", ".join(f"{table[i][2]:.1f} at {table[i][0]} ms" for i in top)
+    more = lambda found: f", {len(found) - 5} more in the TSV" if len(found) > 5 else ""
+    where = lambda found: " (" + ", ".join(f"{table[i][0]} ms: {table[i - 1][1]:.1f} -> {table[i][1]:.1f}" for i in found[:5]) + more(found) + ")" if found else ""
+    # The recording's pace: a flash shorter than the gap between frames can be missed.
+    gaps = sorted(b[0] - a[0] for a, b in zip(table, table[1:])) or [0]
+    return (f"{len(table)} frames in {rect}, a median {gaps[len(gaps) // 2]} ms apart; biggest changes {said}; {len(jumps)} jumps of brightness"
+            f"{where(jumps)}; {len(flashes)} flashes{where(flashes)}; {out_base}.frames.tsv")
+
+
 def encode(frames_dir, stop_ms, out_base):
     """The recorded frames as a steady 30 fps MP4 and a small GIF. Returns a line about it."""
     rows = read_frames(frames_dir)
@@ -617,7 +677,7 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
     folder = os.path.join(out, scenario)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
-    shots, recording = [], None
+    shots, recording, measured = [], None, None
     frames_dir = os.path.join(inst.root, "recording")
     marked = any(s.get("record") == "start" for s in inst.steps)
 
@@ -727,6 +787,15 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                     recording = start_recording()
                 elif record and step["record"] == "stop" and recording is True:
                     recording = stop_recording()
+            elif "measure" in step:
+                # Nothing to measure without a recording.
+                if not record:
+                    continue
+                r = path_get(inst.state(), step["measure"])
+                if not (isinstance(r, list) and len(r) == 4):
+                    raise Failed(f"no rect to measure at {step['measure']}: {r}")
+                # Frames are one pixel a point.
+                measured = r
             elif "print" in step:
                 print(f"  {step['print']}: {json.dumps(path_get(inst.state(), step['print']))}")
             elif "controls" in step:
@@ -739,6 +808,8 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 recording = stop_recording()
             time.sleep(0.3)
             say("  recording: " + encode(frames_dir, int(recording * 1000), os.path.join(out, scenario)))
+            if measured:
+                say("  measured: " + measure(frames_dir, measured, os.path.join(out, scenario)))
     finally:
         inst.close()
     return shots

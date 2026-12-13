@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ottospace_core::agents::Saved;
+use ottospace_core::agents::{SECRETARY, Saved};
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -32,7 +32,14 @@ pub fn read(dir: &Path) -> Vec<Saved> {
         })
         .collect();
     files.sort();
+    // Past the cap, the secretary still reads: without it its jobs would run on another model.
+    if let Some(at) =
+        files.iter().position(|(name, _)| name.eq_ignore_ascii_case(SECRETARY)).filter(|at| *at >= MAX_AGENTS)
+    {
+        files.swap(at, MAX_AGENTS - 1);
+    }
     files.truncate(MAX_AGENTS);
+    files.sort();
     files.into_iter().map(|(name, path)| saved(name, &crate::plain(&path).unwrap_or_default())).collect()
 }
 
@@ -47,6 +54,19 @@ fn saved(name: String, text: &str) -> Saved {
 mod tests {
     use super::*;
     use ottospace_core::runner::RunnerId;
+
+    #[test]
+    fn past_the_cap_the_secretary_still_reads() {
+        let temp = crate::tests::temp("agents-cap");
+        let dir = &temp.0;
+        for at in 0..MAX_AGENTS {
+            std::fs::write(dir.join(format!("a{at:03}.md")), "---\nrunner: claude\n---\n").unwrap();
+        }
+        std::fs::write(dir.join("secretary.md"), "---\nrunner: codex\n---\n").unwrap();
+        let read = read(dir);
+        assert_eq!(read.len(), MAX_AGENTS);
+        assert!(read.iter().any(|agent| agent.name == SECRETARY && agent.runner == Some(RunnerId::Codex)));
+    }
 
     #[test]
     fn a_saved_agent_is_its_files_runner_model_and_body() {
@@ -74,11 +94,11 @@ mod tests {
         assert_eq!(
             read,
             [
-                // A model alone: a tag's id. An alias no tag names (`claude/opus`): the runner's default.
+                // A model alone: a tag's id. An alias no tag names (`claude/opus`): as written, for `--model`.
                 ("Cy".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Cy.".into()),
                 ("ana".into(), Some(RunnerId::Claude), some("claude-opus-5-5"), "Be Ana.".into()),
                 ("bob".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Bob.".into()),
-                ("dee".into(), Some(RunnerId::Claude), None, "Be Dee.".into()),
+                ("dee".into(), Some(RunnerId::Claude), some("opus"), "Be Dee.".into()),
                 // A link: the file it points to.
                 ("eve".into(), Some(RunnerId::Codex), None, "Be Eve.".into()),
                 // Frontmatter that does not read: no runner, nothing starts.

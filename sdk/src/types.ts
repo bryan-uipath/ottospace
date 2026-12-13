@@ -2660,7 +2660,7 @@ export type NoticeLevel = "info" | "warning" | "meeting" | "error";
 
 /** A toast card: one notice. */
 export interface ToastCard {
-  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_retired`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
+  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
   kind: string;
   level: NoticeLevel;
   /** A meeting's is `Meeting started`: its title is never in the state. */
@@ -2754,6 +2754,8 @@ export interface Snapshot {
   confirm_buttons: Rect[];
   /** How many problems the last read of `settings.json` found: the first is in `notice`. */
   settings_errors: number;
+  /** A retired key or flag `settings.json` names: flagged on the Settings pane's header, never toasted. Null: none. */
+  settings_warning: string | null;
   /** The user's editor on a draft, or null while none runs. */
   editor: Editor | null;
   /** Each hosted window's real frame, by pane id. */

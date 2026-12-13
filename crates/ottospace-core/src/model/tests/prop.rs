@@ -1358,19 +1358,7 @@ const MAKERS: &[Make] = &[
     |_| Action::KeysKnown,
     |g| {
         use crate::notice::Kind::*;
-        let kinds = [
-            Failed,
-            Refused,
-            Unsaved,
-            Told,
-            SettingsProblem,
-            SettingsRetired,
-            SettingsRestart,
-            Start,
-            Keys,
-            Meeting,
-            Undo,
-        ];
+        let kinds = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
         let offered = g.m.workbooks.notice().map(|notice| notice.text);
         let said = g.m.settings_line().or(offered).filter(|_| g.rng.coin());
         Action::NoticeDismiss { notice: g.rng.pick(&kinds), text: said.unwrap_or_else(|| g.text()) }
@@ -2484,6 +2472,9 @@ const MAKERS: &[Make] = &[
             // Sometimes with a space that cleaning drops: still one name.
             name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
             file: format!("{}.md", g.rng.below(6)),
+            // Global, or a repository's: its run works there.
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+            own: g.rng.coin(),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
@@ -2497,7 +2488,11 @@ const MAKERS: &[Make] = &[
             // Two versions of a file: an arm of one is changed by the other.
             hash: format!("h{}", g.rng.below(2)),
         };
-        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let broken = |g: &mut Gen| Broken {
+            file: format!("{}.md", g.rng.below(6)),
+            why: g.text(),
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+        };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
@@ -2543,6 +2538,7 @@ const MAKERS: &[Make] = &[
             at: g.time(),
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
+            file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
         Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
@@ -3000,28 +2996,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
     )
-}
-
-/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
-/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
-fn check_readout(m: &Model) -> Result<(), String> {
-    let Some(readout) = m.compose_readout() else { return Ok(()) };
-    let plan = m.compose_plan().ok_or("a readout with no plan")?;
-    for row in &readout.rows {
-        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
-        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
-        let named = row.options.iter().filter(|o| o.name.is_some()).count();
-        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
-        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
-        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
-            ('@', Some(Some(name))) => {
-                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
-            }
-            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
@@ -3489,7 +3463,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
-    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
