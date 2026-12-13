@@ -5189,7 +5189,7 @@ impl Workspace {
                 "city_reads": self.city_reads(),
                 // Frames the hovered beam's fade in the code city asked for: none under Reduce Motion.
                 "city_beam_frames": self.city_beam_frames(),
-                // Frames a city's first picture fading in over its lattice asked for: none at rest or under Reduce Motion.
+                // Frames a place's first picture (its grid, else its city) fading in asked for: none at rest or under Reduce Motion.
                 "city_fade_frames": self.city_fade_frames(),
                 // Frames a city's first picture rising painted: none at rest or under Reduce Motion.
                 "city_rise_frames": self.city_rise_frames(),

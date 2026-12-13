@@ -3029,7 +3029,6 @@ function cityDrawn(value: unknown, at: string): CityDrawn {
     changes: orNull(cityChanges)(o.changes, `${at}.changes`),
     hovered: orNull(cityHovered)(o.hovered, `${at}.hovered`),
     first_ms: orNull(num)(o.first_ms, `${at}.first_ms`),
-    grid: bool(o.grid, `${at}.grid`),
     read_us: orNull(num)(o.read_us, `${at}.read_us`),
     view: cityView(o.view, `${at}.view`),
     grabbed: bool(o.grabbed, `${at}.grabbed`),

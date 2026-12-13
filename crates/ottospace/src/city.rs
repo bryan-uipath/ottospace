@@ -1540,9 +1540,8 @@ impl Drawn {
     /// buildings are, in window points.
     fn snapshot(&self, floor: Floor, reads: usize) -> serde_json::Value {
         let place = self.places.get(&floor);
-        // The grid alone (its folder not read yet) is no city: `grid`, and no picture.
-        let all = place.and_then(|place| self.picture(place));
-        let made = all.filter(|made| !made.key.grid());
+        // The grid alone (its folder not read yet) is no city's picture.
+        let made = place.and_then(|place| self.picture(place)).filter(|made| !made.key.grid());
         let (scale, failed) = (place.map(|place| place.scale), place.and_then(|place| self.failure(place)));
         let [x, y, w, h] = rect(place.map(|place| place.bounds).unwrap_or_default());
         let lit: Vec<[f32; 4]> = (made.iter().flat_map(|made| &made.lit))
@@ -1591,8 +1590,7 @@ impl Drawn {
         }));
         serde_json::json!({
             "on": on(floor), "places": made.map(|made| made.places), "groups": made.map(|made| made.groups),
-            "picture": made.map(|made| made.key.render_size()), "grid": all.is_some_and(|made| made.key.grid()),
-            "bounds": [x, y, w, h], "scale": scale,
+            "picture": made.map(|made| made.key.render_size()), "bounds": [x, y, w, h], "scale": scale,
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
@@ -3090,6 +3088,7 @@ fn paint(
     // The grid alone: nothing over it (no names, beams or agents). Its city waited for its read,
     // and rises from it.
     if grid {
+        drawn.fade_frames += u64::from(fading_in);
         if let Some(made) = drawn.pictures.get_mut(&shown) {
             (made.used, made.painted) = (Instant::now(), true);
         }
