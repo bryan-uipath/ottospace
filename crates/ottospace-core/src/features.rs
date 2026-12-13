@@ -119,18 +119,16 @@ impl Feature {
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::TaskNames
-            | Feature::TaskSummaries
-            | Feature::SuggestedReply
-            | Feature::SideQuestions
-            | Feature::Whisper
-            | Feature::Remote => Stage::Experimental,
+            Feature::SideQuestions | Feature::Whisper | Feature::Remote => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
             | Feature::CommentAnywhere
+            | Feature::TaskNames
             | Feature::PaneTabs
+            | Feature::TaskSummaries
             | Feature::Skills
+            | Feature::SuggestedReply
             | Feature::Changes
             | Feature::DiffComments => Stage::Preview,
         }
@@ -349,14 +347,7 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        let experimental = [
-            Feature::TaskNames,
-            Feature::TaskSummaries,
-            Feature::SuggestedReply,
-            Feature::SideQuestions,
-            Feature::Whisper,
-            Feature::Remote,
-        ];
+        let experimental = [Feature::SideQuestions, Feature::Whisper, Feature::Remote];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
 
@@ -375,7 +366,16 @@ mod tests {
                 ("pane_tabs", false)
             ]))
             .0,
-            [Feature::AxMode, Feature::CommentAnywhere, Feature::Skills, Feature::Changes, Feature::DiffComments]
+            [
+                Feature::AxMode,
+                Feature::CommentAnywhere,
+                Feature::TaskNames,
+                Feature::TaskSummaries,
+                Feature::Skills,
+                Feature::SuggestedReply,
+                Feature::Changes,
+                Feature::DiffComments
+            ]
         );
         assert_eq!(
             Features::all().with(Feature::Routines, false),
@@ -455,11 +455,11 @@ mod tests {
                     ("place_box", true),
                     ("ax_mode", true),
                     ("comment_anywhere", true),
-                    ("task_names", false),
+                    ("task_names", true),
                     ("pane_tabs", true),
-                    ("task_summaries", false),
+                    ("task_summaries", true),
                     ("skills", true),
-                    ("suggested_reply", false),
+                    ("suggested_reply", true),
                     ("changes", true),
                     ("diff_comments", true),
                     ("side_questions", false),
