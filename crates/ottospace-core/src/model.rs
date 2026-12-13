@@ -1885,6 +1885,13 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
+    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    OpenPage {
+        path: String,
+        beside: Option<PaneId>,
+    },
     /// A key while the focused viewer has the keyboard, named as `vim::Keys::press` takes it.
     ViewerKey {
         key: String,
@@ -3173,6 +3180,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::OpenPage { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
@@ -3769,6 +3777,7 @@ impl Action {
             | Action::DictateTranslated { .. }
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
+            | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
             | Action::Brief { .. } => false,
         }
@@ -4301,6 +4310,7 @@ impl Action {
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
             | Action::BugCancel
+            | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. } => None,
         }
@@ -4539,7 +4549,8 @@ pub enum Effect {
         pane: PaneId,
         url: String,
     },
-    /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, after a crash.
+    /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
+    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
     PageReload {
         pane: Option<PaneId>,
     },
@@ -5347,6 +5358,10 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
+    /// The secretary's model where `secretary.md` names none: `summarize.model`, then
+    /// `dictation.translate_model` (haiku by default).
+    #[serde(skip)]
+    legacy_models: (String, String),
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5809,6 +5824,7 @@ impl Default for Model {
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
+            legacy_models: legacy_models(&crate::settings::Settings::default()),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -7589,6 +7605,10 @@ impl Model {
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
+                // An unlisted repository's routines go at once: none of them runs or fires.
+                let listed = |repo: &String| self.repos.iter().any(|r| r.path == *repo);
+                self.routines.listed.retain(|r| r.repo.as_ref().is_none_or(listed));
+                self.routines.broken.retain(|b| b.repo.as_ref().is_none_or(listed));
                 self.repo_field_gone();
                 self.follow_moves();
             }
@@ -7625,7 +7645,8 @@ impl Model {
                 }
             }
             Action::PrOpen { path } => {
-                if let Some(url) = self.checkout_pr(&path).and_then(crate::prs::Pr::link) {
+                let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
+                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
                     effects.push(Effect::OpenPr { url: url.to_string() });
                 }
             }
@@ -9147,6 +9168,7 @@ impl Model {
                 self.open_file(path, axis, beside, reuse, at, effects)
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
+            Action::OpenPage { path, beside } => self.page_file_open(path, beside, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
@@ -9958,16 +9980,22 @@ impl Model {
     }
 
     /// What a routine's draft's agent is told of writing one (`routines::authoring`): `None` for
-    /// another task, or with no routines folder known.
+    /// another task, or with no routines folder known. A draft in a listed repository writes it in
+    /// that repository's folder (`routines::repo_folder`), so it is the repository's routine.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
+        let repo = task.dir().filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir));
+        let dir = match repo {
+            Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
+            None => dir.to_string(),
+        };
         // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
         let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
-        let listed = self.routines.listed.iter().flat_map(|r| [r.name.clone(), stem(&r.file)]);
+        let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
         let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
         (taken.sort(), taken.dedup());
         let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
-        Some(crate::routines::authoring(dir, &taken, room, &task.skills))
+        Some(crate::routines::authoring(&dir, &taken, room, &task.skills))
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -10195,6 +10223,14 @@ impl Model {
         let agent = task.agent.as_deref();
         let saved = agent.and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
         joined(self.routine_authoring(task), saved.map(str::to_string))
+    }
+
+    /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
+    /// summarizer's (names, needs lines, briefs, a device's say). Asked as each job starts, so a
+    /// queued one follows an edit.
+    pub fn secretary(&self, translate: bool) -> Result<agents::OneShot, String> {
+        let (summarize, dictation) = &self.legacy_models;
+        agents::secretary(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -11282,12 +11318,12 @@ impl Model {
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
-    /// the routines folder its folder, its `model` the agent) and started in its conversation, as
+    /// its repository or the routines folder its folder, its `model` the agent) and started in its conversation, as
     /// ⌘↵ starts a task. A run whose agent works or is starting is shown instead; the latest run,
     /// if its agent never started (its start failed), is started again rather than filed twice.
     fn routine_run(&mut self, name: &str, effects: &mut Vec<Effect>) {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
-        let Some(dir) = self.routines.dir.clone() else { return };
+        let Some(dir) = self.routines.run_dir(&routine) else { return };
         let runs = self.tasks.list.iter().filter(|task| routine_of(task, name)).map(|task| Subject::Task(task.id));
         if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
@@ -11415,7 +11451,7 @@ impl Model {
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
     fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
-        let id = self.file(routine.name.clone(), 3, State::Captured);
+        let id = self.file(routine.title(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
@@ -11432,7 +11468,9 @@ impl Model {
         if !self.features.on(Feature::Routines) {
             return;
         }
-        let Some(dir) = self.routines.dir.clone() else { return };
+        if self.routines.dir.is_none() {
+            return;
+        }
         let due = self.routines.due(self.now);
         for (name, at, missed) in &due {
             self.routines.fired(name, *at, *missed);
@@ -11450,7 +11488,8 @@ impl Model {
                 Some(id) => id,
                 None => {
                     let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-                    self.routine_file(&routine, dir.clone(), crate::routines::FILED_BY[1])
+                    let Some(dir) = self.routines.run_dir(&routine) else { continue };
+                    self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
                 }
             };
             let subject = Subject::Task(id);
@@ -11472,11 +11511,11 @@ impl Model {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
         let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
-        let as_filed = task.title == routine.name
+        let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
             && task.agent == routine.agent()
             && task.folder.is_some()
-            && task.folder == self.routines.dir
+            && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
             && task.images.is_empty()
             && self.task_moved(task.id).is_none();
@@ -13229,6 +13268,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
+            self.legacy_models = legacy_models(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13238,6 +13278,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
+        self.legacy_models = legacy_models(&settings);
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
@@ -13510,6 +13551,20 @@ impl Model {
         let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
         let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+    }
+
+    /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
+    pub fn checkout_merged(&self, path: &str) -> Option<&crate::prs::Pr> {
+        if self.checkout_pr(path).is_some() {
+            return None;
+        }
+        crate::prs::merged(self.checkout_branch(path)?)
+    }
+
+    /// Every pull request of the branch checked out at `path`, as its merged mark's hover lists
+    /// them (`prs::history`). Titles are other people's text: never in the state.
+    pub fn checkout_history(&self, path: &str) -> Vec<String> {
+        self.checkout_branch(path).map(crate::prs::history).unwrap_or_default()
     }
 
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
@@ -13838,6 +13893,12 @@ impl Model {
 /// `agent_commands` and `account_switch`, by runner.
 type Commands = std::collections::BTreeMap<RunnerId, String>;
 /// `summarize.hosts`: where a brief's links may go beside GitHub.
+/// `summarize.model` and `dictation.translate_model`, haiku where unset.
+fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
+    let summarize = settings.summarize.clone().unwrap_or_default().model().to_string();
+    (summarize, settings.dictation.clone().unwrap_or_default().model().to_string())
+}
+
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {
     settings.summarize.as_ref().map(|s| s.hosts.clone()).unwrap_or_default()
 }
@@ -14391,6 +14452,7 @@ mod tests {
         Action::EditSettings,
         Action::OpenFile { .. },
         Action::OpenDiff { .. },
+        Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerRead { .. },
@@ -14907,6 +14969,7 @@ mod tests {
             Action::EditSettings,
             Action::OpenFile { path: "/w/a.md".into(), axis: Axis::Right, beside: None, reuse: false, at: None },
             Action::OpenDiff { path: "/w/a.md".into(), beside: None },
+            Action::OpenPage { path: "/w/a.html".into(), beside: None },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -17981,28 +18044,22 @@ mod tests {
     }
 
     /// The box's "no repository" is the home folder, not the workspace's checkout: the plan, the
-    /// readout and the start all say so; another pick, or a `>repo` typed, wins again.
+    /// dropdown and the start all say so; another pick, or a `>repo` typed, wins again.
     #[test]
     fn no_repository_starts_in_the_home_folder_not_the_workspaces_checkout() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::OpenCompose { text: "first".into() });
-        let where_lit = |m: &Model| {
-            let readout = m.compose_readout().expect("readout");
-            let row = readout.rows.iter().find(|row| row.mark == '>').expect("WHERE").clone();
-            row.options.into_iter().filter(|o| o.lit).map(|o| o.name).collect::<Vec<_>>()
-        };
-        // None chosen: the workspace's checkout, lit by its own name (a click on `app` would move it).
-        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app-2"));
-        assert_eq!(where_lit(&m), [Some("app-2".to_string())]);
+        let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
+        // None chosen: the workspace's checkout.
+        assert_eq!(dir(&m).as_deref(), Some("app-2"));
         m.update(Action::ComposePick { mark: '>', name: None });
-        assert_eq!(m.compose_plan().map(|plan| plan.dir), Some(None));
+        assert_eq!(dir(&m), None);
         assert_eq!(m.compose_choices().map(|c| c.place), Some(None));
-        assert_eq!(where_lit(&m), [None]);
         // A repository picked, then a tag typed: each wins over the none.
         m.update(Action::ComposePick { mark: '>', name: Some("zed".into()) });
-        assert_eq!(where_lit(&m), [Some("zed".to_string())]);
+        assert_eq!(dir(&m).as_deref(), Some("zed"));
         m.update(Action::ComposePick { mark: '>', name: None });
         m.update(Action::FieldEdit { edit: Edit::Insert(" >zed".into()) });
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("zed"));
@@ -18030,9 +18087,9 @@ mod tests {
     }
 
     /// Review of #910: "no repository" is the home folder, so a folder taken from the dropdown goes
-    /// too (its path stays in the line); a routine's line lights the repository it names.
+    /// too (its path stays in the line).
     #[test]
-    fn no_repository_drops_a_taken_folder_and_a_routine_lights_its_named_repository() {
+    fn no_repository_drops_a_taken_folder() {
         let mut m = composing();
         keys(&mut m, "plan ~/no");
         let (text, typing) = (m.compose_line().cloned().unwrap(), Some(("~/".into(), "/Users/me".into())));
@@ -18042,73 +18099,6 @@ mod tests {
         m.update(Action::ComposePick { mark: '>', name: None });
         assert_eq!((m.compose_folder(), m.compose_plan().map(|plan| plan.dir)), (None, Some(None)));
         assert_eq!(line(&m), "plan ~/notes/");
-        let mut m = Model::default();
-        m.update(Action::SetRepos { repos: listed() });
-        m.update(Action::SetRoutines { dir: Some("/r".into()), listed: vec![], broken: vec![] });
-        m.update(Action::RoutineNew);
-        let lit = |m: &Model| {
-            let rows = m.compose_readout().expect("readout").rows;
-            rows[0].options.iter().filter(|o| o.lit).map(|o| o.name.clone()).collect::<Vec<_>>()
-        };
-        // In the routines folder: no option is that.
-        assert_eq!(lit(&m), Vec::<Option<String>>::new());
-        m.update(Action::FieldEdit { edit: Edit::Insert("check CI >app".into()) });
-        assert_eq!(lit(&m), [Some("app".to_string())]);
-    }
-
-    /// The readout (design C): WHERE, WHO and, once a task has one, PROJECT; at most
-    /// `READ_SHOWN` names a row, the lit one always among them, `more` while its list has others.
-    #[test]
-    fn the_readout_shows_each_rows_first_options_and_always_the_lit_one() {
-        use pickers::{READ_SHOWN, ReadOption};
-        let mut m = Model::default();
-        let repo =
-            |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
-        let mut repos = ["a", "b", "c", "d", "e"].map(repo).to_vec();
-        repos[4].worktrees =
-            vec![repos::Worktree { name: "e-2".into(), path: "/code/e-2".into(), branch: None, locked: false }];
-        m.update(Action::SetRepos { repos });
-        m.update(Action::OpenCompose { text: "fix it".into() });
-        let rows = |m: &Model| m.compose_readout().expect("readout").rows;
-        let names = |options: &[ReadOption]| options.iter().map(|o| o.name.clone()).collect::<Vec<_>>();
-        let lit = |options: &[ReadOption]| options.iter().filter(|o| o.lit).map(|o| o.name.clone()).collect::<Vec<_>>();
-        // No task has a project yet: two rows. Nothing picked, no workspace: the home folder lit.
-        let r = rows(&m);
-        assert_eq!(r.iter().map(|row| row.mark).collect::<Vec<_>>(), ['>', '@']);
-        let some = |n: &str| Some(n.to_string());
-        assert_eq!(names(&r[0].options), [some("a"), some("b"), some("c"), some("d"), None]);
-        assert_eq!((lit(&r[0].options), r[0].more), (vec![None], true));
-        // WHO: the default first and lit; the agents' list holds more than a row shows.
-        assert_eq!(r[1].options.len(), READ_SHOWN);
-        assert_eq!((r[1].options[0].name.as_deref(), r[1].options[0].lit, r[1].more), (Some("claude"), true, true));
-        // One picked from `more`: it takes the last place, lit; the rest keep theirs.
-        m.update(Action::ComposePick { mark: '>', name: Some("e".into()) });
-        let r = rows(&m);
-        assert_eq!(names(&r[0].options), [some("a"), some("b"), some("c"), some("e"), None]);
-        assert_eq!(lit(&r[0].options), [some("e")]);
-        // A task with a project: PROJECT shows, "no project" lit until one is picked or typed.
-        m.update(Action::ComposeSubmit { open: false });
-        m.update(Action::OpenCompose { text: "tidy #docs".into() });
-        m.update(Action::ComposeSubmit { open: false });
-        m.update(Action::OpenCompose { text: "next".into() });
-        let project = |m: &Model| rows(m).into_iter().find(|row| row.mark == '#').expect("PROJECT");
-        assert_eq!((names(&project(&m).options), lit(&project(&m).options)), (vec![some("docs"), None], vec![None]));
-        m.update(Action::ComposePick { mark: '#', name: Some("docs".into()) });
-        assert_eq!(lit(&project(&m).options), [some("docs")]);
-        // Review of #910: `Docs` and `docs` are two projects, each its own option, lit as typed.
-        m.update(Action::ComposeSubmit { open: false });
-        m.update(Action::TaskFromLine { line: "more #Docs".into(), known: Default::default(), open: false });
-        m.update(Action::OpenCompose { text: "fix".into() });
-        m.update(Action::ComposePick { mark: '#', name: Some("Docs".into()) });
-        let p = project(&m);
-        assert_eq!((names(&p.options), lit(&p.options)), (vec![some("docs"), some("Docs"), None], vec![some("Docs")]));
-        // A worktree typed is lit by its own name, shown in the row's last place.
-        m.update(Action::FieldEdit { edit: Edit::Insert(" >e-2".into()) });
-        let r = rows(&m);
-        assert_eq!(lit(&r[0].options), [some("e-2")]);
-        // The quick note has no readout: its project's pill alone.
-        m.update(Action::CloseCompose);
-        assert!(m.compose_readout().is_none());
     }
 
     /// Where task `id`'s agent was asked to start, by these effects.
@@ -23515,6 +23505,43 @@ mod tests {
         // A read with nothing to match (gh off, or failed) leaves no marks, and nothing kept.
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: Vec::new() });
         assert!(m.prs.is_empty());
+    }
+
+    #[test]
+    fn a_worktree_with_no_open_pull_request_shows_and_opens_its_merged_one() {
+        let mut m = Model::default();
+        let mut repos = listed();
+        repos[0].worktrees[0].branch = Some("fix/zoom".into());
+        m.update(Action::SetRepos { repos });
+        let pr = |number: u32, state: &str| crate::prs::Pr {
+            number,
+            state: Some(state.into()),
+            head_ref_name: Some("fix/zoom".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            url: Some(format!("https://github.com/o/app/pull/{number}")),
+            ..Default::default()
+        };
+        let read = |open: Vec<crate::prs::Pr>, own: Vec<crate::prs::Pr>| Action::SetPrs {
+            repo: "/code/app".into(),
+            prs: open,
+            branches: vec![crate::prs::Branch {
+                path: "/code/app-2".into(),
+                name: "fix/zoom".into(),
+                slug: Some("o/app".into()),
+                prs: Some(own),
+                ..Default::default()
+            }],
+        };
+        // Merged, none open: its row's mark, and the user's click opens it.
+        m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
+        let open = Action::PrOpen { path: "/code/app-2".into() };
+        assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
+        // A new one open on the branch: that one is the row's, and none merged.
+        m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));
+        assert_eq!(m.checkout_merged("/code/app-2"), None);
+        assert_eq!(m.update(open), [Effect::OpenPr { url: "https://github.com/o/app/pull/9".into() }]);
     }
 
     #[test]

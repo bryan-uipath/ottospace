@@ -446,6 +446,14 @@ test("an inspector pane parses: the pane it reads", () => {
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
 });
 
+test("an HTML file's page parses: its path", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const kind = { type: "page", page: { source: "file", path: "/tmp/brief.html" } };
+  const parsed = snapshot({ ...reply, state: { ...state, panes: [{ id: 2, kind }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, kind);
+});
+
 test("a conversation pane parses: whose it is", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;

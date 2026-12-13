@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211). Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.
@@ -24,30 +24,23 @@ keep today's keys and tags (`#`, `>`, `@`, `^`, ⌘O, ⌘⇧M, ⌃G, Right ⌥).
 
 Chosen: C.
 
-## C · Readout
+## C · Readout, as dropdowns
 
 - **Idle**: the empty tab's foot while the box is not open (before ⌘N, or after Esc put it aside):
   one line, the kept line (`kept_line`) or "What needs doing?", and `⌘N`. No rows, no tools.
   Arriving at an empty tab still opens the box, empty and typing (`settle_place_box`): idle is not
   "empty".
-- **Open**: the field; under it mono rows, as the brief's `k`/`v` grid. The core says what each row
-  offers and which option is lit (a `Readout`, slice 1); the page draws it.
-  - `WHERE`: the first listed repositories (`compose_picks().wheres`, at most `PICKS` = 4), then
-    `no repository`, then `more ▾` (today's `>` list, `picker_menu`) when more are listed. Beside
-    them one toggle, `this checkout ⇄ new worktree` (`ComposeWorktree`, ⌥⌘N), where offered.
-  - `WHO`: the default agent and up to three more of `compose_picks().whos`, then `more ▾`.
-  - `PROJECT`: only while some task has a project (`#`'s candidates): up to four, `more ▾`.
-  - The lit option is the destination ↵ uses, not a display string: `compose_choices().place` is
-    `app · main` or a folder, and `ComposePick { name: None }` only clears the pick (`compose_plan`
-    may then inherit the workspace's checkout). So `no repository` needs a pick of its own, an
-    explicit none the plan honours, and the `Readout` names which option the plan resolved to.
-  - A click is the user's `ComposePick` / `ComposeWorktree`. Tab and ⇧Tab step through the rows'
-    lists as they step the pickers today (`ComposePickerStep`).
-  - No keys of their own (the owner, 2026-12-10): ⌥ digits type characters some layouts need
-    (British: ⌥3 is `#`), and the rows show whenever the box is open.
-- A tag typed in the line still wins; its row lights what it chose.
-- Then the tools row (+, ✎, ⌃G, mic, Start ↵) and the hint line (`compose_status`: what ↵ does now,
-  the list's row while one is open).
+- **Open** (rows replaced by dropdowns, the owner, 2026-12-12): the field, then one row: the tools
+  (+, ✎, ⌃G, ?, mic), then the dropdowns, then Start ↵; the hint line under it (`compose_status`).
+  - Dropdowns, each what ↵ uses (`compose_choices`, as the native box's pickers), a click opens its
+    picker's list (`picker_menu`, native over the page until slice 3): where (`>`, `no repository`
+    its list's first row), `this checkout ⇄ new worktree` (a toggle, `ComposeWorktree`, ⌥⌘N, where
+    offered), who (`@`), and project (`#`) only while some task has one (`compose_offers_project`).
+  - When (Later, `later.md`) joins them once built.
+  - Tab and ⇧Tab step through the lists (`ComposePickerStep`). A tag typed in the line still wins.
+- **Motion**: the page is laid out at one height (`PAGE_HEIGHT`), clipped to the box, so opening,
+  closing or growing never resizes it; until it painted the state on show (open or idle) the box is
+  not drawn (no native look, no stale picture). Esc's fade and ↵'s grow take the page's border.
 
 ## See-through
 

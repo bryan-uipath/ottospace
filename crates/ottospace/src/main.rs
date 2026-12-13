@@ -621,6 +621,7 @@ impl AssetSource for Assets {
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
+            "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
@@ -2061,11 +2062,15 @@ impl Workspace {
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
         // A crashed run's drafts are deleted, not restored.
         editor::sweep();
+        // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        terminal::warm_env();
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
+        // Before the first tick: a job asked at start must follow `secretary.md`.
+        model.update(Action::SetSavedAgents { saved: tags::saved_agents() }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let mut this = Self {
             model,
@@ -3316,7 +3321,8 @@ impl Workspace {
             let size = on.map(|id| size_of(display::bounds(id)));
             event_log::event("window_display", serde_json::json!({ "display": on, "size": size }));
         }
-        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output;
+        // GPUI's own too: a page's paint, a hover, an animation or a scene not presented owes a frame.
+        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output || window.wants_frame();
         // SAFETY: GPUI's own view, on the main thread.
         let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
         // Said when either changes: a window that froze shows whether macOS hid it or took its keys.
@@ -3804,6 +3810,15 @@ impl Workspace {
                     Some(why) => {
                         failure = Some(why);
                         None
+                    }
+                    // HTML drawn as a page of ours, in a build that draws pages and a file it reads
+                    // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                    None if line.is_none()
+                        && ottospace_core::viewer::lang_of(&path) == Some(ottospace_core::viewer::Lang::Html)
+                        && self.web.running()
+                        && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                    {
+                        Some(Action::OpenPage { path, beside })
                     }
                     None => {
                         let at = line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
@@ -4457,6 +4472,7 @@ impl Workspace {
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
+                row["merged"] = serde_json::json!(self.model.checkout_merged(&checkout.path).map(|pr| pr.number));
                 // Ready to delete (`worktree_done`): × in its dot's place.
                 let done = self.model.worktree_done(&checkout.path);
                 row["done"] = done.into();
@@ -5319,9 +5335,7 @@ impl Workspace {
                     "picker:>",
                     "picker:@",
                 ];
-                // The page's readout (`chat_page::task_box`): each option drawn, and the worktree toggle.
-                let read = ['#', '>', '@'].into_iter().flat_map(|mark| (0..=ottospace_core::model::pickers::READ_SHOWN + 1).map(move |n| format!("read:{mark}:{n}")));
-                let ids = ids.into_iter().map(str::to_string).chain(read).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
@@ -6838,6 +6852,8 @@ impl Workspace {
                 let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
                 return Some(at + headings);
             }
+            // A heading over each group of routines.
+            Some(Section::Routines) => return Some(at + routines::headings_to(&self.model.routines.ordered(), at)),
             Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
@@ -7524,7 +7540,7 @@ impl Workspace {
     }
 
     /// The bar's header, the same for every section: its name, + where the section can add
-    /// something, and ← to collapse the bar into the rail.
+    /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
@@ -7553,14 +7569,7 @@ impl Workspace {
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
             }))
-            .child(self.sidebar_pin_button(cx))
-            .child(
-                self.slide_button("bar:close", (slide::LEFT, slide::SIDEBAR_KEY), "Collapse into the rail").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::CloseSidebar, this.input, window, cx);
-                    }),
-                ),
-            );
+            .child(self.sidebar_pin_button(cx));
         header.id("bar-head")
     }
 
@@ -7824,10 +7833,14 @@ impl Workspace {
 
     /// Page `page`'s file, checked as the report's ▤ checks it, once a page.
     fn page_path(&self, page: &ottospace_core::model::web::Page) -> Option<std::path::PathBuf> {
+        // A file's page has its path: checked as `open_file` checks it, nothing kept.
+        if let ottospace_core::model::web::Page::File { path } = page {
+            return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
+        }
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let ottospace_core::model::web::Page::Report { task } = page;
+        let ottospace_core::model::web::Page::Report { task } = page else { return None };
         let run = self.model.tasks.get(*task);
         let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
         // Only a file found is kept: one written later is found then.
@@ -7923,7 +7936,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().flex_none().size(px(8.)).child(ui::fold_mark(fold.open).size_full()))
-            .child(cut_text(format!("{name} · {said}")).flex_1())
+            .child(cut_text(format!("{} · {said}", ottospace_core::routines::shown(&name))).flex_1())
             .child(self.controls.mark(format!("run-fold:{name}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RoutineFold { name: name.clone() }, this.input, window, cx);
@@ -8403,7 +8416,9 @@ impl Workspace {
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
             // The badge's PR icon is the mark's: the mark keeps only its number and sign.
-            let pr = self.pr_marker("repo-pr", &checkout.path, badge.is_none(), cx);
+            let pr = self
+                .pr_marker("repo-pr", &checkout.path, badge.is_none(), cx)
+                .or_else(|| self.merged_marker(&checkout.path, cx));
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8666,6 +8681,35 @@ impl Workspace {
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation(); // not a click on the row
+                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+            }));
+        Some((marker, width))
+    }
+
+    /// A worktree's merged pull request (`checkout_merged`): the merge icon and `#N` in violet; a
+    /// click opens it, its hover lists all of the branch's. e.g. a kept worktree whose #721 merged.
+    fn merged_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+        let number = format!("#{}", self.model.checkout_merged(path)?.number);
+        let width = 7. * number.len() as f32 + 16.;
+        let tip = self.model.checkout_history(path).join("\n");
+        let path = path.to_string();
+        let marker = div()
+            .id(ElementId::Name(format!("repo-pr:{path}").into()))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_0p5()
+            .rounded_sm()
+            .text_xs()
+            .line_height(px(17.))
+            .text_color(rgb(theme::MERGED))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(svg().path("icons/merged.svg").size(px(12.)).flex_none().text_color(rgb(theme::MERGED)))
+            .child(number)
+            .child(self.controls.mark(format!("repo-pr:{path}")))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row
                 this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);

@@ -586,6 +586,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
+    if (p.source === "file") return { type: "page", page: { source: "file", path: str(p.path, `${at}.page.path`) } };
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
     return { type: "page", page: { source: "report", task: num(p.task, `${at}.page.task`) } };
   }
@@ -1996,6 +1997,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     default: bool(o.default, `${at}.default`),
     label: str(o.label, `${at}.label`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
+    merged: orNull(num)(o.merged, `${at}.merged`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
     done: bool(o.done, `${at}.done`),

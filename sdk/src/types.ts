@@ -322,8 +322,8 @@ export type PaneKind =
   | { type: "inspector"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
-  /** A page of ottospace's own: a routine run's HTML report, by its task. */
-  | { type: "page"; page: { source: "report"; task: number } };
+  /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
+  | { type: "page"; page: { source: "report"; task: number } | { source: "file"; path: string } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -1365,6 +1365,8 @@ export interface CheckoutRow {
   label: string;
   /** Its open pull request (read with gh), by numbers and kinds only; null if none. */
   pr: PullRequest | null;
+  /** Its merged pull request's number, while it has no open one (its branch's own read); null if none. */
+  merged: number | null;
   /** Its dot: `working` while an agent or a session works there, `needs_you` while a task there needs the user, else `idle`. */
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
