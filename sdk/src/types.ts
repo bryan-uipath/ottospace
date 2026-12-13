@@ -1747,6 +1747,8 @@ export interface Confirm {
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
   delete: string | null;
+  /** Not the quit question: "Delete N done worktrees?" for these linked ones (Delete Done Worktrees…). ⌘↵ deletes each; Esc keeps them. Only the user answers it. */
+  delete_all: string[];
   /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
   discard: Discard | null;
   /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */

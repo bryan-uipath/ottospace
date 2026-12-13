@@ -79,6 +79,7 @@ impl Confirm {
             && self.close.is_none()
             && self.edited.is_none()
             && self.delete.is_none()
+            && self.delete_all.is_empty()
             && self.discard.is_none()
             && self.done.is_none()
     }

@@ -397,6 +397,13 @@ pub(crate) fn merged(branch: &Branch) -> Option<&Pr> {
     ours.into_iter().filter(|pr| pr.merged()).max_by_key(|pr| (at_head(pr, branch), pr.number))
 }
 
+/// Whether a linked worktree's own pull request merged at its commit, and none of its is open.
+/// e.g. #721 merged at HEAD → true; merged, then a local commit → false; never had one → false.
+pub(crate) fn merged_at_head(branch: &Branch) -> bool {
+    let ours = || branch.prs.iter().flatten().filter(|pr| ours(pr, branch));
+    !ours().any(Pr::open) && ours().any(|pr| pr.merged() && at_head(pr, branch))
+}
+
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
 /// `ssh://git@github.com/o/r`, `https://github.com/o/r.git`. None for any other host or shape.
 pub fn slug(url: &str) -> Option<String> {

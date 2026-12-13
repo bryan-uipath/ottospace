@@ -2105,6 +2105,90 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     );
 }
 
+/// Repos' `N done` (Delete Done Worktrees…): the worktrees whose own pull request merged at their
+/// commit, a stand-in gh says, whoever made them; never a locked one, nor one with a commit since.
+/// One question for all; the user's ⌘↵ deletes each without `--force` (a dirty one stays, said);
+/// their branches stay. A client's click asks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn done_worktrees_are_deleted_together_after_one_question() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-done-worktrees-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |dir: &Path, m: &str| {
+        git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m])
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:acme/app.git"]);
+    commit(&app, "one");
+    let root = root.canonicalize().unwrap();
+    let tree = |name: &str| root.join(format!("app-{name}"));
+    for name in ["clean", "dirty", "locked", "later"] {
+        git(&app, &["worktree", "add", "-q", "-b", name, tree(name).to_str().unwrap()]);
+    }
+    std::fs::write(tree("dirty").join("notes.md"), "made-up").unwrap();
+    git(&app, &["worktree", "lock", "--reason", "another tool's", tree("locked").to_str().unwrap()]);
+    // Each branch's pull request merged at its commit; `later` has a commit since.
+    let head = |dir: &Path| {
+        let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let merged_at = head(&tree("later"));
+    commit(&tree("later"), "since");
+    std::fs::create_dir_all(root.join("heads")).unwrap();
+    for (n, name) in ["clean", "dirty", "locked", "later"].iter().enumerate() {
+        let oid = if *name == "later" { merged_at.clone() } else { head(&tree(name)) };
+        let pr = json!([{"number": 40 + n, "state": "MERGED", "headRefName": name, "headRefOid": oid,
+            "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "acme"}, "isCrossRepository": false}]);
+        std::fs::write(root.join("heads").join(format!("{name}.json")), pr.to_string()).unwrap();
+    }
+    // The stand-in for gh: logged in; a branch's own read its fixture, the open list none.
+    let gh = root.join("gh");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nwhile [ $# -gt 0 ]; do [ \"$1\" = --head ] && exec cat '{heads}'/\"$2\".json; shift; done\necho '[]'\n",
+        heads = root.join("heads").display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"repos": [app], "restore_layout": false}).to_string();
+    let home = user_folder("done-worktrees", &settings);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("done-worktrees", &env);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let done = |s: &Value| -> Vec<String> {
+        let rows = s["repos_bar"][0]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().filter(|r| r["done"] == true).filter_map(|r| r["branch"].as_str().map(String::from)).collect()
+    };
+    let state = otto.wait_for("the done worktrees", |o| Some(o.drawn()).filter(|s| done(s).len() == 2));
+    assert_eq!(done(&state), ["clean", "dirty"], "{}", state["repos_bar"]);
+    // A client's click asks nothing.
+    let button = otto.wait_for("the header's `2 done`", |o| o.control_opt("bar:clean"));
+    otto.click(at(button, 0.5, 0.5), 1);
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_null());
+    // The user's: one question, both named.
+    otto.user_click(at(button, 0.5, 0.5));
+    let confirm = otto.call(json!({"cmd": "state"}))["state"]["confirm"].clone();
+    let paths = [tree("clean"), tree("dirty")].map(|p| json!(p.to_string_lossy()));
+    assert_eq!(confirm["delete_all"], json!(paths), "{confirm}");
+    // ⌘↵: the clean one goes, the dirty one stays and git's reason is said; both branches stay.
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    let said = |o: &Otto| Some(o.drawn()).filter(|s| s["notice"].as_str().is_some_and(|n| n.starts_with("Kept 1")));
+    let state = otto.wait_for("one toast for both", said);
+    assert_eq!(state["notice"], "Kept 1: dirty · Kept the worktree: 1 uncommitted change");
+    assert!(!tree("clean").exists() && tree("dirty").join("notes.md").exists() && tree("locked").exists());
+    for branch in ["clean", "dirty"] {
+        let mut verify = Command::new("git");
+        verify.arg("-C").arg(&app).args(["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]);
+        assert!(verify.status().unwrap().success(), "{branch}'s branch stays");
+    }
+}
+
 /// The user's right click on a linked worktree's row: its menu, Delete worktree…, the question
 /// (⌘↵ deletes, ↵ alone does nothing, Esc or Keep it keeps), then git removes a clean one and keeps its branch; a dirty one stays, git's reason said; a locked one is never asked about, and its menu unlocks or locks it.
 #[test]
