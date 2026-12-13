@@ -153,8 +153,21 @@ running dot.
     listed under Global, broken, saying why (a path always resolves). The routines crate reads the
     field; the core matches it.
 
-  `repo` and `mine` run in the listed repository's folder, as a Global routine runs in the routines
-  folder today, for a fire, a manual run and a resume alike.
+  `repo` and `mine` runs each get a new worktree (the owner, 2026-12-12), made from the
+  repository's main as it is then, as a Later task's default: a fire and a manual run alike; a
+  resume goes on in its run's worktree. A Global routine runs in the routines folder, as today.
+  - The run is at work from the worktree's asking (`routine_at_work` counts it), so a second fire
+    while git makes it starts nothing. Git failing to make it fails the run, saying why; it never
+    falls back to the repository's own folder.
+  - The run's own worktree passes the unattended start's place check (`run_dir` today), the rest of
+    that check unchanged.
+  - It ends well only on its own verdict: `normal`, no error, nothing waiting on the person. A run
+    put away because another cleared its incident key, or one Done by the person, is not that.
+  - Ending well removes it as Done removes a task's own (`done.md`: `Effect::RemoveWorktree`, never
+    `--force`; its branch stays, so a pull request it opened is kept), unless a live task or any
+    terminal is in it (none is closing: a routine's run closes no pane). Git refusing it for its
+    changes keeps it, and the run's row says why. A run that failed, was limited or needs the
+    person keeps it until its task is done.
 
   Each row: its trigger, `repo` or `mine`, and armed, not armed or changed since armed. A routine's
   identity (its arm, fire history and runs) is its source and name, never its name alone. The
