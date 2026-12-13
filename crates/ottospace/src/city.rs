@@ -742,6 +742,11 @@ struct Place {
     /// Since when its first city rises; whether a frame of it was too slow (then it fades).
     rise: Option<Instant>,
     rise_off: bool,
+    /// The folder its first show (timed, faded, risen) is of: another starts it again.
+    of: Option<String>,
+    /// Its lattice shown for a failed picture: kept until a picture paints, never a blank place
+    /// while a failed GPU is tried again.
+    fell_back: bool,
     /// The agents' icons the last paint drew, and the one under the user's pointer (its key).
     icons: Vec<Icon>,
     hovered_agent: Option<String>,
@@ -1510,12 +1515,18 @@ impl Drawn {
         made.filter(|_| !place.small && self.failure(place).is_none())
     }
 
-    /// The pictures a place asks for or shows: not those kept for a place to come back.
+    /// `picture`, but not the grid alone (its folder not read yet): no city's.
+    fn city_picture(&self, place: &Place) -> Option<&Made> {
+        self.picture(place).filter(|made| !made.key.grid())
+    }
+
+    /// The pictures a place asks for or shows, not the grid alone: not those kept for a place to
+    /// come back.
     fn in_use(&self) -> usize {
         let used = |key: &Key| {
             self.places.values().any(|p| [&p.asked, &p.newest, &p.shown].iter().any(|k| k.as_ref() == Some(key)))
         };
-        self.pictures.keys().filter(|key| used(key)).count()
+        self.pictures.keys().filter(|key| !key.grid() && used(key)).count()
     }
 
     /// Why `place`'s picture could not be made, if it could not.
@@ -1540,8 +1551,7 @@ impl Drawn {
     /// buildings are, in window points.
     fn snapshot(&self, floor: Floor, reads: usize) -> serde_json::Value {
         let place = self.places.get(&floor);
-        // The grid alone (its folder not read yet) is no city's picture.
-        let made = place.and_then(|place| self.picture(place)).filter(|made| !made.key.grid());
+        let made = place.and_then(|place| self.city_picture(place));
         let (scale, failed) = (place.map(|place| place.scale), place.and_then(|place| self.failure(place)));
         let [x, y, w, h] = rect(place.map(|place| place.bounds).unwrap_or_default());
         let lit: Vec<[f32; 4]> = (made.iter().flat_map(|made| &made.lit))
@@ -1850,14 +1860,14 @@ impl Workspace {
         let plan = self.city.held.get(city.dir).cloned();
         // Not read yet: its grid alone (`EMPTY`), where its city will rise.
         let read = plan.is_some();
-        let plan = plan.or_else(|| Some(EMPTY.clone()));
+        let plan = plan.unwrap_or_else(|| EMPTY.clone());
         // The checkout's own name: a file in its root is labelled with it.
         let folder =
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = theme::identity(lit.colour);
-                let places = plan.iter().flat_map(|plan| plan.labelled(lit.label, &folder));
+                let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
@@ -1878,7 +1888,7 @@ impl Workspace {
         let glimpses = std::mem::take(&mut city.glimpses);
         let floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
-                let at = placed(plan.as_deref(), &folder, agent.at, &agent.near);
+                let at = placed(Some(&plan), &folder, agent.at, &agent.near);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
@@ -1887,7 +1897,7 @@ impl Workspace {
                 // terminal session's at no file) is a blank icon in the row.
                 let known = (agent.subs.iter()).map(|sub| FloatSub {
                     key: sub.id.to_string(),
-                    at: placed(plan.as_deref(), &folder, sub.at, &[]),
+                    at: placed(Some(&plan), &folder, sub.at, &[]),
                     station: sub.station,
                 });
                 let unknown =
@@ -1982,8 +1992,7 @@ impl Workspace {
             let place = drawn.places.get(&floor);
             let bits = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
             let kept = |asked: &Key| {
-                let Some(plan) = &plan else { return false };
-                let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(plan) as usize, lit.clone());
+                let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(&plan) as usize, lit.clone());
                 let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
                 drawn.pictures.contains_key(&want)
             };
@@ -1994,11 +2003,15 @@ impl Workspace {
         // it, which it would replace in a jump. The lattice only where no picture can be made: a
         // place too small, or no GPU.
         let lattice = {
-            let drawn = drawn.borrow();
-            let place = drawn.places.get(&floor);
-            match place.is_some_and(|place| place.small || drawn.failure(place).is_some()) {
-                true => lattice,
-                false => div().into_any_element(),
+            let mut drawn = drawn.borrow_mut();
+            let failed = drawn.places.get(&floor).is_some_and(|place| drawn.failure(place).is_some());
+            let place = drawn.places.get_mut(&floor);
+            match place.map(|place| (place.small, place.fell_back || failed)) {
+                Some((small, fell_back)) if small || fell_back => {
+                    drawn.places.entry(floor).or_default().fell_back = fell_back;
+                    lattice
+                }
+                _ => div().into_any_element(),
             }
         };
         let picture = canvas(
@@ -2035,7 +2048,7 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                let live = in_main && !small && plan.is_some() && !over_behind;
+                let live = in_main && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
@@ -2088,9 +2101,9 @@ impl Workspace {
                 // `developer.city_frame`: where the fitted city's middle sits, a share of the height.
                 let frame = crate::config::live().developer.city_frame;
                 let lower = frame.filter(|f| (0.3..=0.8).contains(f)).map_or(scene::LOWER, |f| f - 0.5);
-                let mut key = plan.as_ref().map(|plan| Key {
+                let mut key = Some(Key {
                     dir,
-                    plan: Arc::as_ptr(plan) as usize,
+                    plan: Arc::as_ptr(&plan) as usize,
                     lit,
                     size: (size(w), size(h)),
                     rise: 1000,
@@ -2110,12 +2123,11 @@ impl Workspace {
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
                 // picture, timed, risen or faded, again.
-                let other = |a: &Key, b: &Key| a.dir != b.dir;
-                if place.shown.as_ref().zip(key.as_ref()).is_some_and(|(a, b)| other(a, b)) && place.first_ms.is_some()
-                {
+                // Once, at the switch: also after a grid alone (no first picture yet).
+                if let Some(key) = key.as_ref().filter(|key| place.of.as_ref() != Some(&key.dir)) {
                     (place.first_ms, place.fade, place.rise, place.rise_off, place.waited) =
                         (None, None, None, false, false);
-                    place.since = Some(Instant::now());
+                    (place.since, place.of) = (Some(Instant::now()), Some(key.dir.clone()));
                 }
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
@@ -2131,7 +2143,7 @@ impl Workspace {
                 place.asked = key.clone();
                 // Each picture asked for once: not made, not on its way, not failed. A camera
                 // that moved on leaves the picture of where it was to be skipped (`latest_each`).
-                if let (Some(key), Some(plan)) = (key, plan) {
+                if let Some(key) = key {
                     // A live picture made already but not the one this place's layer holds (made for
                     // another place, or before its layer was made again): presented again.
                     let stale = key.live && held.presented.get(&floor) != Some(&key);
@@ -2513,8 +2525,9 @@ impl Workspace {
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
-        let painted =
-            |(floor, _): &&(Floor, At)| drawn.places.get(floor).is_some_and(|place| drawn.picture(place).is_some());
+        let painted = |(floor, _): &&(Floor, At)| {
+            drawn.places.get(floor).is_some_and(|place| drawn.city_picture(place).is_some())
+        };
         let first =
             floors.iter().find(painted).or_else(|| floors.iter().find(|(floor, _)| drawn.places.contains_key(floor)));
         let Some((floor, at)) = first else { return serde_json::Value::Null };
@@ -2647,7 +2660,7 @@ impl Workspace {
         // Not one behind panes: its camera stays.
         let first = places.find(|(floor, _)| {
             let drawn = self.city_drawn.borrow();
-            drawn.places.get(floor).is_some_and(|place| !place.behind && drawn.picture(place).is_some())
+            drawn.places.get(floor).is_some_and(|place| !place.behind && drawn.city_picture(place).is_some())
         });
         let Some((floor, at)) = first else {
             self.told = Some(("No city on show to spin".into(), Instant::now()));
@@ -3094,6 +3107,7 @@ fn paint(
         }
         if let Some(place) = drawn.places.get_mut(&floor) {
             (place.shown, place.fade, place.waited, place.glimmer) = (Some(shown), fade, true, glimmer);
+            place.fell_back = false;
         }
         return;
     }
@@ -3253,7 +3267,7 @@ fn paint(
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
-        (place.fade, place.first_ms) = (fade, first_ms);
+        (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
     }
 }

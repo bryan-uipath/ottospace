@@ -83,12 +83,15 @@ const NORMALS = array<vec3<f32>, 6>(
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi: vec3<f32>, @location(2) top: vec4<f32>, @location(3) edge: vec3<f32>, @location(4) delay: f32, @location(5) sides: f32, @location(6) alpha: f32, @location(7) base: f32, @location(8) cap: vec4<f32>) -> Out {
-    // Rising (`frame.light.w`: the share of the rise, 1 at rest): as tall as `scene::risen` says,
-    // from its floor (a stratum: its building's, so a stack grows as one).
+    // Rising (`frame.light.w`: the share of the rise, 1 at rest): where `scene::risen_span` says,
+    // grown from its base (a district's: the ground; a stratum's: its building's floor, so a stack
+    // grows as one), that base rising with the districts (delay 0): nothing floats.
     let at = clamp((frame.light.w - delay) / (1. - STAGGER), 0., 1.);
     let grown = select(1. - (1. - at) * (1. - at) * (1. - at), 1., delay < 0.);
-    let low_y = base + (lo.y - base) * grown;
-    let top_y = base + (hi.y - base) * grown;
+    let first = clamp(frame.light.w / (1. - STAGGER), 0., 1.);
+    let floor = select(base * (1. - (1. - first) * (1. - first) * (1. - first)), base, delay < 0.);
+    let low_y = floor + (lo.y - base) * grown;
+    let top_y = floor + (hi.y - base) * grown;
     let corner = CORNERS[FACES[i]];
     let world = vec3(lo.x + (hi.x - lo.x) * corner.x, low_y + (top_y - low_y) * corner.y, lo.z + (hi.z - lo.z) * corner.z);
     let normal = NORMALS[i / 6u];
@@ -385,7 +388,8 @@ impl Boxes {
                 } else {
                     boxes.solid.push(at)
                 }
-                boxes.base.push(instance(b, delays[i], colours, alpha, b.min[1], cap));
+                let base = ottospace_core::scene::rise_base(b.kind, b.min[1]);
+                boxes.base.push(instance(b, delays[i], colours, alpha, base, cap));
                 boxes.owner.push(i as u32);
                 boxes.layer.push(y);
             }

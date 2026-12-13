@@ -475,8 +475,9 @@ impl Layout {
     /// from moves back as its towers rise, never in a jump.
     pub fn rising(&self, view: &View, t: f32) -> Scene {
         let ground = self.fit.and_then(|fit| frame(&self.blocks[..1], self.aspect, fit.lower));
+        // As fast as the first buildings grow (`risen`): the camera is back before a tower is up.
         let eased = self.fit.zip(ground).map(|(fit, ground)| {
-            let t = 1. - (1. - t.clamp(0., 1.)).powi(3);
+            let t = risen(t, 0.);
             Fit { distance: ground.distance + (fit.distance - ground.distance) * t, ..fit }
         });
         self.scene_fitted(view, eased.or(self.fit))
@@ -760,6 +761,24 @@ pub const STAGGER: f32 = 0.35;
 pub fn risen(t: f32, delay: f32) -> f32 {
     let at = ((t - delay) / (1. - STAGGER)).clamp(0., 1.);
     1. - (1. - at).powi(3)
+}
+
+/// Where a box from `lo` to `hi` (heights) stands at share `t` of the rise: it grows by its own
+/// `risen` from `base` (a district's: the ground; a building's or a stratum's: its floor), and
+/// that base rises with the districts (delay 0), so nothing floats over a district still growing.
+/// `delay` below 0: standing. The renderer's shader computes the same.
+pub fn risen_span(lo: f32, hi: f32, base: f32, delay: f32, t: f32) -> [f32; 2] {
+    if delay < 0. {
+        return [lo, hi];
+    }
+    let (floor, grown) = (base * risen(t, 0.), risen(t, delay));
+    [floor + (lo - base) * grown, floor + (hi - base) * grown]
+}
+
+/// The height a box of `kind` standing on `floor` rises from (`risen_span`): a district's is the
+/// ground, so a district on another grows with it.
+pub fn rise_base(kind: Kind, floor: f32) -> f32 {
+    if matches!(kind, Kind::Plate(_)) { 0. } else { floor }
 }
 
 impl Scene {
@@ -1378,8 +1397,57 @@ mod tests {
         );
         assert!((at(0.).distance - grid.distance).abs() < 1e-5 && at(0.).target == grid.target);
         assert_eq!(at(1.), own);
-        let mid = at(0.5).distance;
+        let mid = at(0.3).distance;
         assert!(mid > grid.distance && mid < own.distance && mid > (grid.distance + own.distance) / 2., "eased out");
+        // Every box as it stands partway up (`risen_span`) is in the picture: the camera is back in time.
+        let scene = laid.scene(&View::default());
+        let delays = scene.rise_delays();
+        for t in [0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9] {
+            let camera = laid.rising(&View::default(), t).camera.unwrap();
+            for (b, delay) in scene.blocks.iter().zip(&delays) {
+                let [lo, hi] = risen_span(b.min[1], b.max[1], rise_base(b.kind, b.min[1]), *delay, t);
+                for (x, z) in [(b.min[0], b.min[2]), (b.max[0], b.max[2]), (b.min[0], b.max[2]), (b.max[0], b.min[2])] {
+                    for y in [lo, hi] {
+                        let (px, py) = camera.project([x, y, z]).unwrap();
+                        assert!((0. ..=1.).contains(&px) && (0. ..=1.).contains(&py), "{t}: {b:?} at {px} {py}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Partway up, a district stands on its parent as it is then, and a building on its district:
+    /// nothing floats.
+    #[test]
+    fn nothing_floats_while_a_city_rises() {
+        let files: Vec<(String, u64)> =
+            ["a/b/c/x.rs", "a/b/c/y.rs", "a/b/d/z.rs", "a/b/d/w.rs", "a/e/v.rs", "a/e/u.rs", "f/t.rs", "f/s.rs"]
+                .iter()
+                .map(|p| (p.to_string(), 30_000))
+                .collect();
+        let scene = scene(&plan(&files), &[], 1.6, &View::default());
+        let delays = scene.rise_delays();
+        let span = |i: usize, t: f32| {
+            let b = &scene.blocks[i];
+            risen_span(b.min[1], b.max[1], rise_base(b.kind, b.min[1]), delays[i], t)
+        };
+        let over = |a: &Block, b: &Block| {
+            a.min[0] >= b.min[0] && a.max[0] <= b.max[0] && a.min[2] >= b.min[2] && a.max[2] <= b.max[2]
+        };
+        let mut pairs = 0;
+        for (i, a) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
+            // What it stands on: the box under it whose top is its floor.
+            let under = scene
+                .blocks
+                .iter()
+                .position(|b| matches!(b.kind, Kind::Plate(_)) && b.max[1] == a.min[1] && over(a, b));
+            let Some(j) = under else { continue };
+            pairs += 1;
+            for t in [0.05, 0.2, 0.4, 0.7, 1.] {
+                assert!((span(i, t)[0] - span(j, t)[1]).abs() < 1e-5, "{t}: {a:?} on {:?}", scene.blocks[j]);
+            }
+        }
+        assert!(pairs > 4, "districts on districts and buildings on them: {pairs}");
     }
 
     /// At the lowest lift the picture is as low as it goes: a drag back up moves it at once.
