@@ -2411,6 +2411,8 @@ export interface CityDrawn {
   hovered: CityHovered | null;
   /** From the place laid out to its first picture painted (ms): null before. */
   first_ms: number | null;
+  /** Its grid alone shows: its folder not read yet (`picture` null meanwhile). */
+  grid: boolean;
   /** How long the last file list took to read (µs): null before one. */
   read_us: number | null;
   /** Its camera as the user left it (degrees, a share of the fitted distance, plan units). */
