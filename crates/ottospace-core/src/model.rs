@@ -9109,7 +9109,7 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar,
-                    Some(Section::Agents | Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
                 ) => {}
             Action::ListUndo => self.tasks.undo(),
             Action::MarkRemove { mark } => {

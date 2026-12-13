@@ -10195,7 +10195,7 @@ fn task_tags_cell(tags: String, width: f32) -> Option<Div> {
 }
 
 /// A click that shows a task's tabs.
-pub(crate) fn open_task(id: TaskId, cx: &mut Context<Workspace>) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+fn open_task(id: TaskId, cx: &mut Context<Workspace>) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
     Box::new(cx.listener(move |this, _, window, cx| {
         // The user's click is the one verb: its conversation. A client's shows its tabs, as
         // its `task_open` does: only the user starts an agent.
@@ -11212,6 +11212,7 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::AgentRow(_)
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

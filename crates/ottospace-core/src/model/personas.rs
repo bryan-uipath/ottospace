@@ -57,14 +57,20 @@ impl Model {
             Err(why) => (why, true),
         };
         let secretary = Persona { name: SECRETARY.into(), kind: Kind::Secretary, detail, broken, tasks: Vec::new() };
-        let saved = self.saved_agents.iter().filter(|saved| !built_in(&saved.name)).map(|saved| {
+        // `secretary.md` is the secretary; a `worker.md` is a saved agent until the worker is a persona (step 5).
+        let saved = self.saved_agents.iter().filter(|saved| !saved.name.eq_ignore_ascii_case(SECRETARY)).map(|saved| {
             let (detail, broken) = what(agents::Agent { runner: saved.runner, model: saved.model.clone() });
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new() }
         });
         let mut personas: Vec<Persona> = [worker, secretary].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
-            let owner = task.agent.as_deref().filter(|name| self.is_saved(name)).unwrap_or(WORKER);
-            if let Some(persona) = personas.iter_mut().find(|p| p.name.eq_ignore_ascii_case(owner)) {
+            // A saved agent's tag (`@secretary` too) is that file's row; any other task the worker's.
+            let owner = task.agent.as_deref().filter(|name| self.is_saved(name));
+            let mine = |p: &&mut Persona| match owner {
+                Some(name) => p.kind != Kind::Worker && p.name.eq_ignore_ascii_case(name),
+                None => p.kind == Kind::Worker,
+            };
+            if let Some(persona) = personas.iter_mut().find(mine) {
                 persona.tasks.push(task.id);
             }
         }
@@ -76,11 +82,6 @@ impl Model {
         agents::read(name, &self.models).runner.is_none()
             && self.saved_agents.iter().any(|saved| saved.name.eq_ignore_ascii_case(name))
     }
-}
-
-/// The worker and the secretary: a file of either name is that persona's, not a row of its own.
-fn built_in(name: &str) -> bool {
-    name.eq_ignore_ascii_case(WORKER) || name.eq_ignore_ascii_case(SECRETARY)
 }
 
 #[cfg(test)]
@@ -103,12 +104,14 @@ mod tests {
             Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob."),
             Saved::new("Secretary".into(), Some("claude"), Some("sonnet"), ""),
             Saved::new("ana".into(), None, None, ""),
+            Saved::new("worker".into(), Some("codex"), None, ""),
         ];
         m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
         add(&mut m, "untagged", None);
         add(&mut m, "review", Some("Bob"));
         add(&mut m, "a model", Some("claude-opus-5-5"));
         add(&mut m, "tidy", Some("secretary"));
+        add(&mut m, "a saved worker's", Some("worker"));
         let rows: Vec<_> = m.personas().into_iter().map(|p| (p.name, p.kind, p.detail, p.broken, p.tasks)).collect();
         assert_eq!(
             rows,
@@ -117,6 +120,8 @@ mod tests {
                 ("secretary".into(), Kind::Secretary, "claude sonnet".into(), false, vec![4]),
                 ("bob".into(), Kind::Saved, "codex gpt-6-astra".into(), false, vec![2]),
                 ("ana".into(), Kind::Saved, "no runner".into(), true, vec![]),
+                // `worker.md` runs what it names: its tasks are its own, not the default's.
+                ("worker".into(), Kind::Saved, "codex".into(), false, vec![5]),
             ]
         );
         // A done task is no persona's.
@@ -136,6 +141,11 @@ mod tests {
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
         assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("secretary")]);
+
+        // A task's dismiss from the section is taken back there.
+        m.update(Action::TaskDismiss { id: 1 });
+        m.update(Action::ListUndo);
+        assert!(m.personas()[0].tasks.contains(&1));
 
         // The flag off: no cell, no section.
         let off = crate::features::Features::all().with(Feature::Agents, false);

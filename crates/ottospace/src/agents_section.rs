@@ -62,7 +62,8 @@ impl Workspace {
         let drawn = |at: usize| serde_json::json!(marks.get(&Mark::AgentRow(at)).copied().map(rect));
         let mut at = 0;
         let mut rows = Vec::new();
-        for persona in self.model.personas().into_iter().filter(|_| on) {
+        let personas = if on { self.model.personas() } else { Vec::new() };
+        for persona in personas {
             let mut row = serde_json::json!(persona);
             row["row"] = drawn(at);
             row["task_rows"] = (at + 1..=at + persona.tasks.len()).map(drawn).collect();
