@@ -47,7 +47,7 @@ impl Workspace {
         let unseen = self.box_page_unseen();
         let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten();
         let at = at.filter(|_| !unseen)?;
-        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed(), self.box_page_shown()))
+        Some((at, self.model.compose_line()?.clone(), self.model.compose_at_foot(), self.box_page_shown()))
     }
 
     /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);
@@ -76,7 +76,7 @@ impl Workspace {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         // The box at an empty place's foot is the place's own (`home::place_box`).
-        if self.model.compose_placed() {
+        if self.model.compose_at_foot() {
             self.fly.now = None;
             return None;
         }
