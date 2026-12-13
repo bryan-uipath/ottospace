@@ -70,6 +70,10 @@ const PARTS: [&str; 8] = [
     "talk:chat-ask",
 ];
 
+/// How long a conversation's page has to paint it before the native drawer covers it (a page
+/// stuck or slow).
+const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What the page was last sent, and what it said back.
 #[derive(Default)]
 pub(crate) struct Sent {
@@ -112,6 +116,9 @@ pub(crate) struct Sent {
     painted: u64,
     /// It painted this conversation at its size once: a resize after keeps its last frame, not the cover.
     fitted: bool,
+    /// The view (`began`) the page has not shown yet, and since when: its ground covers it, then
+    /// the native drawer.
+    unshown: Option<(u64, std::time::Instant)>,
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
@@ -143,6 +150,23 @@ impl Sent {
     /// Where the page drew `name` (`Ask::Controls`), from its top-left.
     pub(crate) fn rect(&self, name: &str) -> Option<[f32; 4]> {
         self.rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at)
+    }
+
+    /// Not shown yet: whether the native drawer covers the page, and, as the wait begins, how long
+    /// it lasts. The page is waited for first (`COVER_WAIT`), on its ground: never the native drawer
+    /// flashing before it.
+    pub(crate) fn cover(&mut self, shown: bool) -> (bool, Option<std::time::Duration>) {
+        if shown {
+            self.unshown = None;
+            return (false, None);
+        }
+        match self.unshown {
+            Some((began, since)) if began == self.began => (since.elapsed() >= COVER_WAIT, None),
+            _ => {
+                self.unshown = Some((self.began, std::time::Instant::now()));
+                (false, Some(COVER_WAIT))
+            }
+        }
     }
 
     /// The page drew this conversation's view.
@@ -1139,12 +1163,13 @@ impl Workspace {
                 };
                 body.child(canvas(|_, _, _| {}, paint).absolute().size_0())
             });
-        if !footed {
-            return Some(body.into_any_element());
-        }
         // The page draws the field; the keys and the input method stay the window's (`chat_key`),
         // so the input method asks here, at the field the page drew, its caret where it drew it.
         let input = self.page_input("talk", field, caret, false, cx);
+        if !footed {
+            // Not painted yet, under its ground (`Sent::cover`): it takes the keys meanwhile.
+            return Some(body.when(!shown, |body| body.child(input)).into_any_element());
+        }
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         // Dictation as the native composer's, over the page: the ring round the field, the strip
         // floating above the composer.

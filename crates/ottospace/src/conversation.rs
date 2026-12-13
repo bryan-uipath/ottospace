@@ -1178,15 +1178,27 @@ impl Workspace {
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
                 let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces; its header, which the page draws):
-                // never a blank or stretched frame.
+                // Until it painted this conversation at its size, its ground covers it; past
+                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
+                // draws): never a stretched frame, nor the old drawer flashing before the page.
+                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
+                if let Some(wait) = wait {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        drop(this.update(cx, |_, cx| cx.notify()));
+                    })
+                    .detach();
+                }
                 let cover = (!shown).then(|| {
+                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
+                    if !native {
+                        return ground;
+                    }
                     let header = heads.then(|| self.talk_header(subject, cx)).flatten();
                     let native = div().size_full().flex().flex_col().children(header);
                     let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
-                    div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
+                    ground.child(native)
                 });
                 return div()
                     .relative()
