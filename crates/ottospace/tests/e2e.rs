@@ -6095,6 +6095,62 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The Agents section lists the worker, the secretary and each saved agent, with what each runs
+/// and its tasks; the user's click on a task's row opens its conversation. Behind its flag.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
+    let home = user_folder("agents-section", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/bob.md"), "---\nrunner: codex\nmodel: gpt-6-astra\n---\nMade up.\n").unwrap();
+    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    let home_s = home.to_str().unwrap();
+    let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "agents")]);
+    otto.call(json!({"cmd": "task_new", "line": "made-up review @bob"}));
+    otto.call(json!({"cmd": "task_new", "line": "made-up fix"}));
+    otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
+    // Drawn, and slid into place: a row's rect while the section slides in is off the window.
+    let rows = otto.wait_for("the agents drawn", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["agents_bar"]["rows"].as_array()?.clone();
+        let placed = |r: &Value| !r.is_null() && rect(r)[0] >= 0.;
+        let tasks = |row: &Value| row["task_rows"].as_array().is_some_and(|t| t.iter().all(placed));
+        rows.iter().all(|row| placed(&row["row"]) && tasks(row)).then_some(rows)
+    });
+    let read: Vec<(&str, &str, &str, Value)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap(),
+                r["kind"].as_str().unwrap(),
+                r["detail"].as_str().unwrap(),
+                r["tasks"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("worker", "worker", "claude", json!([2])),
+            ("secretary", "secretary", "claude sonnet", json!([])),
+            ("bob", "saved", "codex gpt-6-astra", json!([1])),
+        ]
+    );
+    let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    // Bob's task: its conversation, as a click in Tasks.
+    let reply = otto.user_click(at(rect(&rows[2]["task_rows"][0]), 0.5, 0.5));
+    assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);
+    drop(otto);
+
+    // The flag off: no section.
+    let otto = Otto::launch_with("agents-section-off", &[("OTTOSPACE_HOME", home_s)]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "agents"}).to_string());
+    assert!(reply.to_string().contains("feature off: agents"), "{reply}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["agents_bar"], json!({"on": false, "rows": []}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A saved agent's file names its runner and model: `@bob` starts them (here the agents crate's
 /// stand-in `codex`, in a terminal pane), told its instructions, with the skills its line tags that its
 /// runner loads. Its `@` row says what it starts.

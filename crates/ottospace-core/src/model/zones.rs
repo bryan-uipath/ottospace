@@ -11,10 +11,11 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 8] = [
+pub const SECTIONS: [Section; 9] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
+    Section::Agents,
     Section::Routines,
     Section::Skills,
     Section::Calendar,
@@ -323,7 +324,7 @@ mod tests {
         assert_eq!(m.focus_target(), Target::Pane(1));
         // No section open: the rail, on its first cell. ↓ moves; → opens that section's list.
         assert_eq!((user(&mut m, Dir::Left), m.mode()), (Target::Rail(Section::Repos), Mode::List));
-        m.update(Action::ListMove { delta: 2 }.sent_by(Origin::User));
+        m.update(Action::ListMove { delta: 3 }.sent_by(Origin::User));
         assert_eq!(m.focus_target(), Target::Rail(Section::Marks));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
         assert_eq!(m.sidebar, Some(Section::Marks));
