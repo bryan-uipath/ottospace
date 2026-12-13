@@ -1268,8 +1268,13 @@
     if (!same) {
       if (workingEl) workingEl.remove();
       workingEl = working ? think(working) : null;
+      if (workingEl) stream.appendChild(workingEl);
+    } else {
+      // Its glyph as `still` says now: a turn waiting on the user draws ●.
+      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      if (g.textContent !== now) g.textContent = now;
     }
-    if (workingEl) { if (stream.lastElementChild !== workingEl) stream.appendChild(workingEl); tick(); }
+    if (workingEl) tick();
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);

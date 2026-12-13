@@ -11,8 +11,9 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .scroll::-webkit-scrollbar-track { background: transparent; }
 .stream > * { min-width: 0; }
 /* Rows out of view are not laid out or painted (a long transcript's key costs what a short one's
-   does); each keeps its last drawn height. The margin keeps a row's Copy, 4px over it, unclipped. */
-.stream > * { content-visibility: auto; contain-intrinsic-size: auto 60px; overflow-clip-margin: 8px; }
+   does); each keeps its last drawn height. The margin is the stream's padding: what overflows a row
+   (its Copy, 4px over it; a wide picture) is cut where the scroll cut it before. */
+.stream > * { content-visibility: auto; contain-intrinsic-size: auto 60px; overflow-clip-margin: 16px; }
 .group > summary .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
