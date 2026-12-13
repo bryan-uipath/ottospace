@@ -40,7 +40,7 @@ impl Workspace {
     /// Before a step: the open box's bounds, line, and whether it is at an empty place's foot.
     pub(crate) fn fly_before(&self) -> Option<(Bounds<Pixels>, String, bool)> {
         let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten()?;
-        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed()))
+        Some((at, self.model.compose_line()?.clone(), self.model.compose_at_foot()))
     }
 
     /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);

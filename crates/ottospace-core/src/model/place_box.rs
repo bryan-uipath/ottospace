@@ -10,7 +10,7 @@ impl Model {
     /// no pane, or one empty pane alone (⌘T's). Not Home's screen, which has its own line, nor a
     /// first run's, whose box is the drawer's.
     pub fn box_place(&self) -> Option<u32> {
-        self.empty_place().filter(|_| self.features.on(Feature::PlaceBox))
+        self.features.on(Feature::PlaceBox).then(|| self.empty_place()).flatten()
     }
 
     /// `box_place`, flag or not: where the user's open box sits at the foot, clear of the
@@ -50,10 +50,10 @@ impl Model {
     /// Where the box is drawn alone: `compose_placed`, or with the flag off the same box at the
     /// foot, clear of the place's shortcuts (a Repos → into an empty workspace).
     pub fn compose_at_foot(&self) -> bool {
-        let here = self.empty_place();
         // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
         let own = self.compose_centred && !self.edits_compose();
-        own && self.compose_centred() && here.is_some() && self.compose_to.as_ref().map(|(tab, _)| *tab) == here
+        let here = || self.empty_place();
+        own && self.compose_centred() && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).

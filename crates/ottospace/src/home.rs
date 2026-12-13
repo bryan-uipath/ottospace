@@ -366,10 +366,14 @@ impl Workspace {
         div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
     }
 
-    /// `floor` keeps the new-task box at its foot (`Model::box_place`), or the user's open box is there.
+    /// `floor` keeps the new-task box at its foot (`Model::box_place`).
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
-        let placed = || self.model.empty_place().filter(|_| self.model.compose_at_foot());
-        let Some(tab) = self.model.box_place().or_else(placed) else { return false };
+        self.foot_of(floor, self.model.box_place())
+    }
+
+    /// `floor` is the empty place `tab`, by id.
+    fn foot_of(&self, floor: Floor, tab: Option<u32>) -> bool {
+        let Some(tab) = tab else { return false };
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
@@ -391,7 +395,9 @@ impl Workspace {
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
     /// the line Esc put aside (or the question) and ⌘N, a click away. None while open elsewhere.
     fn place_box(&self, floor: Floor, held: Modifiers, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.has_foot(floor) {
+        // The flag off: the user's open box alone, over the place; nothing under it moves.
+        let open = self.model.compose_at_foot() && self.foot_of(floor, self.model.empty_place());
+        if !self.has_foot(floor) && !open {
             return None;
         }
         let shown = if self.model.compose_at_foot() {
