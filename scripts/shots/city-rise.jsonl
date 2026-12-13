@@ -1,4 +1,7 @@
-# A second city on a GPU already open (as in the app, which opens it early): a small repository's city, then another repository's tab, its terminal closed: its grid, then its city rising from it. With --record, each frame's brightness over the city (`measure`). 3,000 made-up files.
+# A second city on a GPU already open (the app opens it early): a small repository's city, then
+# another repository's tab, its terminal closed: its grid, then its city rising from it. With
+# --record, each frame's brightness over the city (`measure`). 3,000 made-up files.
+{"tree":"repos/one","files":300}
 {"tree":"repos/app","files":3000}
 {"cmd":"repo_add","path":"{ROOT}/repos/one"}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
