@@ -5890,8 +5890,23 @@ impl Run {
         ensure!(!selects || !effects.iter().any(acts), "{origin:?}'s {action:?} started an agent: {effects:?}");
         // A card's row brings its card to the front (`card_first`, and Deny's message goes): an
         // order, not what the transcript holds.
+        // A preview (`settle_preview`) is no transcript: made and dropped as the shown task changes.
+        let previews: Vec<Subject> = (m.chats.iter().chain(&chats_before))
+            .filter(|chat| chat.transcript.preview)
+            .map(|chat| chat.subject.clone())
+            .collect();
         let ordered = |chats: &[crate::model::chat::Chat]| {
             let mut chats = chats.to_vec();
+            for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
+                (chat.transcript, chat.asked) = (Default::default(), None);
+            }
+            let blank = |c: &crate::model::chat::Chat| {
+                c.transcript == Default::default()
+                    && c.draft.text().is_empty()
+                    && c.images.is_empty()
+                    && c.queued.is_none()
+            };
+            chats.retain(|chat| !(previews.contains(&chat.subject) && blank(chat)));
             for chat in chats.iter_mut().filter(|_| matches!(action, Action::TaskCard { .. })) {
                 chat.transcript.cards.make_contiguous().sort_by_key(|card| card.ticket);
                 chat.deny = false;
@@ -7243,8 +7258,10 @@ impl Run {
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && task.task().is_some_and(|id| queued_before.contains(&id));
+                        && (task.task().is_some_and(|id| queued_before.contains(&id))
+                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
                     ensure!(
                         (user && (shown || decided) || device || held) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
