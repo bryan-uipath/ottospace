@@ -1099,6 +1099,8 @@ pub struct Place {
     pub repo: Option<String>,
     pub path: Option<String>,
     pub pr: Option<String>,
+    /// Its pull request merged: drawn in the merged colour.
+    pub pr_merged: bool,
     pub branch: Option<String>,
     pub full: String,
 }

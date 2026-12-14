@@ -778,12 +778,12 @@ impl Workspace {
         // What the top row already says (repository, worktree, pull request) is not said again, as natively.
         let said = self.header_says_where(subject);
         let checkout = self.chat_checkout(subject).filter(|_| !said);
-        let pr = checkout
-            .as_deref()
-            .and_then(|path| self.model.checkout_pr(path))
-            .map(|pr| format!("#{}", pr.summary().number));
+        // Its open pull request, else its merged one, drawn as merged.
+        let open = checkout.as_deref().and_then(|path| self.model.checkout_pr(path));
+        let merged = checkout.as_deref().and_then(|path| self.model.checkout_merged(path));
+        let pr = open.or(merged).map(|pr| format!("#{}", pr.number));
         let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
-        Some(chat_page::Place { repo, path: place.path, pr, branch, full: place.full })
+        Some(chat_page::Place { repo, path: place.path, pr, pr_merged: merged.is_some(), branch, full: place.full })
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and

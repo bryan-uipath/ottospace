@@ -8461,7 +8461,7 @@ impl Workspace {
             // The badge's PR icon is the mark's: the mark keeps only its number and sign.
             let pr = self
                 .pr_marker("repo-pr", &checkout.path, badge.is_none(), cx)
-                .or_else(|| self.merged_marker(&checkout.path, cx));
+                .or_else(|| self.merged_marker("repo-pr", &checkout.path, cx));
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8733,13 +8733,14 @@ impl Workspace {
 
     /// A worktree's merged pull request (`checkout_merged`): the merge icon and `#N` in violet; a
     /// click opens it, its hover lists all of the branch's. e.g. a kept worktree whose #721 merged.
-    fn merged_marker(&self, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
+    /// `of`: its control's kind, as `pr_marker`'s (`repo-pr`, `top-pr`, `talk-pr`).
+    fn merged_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         let number = format!("#{}", self.model.checkout_merged(path)?.number);
         let width = 7. * number.len() as f32 + 16.;
         let tip = self.model.checkout_history(path).join("\n");
         let path = path.to_string();
         let marker = div()
-            .id(ElementId::Name(format!("repo-pr:{path}").into()))
+            .id(ElementId::Name(format!("{of}:{path}").into()))
             .flex()
             .items_center()
             .gap_1()
@@ -8751,7 +8752,7 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
             .child(svg().path("icons/merged.svg").size(px(12.)).flex_none().text_color(rgb(theme::MERGED)))
             .child(number)
-            .child(self.controls.mark(format!("repo-pr:{path}")))
+            .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row
@@ -9908,8 +9909,10 @@ Open the conversation (⌘⇧R)"
             let worktree = worktree.items_center().gap_1().pr_1().text_xs().text_color(rgb(theme::MUTED));
             worktree.child(sep).child(cut_text(name)).tooltip(tooltip).into_any_element()
         }));
+        // Its open pull request, else its merged one (#968 once merged).
         let pr = self
             .pr_marker("top-pr", checkout, true, cx)
+            .or_else(|| self.merged_marker("top-pr", checkout, cx))
             .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (parts, pr)
     }
