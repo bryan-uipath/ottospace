@@ -996,7 +996,7 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
 /// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
 pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief> {
     use crate::summary::Row as Said;
-    let links = |brief: &crate::summary::Summary, checked: Vec<Option<&str>>| {
+    let links = |brief: &crate::summary::Summary, checked: Vec<Option<String>>| {
         let linked = checked.into_iter().map(|link| link.is_some()).chain(std::iter::repeat(false));
         let links = brief.artifacts.iter().zip(linked);
         links.map(|(a, linked)| BriefLink { label: a.label.clone(), kind: a.kind, linked }).collect()
