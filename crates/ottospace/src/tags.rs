@@ -201,7 +201,7 @@ impl Roots {
 }
 
 /// The user's folder of saved agents, if there is a user's folder.
-fn agents_dir() -> Option<PathBuf> {
+pub(crate) fn agents_dir() -> Option<PathBuf> {
     config::get().home.as_ref().map(|home| home.join("agents"))
 }
 

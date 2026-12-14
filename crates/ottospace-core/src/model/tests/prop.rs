@@ -872,6 +872,7 @@ impl Gen<'_> {
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
+            agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
                     use crate::routines::Level as L;
@@ -2525,8 +2526,9 @@ const MAKERS: &[Make] = &[
                 crate::agents::Saved::new(name, runner, model, &g.text())
             })
             .collect();
-        Action::SetSavedAgents { saved }
+        Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
+    |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },

@@ -399,7 +399,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
         let secretary = crate::agents::Saved::new("secretary".into(), Some("codex"), Some("gpt-6-luna"), "");
-        system(&mut m, Action::SetSavedAgents { saved: vec![secretary] });
+        system(&mut m, Action::SetSavedAgents { saved: vec![secretary], dir: None });
         for ask in [true, false] {
             // No question (its yes would be kept), no call: the card says why; ↵ types as said.
             assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), ask }), []);

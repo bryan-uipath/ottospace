@@ -41,7 +41,10 @@ the summarizer's, translator's and a device's say router's model (`Model::secret
    for, kept when a model pick rewrites its `@agent`, so it stays on that agent's row and keeps its
    instructions. Personas come first in the agent picker (#977). Then `feat(agents): a saved agent
    may be the default`: `default_agent` may name one; the worker's row says which.
-6. `feat(agents): customize, reset, and + writes an agent through an agent`: `AgentNew` (as
-   `RoutineNew`), `AgentEdit`, `Effect::WriteAgent`.
+6. `feat(agents): customize an agent, or make one, drafted by an agent`: `Action::AgentDraft`
+   (the header's + or a row's ✎, as `RoutineNew`) opens the box; the task it files, in the agents
+   folder, carries `Task.agent_draft` and its agent is told how to write that file. The agent writes
+   it, not the core: no `Effect::WriteAgent`. Reset is deleting a built-in's file (a later step may
+   add ↺).
 7. `feat(agents): an icon per agent that shows its work`.
 8. `chore(settings): retire summarize.model and dictation.translate_model`.
