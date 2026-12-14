@@ -676,5 +676,5 @@ fn said(v: &Verdict) -> String {
 
 /// A routine's file opened in the viewer beside, as a skill's.
 pub(crate) fn open_file(path: String) -> Action {
-    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None, owner: None }
 }

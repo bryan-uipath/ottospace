@@ -132,6 +132,7 @@ impl Workspace {
                         beside: None,
                         reuse: false,
                         at: None,
+                        owner: None,
                     };
                     this.dispatch(open, this.input, window, cx);
                 }));

@@ -2852,6 +2852,7 @@ impl Workspace {
                             beside: None,
                             reuse: true,
                             at: None,
+                            owner: None,
                         }),
                         // A build that draws pages: in a pane of ours, as the user asked.
                         (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
@@ -3924,25 +3925,33 @@ impl Workspace {
                     failure = Some("open_file: lines count from 1".into());
                     None
                 }
-                Request::OpenFile { path, beside, line, last } => match viewer::open_refusal(&path) {
-                    Some(why) => {
-                        failure = Some(why);
-                        None
-                    }
-                    // HTML drawn as a page of ours, in a build that draws pages and a file it reads
-                    // (plain, no symlink, at most `MAX_PAGE`); else its source.
-                    None if line.is_none()
-                        && ottospace_core::viewer::lang_of(&path) == Some(ottospace_core::viewer::Lang::Html)
-                        && self.web.running()
-                        && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                Request::OpenFile { path, beside, line, last } => {
+                    // A task's agent's opens in its workspace (`owner_place`), beside its own panes alone.
+                    match viewer::open_refusal(&path)
+                        .map_or_else(|| self.model.file_owner(self.caller(pass.as_ref()), beside), Err)
                     {
-                        Some(Action::OpenPage { path, beside })
+                        Err(why) => {
+                            failure = Some(why);
+                            None
+                        }
+                        // HTML drawn as a page of ours, in a build that draws pages and a file it reads
+                        // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                        Ok(owner)
+                            if line.is_none()
+                                && ottospace_core::viewer::lang_of(&path)
+                                    == Some(ottospace_core::viewer::Lang::Html)
+                                && self.web.running()
+                                && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                        {
+                            Some(Action::OpenPage { path, beside, owner })
+                        }
+                        Ok(owner) => {
+                            let at =
+                                line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
+                            Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner })
+                        }
                     }
-                    None => {
-                        let at = line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
-                        Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at })
-                    }
-                },
+                }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
                     // All of it the user's, what it says too.
@@ -8426,6 +8435,12 @@ impl Workspace {
                             .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
+                            // Its agent opened a file or page in its workspace while off screen.
+                            .children(
+                                row.opened.then(|| {
+                                    div().text_xs().text_color(rgb(theme::PRIMARY)).flex_none().child("opened")
+                                }),
+                            )
                             .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
                     .children(

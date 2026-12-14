@@ -590,7 +590,7 @@ impl Workspace {
                 if new_tab {
                     this.dispatch(Action::NewEmptyTab, Origin::User, window, cx);
                 }
-                let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None };
+                let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
                 this.dispatch(open, Origin::User, window, cx);
                 cx.notify();
             });
@@ -620,7 +620,8 @@ impl Workspace {
         if !viewer::opens_on_click(&real) {
             return false;
         }
-        let open = Action::OpenFile { path: real, axis: Axis::Right, beside: Some(id), reuse: true, at: lines };
+        let open =
+            Action::OpenFile { path: real, axis: Axis::Right, beside: Some(id), reuse: true, at: lines, owner: None };
         self.dispatch(open, self.input, window, cx);
         cx.notify();
         true

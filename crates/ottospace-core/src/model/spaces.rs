@@ -104,6 +104,15 @@ pub struct SpaceRow {
     pub indicator: super::repo_dots::Activity,
 }
 
+/// Where `owner_place` puts what a task's agent opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// In the tab on show, beside this pane (none: the focused one).
+    Shown(Option<PaneId>),
+    /// In tab `.0` (its place in `tabs`), behind, beside this pane (none: that tab's focused one).
+    Behind(usize, Option<PaneId>),
+}
+
 /// What a space's item on the top row shows before its name (`Model::glyph`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -382,6 +391,64 @@ impl Model {
     /// The place in `tabs` of the main window's space's `n`th tab, as its tab row draws them (⌘1…).
     pub fn visible_tab(&self, n: usize) -> Option<usize> {
         self.space_tabs(self.space()).get(n).copied()
+    }
+
+    /// Where task `owner`'s agent's file or page opens: its workspace on show, beside `beside` if that
+    /// workspace holds it, else its conversation's pane, else the focused one; off screen, the same in
+    /// its tab behind (one made if it has none), never switched to. None: its workspace cannot take
+    /// one (the task is gone, its workbook closing): nothing opens.
+    pub(crate) fn owner_place(&mut self, owner: TaskId, beside: Option<PaneId>) -> Option<Place> {
+        let of = self.task_space(owner);
+        let closing = matches!(of, Owner::Workbook { id } if self.workbooks.closing(id));
+        if !self.owner_valid(&of) || closing {
+            return None;
+        }
+        let tabs = self.space_tabs(&of);
+        let held = |m: &Self, at: usize| m.with_stacked(m.leaves_of(at));
+        let beside = beside.filter(|id| tabs.iter().any(|at| held(self, *at).contains(id)));
+        let conversation = Kind::Conversation { subject: Subject::Task(owner) };
+        let talk = |m: &Self, at: usize| {
+            held(m, at).into_iter().find(|id| m.pane(*id).map(|p| &p.kind) == Some(&conversation))
+        };
+        if *self.space() == of {
+            let shown = beside.filter(|id| held(self, self.active).contains(id));
+            return Some(Place::Shown(shown.or_else(|| talk(self, self.active))));
+        }
+        let at = match beside.and_then(|id| tabs.iter().copied().find(|at| held(self, *at).contains(&id))) {
+            Some(at) => at,
+            None => self.space_tab(&of).unwrap_or_else(|| self.push_tab_behind(of.clone())),
+        };
+        if !self.opened_behind.contains(&of) {
+            self.opened_behind.push(of);
+        }
+        Some(Place::Behind(at, beside.or_else(|| talk(self, at))))
+    }
+
+    /// A new empty tab at the end of space `of`'s tabs, behind: the tab on show stays. Its place in `tabs`.
+    fn push_tab_behind(&mut self, of: Owner) -> usize {
+        self.next_tab += 1;
+        let title = self.free_title();
+        self.add_space(&of);
+        let at = self.space_end(&of);
+        let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
+        self.tabs.insert(at, tab);
+        if at <= self.active {
+            self.active += 1;
+        }
+        at
+    }
+
+    /// A space something opened in behind marks its tasks' rows until it is on show, or gone.
+    pub(crate) fn settle_opened_behind(&mut self) {
+        let opened = std::mem::take(&mut self.opened_behind);
+        let space = self.space().clone();
+        self.opened_behind =
+            opened.into_iter().filter(|of| *of != space && self.tabs.iter().any(|t| t.space == *of)).collect();
+    }
+
+    /// Whether something opened in space `of` behind, unseen since (`owner_place`).
+    pub fn opened_behind(&self, of: &Owner) -> bool {
+        self.opened_behind.contains(of)
     }
 
     /// The place in `tabs` of the tab a space shows when selected: its last, else its first.

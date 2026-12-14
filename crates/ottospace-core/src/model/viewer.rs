@@ -152,6 +152,37 @@ impl Model {
         }
     }
 
+    /// `OpenFile` of task `owner`'s agent: in its workspace (`owner_place`). Off screen, in its tab
+    /// behind: the tab on show and the keyboard stay.
+    pub(super) fn open_file_owned(
+        &mut self,
+        path: String,
+        axis: Axis,
+        beside: Option<PaneId>,
+        at: Option<Lines>,
+        owner: crate::tasks::TaskId,
+        effects: &mut Vec<Effect>,
+    ) {
+        if !viewer::sound(&path) {
+            return;
+        }
+        let (tab, from) = match self.owner_place(owner, beside) {
+            None => return,
+            Some(super::spaces::Place::Shown(from)) => return self.open_file(path, axis, from, false, at, effects),
+            Some(super::spaces::Place::Behind(tab, from)) => (tab, from),
+        };
+        self.recent_files.retain(|seen| *seen != path);
+        self.recent_files.insert(0, path.clone());
+        self.recent_files.truncate(crate::goto::MOST_RECENT);
+        let at = at.and_then(|at| Lines::new(at.first, at.last));
+        if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, from?)?, at))) {
+            return self.mark_lines(id, &path, at, effects);
+        }
+        let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, effects);
+        self.viewers.insert(id, Viewer::at(&path, at, None));
+        effects.push(Effect::ViewFile { pane: id });
+    }
+
     /// `OpenDiff`: `path`'s change since the last commit (or from a review's `base`) in the viewer
     /// `beside` opened before, else in a new one beside it, which takes the keyboard (its `]c` reads on).
     pub(super) fn open_diff(
@@ -389,7 +420,7 @@ mod tests {
     const DOC: &str = "/w/app/README.md";
 
     fn open(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool) -> Vec<Effect> {
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at: None })
+        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at: None, owner: None })
     }
 
     fn file(m: &Model, pane: PaneId) -> Option<String> {
@@ -487,7 +518,7 @@ mod tests {
 
     fn open_at(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool, at: (u32, u32)) -> Vec<Effect> {
         let at = Some(Lines { first: at.0, last: at.1 });
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at })
+        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at, owner: None })
     }
 
     fn marked(m: &Model, pane: PaneId) -> Option<(u32, u32)> {
@@ -692,6 +723,7 @@ mod tests {
             beside: Some(from),
             reuse: false,
             at: Lines::new(40, 40),
+            owner: None,
         });
         assert_eq!((m.panes.len(), m.viewer(id).map(|v| (v.diff, v.marked))), (panes + 1, Some((true, None))));
         // A diff view is kept as its file at the top.
