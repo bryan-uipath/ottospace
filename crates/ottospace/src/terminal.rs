@@ -375,9 +375,27 @@ impl Terminal {
     /// `code -w` works (zsh is told to split as POSIX shells do, and none expands a glob).
     /// Open Settings and ⌃G's message both run it.
     pub fn edit(file: &str, vars: &[(&str, String)]) -> io::Result<Self> {
+        Self::edit_launched(file, vars).map(|(terminal, _)| terminal)
+    }
+
+    /// `edit`, and whether it started warm: once the login shell was read (`warm_env`), the editor
+    /// it named starts at once under `/bin/sh`, in its environment. Cold, a profile can take seconds.
+    pub(crate) fn edit_launched(file: &str, vars: &[(&str, String)]) -> io::Result<(Self, bool)> {
         const EDIT: &str = "if [ -n \"$ZSH_VERSION\" ]; then setopt shwordsplit noglob; else set -f; fi; \
                             exec ${VISUAL:-${EDITOR:-vi}} \"$1\"";
-        Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None)
+        let warm = WARM.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Read again for the next one: a profile changed since is picked up.
+        warm_env();
+        let Some(warm) = warm else {
+            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None).map(|t| (t, false));
+        };
+        let mut all: Vec<(&str, String)> =
+            warm.env.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+        all.extend(vars.iter().cloned());
+        // `$1` unquoted: split as the shell's own variable was (`code -w`), no glob.
+        let argv =
+            ["-c", "set -f; exec $1 \"$2\"", "ottospace-editor", &warm.editor, file].map(str::to_string).to_vec();
+        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None).map(|t| (t, true))
     }
 
     /// Runs `program` with `args` directly, no shell: a timed run's throwaway `cat` (`typing`).
@@ -394,10 +412,7 @@ impl Terminal {
         vars: &[(&str, String)],
         cwd: Option<&str>,
     ) -> io::Result<Self> {
-        let (shell, flags) = match std::env::var("OTTOSPACE_SHELL") {
-            Ok(test) => (test, "-c"),
-            Err(_) => (login_shell(), "-lic"),
-        };
+        let (shell, flags) = script_shell();
         let mut argv = vec![flags.to_string(), script.to_string(), name.to_string()];
         argv.extend(args);
         Self::start(Some(tty::Shell::new(shell, argv)), vars, cwd, None)
@@ -547,6 +562,18 @@ impl Terminal {
         self.touched.set(true);
         self.scroll(Scroll::Bottom);
         // Before the send: the pty's thread may write and read the echo back before this one runs on.
+        self.shared.stamp(|s| {
+            s.write.get_or_insert_with(Instant::now);
+        });
+        let _ = self.input.send(Msg::Input(bytes.into()));
+    }
+
+    /// Sends a remote device's bytes, as typed: the user's scroll and the command offered stay as
+    /// they are (the device reads the live grid). A command waiting to be typed is dropped, as
+    /// for the user's keys: it is never typed into the middle of the device's.
+    pub fn write_remote(&self, bytes: Vec<u8>) {
+        self.typed.take();
+        self.touched.set(true);
         self.shared.stamp(|s| {
             s.write.get_or_insert_with(Instant::now);
         });
@@ -935,6 +962,19 @@ impl Terminal {
         *self.shared.stamps.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// How much output it has taken: moves when its screen may have.
+    pub fn output_seq(&self) -> u64 {
+        self.shared.seq.load(Acquire)
+    }
+
+    /// The live screen as a remote device draws it (`remote`), whatever the user scrolled back to:
+    /// its size, its cursor, and each row as runs of text in a few tones (`remote::tone`), bold
+    /// and inverse, blanks at its end left out. A row that hides a live pass is its hidden text
+    /// (`lines`), plain. A wide character is one character over two columns.
+    pub fn remote_screen(&self) -> serde_json::Value {
+        remote_screen_of(&self.term.lock())
+    }
+
     /// Spans with a style, for a test run's state: `{"row":0,"text":"dim","fg":..}`.
     /// A row that hides a live pass (`lines`) gives none: its spans would hold the digits.
     pub fn styled(&self) -> Vec<serde_json::Value> {
@@ -1086,13 +1126,85 @@ fn searched<T>(term: &Term<T>, top: Line, bottom: Line) -> (Line, Line) {
 
 /// `Terminal::lines`: the rows on show, a live pass hidden in the rows around them too.
 fn lines_of<T>(term: &Term<T>) -> Vec<String> {
-    let offset = term.grid().display_offset() as i32;
+    shown_lines(term, term.grid().display_offset())
+}
+
+/// `lines_of` scrolled `offset` rows back: 0 is the live screen.
+fn shown_lines<T>(term: &Term<T>, offset: usize) -> Vec<String> {
+    let offset = offset as i32;
     let top = Line(-offset);
     let bottom = Line(term.screen_lines() as i32 - 1 - offset);
     let (from, to) = searched(term, top, bottom);
     let rows = cut_history(term, from, rows_of(term, from, to)).into_iter().map(|(row, _)| row).collect();
     let shown = crate::pass::hide_rows(rows).into_iter().skip((top.0 - from.0) as usize).take(term.screen_lines());
     shown.map(|row| row.trim_end().to_string()).collect()
+}
+
+/// `Terminal::remote_screen`.
+fn remote_screen_of<T>(term: &Term<T>) -> serde_json::Value {
+    use ottospace_core::model::remote::tone;
+    let (rows, cols) = (term.screen_lines(), term.columns());
+    let hidden = shown_lines(term, 0);
+    let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+    let row = |n: usize| {
+        let row = &term.grid()[Line(n as i32)];
+        let cells = (0..cols).map(|col| &row[Column(col)]).filter(|cell| !cell.flags.intersects(spacer));
+        // Runs of (text, tone, bold, inverse).
+        let mut runs: Vec<(String, &'static str, bool, bool)> = Vec::new();
+        for cell in cells {
+            let fg = match tone(colour(cell.fg)) {
+                "default" if cell.flags.contains(Flags::DIM) => "dim",
+                fg => fg,
+            };
+            let style = (fg, cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::INVERSE));
+            let blank = cell.c == '\t' || cell.flags.contains(Flags::HIDDEN);
+            let mut text = String::from(if blank { ' ' } else { cell.c });
+            text.extend(cell.zerowidth().filter(|_| !blank).into_iter().flatten());
+            match runs.last_mut() {
+                Some(run) if (run.1, run.2, run.3) == style => run.0.push_str(&text),
+                _ => runs.push((text, style.0, style.1, style.2)),
+            }
+        }
+        let text: String = runs.iter().map(|run| run.0.as_str()).collect();
+        let shown = hidden.get(n).map_or("", String::as_str);
+        if text.trim_end() != shown {
+            return serde_json::json!([{ "text": shown }]);
+        }
+        // Blanks at the end are left out (a blank row is `[]`), but not inverse ones: they show.
+        while let Some(run) = runs.last_mut().filter(|run| !run.3) {
+            run.0.truncate(run.0.trim_end().len());
+            if !run.0.is_empty() {
+                break;
+            }
+            runs.pop();
+        }
+        let run = |(text, fg, bold, inverse): (String, &str, bool, bool)| {
+            let mut run = serde_json::json!({ "text": text });
+            if fg != "default" {
+                run["fg"] = fg.into();
+            }
+            if bold {
+                run["bold"] = true.into();
+            }
+            if inverse {
+                run["inverse"] = true.into();
+            }
+            run
+        };
+        serde_json::Value::Array(runs.into_iter().map(run).collect())
+    };
+    let cursor = term.grid().cursor.point;
+    serde_json::json!({
+        "cols": cols,
+        "rows": rows,
+        "cursor": {
+            "row": cursor.line.0.max(0),
+            "col": cursor.column.0,
+            "visible": term.mode().contains(TermMode::SHOW_CURSOR),
+        },
+        "alt_screen": term.mode().contains(TermMode::ALT_SCREEN),
+        "lines": (0..rows).map(row).collect::<Vec<_>>(),
+    })
 }
 
 /// `Terminal::text`, a live pass hidden also in the rows above the screen's top.
@@ -1262,6 +1374,90 @@ fn extend_to<T>(term: &mut Term<T>, at: CellPoint) {
 /// The selection's text as ⌘C copies it. A wrapped line comes back as one.
 fn selected_text<T>(term: &Term<T>) -> Option<String> {
     term.selection_to_string().map(|raw| clip::copy_text(&raw)).filter(|text| !text.is_empty())
+}
+
+/// What the login shell made, read ahead (`warm_env`): its environment and the editor it names.
+#[derive(Clone)]
+struct Warm {
+    env: Vec<(String, String)>,
+    editor: String,
+}
+
+static WARM: std::sync::Mutex<Option<Warm>> = std::sync::Mutex::new(None);
+static WARMING: AtomicBool = AtomicBool::new(false);
+
+/// Prints, between `\0ottospace-env\0` and `ottospace-end\0`, the editor and `env -0`.
+const PROBE: &str = "printf '\\000ottospace-env\\000%s\\000' \"${VISUAL:-${EDITOR:-vi}}\"; /usr/bin/env -0; printf 'ottospace-end\\000'";
+const ENV_MARK: &[u8] = b"\0ottospace-env\0";
+const END_MARK: &[u8] = b"ottospace-end\0";
+
+/// The shell that runs a script as a terminal would, and its flags: the user's login shell,
+/// interactive (a `PATH` set in `.zshrc` counts), or a test's `$OTTOSPACE_SHELL` with no profile.
+pub(crate) fn script_shell() -> (String, &'static str) {
+    match std::env::var("OTTOSPACE_SHELL") {
+        Ok(test) => (test, "-c"),
+        Err(_) => (login_shell(), "-lic"),
+    }
+}
+
+/// Reads what the login shell makes (`PROBE`), as `Terminal::script` runs it, on a thread of its
+/// own, one read at a time: the next editor starts without waiting on the profile. Read to the end
+/// mark, not the pipe's end: a job the profile left running may hold it. A test run with no
+/// `$OTTOSPACE_SHELL` reads none: never the user's profile.
+pub(crate) fn warm_env() {
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_SHELL").is_none();
+    if test || WARMING.swap(true, Acquire) {
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Some(warm) = probe() {
+            *WARM.lock().unwrap_or_else(|e| e.into_inner()) = Some(warm);
+        }
+        WARMING.store(false, Release);
+    });
+}
+
+fn probe() -> Option<Warm> {
+    use std::io::Read;
+    let (shell, flags) = script_shell();
+    let mut child = std::process::Command::new(shell)
+        .args([flags, PROBE])
+        .envs(program_env())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let (mut read, mut chunk) = (Vec::new(), [0u8; 8192]);
+    let warm = loop {
+        if let Some(warm) = parse_probe(&read) {
+            break Some(warm);
+        }
+        match out.read(&mut chunk) {
+            Ok(0) | Err(_) => break None,
+            Ok(n) => read.extend_from_slice(&chunk[..n]),
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    warm
+}
+
+/// The editor and the variables between the marks, without the shell's own (`PWD`, `SHLVL`) or
+/// what `program_env` sets. `None` until the end mark.
+fn parse_probe(out: &[u8]) -> Option<Warm> {
+    const OWN: [&str; 8] = ["PWD", "OLDPWD", "SHLVL", "_", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
+    let at = out.windows(ENV_MARK.len()).position(|w| w == ENV_MARK)? + ENV_MARK.len();
+    let body = &out[at..];
+    let end = body.windows(END_MARK.len()).position(|w| w == END_MARK)?;
+    let mut fields = body[..end].split(|b| *b == 0).map(String::from_utf8_lossy);
+    let editor = fields.next()?.into_owned();
+    let env = fields.filter_map(|var| {
+        let (name, value) = var.split_once('=')?;
+        (!name.is_empty() && !OWN.contains(&name)).then(|| (name.to_string(), value.to_string()))
+    });
+    Some(Warm { env: env.collect(), editor })
 }
 
 /// The user's `$SHELL` if it reads `exec "$@"` as a POSIX shell does, else zsh: e.g. fish
@@ -1561,6 +1757,18 @@ fn paint_art(pieces: &[cell_art::Piece], origin: gpui::Point<Pixels>, color: Hsl
 
 #[cfg(test)]
 mod tests {
+    /// The profile's own output before the mark is dropped, as are the shell's own variables;
+    /// nothing until the end mark.
+    #[test]
+    fn the_probe_reads_the_editor_and_env_between_its_marks() {
+        let out = b"welcome\0x=1\0ottospace-env\0code -w\0EDITOR=vim\0PWD=/tmp\0A=b=c\0TERM=dumb\0ottospace-end\0";
+        let warm = super::parse_probe(out).unwrap();
+        assert_eq!(warm.editor, "code -w");
+        assert_eq!(warm.env, [("EDITOR".into(), "vim".into()), ("A".into(), "b=c".into())]);
+        assert!(super::parse_probe(&out[..out.len() - 4]).is_none(), "no end mark yet");
+        assert!(super::parse_probe(b"EDITOR=vim\0ottospace-end\0").is_none());
+    }
+
     use super::*;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::vte::ansi::StdSyncHandler;
@@ -1574,6 +1782,31 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    #[test]
+    fn a_remote_screen_is_the_live_grid_in_few_tones() {
+        let mut term = term(10, 3, "\x1b[1;31mERR\x1b[0m ok\r\n\x1b[2mdim\x1b[7mrev");
+        let screen = remote_screen_of(&term);
+        assert_eq!((screen["cols"].as_u64(), screen["rows"].as_u64()), (Some(10), Some(3)));
+        let row = serde_json::json!([{ "text": "ERR", "fg": "red", "bold": true }, { "text": " ok" }]);
+        assert_eq!(screen["lines"][0], row);
+        let dim = serde_json::json!({ "text": "dim", "fg": "dim" });
+        let rev = serde_json::json!({ "text": "rev", "fg": "dim", "inverse": true });
+        assert_eq!(screen["lines"][1][0], dim);
+        assert_eq!(screen["lines"][1][1], rev);
+        assert_eq!(screen["cursor"], serde_json::json!({ "row": 1, "col": 6, "visible": true }));
+        // Scrolled back by the user, the device still sees the live screen.
+        print(&mut term, "\x1b[0m\r\na\r\nb\r\nc");
+        term.scroll_display(GridScroll::Delta(2));
+        let live = remote_screen_of(&term);
+        assert_eq!((&live["lines"][1][0]["text"], &live["lines"][2][0]["text"]), (&"b".into(), &"c".into()));
+        assert_eq!(remote_screen_of(&self::term(4, 2, "x"))["lines"][1], serde_json::json!([]), "a blank row");
+        // A live pass reads as `lines` reads it.
+        let dir = crate::pass::minted_dir("remote-screen");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let shown = remote_screen_of(&super::tests::term(40, 2, &format!("PASS={}", live.pass().hex())));
+        assert_eq!(shown["lines"][0], serde_json::json!([{ "text": "PASS=[hidden]" }]));
     }
 
     fn at(row: usize, col: usize) -> CellPoint {

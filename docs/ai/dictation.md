@@ -11,7 +11,7 @@ always translated; a spoken "send" is held off. Not built.
 
 1. **Only the user opens the mic.** `DictateStart` is `Origin::User` only, as `ListenStart` and
    `CaptureStart` are. A socket client's key or click opens no microphone.
-2. **The audio never leaves the Mac.** Apple's on-device recogniser, as transcripts' rule 2. What
+2. **The audio never leaves the Mac.** Apple's on-device recogniser, or Whisper's (`whisper` flag, transcripts' §3a), as transcripts' rule 2. What
    goes to an agent CLI is the words, not the sound, and only at a shell prompt (§4).
 3. **Always shown while on.** The target's red ring, the live strip, the status bar's line (§2).
 4. **Release inserts, never sends.** ↵ is the user's. Nothing dictation inserts in a terminal runs

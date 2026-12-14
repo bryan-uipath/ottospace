@@ -106,7 +106,7 @@ impl Workspace {
             Reply::Answer { text, synthetic, .. } => {
                 let blocks = markdown::parse(text.text(), self.repo_of(subject).as_deref());
                 let (at, of) = (format!("btw:{}:{}", crate::talk::key(subject), pair.id), Links::Chat(subject.clone()));
-                let (id, pictures) = (pair.id, self.shown_pictures(&blocks));
+                let (id, pictures, through) = (pair.id, self.shown_pictures(&blocks), self.talk_through(subject));
                 let used = self
                     .word(
                         format!("talk:btw-use:{id}"),
@@ -121,7 +121,12 @@ impl Workspace {
                     .gap_1p5()
                     .text_sm()
                     .children(synthetic.then(|| muted("From the CLI, not the model")))
-                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, &pictures, cx)))
+                    .children(
+                        blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(n, block)| self.block(&of, &at, n, block, &pictures, through, cx)),
+                    )
                     .child(div().flex().child(used))
             }
         };

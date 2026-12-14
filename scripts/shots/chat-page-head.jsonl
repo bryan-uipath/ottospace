@@ -1,4 +1,4 @@
-# The task header as the page draws it (`web_conversation`, mockup §7; the web bundle: `--bin
+# The task header as the page draws it (mockup §7; the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`): running (a skill), needing you (a question),
 # collapsed (⌘⇧A). The stand-in `claude` replays chat-page-head/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}

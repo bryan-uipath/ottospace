@@ -381,7 +381,8 @@ mod tests {
     #[test]
     fn the_flag_off_ends_the_mode() {
         let mut m = start();
-        let effects = m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        let off = crate::features::Features::default().with(Feature::CommentAnywhere, false);
+        let effects = m.update(Action::SetFeatures { features: off });
         assert!(effects.contains(&Effect::CommentOverlay { on: false }) && m.comment.is_none());
     }
 }

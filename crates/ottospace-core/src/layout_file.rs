@@ -541,9 +541,17 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar, Projects, Routines, Skills or Changes: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Skills or Changes: a build without it could not read the file back.
         let section = self.sidebar.filter(|s| {
-            !matches!(s, Section::Calendar | Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+            !matches!(
+                s,
+                Section::Calendar
+                    | Section::Agents
+                    | Section::Projects
+                    | Section::Routines
+                    | Section::Skills
+                    | Section::Changes
+            )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
@@ -1084,6 +1092,13 @@ mod tests {
         let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
         let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
         assert!(back.is_empty(), "{back:?}");
+        // A local file the user opened comes back too.
+        let file = written.replace("https://example.com/b?token=x", "file:///tmp/m/index.html");
+        let back = parse(&file).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
+        assert_eq!(back, ["file:///tmp/m/index.html"]);
+        m.update(Action::WebAt { pane: web, url: "file:///tmp/m/b.html".into() }.sent_by(Origin::System));
+        let written = write(&m.layout_file(&[], &[], 0));
+        assert!(written.contains("file:///tmp/m/b.html"), "{written}");
     }
 
     /// Tabs in panes: a tab kept behind a pane's shown one is kept, and comes back behind it, its

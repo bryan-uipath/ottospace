@@ -1,0 +1,35 @@
+# ⌃G in the box at an empty place's foot, drawn as a page (the web bundle), behind a login shell
+# 3 s slow (compose-editor's stand-ins). The first ⌃G, before the shell was read ahead: a spinner
+# while it starts (before: a blank box). ↵ saves and quits. The next ⌃G: the editor at once.
+# place-box-page-editor/ is a link to code-city/.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SHELL":"{REPO}/scripts/shots/compose-editor/bin/slow-shell","VISUAL":"{REPO}/scripts/shots/compose-editor/bin/edit"}}
+{"cmd": "task_new", "line": "tidy the notes"}
+{"tree": "repos/notes", "files": 400}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.1"}
+{"cmd": "section", "section": "repos"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"until": "city.picture", "timeout_ms": 60000}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/notes\"], \"restore_layout\": false, \"features\": {\"place_box\": true}}\n"}
+{"sleep_ms": 3000}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space n o t e s", "as": "user"}
+{"settle": 1000}
+{"shot": "typed"}
+{"cmd": "key", "keys": "ctrl-g", "as": "user"}
+{"settle": 800}
+{"shot": "first"}
+{"sleep_ms": 3500}
+{"settle": 500}
+{"shot": "editing"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "editor", "is": null}
+{"settle": 1000}
+{"shot": "returned"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "ctrl-g", "as": "user"}
+{"settle": 800}
+{"shot": "next"}

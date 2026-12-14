@@ -12,18 +12,21 @@ use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routin
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
-use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
-/// What one read of the folder found.
+/// What one read of the folders found.
 pub struct Read {
     dir: PathBuf,
+    /// The repositories read: a read of others is dropped.
+    repos: Vec<String>,
     listed: Vec<Routine>,
     broken: Vec<Broken>,
 }
 
 /// The reader thread, and when the folder was last asked for.
 pub struct Reader {
-    asks: Sender<PathBuf>,
+    /// The routines folder and the listed repositories' paths.
+    asks: Sender<(PathBuf, Vec<String>)>,
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
@@ -43,16 +46,17 @@ pub struct Reader {
 
 impl Reader {
     pub fn new() -> Self {
-        let (asks, inbox) = channel::<PathBuf>();
+        let (asks, inbox) = channel::<(PathBuf, Vec<String>)>();
         let (done, reads) = channel();
         std::thread::spawn(move || {
-            while let Ok(mut dir) = inbox.recv() {
+            while let Ok(mut ask) = inbox.recv() {
                 // Only the latest ask: a slow folder is not read once per tick behind.
                 while let Ok(newer) = inbox.try_recv() {
-                    dir = newer;
+                    ask = newer;
                 }
-                let (listed, broken) = ottospace_routines::read(&dir, now_ms());
-                if done.send(Read { dir, listed, broken }).is_err() {
+                let (dir, repos) = ask;
+                let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
+                if done.send(Read { dir, repos, listed, broken }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -99,23 +103,29 @@ impl Workspace {
         let armed = self.on(Feature::Routines) && !self.model.routines.arms.is_empty();
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
-            let _ = self.routines.asks.send(dir);
+            let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
+            let _ = self.routines.asks.send((dir, repos));
             self.routines.changed |= self.routines.written_elsewhere();
         }
         if std::mem::take(&mut self.routines.changed) {
             self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
         }
         let reads: Vec<Read> = self.routines.reads.try_iter().collect();
-        // A read of a folder no longer named is dropped.
-        for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
+        // A read of a folder no longer named, or of repositories no longer listed, is dropped.
+        let repos: Vec<String> = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
+        let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos;
+        let reads: Vec<Read> = reads.into_iter().filter(fresh).collect();
+        for read in reads {
             let set = Action::SetRoutines { dir: Some(named(&read.dir)), listed: read.listed, broken: read.broken };
             self.dispatch(set, Origin::System, window, cx);
             cx.notify();
         }
     }
 
-    /// The Routines section: each routine's name and when it next fires (`bypass` if its file
-    /// asks for it), or its run at work; a file that did not read first, in red, its reason on hover.
+    /// The Routines section, a heading over each group (global, then each repository's) that
+    /// folds as a repository's name does: each routine's arm first, in a column of its own (the
+    /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
+    /// work; a file that did not read first, in red, its reason on hover. Its hover says its file.
     /// A click shows its latest run; ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -128,24 +138,45 @@ impl Workspace {
                 .child(self.controls.mark("routines-empty:add"))
                 .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
         });
-        let mut children = Vec::new();
+        let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
             Entry::Broken(_) => None,
         });
         *self.routines.drawn.borrow_mut() = drawn.collect();
-        for (at, entry) in ordered.into_iter().enumerate() {
-            let row = sidebar_row(("routine", at), self.model.list == Some(at));
-            let (row, tip) = match entry {
+        let home = config::user_home();
+        let dir = self.model.routines.dir.clone().unwrap_or_default();
+        // `at`: an entry's place among all (controls, marks, sneak's `drawn`); `listed`: its row's
+        // among the list's rows, headings and unfolded rows.
+        let mut listed = 0;
+        // The arm's column: as wide on every row, so the names line up.
+        let slot = || div().flex_none().w(px(16.)).flex().justify_center();
+        for (at, entry) in ordered.iter().enumerate() {
+            let folded = self.model.routines.is_folded(entry.repo());
+            if at == 0 || ordered[at - 1].repo() != entry.repo() {
+                children.extend(well(std::mem::take(&mut rows), 0.));
+                let count = ordered.iter().filter(|e| e.repo() == entry.repo()).count();
+                children.push(self.routine_heading(entry.repo(), count, listed, &dir, &home, cx));
+                listed += 1;
+            }
+            if folded {
+                continue;
+            }
+            let row = sidebar_row(("routine", at), self.model.list == Some(listed));
+            listed += 1;
+            let (row, tip) = match *entry {
                 Entry::Broken(broken) => {
-                    let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(broken.file.clone()));
-                    (row.child(name).child(row_meta("can't read")), broken.why.clone())
+                    let file = broken.file.rsplit('/').next().unwrap_or(&broken.file).to_string();
+                    let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(file));
+                    (
+                        row.child(slot()).child(name).child(row_meta("can't read")),
+                        format!("{}\n{}", broken.why, short(&broken.file, &home)),
+                    )
                 }
                 Entry::Routine(routine) => {
                     let bypass = routine
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
-                    let row = row.child(cut_text(routine.name.clone()).flex_1()).children(bypass);
                     let last = self.model.routine_last(&routine.name);
                     let state = last.map(|run| run.state);
                     let verdict = last.and_then(|run| run.verdict.clone());
@@ -177,11 +208,9 @@ impl Workspace {
                     };
                     let name = routine.name.clone();
                     let arm = cron.then(|| {
-                        div()
+                        slot()
                             .id(("routine-arm", at))
                             .relative()
-                            .flex_none()
-                            .px_1()
                             .rounded_sm()
                             .text_xs()
                             .text_color(rgb(color))
@@ -195,7 +224,10 @@ impl Workspace {
                                 this.dispatch(arm, this.input, window, cx);
                             }))
                     });
-                    let row = row.children(arm);
+                    // No arm (an event trigger): its column, empty.
+                    let arm = arm.map(IntoElement::into_any_element).unwrap_or_else(|| slot().into_any_element());
+                    let label = cut_text(routine.label().to_string()).flex_1();
+                    let row = row.child(arm).child(label).children(bypass);
                     let (open, run) = (routine.name.clone(), routine.name.clone());
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
@@ -245,17 +277,58 @@ impl Workspace {
                             this.dispatch(open, this.input, window, cx);
                         },
                     ));
-                    (row, tip(routine, armed, paused, verdict.as_ref()))
+                    (row, tip(routine, armed, paused, verdict.as_ref(), &home))
                 }
             };
             let row = row
                 .child(mark(&self.marks, Mark::Routine(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
-            children.push(row.into_any_element());
+            rows.push(row.into_any_element());
         }
-        let list = div().id("routines").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        children.extend(well(rows, 0.));
+        let list = div().id("routines").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
         self.bars.tracked("routines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// A group's heading: a chevron, its repository's name (or Global) and how many; a click or ↵
+    /// folds it. Its hover says its folders. `listed`: its place among the list's rows.
+    fn routine_heading(
+        &self,
+        repo: Option<&str>,
+        count: usize,
+        listed: usize,
+        dir: &str,
+        home: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let (name, tip) = match repo {
+            None => ("Global".to_string(), short(dir, home)),
+            Some(repo) => {
+                let mine = format!("{dir}/{}", routines::repo_folder(repo));
+                let name = ottospace_core::repos::name_of(repo);
+                (name, format!("{}\n{}", short(&mine, home), short(&format!("{repo}/{}", routines::IN_REPO), home)))
+            }
+        };
+        let control = format!("routine-group:{}", repo.unwrap_or_default());
+        let (open, selected) = (!self.model.routines.is_folded(repo), self.model.list == Some(listed));
+        let repo = repo.map(str::to_string);
+        ui::section_heading(
+            gpui::SharedString::from(control.clone()),
+            open,
+            name,
+            count,
+            None,
+            ui::State::focus(selected),
+        )
+        .when(listed > 0, |d| d.mt_1())
+        .mb_1()
+        .child(self.controls.mark(control))
+        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.dispatch(Action::RoutineGroupFold { repo: repo.clone() }, this.input, window, cx);
+        }))
+        .into_any_element()
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and
@@ -393,8 +466,16 @@ fn plain_dir(dir: &std::path::Path) -> bool {
     real(dir) && dir.parent().is_some_and(real)
 }
 
+/// `path` with the home folder as `~`, only at a `/`: home `/Users/ann` does not shorten `/Users/anna`.
+pub(crate) fn short(path: &str, home: &str) -> String {
+    match path.strip_prefix(home).filter(|rest| !home.is_empty() && rest.starts_with('/')) {
+        Some(rest) => format!("~{rest}"),
+        None => path.to_string(),
+    }
+}
+
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
-fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>) -> String {
+fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>, home: &str) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
         Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
@@ -417,7 +498,7 @@ fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>)
         true => format!("last run: {}", v.level.name()),
         false => format!("last run: {} · {}", v.level.name(), v.headline),
     });
-    [last, armed, Some(trigger), model, Some(mode), Some(routine.file.clone())]
+    [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

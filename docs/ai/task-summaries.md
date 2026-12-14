@@ -39,7 +39,7 @@ that context would be worth sharing."
   hour; none for done, dismissed or snoozed tasks; input capped at 12 KB; the shared 30 s
   deadline (`dictate_card::TIMEOUT`); the answer capped at 8 KB by `Summary::parse` (the shared
   reader takes 16).
-- **Flag**: `Feature::TaskSummaries`, Experimental, off by default; each new action names it in
+- **Flag**: `Feature::TaskSummaries`, Preview (on by default) since 2026-12-12; each new action names it in
   `Action::feature`. Turning it off drops what is queued, as `name_next` does. Turning it on says
   that task text goes to the summarizer's model.
 - **Setting**: the existing `summarize` (`runner`, `model`; `claude`, `haiku` by default) gains

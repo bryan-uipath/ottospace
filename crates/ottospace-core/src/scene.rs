@@ -54,9 +54,12 @@ const YAW: f32 = 34.;
 const FOV: f32 = 30.;
 /// Room kept round the city in the picture, a share of each side.
 const MARGIN: f32 = 0.04;
-/// The fitted city's middle sits this far below the picture's (a share of its height: 0.6 of the
+/// The fitted city's middle sits this far below the picture's (a share of its height: 0.66 of the
 /// way down), so the room over it holds the sky, beams, names and agents' icons.
-pub const LOWER: f32 = 0.1;
+pub const LOWER: f32 = 0.16;
+/// Over the new-task box's room, the city sits lower in what is left (0.72 of the way down): its
+/// front's names hang into that room, not off the picture.
+pub const FOOT_LOWER: f32 = 0.22;
 /// A beam rises above a box's top as high as the city's highest top stands, and at least this
 /// (plan units: the plan is 1 deep): in a city of few files towers are tall, and so are beams.
 const BEAM: f32 = 0.2;
@@ -162,8 +165,11 @@ pub const PITCH_RANGE: (f32, f32) = (12., 80.);
 /// Zoom is kept between these: near enough that a building of a small city fills the tab, and
 /// the fitted view (the whole city with its margin).
 pub const ZOOM_RANGE: (f32, f32) = (0.05, 1.);
-/// Lift is kept within this, either way: the point looked at stays in the picture.
+/// Lift is kept up to this: the point looked at stays in the picture.
 pub const LIFT_MAX: f32 = 0.5;
+/// And down no further than the camera's shift goes (`Fit::camera`): past it a drag down moved
+/// nothing, and a drag back nothing until it came back (e.g. -0.5 with the shift stopped at -0.3).
+pub const LIFT_LOWEST: f32 = LOWER - (0.5 - MARGIN);
 
 impl Default for View {
     fn default() -> Self {
@@ -182,7 +188,7 @@ impl View {
             pitch: or(self.pitch, fitted.pitch).clamp(PITCH_RANGE.0, PITCH_RANGE.1),
             zoom: or(self.zoom, 1.).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1),
             pan: [or(self.pan[0], 0.).clamp(-WIDE / 2., WIDE / 2.), or(self.pan[1], 0.).clamp(-0.5, 0.5)],
-            lift: or(self.lift, 0.).clamp(-LIFT_MAX, LIFT_MAX),
+            lift: or(self.lift, 0.).clamp(LIFT_LOWEST, LIFT_MAX),
         }
     }
 
@@ -360,8 +366,9 @@ impl Camera {
 }
 
 /// The fitted view of `blocks` in a picture `aspect` wide to 1 tall: looking down `PITCH` from
-/// `YAW` off the plan's front, as near as leaves `MARGIN` round every box.
-fn frame(blocks: &[Block], aspect: f32, lower: f32) -> Option<Fit> {
+/// `YAW` off the plan's front, as near as leaves `MARGIN` round every box, and `room` (shares of
+/// the height) clear over the top and bottom: a tall tab's hints, the new-task box.
+fn frame(blocks: &[Block], aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
     let lo = blocks.iter().fold([f32::MAX; 3], |lo, b| std::array::from_fn(|i| lo[i].min(b.min[i])));
     let hi = blocks.iter().fold([f32::MIN; 3], |hi, b| std::array::from_fn(|i| hi[i].max(b.max[i])));
     if blocks.is_empty() || aspect.is_nan() || aspect <= 0. {
@@ -372,9 +379,9 @@ fn frame(blocks: &[Block], aspect: f32, lower: f32) -> Option<Fit> {
     let at = |distance: f32| Fit { distance, target, lower }.camera(&View::default(), aspect);
     let fits = |camera: &Camera| {
         all.corners().all(|p| {
-            camera
-                .project(p)
-                .is_some_and(|(x, y)| (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN..=1. - MARGIN).contains(&y))
+            camera.project(p).is_some_and(|(x, y)| {
+                (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN + head..=1. - MARGIN - foot).contains(&y)
+            })
         })
     };
     // Nearer frames tighter: the nearest distance that still fits.
@@ -391,6 +398,15 @@ fn frame(blocks: &[Block], aspect: f32, lower: f32) -> Option<Fit> {
         if fits(&at(mid)) { far = mid } else { near = mid }
     }
     Some(Fit { distance: far, target, lower })
+}
+
+/// How far below the picture's middle the city's is (`lower`), its middle `middle` of the way
+/// down the room between `head` and `foot` (shares of the height kept clear), and that room. Both
+/// together keep at most 0.8, the head first: the city always has somewhere to stand.
+pub fn framed(middle: f32, head: f32, foot: f32) -> (f32, [f32; 2]) {
+    let head = head.clamp(0., 0.8);
+    let foot = foot.clamp(0., 0.8 - head);
+    (head + middle * (1. - head - foot) - 0.5, [head, foot])
 }
 
 /// An area of the ground: x from `x0` to `x1`, z from `z0` to `z1`.
@@ -457,6 +473,7 @@ pub struct Layout {
     pub layers: Arc<[Layer]>,
     fit: Option<Fit>,
     aspect: f32,
+    room: [f32; 2],
     lit_floor: f32,
 }
 
@@ -464,9 +481,26 @@ impl Layout {
     /// The city seen from `view`: its boxes as laid out, cut down only for the fitted view, lifted
     /// or not (a moved one cuts nothing: `clear_sight`). Nothing is laid out again.
     pub fn scene(&self, view: &View) -> Scene {
+        self.scene_fitted(view, self.fit)
+    }
+
+    /// `scene` at share `t` (0 to 1) of its rise: its camera eased from its ground's fit alone,
+    /// the grid shown while its folder was read (an empty plan's), to its own. The grid it grows
+    /// from moves back as its towers rise, never in a jump.
+    pub fn rising(&self, view: &View, t: f32) -> Scene {
+        let ground = self.fit.and_then(|fit| frame(&self.blocks[..1], self.aspect, fit.lower, self.room));
+        // As fast as the first buildings grow (`risen`): the camera is back before a tower is up.
+        let eased = self.fit.zip(ground).map(|(fit, ground)| {
+            let t = risen(t, 0.);
+            Fit { distance: ground.distance + (fit.distance - ground.distance) * t, ..fit }
+        });
+        self.scene_fitted(view, eased.or(self.fit))
+    }
+
+    fn scene_fitted(&self, view: &View, fit: Option<Fit>) -> Scene {
         let mut blocks = self.blocks.clone();
         let layers = self.layers.clone();
-        let Some(fit) = self.fit else {
+        let Some(fit) = fit else {
             return Scene {
                 blocks,
                 camera: None,
@@ -501,6 +535,12 @@ impl Layout {
 /// `atlas` laid out as a city for a picture `aspect` wide to 1 tall, its fitted middle `lower`
 /// below the picture's (`scene`): what a camera does not change.
 pub fn layout(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32) -> Layout {
+    layout_over(atlas, lit, aspect, lower, [0., 0.])
+}
+
+/// `layout`, `room` (shares of the height) kept clear over the picture's top and bottom: the grid
+/// runs under a tall tab's hints and the new-task box, the city stands between.
+pub fn layout_over(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32, room: [f32; 2]) -> Layout {
     let ground = Block { min: [0., -0.01, 0.], max: [WIDE, 0., 1.], kind: Kind::Ground, place: None, district: None };
     let mut blocks = vec![ground];
     // A typical lot's side: e.g. 0.24 for 28 files, 0.018 for 5,000 (where the constants rule).
@@ -590,8 +630,8 @@ pub fn layout(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32) -> La
         layer.block += blocks.len();
     }
     blocks.extend(buildings);
-    let fit = frame(&blocks, aspect, lower);
-    Layout { blocks, layers: layers.into(), fit, aspect, lit_floor: highest + LIT_ABOVE }
+    let fit = frame(&blocks, aspect, lower, room);
+    Layout { blocks, layers: layers.into(), fit, aspect, room, lit_floor: highest + LIT_ABOVE }
 }
 
 impl Camera {
@@ -743,11 +783,43 @@ pub fn risen(t: f32, delay: f32) -> f32 {
     1. - (1. - at).powi(3)
 }
 
+/// Where a box from `lo` to `hi` (heights) stands at share `t` of the rise: it grows by its own
+/// `risen` from `base` (a district's: the ground; a building's or a stratum's: its floor), and
+/// that base rises with the districts (delay 0), so nothing floats over a district still growing.
+/// `delay` below 0: standing. The renderer's shader computes the same.
+pub fn risen_span(lo: f32, hi: f32, base: f32, delay: f32, t: f32) -> [f32; 2] {
+    if delay < 0. {
+        return [lo, hi];
+    }
+    let (floor, grown) = (base * risen(t, 0.), risen(t, delay));
+    [floor + (lo - base) * grown, floor + (hi - base) * grown]
+}
+
+/// How long a rising box takes to appear, a share of the rise (400 ms: 150 ms): from the
+/// background's colour to its own, so the districts, all starting at once, do not pop in.
+pub const APPEAR: f32 = 0.375;
+
+/// How far a box starting to rise at `delay` has appeared at share `t` of the rise: 0 (the
+/// background's colour) to 1 (its own), smoothstep. `delay` below 0: whole. The shader the same.
+pub fn appeared(t: f32, delay: f32) -> f32 {
+    if delay < 0. {
+        return 1.;
+    }
+    let at = ((t - delay) / APPEAR).clamp(0., 1.);
+    at * at * (3. - 2. * at)
+}
+
+/// The height a box of `kind` standing on `floor` rises from (`risen_span`): a district's is the
+/// ground, so a district on another grows with it.
+pub fn rise_base(kind: Kind, floor: f32) -> f32 {
+    if matches!(kind, Kind::Plate(_)) { 0. } else { floor }
+}
+
 impl Scene {
     /// When each box starts to rise, a share of the rise: buildings by their top-level
     /// district, the one with most buildings first (0), the one with fewest last (`STAGGER`),
-    /// those on no district with the first; ground and districts never rise (-1: they are
-    /// there from the start, the footprints the buildings grow on).
+    /// those on no district with the first; districts with the first, out of the grid (0); the
+    /// ground never (-1: the renderer draws the grid in its place).
     pub fn rise_delays(&self) -> Vec<f32> {
         let mut sizes: Vec<(usize, usize)> = Vec::new();
         let rising = self.blocks.iter().filter(|b| matches!(b.kind, Kind::Building | Kind::Lit(_)));
@@ -764,7 +836,8 @@ impl Scene {
         (self.blocks.iter())
             .map(|b| match b.kind {
                 Kind::Building | Kind::Lit(_) => b.district.map_or(0., |d| rank(d) / last * STAGGER),
-                _ => -1.,
+                Kind::Plate(_) => 0.,
+                Kind::Ground => -1.,
             })
             .collect()
     }
@@ -1090,8 +1163,8 @@ mod tests {
     }
 
     /// A city rises district by district, the one with most buildings first and the one with
-    /// fewest last; ground and districts stand from the start; a building grows from nothing to
-    /// its height, eased.
+    /// fewest last; districts grow with the first, the ground stands; a building grows from nothing
+    /// to its height, eased.
     #[test]
     fn the_largest_district_rises_first_on_standing_footprints() {
         let mut files: Vec<(String, u64)> = (0..9).map(|i| (format!("big/f{i}.rs"), 900)).collect();
@@ -1109,10 +1182,22 @@ mod tests {
         assert!(of("small/").iter().all(|d| *d == STAGGER));
         assert_eq!(of("root.rs"), [0.]);
         for (b, d) in s.blocks.iter().zip(&delays) {
-            assert_eq!(*d < 0., matches!(b.kind, Kind::Ground | Kind::Plate(_)), "{b:?}");
+            assert_eq!(*d < 0., b.kind == Kind::Ground, "{b:?}");
+            assert!(!matches!(b.kind, Kind::Plate(_)) || *d == 0., "{b:?}");
         }
         assert_eq!((risen(0., 0.), risen(1., STAGGER), risen(STAGGER, STAGGER)), (0., 1., 0.));
         assert!(risen(0.3, 0.) > 0.3, "eased out: fast first");
+    }
+
+    /// A rising box appears from the background over `APPEAR` from its own start; a standing
+    /// one is whole from the start.
+    #[test]
+    fn a_rising_box_appears_over_its_first_share() {
+        assert_eq!((appeared(0., 0.), appeared(APPEAR, 0.), appeared(1., STAGGER)), (0., 1., 1.));
+        assert_eq!(appeared(STAGGER, STAGGER), 0.);
+        assert_eq!(appeared(0., -1.), 1.);
+        let half = appeared(APPEAR / 2., 0.);
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
     }
 
     /// An agent at a box floats at its beam's end; two at one box share it, fanned; one at
@@ -1141,7 +1226,7 @@ mod tests {
 
     #[test]
     fn a_hovering_agent_stays_in_the_picture_under_any_camera() {
-        let lifts = [-LIFT_MAX, LIFT_MAX].map(|lift| View { lift, ..View::default() });
+        let lifts = [LIFT_LOWEST, LIFT_MAX].map(|lift| View { lift, ..View::default() });
         let views =
             [View { zoom: 0.3, ..View::default() }, View { pitch: 80., ..View::default() }].into_iter().chain(lifts);
         let panned = View { pan: [3., -2.], yaw: 70., lift: 0.3, ..View::default() };
@@ -1199,6 +1284,29 @@ mod tests {
         }
     }
 
+    /// With room kept over the top (a tall tab's hints) and bottom (the new-task box), the fitted
+    /// city stands between them, whole: the picture, its grid, still takes all of the floor.
+    #[test]
+    fn the_fitted_city_keeps_clear_of_its_room() {
+        // A wide tab over the box; tall panes under their hints (0.55 of the height), with the
+        // box or not; a short tab whose box takes more than half; more room asked than there is.
+        let cases = [(1.4, 0., 0.15), (0.6, 0.55, 0.), (0.6, 0.55, 0.15), (2.6, 0., 0.55), (0.6, 0.7, 0.4)];
+        for (aspect, head, foot) in cases {
+            let middle = 0.5 + if foot > 0. { FOOT_LOWER } else { LOWER };
+            let (lower, room) = framed(middle, head, foot);
+            assert!(room[0] + room[1] <= 0.8 + 1e-6 && room[0] == head.min(0.8), "{room:?}");
+            let s = layout_over(&many(), &[], aspect, lower, room).scene(&View::default());
+            let camera = s.camera.unwrap();
+            let (_, y) = camera.project(camera.target).unwrap();
+            assert!((y - (room[0] + middle * (1. - room[0] - room[1]))).abs() < 1e-4, "{room:?}: {y}");
+            for b in &s.blocks {
+                let [x, y, w, h] = camera.bounds(b).unwrap();
+                assert!(x >= MARGIN - 1e-3 && x + w <= 1. - MARGIN + 1e-3, "{room:?}: {b:?}");
+                assert!(y >= MARGIN + room[0] - 1e-3 && y + h <= 1. - MARGIN - room[1] + 1e-3, "{room:?}: {b:?}");
+            }
+        }
+    }
+
     /// The fitted city sits below the picture's middle and whole, at CI's window and a larger
     /// one, small and large; centred with no shift. The user's view keeps the shift.
     #[test]
@@ -1206,7 +1314,7 @@ mod tests {
         let small = city(&[("a/x.rs", 900), ("a/y.rs", 4000), ("b/z.rs", 300), ("r.md", 2000)]);
         // CI's 1024×674 window and 1400×900, less the sidebar and bars: about 1.1 and 1.4 wide.
         for (atlas, aspect) in [&small, &many()].into_iter().flat_map(|a| [(a, 1.1), (a, 1.4), (a, 1.6)]) {
-            for lower in [0., LOWER, 0.16] {
+            for lower in [0., LOWER, 0.2] {
                 let s = scene_lowered(atlas, &[], aspect, &View::default(), lower);
                 let camera = s.camera.unwrap();
                 let (_, y) = camera.project(camera.target).unwrap();
@@ -1278,7 +1386,7 @@ mod tests {
         assert_eq!(View::default().zoomed(1e-6, [0., 0.]).zoom, ZOOM_RANGE.0);
         assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
         assert_eq!(View::default().panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
-        assert_eq!(View::default().panned(0., 0., -9.).lift, -LIFT_MAX);
+        assert_eq!(View::default().panned(0., 0., -9.).lift, LIFT_LOWEST);
         let nan = View { yaw: f32::NAN, pitch: f32::INFINITY, zoom: f32::NAN, pan: [f32::NAN, 1.], lift: f32::NAN };
         assert_eq!(nan.clamped(), View { pan: [0., 0.5], ..View::default() });
         for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0.1])] {
@@ -1332,11 +1440,95 @@ mod tests {
     #[test]
     fn a_lift_keeps_the_point_looked_at_in_the_picture() {
         let fit = scene(&many(), &[], 1.6, &View::default()).fit.unwrap();
-        for (lower, lift) in [(-0.2, LIFT_MAX), (0.3, -LIFT_MAX), (LOWER, LIFT_MAX), (LOWER, -LIFT_MAX)] {
+        for (lower, lift) in [(-0.2, LIFT_MAX), (0.3, LIFT_LOWEST), (LOWER, LIFT_MAX), (LOWER, LIFT_LOWEST)] {
             let camera = Fit { lower, ..fit }.camera(&View { lift, ..View::default() }, 1.6);
             let (_, y) = camera.project(camera.target).unwrap();
             assert!((MARGIN - 1e-4..=1. - MARGIN + 1e-4).contains(&y), "{lower} {lift}: {y}");
         }
+    }
+
+    /// A rising city's camera starts at its ground's fit, the grid's while the folder was read
+    /// (an empty plan's), and ends at its own: nearer at first, never past it.
+    #[test]
+    fn a_rising_citys_camera_eases_from_the_grids_to_its_own() {
+        // Few files: tall towers (`TOWER`), in a narrow place.
+        let few = city(&[("a/x.rs", 900), ("a/y.rs", 120_000), ("b/z.rs", 60_000), ("r.md", 2000)]);
+        let laid = layout(&few, &[], 1.1, LOWER);
+        let grid = layout(&Atlas::default(), &[], 1.1, LOWER).scene(&View::default()).fit.unwrap();
+        let own = laid.scene(&View::default()).fit.unwrap();
+        let at = |t: f32| laid.rising(&View::default(), t).fit.unwrap();
+        assert!(
+            grid.distance < own.distance,
+            "towers need the camera further back: {} {}",
+            grid.distance,
+            own.distance
+        );
+        assert!((at(0.).distance - grid.distance).abs() < 1e-5 && at(0.).target == grid.target);
+        assert_eq!(at(1.), own);
+        let mid = at(0.3).distance;
+        assert!(mid > grid.distance && mid < own.distance && mid > (grid.distance + own.distance) / 2., "eased out");
+        // Every box as it stands partway up (`risen_span`) is in the picture: the camera is back in time.
+        let scene = laid.scene(&View::default());
+        let delays = scene.rise_delays();
+        for t in [0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9] {
+            let camera = laid.rising(&View::default(), t).camera.unwrap();
+            for (b, delay) in scene.blocks.iter().zip(&delays) {
+                let [lo, hi] = risen_span(b.min[1], b.max[1], rise_base(b.kind, b.min[1]), *delay, t);
+                for (x, z) in [(b.min[0], b.min[2]), (b.max[0], b.max[2]), (b.min[0], b.max[2]), (b.max[0], b.min[2])] {
+                    for y in [lo, hi] {
+                        let (px, py) = camera.project([x, y, z]).unwrap();
+                        assert!((0. ..=1.).contains(&px) && (0. ..=1.).contains(&py), "{t}: {b:?} at {px} {py}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Partway up, a district stands on its parent as it is then, and a building on its district:
+    /// nothing floats.
+    #[test]
+    fn nothing_floats_while_a_city_rises() {
+        let files: Vec<(String, u64)> =
+            ["a/b/c/x.rs", "a/b/c/y.rs", "a/b/d/z.rs", "a/b/d/w.rs", "a/e/v.rs", "a/e/u.rs", "f/t.rs", "f/s.rs"]
+                .iter()
+                .map(|p| (p.to_string(), 30_000))
+                .collect();
+        let scene = scene(&plan(&files), &[], 1.6, &View::default());
+        let delays = scene.rise_delays();
+        let span = |i: usize, t: f32| {
+            let b = &scene.blocks[i];
+            risen_span(b.min[1], b.max[1], rise_base(b.kind, b.min[1]), delays[i], t)
+        };
+        let over = |a: &Block, b: &Block| {
+            a.min[0] >= b.min[0] && a.max[0] <= b.max[0] && a.min[2] >= b.min[2] && a.max[2] <= b.max[2]
+        };
+        let mut pairs = 0;
+        for (i, a) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
+            // What it stands on: the box under it whose top is its floor.
+            let under = scene
+                .blocks
+                .iter()
+                .position(|b| matches!(b.kind, Kind::Plate(_)) && b.max[1] == a.min[1] && over(a, b));
+            let Some(j) = under else { continue };
+            pairs += 1;
+            for t in [0.05, 0.2, 0.4, 0.7, 1.] {
+                assert!((span(i, t)[0] - span(j, t)[1]).abs() < 1e-5, "{t}: {a:?} on {:?}", scene.blocks[j]);
+            }
+        }
+        assert!(pairs > 4, "districts on districts and buildings on them: {pairs}");
+    }
+
+    /// At the lowest lift the picture is as low as it goes: a drag back up moves it at once.
+    #[test]
+    fn a_drag_back_from_the_lowest_lift_moves_the_picture() {
+        let fit = scene(&many(), &[], 1.6, &View::default()).fit.unwrap();
+        let y = |view: View| {
+            let camera = fit.camera(&view, 1.6);
+            camera.project(camera.target).unwrap().1
+        };
+        let lowest = View::default().panned(0., 0., -9.);
+        assert!(y(lowest.panned(0., 0., -0.1)) == y(lowest), "already as low as it goes");
+        assert!(y(lowest.panned(0., 0., 0.05)) < y(lowest) - 0.04, "the drag back moves it");
     }
 
     /// The hit test holds from any view; a view the user moved cuts no building down.
