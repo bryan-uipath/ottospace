@@ -2145,6 +2145,10 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; ottospace does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and drew nothing; ottospace has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
+| `main_stalled` | The main thread has not answered a ping (sent every 50 ms) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
+| `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
+| `stall_sampled` | A ping waited 250 ms, so `/usr/bin/sample` read the app's stacks for 1 s (function names only; at most one each 10 s): `ok`, it wrote; `kept`, the wait became a stall, kept as `<home>/stall-<secs>.txt` (the newest 5) |
+| `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
 | `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
