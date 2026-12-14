@@ -10,7 +10,7 @@
 {"until":"notice_level","is":"info"}
 {"sleep_ms":700}
 {"shot":"info"}
-{"write":"home/settings.json","text":"{\"repos\": [], \"calendar_window_hours\": 4}\n"}
+{"cmd":"repo_add","path":"{ROOT}/home"}
 {"until":"notice_level","is":"warning"}
 {"sleep_ms":700}
 {"shot":"warning"}
@@ -19,6 +19,8 @@
 {"sleep_ms":700}
 {"shot":"error"}
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"until":"settings_errors","is":0}
+{"click":"toast:0:close"}
 {"until":"notice","is":null}
 {"sleep_ms":500}
 {"record":"stop"}

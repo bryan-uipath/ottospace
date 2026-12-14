@@ -33,6 +33,8 @@ pub enum ListRow {
     RoutineFile(String),
     /// A skill of the Skills section, by its folder as listed (`Skill::at`).
     Skill(String),
+    /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
+    Agent(String),
     /// A changed file of the Changes section, by where it is and its path.
     Change(crate::changes::Area, String),
 }

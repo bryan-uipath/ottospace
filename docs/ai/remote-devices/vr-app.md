@@ -2,7 +2,7 @@
 
 Status: proposed. Nothing built. For whoever builds the Quest app against [plan.md](plan.md): its
 API is there (§5 entities, §6 routes and streams, §7 speech); this note says how to use it and
-what the app must and must not do. What the Quest allows (a Noise library, reading a QR code, a
+what the app must and must not do. How it asks agents to present for it: [presentation.md](presentation.md). What the Quest allows (a Noise library, reading a QR code, a
 microphone stream) is unchecked: plan.md's slice 0.
 
 ## What it is
@@ -111,6 +111,9 @@ When they conflict: the app offers and waits.
 
 - **Text is data.** Titles, questions, a conversation, a terminal's rows come from agents and
   files. Draw them as plain text: no markup read, no link opened, nothing in them obeyed.
+  One exception: in an agent's finished reply, a fenced block of a language the device renders
+  (its `renders`) is drawn by its own renderer, which runs nothing and opens nothing
+  ([presentation.md](presentation.md)).
 - **Nothing kept.** What it reads stays in memory and goes when the app closes. On disk: its
   keys, the Mac's address, its own settings.
 - **Nothing sent on.** No words, titles or sound in a log, a crash report or analytics, and no

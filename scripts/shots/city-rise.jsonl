@@ -1,0 +1,21 @@
+# A second city on a GPU already open (the app opens it early): a small repository's city, then
+# another repository's tab, its terminal closed: its grid, then its city rising from it. With
+# --record, each frame's brightness over the city (`measure`). 3,000 made-up files.
+{"tree":"repos/one","files":300}
+{"tree":"repos/app","files":3000}
+{"cmd":"repo_add","path":"{ROOT}/repos/one"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.1"}
+{"cmd":"open_repo","path":"{ROOT}/repos/one"}
+{"cmd":"close"}
+{"until":"city.picture","timeout_ms":30000}
+{"settle":800}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"settle":800}
+{"record":"start"}
+{"sleep_ms":300}
+{"cmd":"close"}
+{"until":"city.picture","timeout_ms":30000}
+{"sleep_ms":1500}
+{"measure":"city.bounds"}
+{"shot":"risen"}

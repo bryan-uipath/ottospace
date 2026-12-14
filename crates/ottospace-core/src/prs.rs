@@ -227,20 +227,12 @@ impl Pr {
             Merge::Blocked => "blocked",
             Merge::Unknown => "not known yet",
         };
-        let state = match () {
-            _ if self.merged() => "Merged",
-            _ if self.ended() => "Closed",
-            _ if self.is_draft => "Draft",
-            _ => "Open",
-        };
-        // An ended one's checks, review and merge are not read: none said.
-        let read = |fact: String| if self.ended() { String::new() } else { fact };
         Card {
             title: format!("#{} {}", self.number, shown(self.title.as_deref().unwrap_or(""), 120)),
-            state: format!("{state} → {base}"),
-            checks: read(checks),
-            review: read(review.into()),
-            merge: read(merge.into()),
+            state: format!("{} → {base}", if self.is_draft { "Draft" } else { "Open" }),
+            checks,
+            review: review.into(),
+            merge: merge.into(),
         }
     }
 
@@ -278,7 +270,7 @@ pub fn openable(url: &str) -> bool {
 }
 
 /// Other people's text as a card shows it: cleaned as any text is, on one line, cut to `most` characters.
-fn shown(text: &str, most: usize) -> String {
+pub(crate) fn shown(text: &str, most: usize) -> String {
     let text = crate::transcript::clean(text).replace('\n', " ");
     crate::ax::truncate(text.trim(), most)
 }
@@ -330,11 +322,6 @@ impl Pr {
         self.state.as_deref() == Some("MERGED")
     }
 
-    /// Merged or closed: from a branch's own read (the open list's have no state).
-    pub fn ended(&self) -> bool {
-        matches!(self.state.as_deref(), Some("MERGED" | "CLOSED"))
-    }
-
     /// `owner/name` of the repository its branch is in, lower case.
     fn head_slug(&self) -> Option<String> {
         let owner = self.head_repository_owner.as_ref().map(|o| o.login.as_str()).filter(|o| !o.is_empty())?;
@@ -352,8 +339,7 @@ pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
     match candidates[..] {
         [one] => Some(one),
         _ => {
-            let at = |pr: &&&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
-            let at_head: Vec<&&Pr> = candidates.iter().filter(at).collect();
+            let at_head: Vec<&&Pr> = candidates.iter().filter(|pr| at_head(pr, branch)).collect();
             if let [one] = at_head[..] { Some(*one) } else { None }
         }
     }
@@ -373,8 +359,48 @@ pub fn ours(pr: &Pr, branch: &Branch) -> bool {
 pub fn nothing_to_merge(branch: &Branch) -> bool {
     let Some(prs) = &branch.prs else { return false };
     let ours: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
-    let at_head = |pr: &&&Pr| branch.oid.is_some() && pr.head_ref_oid == branch.oid;
-    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().filter(|pr| pr.merged()).any(|pr| at_head(&pr)))
+    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
+}
+
+/// The merged mark's hover: each of the branch's own pull requests, newest first, titles cleaned
+/// and cut short. e.g. `#120 merged, at this commit · Fix the old scroll`, `#97 closed · First try`.
+pub(crate) fn history(branch: &Branch) -> Vec<String> {
+    let mut ours: Vec<&Pr> = branch.prs.iter().flatten().filter(|pr| ours(pr, branch)).collect();
+    ours.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    let line = |pr: &&Pr| {
+        let state = match pr.state.as_deref() {
+            Some("MERGED") => "merged",
+            Some("OPEN") => "open",
+            Some("CLOSED") => "closed",
+            _ => "state unknown",
+        };
+        let here = if at_head(pr, branch) { ", at this commit" } else { "" };
+        let title = shown(pr.title.as_deref().unwrap_or(""), 80);
+        let title = if title.is_empty() { String::new() } else { format!(" · {title}") };
+        format!("#{} {state}{here}{title}", pr.number)
+    };
+    ours.iter().map(line).collect()
+}
+
+/// Whether `pr`'s head is the checkout's commit.
+fn at_head(pr: &Pr, branch: &Branch) -> bool {
+    branch.oid.is_some() && pr.head_ref_oid == branch.oid
+}
+
+/// A linked worktree's merged pull request, by its branch's own read, while none of its is open:
+/// the one at its commit, else the newest. e.g. #721 merged, the worktree kept: its row says #721 merged.
+pub(crate) fn merged(branch: &Branch) -> Option<&Pr> {
+    let ours: Vec<&Pr> = branch.prs.iter().flatten().filter(|pr| ours(pr, branch)).collect();
+    if ours.iter().any(|pr| pr.open()) {
+        return None;
+    }
+    ours.into_iter().filter(|pr| pr.merged()).max_by_key(|pr| (at_head(pr, branch), pr.number))
+}
+
+/// Whether a linked worktree's own pull request merged at its commit, and none of its is open.
+/// e.g. #721 merged at HEAD → true; merged, then a local commit → false; never had one → false.
+pub(crate) fn merged_at_head(branch: &Branch) -> bool {
+    merged(branch).is_some_and(|pr| at_head(pr, branch))
 }
 
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
@@ -626,6 +652,50 @@ mod tests {
             assert_eq!(number(&prs, b), want, "{case}");
         }
         assert_eq!(number(&[from(1, "org", false, "x")], &branch(None, false)), None, "not on github.com");
+    }
+
+    #[test]
+    fn a_worktrees_merged_pull_request_is_its_own_at_its_commit_else_the_newest() {
+        let as_ = |pr: Pr, state: &str| Pr { state: Some(state.into()), ..pr };
+        let branch = |prs: Option<Vec<Pr>>| Branch {
+            path: "/code/app".into(),
+            name: "fix".into(),
+            slug: Some("org/app".into()),
+            oid: Some("aaa".into()),
+            prs,
+            ..Branch::default()
+        };
+        let number = |prs: Option<Vec<Pr>>| merged(&branch(prs)).map(|pr| pr.number);
+        assert_eq!(number(None), None, "unread");
+        assert_eq!(number(Some(vec![as_(from(1, "org", false, "x"), "CLOSED")])), None, "closed unmerged");
+        assert_eq!(number(Some(vec![as_(from(1, "mallory", true, "aaa"), "MERGED")])), None, "a fork's");
+        let one = as_(from(1, "org", false, "x"), "MERGED");
+        assert_eq!(number(Some(vec![one.clone(), as_(from(2, "org", false, "y"), "OPEN")])), None, "one still open");
+        assert_eq!(number(Some(vec![one.clone(), as_(from(3, "org", false, "y"), "MERGED")])), Some(3), "the newest");
+        assert_eq!(
+            number(Some(vec![as_(from(3, "org", false, "y"), "MERGED"), as_(from(1, "org", false, "aaa"), "MERGED")])),
+            Some(1),
+            "at its commit"
+        );
+    }
+
+    #[test]
+    fn the_merged_marks_hover_lists_the_branchs_own_pull_requests_newest_first() {
+        let with = |pr: Pr, state: &str, title: &str| Pr { state: Some(state.into()), title: Some(title.into()), ..pr };
+        let branch = Branch {
+            path: "/code/app".into(),
+            name: "fix".into(),
+            slug: Some("org/app".into()),
+            oid: Some("aaa".into()),
+            prs: Some(vec![
+                with(from(97, "org", false, "x"), "CLOSED", "First\ntry"),
+                with(from(120, "org", false, "aaa"), "MERGED", "Fix the old scroll"),
+                with(from(130, "mallory", true, "y"), "OPEN", "a fork's"),
+            ]),
+            ..Branch::default()
+        };
+        assert_eq!(history(&branch), ["#120 merged, at this commit · Fix the old scroll", "#97 closed · First try"]);
+        assert!(history(&Branch::default()).is_empty(), "unread");
     }
 
     #[test]

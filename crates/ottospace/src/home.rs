@@ -368,7 +368,12 @@ impl Workspace {
 
     /// `floor` keeps the new-task box at its foot (`Model::box_place`).
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
-        let Some(tab) = self.model.box_place() else { return false };
+        self.foot_of(floor, self.model.box_place())
+    }
+
+    /// `floor` is the empty place `tab`, by id.
+    fn foot_of(&self, floor: Floor, tab: Option<u32>) -> bool {
+        let Some(tab) = tab else { return false };
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
@@ -390,10 +395,12 @@ impl Workspace {
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
     /// the line Esc put aside (or the question) and ⌘N, a click away. None while open elsewhere.
     fn place_box(&self, floor: Floor, held: Modifiers, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.has_foot(floor) {
+        // The flag off: the user's open box alone, over the place; nothing under it moves.
+        let open = self.model.compose_at_foot() && self.foot_of(floor, self.model.empty_place());
+        if !self.has_foot(floor) && !open {
             return None;
         }
-        let shown = if self.model.compose_placed() {
+        let shown = if self.model.compose_at_foot() {
             self.render_new_task_centred(relative(1.).into(), cx).into_any_element()
         } else if self.model.compose.is_none() {
             let keymap = cx.key_bindings();
@@ -402,20 +409,23 @@ impl Workspace {
                 Some(line) => (line.lines().next().unwrap_or_default().to_string(), theme::TEXT),
                 None => ("What needs doing?".to_string(), theme::MUTED),
             };
-            crate::dialog::panel(theme::BORDER_STRONG)
-                .id("place-box")
-                .relative()
-                .p_3()
-                .flex()
-                .items_center()
-                .gap_3()
-                .cursor_pointer()
-                .hover(|s| s.border_color(rgb(theme::COMPOSE)))
-                .child(div().flex_1().min_w_0().truncate().text_color(rgb(colour)).child(text))
-                .children(stroke.map(|stroke| crate::keycaps::key_caps(&stroke, held, false)))
-                .child(self.controls.mark("place-box"))
-                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
-                .into_any_element()
+            let line = move |this: &Self, cx: &mut Context<Self>| {
+                crate::dialog::panel(theme::BORDER_STRONG)
+                    .id("place-box")
+                    .relative()
+                    .p_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(rgb(theme::COMPOSE)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(colour)).child(text))
+                    .children(stroke.as_ref().map(|stroke| crate::keycaps::key_caps(&stroke, held, false)))
+                    .child(this.controls.mark("place-box"))
+                    .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
+            };
+            // Its page's closed line once that painted (`chat_page::task_box`).
+            self.box_page_or(line, cx)
         } else {
             return None;
         };

@@ -52,6 +52,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Move Tab to…", MoveTabToTask),
                 MenuItem::separator(),
                 item("Add Folder to Repos", AddToRepos),
+                item("Delete Done Worktrees…", DeleteDoneWorktrees),
                 MenuItem::separator(),
                 item("Start Fresh", StartFresh),
                 MenuItem::separator(),

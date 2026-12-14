@@ -192,7 +192,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "routines" | "skills" | "changes";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -204,10 +204,11 @@ export type Feature =
   | "place_box"
   | "skills"
   | "suggested_reply"
-  | "web_conversation"
   | "changes"
   | "diff_comments"
-  | "side_questions";
+  | "side_questions"
+  | "whisper"
+  | "agents";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -322,8 +323,8 @@ export type PaneKind =
   | { type: "inspector"; of: number }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
-  /** A page of ottospace's own: a routine run's HTML report, by its task. */
-  | { type: "page"; page: { source: "report"; task: number } };
+  /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
+  | { type: "page"; page: { source: "report"; task: number } | { source: "file"; path: string } };
 
 /** What the viewer read of its file: never its text. */
 export type ViewerRead =
@@ -571,6 +572,8 @@ export interface Task {
   made?: { repo: string; branch: string; path: string; asked: string; root: string; removed: boolean };
   /** Who works it: `claude`, `codex`, or a saved agent's name. */
   agent: string | null;
+  /** The saved agent it was filed for (`@bob`), kept when a model pick rewrites `agent`. Absent: the worker's. */
+  persona?: string;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */
@@ -1260,6 +1263,28 @@ export interface SkillRow {
   row: Rect | null;
 }
 
+export interface AgentsBar {
+  /** The `agents` flag is on. */
+  on: boolean;
+  /** The worker, the secretary, then each saved agent. */
+  rows: AgentRow[];
+}
+
+export interface AgentRow {
+  name: string;
+  kind: "worker" | "secretary" | "saved";
+  /** What it runs (`claude haiku`), or why it runs nothing. */
+  detail: string;
+  /** It runs nothing: `detail` says why. */
+  broken: boolean;
+  /** Its tasks not done. */
+  tasks: number[];
+  /** Where its row was drawn, while the section shows it. */
+  row: Rect | null;
+  /** Where each task's row was drawn, in `tasks`' order. */
+  task_rows: (Rect | null)[];
+}
+
 export interface ChangesBar {
   /** The `changes` flag is on. */
   on: boolean;
@@ -1365,6 +1390,8 @@ export interface CheckoutRow {
   label: string;
   /** Its open pull request (read with gh), by numbers and kinds only; null if none. */
   pr: PullRequest | null;
+  /** Its merged pull request's number, while it has no open one (its branch's own read); null if none. */
+  merged: number | null;
   /** Its dot: `working` while an agent or a session works there, `needs_you` while a task there needs the user, else `idle`. */
   activity: "idle" | "working" | "needs_you";
   /** A commit's pulse plays on its dot (about half a second after a commit is seen). */
@@ -1398,8 +1425,8 @@ export interface TaskRow {
   fact: string | null;
   /** Its checkout's open pull request, drawn at its right in place of `fact`; null if none. */
   pr: PullRequest | null;
-  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `folder` (a repository's own checkout, or none). */
-  glyph: "pr" | "branch" | "folder";
+  /** What its badge shows in place of letters, where it works: `pr` (its pull request's icon, coloured by its look), `branch` (a linked worktree of its own), `routine` (a routine's run), `folder` (a repository's own checkout, or none). */
+  glyph: "pr" | "branch" | "routine" | "folder";
   /** What its session does now (`shell · cargo test`), while it works. */
   live: string | null;
   /** Running, with no call running: its turn's start (ms since 1970), from which the verb drawn in place of `live` is picked. */
@@ -1745,6 +1772,8 @@ export interface Confirm {
   edited: PaneId | null;
   /** Not the quit question: "Delete this worktree?" for the linked one at this path. ⌘↵ deletes, ↵ alone does nothing; Esc or any other key keeps it. Only the user answers it. */
   delete: string | null;
+  /** Not the quit question: "Delete N done worktrees?" for these linked ones (Delete Done Worktrees…). ⌘↵ deletes each; Esc keeps them. Only the user answers it. */
+  delete_all: string[];
   /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
   discard: Discard | null;
   /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */
@@ -2660,7 +2689,7 @@ export type NoticeLevel = "info" | "warning" | "meeting" | "error";
 
 /** A toast card: one notice. */
 export interface ToastCard {
-  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_retired`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
+  /** What it is about: `failed`, `refused`, `unsaved`, `told`, `settings_problem`, `settings_restart`, `start`, `keys`, `editor`, `meeting`, `undo`. */
   kind: string;
   level: NoticeLevel;
   /** A meeting's is `Meeting started`: its title is never in the state. */
@@ -2754,6 +2783,8 @@ export interface Snapshot {
   confirm_buttons: Rect[];
   /** How many problems the last read of `settings.json` found: the first is in `notice`. */
   settings_errors: number;
+  /** A retired key or flag `settings.json` names: flagged on the Settings pane's header, never toasted. Null: none. */
+  settings_warning: string | null;
   /** The user's editor on a draft, or null while none runs. */
   editor: Editor | null;
   /** Each hosted window's real frame, by pane id. */
@@ -2841,6 +2872,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
   filed: Filed | null;
@@ -2965,13 +2997,15 @@ export interface Snapshot {
      */
     native: { chats: Record<string, NativeChat>; opened: ("web" | "file")[] };
     /**
-     * The transcript as a page (`web_conversation`, the web build): `on` (the flag on, Chromium
+     * The transcript as a page (the web build): `on` (Chromium
      * running), `ready` (the page loaded), its rows' counts once sent, and how many controls it
      * reported. Never a word.
      */
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
+    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
+    task_box_page: ChatPage & { shown: boolean };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the

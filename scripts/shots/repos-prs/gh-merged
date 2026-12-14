@@ -1,5 +1,0 @@
-#!/bin/sh
-# A stand-in for gh (pane-tabs-header-merged): #128 gone from the open list, merged in its branch's own read.
-[ "$1" = auth ] && exit 0
-case "$*" in *--head*) cat "{ROOT}/prs-merged/$(basename "$PWD")-head.json" 2>/dev/null || echo '[]'; exit 0;; esac
-cat "{ROOT}/prs-merged/$(basename "$PWD").json" 2>/dev/null || echo '[]'
