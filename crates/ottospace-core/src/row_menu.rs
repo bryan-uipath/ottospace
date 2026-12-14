@@ -70,9 +70,9 @@ pub enum Item {
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
-    /// The Changes section's branch group showing another pull request: the one at this place
-    /// (`Model::changes_prs`).
-    Pr(u8),
+    /// The Changes section's branch group showing another pull request of `Model::changes_prs`,
+    /// by its number: a refresh that replaces it closes the menu.
+    Pr(u32),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
@@ -273,8 +273,7 @@ impl Model {
                 return (0..count as u8).map(Item::Base).collect();
             }
             MenuOf::ChangesPr => {
-                let count = self.changes_prs().len().min(u8::MAX.into());
-                return (0..count as u8).map(Item::Pr).collect();
+                return self.changes_prs().iter().map(|pr| Item::Pr(pr.number)).collect();
             }
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
@@ -353,12 +352,13 @@ impl Model {
                 format!("{check}{} · {}", choice.label, choice.why)
             }
             // Its number and title, the one shown checked: `✓ #991 Filling an empty tab closes…`.
-            Item::Pr(at) => {
-                let Some(pr) = self.changes_prs().into_iter().nth(usize::from(at)) else { return String::new() };
-                let check = if self.changes_pr().map(|shown| shown.number) == Some(pr.number) { "✓ " } else { "" };
-                let title: String = pr.title.as_deref().unwrap_or_default().chars().take(MENU_TITLE).collect();
-                let cut = if pr.title.as_ref().is_some_and(|t| t.chars().count() > MENU_TITLE) { "…" } else { "" };
-                format!("{check}#{} {title}{cut}", pr.number).trim_end().to_string()
+            Item::Pr(number) => {
+                let Some(pr) = self.changes_prs().into_iter().find(|pr| pr.number == number) else {
+                    return String::new();
+                };
+                let check = if self.changes_pr().map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
+                let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
+                format!("{check}#{number} {title}").trim_end().to_string()
             }
             item => item.label().into(),
         }
@@ -423,8 +423,7 @@ impl Model {
 
     /// Whether `item` is drawn faded: a stacked pull request that is not the task's.
     pub fn menu_faded(&self, item: Item) -> bool {
-        let Item::Pr(at) = item else { return false };
-        self.changes_prs().get(usize::from(at)).is_some_and(|pr| !self.changes_pr_task(pr.number))
+        matches!(item, Item::Pr(number) if !self.changes_pr_task(number))
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
@@ -456,10 +455,7 @@ impl Model {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
                 return Some(Action::ChangesBase { base });
             }
-            (MenuOf::ChangesPr, Item::Pr(at)) => {
-                let number = self.changes_prs().get(usize::from(*at))?.number;
-                return Some(Action::ChangesPr { number: Some(number) });
-            }
+            (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),

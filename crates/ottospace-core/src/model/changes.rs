@@ -128,6 +128,8 @@ impl Model {
         if number != self.changes_bar.pr {
             self.changes_bar.pr = number;
             (self.changes_bar.pick, self.changes_bar.gone) = (None, None);
+            // Another change: its files unread, even of one path.
+            self.changes_bar.read.retain(|row| row.0 != Area::Branch);
         }
     }
 
@@ -212,8 +214,9 @@ impl Model {
         }
         let on = self.features.on(crate::features::Feature::Changes) && root == self.changes_bar.root;
         let head = self.changes_head();
-        // Another pull request's from its own base, unless one is picked.
-        let other = head.as_ref().and(self.changes_pr()).map(|pr| crate::review::bases(pr.base_ref_name.as_deref()));
+        // Another pull request's from its own base alone (none there: no base), unless one is picked.
+        let base = self.changes_pr().and_then(|pr| pr.base_ref_name.as_deref()).filter(|b| crate::review::ref_name(b));
+        let other = head.as_ref().map(|_| base.map(crate::changes::pick_bases).unwrap_or_default());
         let picked = self.changes_bar.pick.as_ref().map(|pick| crate::changes::pick_bases(&pick.base));
         let from_pr = picked.is_none();
         let Some(asked) = picked.or(other).filter(|_| on) else {
@@ -797,9 +800,10 @@ mod tests {
         m.update(Action::ChangesOpen { row: at });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base.and_then(|b| b.head), Some(OID.to_string()), "its diff to the commit");
-        // Its own chip goes back; so does #686 leaving the open list.
+        // Its own goes back, the other's ticks gone; so does #686 leaving the open list.
         m.update(Action::ChangesPr { number: Some(685) });
         assert_eq!((m.changes_bar.pr, m.changes_bar.own.is_none()), (None, true));
+        assert!(!m.changes_bar.read.iter().any(|row| row.0 == Area::Branch), "another change: unread");
         m.update(Action::ChangesPr { number: Some(686) });
         prs_at(&mut m, "feature", &listed[..1]);
         assert_eq!((m.changes_bar.pr, m.changes_pr().map(|pr| pr.number)), (None, Some(685)));
@@ -821,8 +825,8 @@ mod tests {
         assert_eq!(task, [false, false, true, false], "only the checkout's is the task's");
         assert_eq!(m.changes_stack_place(), Some((3, 4)));
         m.update(Action::RowMenu { row: MenuOf::ChangesPr, dots: None, keys: true });
-        assert_eq!(m.menu_label(Item::Pr(2)), "✓ #685");
-        assert!(m.menu_faded(Item::Pr(0)) && !m.menu_faded(Item::Pr(2)));
+        assert_eq!(m.menu_label(Item::Pr(685)), "✓ #685");
+        assert!(m.menu_faded(Item::Pr(683)) && !m.menu_faded(Item::Pr(685)));
         m.update(Action::RowMenuChoose { index: Some(3) });
         assert_eq!((m.changes_pr().map(|pr| pr.number), m.changes_stack_place()), (Some(686), Some((4, 4))));
         assert_eq!(m.changes_bar.own.as_ref().and_then(|own| own.head.as_deref()), Some(OID));

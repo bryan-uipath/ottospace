@@ -241,8 +241,12 @@ impl Workspace {
     /// stacked, with its place, `2/4`), `#991`, and `▾` with the menu of the task's and its stack's
     /// (`Model::changes_prs`); then the group's count.
     fn pr_button(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let number = pr.filter(|_| self.branch_label(Area::Branch, pr) != Area::Branch.label())?;
+        // While the menu has rows it stays, whatever the read says (a commit not here, still reading).
         let menu = !self.model.changes_prs().is_empty();
+        let named = pr.filter(|_| menu || self.branch_label(Area::Branch, pr) != Area::Branch.label());
+        if named.is_none() && !menu {
+            return None;
+        }
         let place = self.model.changes_stack_place();
         let icon = if place.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
         let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
@@ -257,7 +261,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(gpui::svg().path(icon).size(px(12.)).flex_none().text_color(rgb(theme::MUTED)))
-            .child(format!("#{number}"))
+            .child(named.map_or(Area::Branch.label().to_string(), |n| format!("#{n}")))
             .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
             .when(menu, |b| {
                 b.border_1()

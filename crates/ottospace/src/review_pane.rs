@@ -77,15 +77,17 @@ fn read(
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(|b| has(b)) else {
-        return (None, None, false);
-    };
     // Another pull request's commit, only if this checkout has it: never fetched.
-    let (head, from) = match head {
-        None => ("HEAD".to_string(), base.clone()),
-        Some(id) if commit_id(id) && has(id) => (id.to_string(), review::moved_base(base, id)),
-        Some(_) => return (Some(base.clone()), None, false),
+    let head = match head {
+        None => "HEAD".to_string(),
+        Some(id) if commit_id(id) && has(id) => id.to_string(),
+        Some(_) => return (bases.first().cloned(), None, false),
     };
+    // Each base as read to that commit: the last commit's is its parent.
+    let moved = |base: &String| if head == "HEAD" { base.clone() } else { review::moved_base(base, &head) };
+    let found = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(|b| has(&moved(b)));
+    let Some(base) = found else { return (None, None, false) };
+    let from = moved(base);
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
@@ -417,7 +419,8 @@ mod tests {
         let (base, files, _) = read(root, &bases, Some(&feature), &roots);
         assert_eq!((base.as_deref(), said(files)), (Some("develop"), want.to_vec()));
         let lacking = "0".repeat(40);
-        assert_eq!(read(root, &bases, Some(&lacking), &roots), (Some("develop".into()), None, false));
-        assert_eq!(read(root, &bases, Some("feature"), &roots), (Some("develop".into()), None, false), "an id only");
+        let said = Some("origin/develop".to_string());
+        assert_eq!(read(root, &bases, Some(&lacking), &roots), (said.clone(), None, false), "unread: no commit");
+        assert_eq!(read(root, &bases, Some("feature"), &roots), (said, None, false), "an id only");
     }
 }
