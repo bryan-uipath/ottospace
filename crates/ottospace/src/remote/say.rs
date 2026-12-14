@@ -14,7 +14,7 @@ use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
 use crate::Workspace;
-use crate::dictate_card::{answer, one_shot_answer};
+use crate::dictate_card::{Job, answer, dispatcher_answer, one_shot_answer, stand_in_answer};
 use ottospace_core::agents::OneShot;
 
 /// A router runs: another `say` is refused at once, never queued.
@@ -32,19 +32,31 @@ impl Drop for Routing {
 /// The router's raw answer to `input`, from the dispatcher `by` in `mode` (`--permission-mode`).
 /// Waits: off the main thread.
 /// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
-fn route(input: &str, by: Result<OneShot, String>, mode: Option<&str>, tools: bool) -> Result<String, String> {
+/// With tools, its job too when one ran (`dispatcher_answer`).
+fn route(
+    input: &str,
+    by: Result<OneShot, String>,
+    mode: Option<&str>,
+    tools: bool,
+) -> Result<(String, Option<Job>), String> {
     let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
-        return answer(crate::task_names::stand_in_for(stand_in, &by), input);
+        let command = crate::task_names::stand_in_for(stand_in, &by);
+        return if tools { stand_in_answer(command, input) } else { answer(command, input).map(|out| (out, None)) };
     }
     let system = ottospace_agents::say::SYSTEM;
-    let argv = match tools {
-        true => ottospace_agents::translate::as_a_task(&by.model, system, mode),
-        false => ottospace_agents::translate::no_tools(&by.model, system),
-    };
-    let argv = argv.ok_or("the dispatcher's model is no model")?;
-    one_shot_answer(argv, input, "ottospace-say")
+    match tools {
+        true => {
+            let argv = ottospace_agents::translate::as_a_task(&by.model, system, mode);
+            dispatcher_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+        }
+        false => {
+            let argv = ottospace_agents::translate::no_tools(&by.model, system);
+            one_shot_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+                .map(|out| (out, None))
+        }
+    }
 }
 
 /// `reply` with the words beside it, so the device keeps them: added before the gate, never after.
@@ -94,7 +106,14 @@ impl Workspace {
                     route(&input, by, mode, tools)
                 })
                 .await;
-            let _ = this.update_in(cx, |this, _, _| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (answer, job) = match answer {
+                    Ok((answer, job)) => (Ok(answer), job),
+                    Err(why) => (Err(why), None),
+                };
+                if let Some(job) = job {
+                    this.dispatch(job.filed(&text), Origin::System, window, cx);
+                }
                 // Through the replies' one gate: the words may hold a live pass.
                 let routed = this.remote_routed(answer, &text, &context, propose);
                 this.remote.answer(&reply, with_words(routed, &text));

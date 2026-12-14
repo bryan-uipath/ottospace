@@ -103,6 +103,8 @@ pub enum Heading {
     /// Done since the local day began, under the active ones.
     DoneToday,
     Done,
+    /// Done jobs the dispatcher ran with a tool (a remote device's say, dictation): their own group.
+    Dispatcher,
     Sessions,
 }
 
@@ -115,6 +117,7 @@ impl Heading {
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
+            Heading::Dispatcher => "Dispatcher",
             Heading::Sessions => "Elsewhere",
         }
     }
@@ -299,7 +302,7 @@ impl Segments {
             match Heading::from(*group) {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
-                Heading::Done | Heading::DoneToday => s.done += 1,
+                Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
                 Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
@@ -513,6 +516,9 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dispatched: bool,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -953,6 +959,7 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -968,6 +975,12 @@ impl Tasks {
     }
 
     /// Filed from the box's agent line: its agent writes the agent `name`'s file.
+    pub fn set_dispatched(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.dispatched = true;
+        }
+    }
+
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent_draft = Some(name);
@@ -1528,6 +1541,7 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),

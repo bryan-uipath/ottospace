@@ -268,7 +268,15 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
+export type Heading =
+  | "needs_you"
+  | "running"
+  | "snoozed"
+  | "later"
+  | "done_today"
+  | "done"
+  | "dispatcher"
+  | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -1294,7 +1302,7 @@ export interface AgentRow {
   detail: string;
   /** It runs nothing: `detail` says why. */
   broken: boolean;
-  /** Its tasks not done. */
+  /** Its tasks not done; the dispatcher's, its latest jobs that ran a tool. */
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;

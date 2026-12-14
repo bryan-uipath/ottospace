@@ -4050,6 +4050,7 @@ case "$in" in
   *'<words>tell it to rebase</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main\"}" ;;
   *'<words>summarize this</words>'*) echo '{"do":"reply","task":null,"text":"It said: On it."}' ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
+  *'<words>what is on main</words>'*) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}'; echo '{"type":"result","is_error":false,"result":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Three commits.\\"}"}' ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4139,6 +4140,16 @@ esac
     assert_eq!((status, &prose["did"], &prose["text"]), (200, &json!("none"), &json!("hmm")), "{prose}");
     assert_eq!(tasks().len(), 1);
     assert_eq!(view(&otto), before);
+
+    // A tool ran: the job is a done task of the Dispatcher group, its words its title.
+    let (status, ran) = device.post("say", &json!({"text": "what is on main"})).unwrap();
+    assert_eq!((status, &ran["show"]["text"]), (200, &json!("Three commits.")), "{ran}");
+    let state = otto.call(json!({"cmd": "state"}));
+    let jobs = state["tasks_bar"]["sections"].as_array().unwrap().iter().find(|s| s["heading"] == "dispatcher");
+    let jobs = jobs.unwrap_or_else(|| panic!("no Dispatcher group: {}", state["tasks_bar"]));
+    assert_eq!(jobs["count"], 1, "{jobs}");
+    let kept = std::fs::read_dir(root.join("home/dispatcher")).unwrap().count();
+    assert_eq!(kept, 1, "its folder kept, to reopen its session from");
 
     // The router was told the words and note as the user's, fenced, apart from what others wrote.
     let told = std::fs::read_to_string(&given).unwrap();

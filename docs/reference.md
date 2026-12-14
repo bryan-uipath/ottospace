@@ -760,7 +760,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   ottospace itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's). Each only on `runner: claude`: the
   briefer with no tools, the dispatcher under your Claude Code permission rules as a task's agent (what
-  they would ask about is refused); another runner's runs none of its jobs, never the other's in its place
+  they would ask about is refused; a call that ran a tool is kept as a done task, its folder
+  `~/.ottospace/dispatcher/<session>`); another runner's runs none of its jobs, never the other's in its place
   (dictation's card says why); their bodies are not used there. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
@@ -1720,7 +1721,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
   briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
-  then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
+  then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
   whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
