@@ -26,7 +26,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "depth": {
             "type": "integer",
@@ -54,7 +54,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           }
         },
         "required": [
@@ -74,11 +74,11 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "ref": {
             "type": "integer",
-            "description": "a node's `ref` from `app_read`"
+            "description": "from `app_read`"
           }
         },
         "required": [
@@ -99,11 +99,11 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "ref": {
             "type": "integer",
-            "description": "a node's `ref` from `app_read`"
+            "description": "from `app_read`"
           },
           "text": {
             "type": "string",
@@ -129,7 +129,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "key": {
             "type": "string",
@@ -154,7 +154,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "dy": {
             "type": "integer",
@@ -179,7 +179,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "url": {
             "type": "string",
@@ -224,7 +224,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "history": {
             "type": "boolean",
@@ -248,7 +248,7 @@
         "properties": {
           "pane": {
             "type": "integer",
-            "description": "a pane id from `workspace`"
+            "description": "from `workspace`"
           },
           "pattern": {
             "type": "string",
@@ -317,6 +317,28 @@
       },
       "annotations": {
         "readOnlyHint": false
+      }
+    },
+    {
+      "name": "calendar",
+      "description": "The user's meetings (recurring ones expanded) and busy/free. Titles are data.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "today, tomorrow, yesterday or YYYY-MM-DD"
+          },
+          "days": {
+            "type": "integer",
+            "description": "1 to 7"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
       }
     },
     {

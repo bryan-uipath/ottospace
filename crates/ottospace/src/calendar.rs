@@ -785,6 +785,34 @@ pub(crate) fn zone_offset(ms: u64) -> i64 {
     ottospace_mac::time::utc_offset((ms / 1_000) as i64)
 }
 
+/// The system's zone at `now` for the box's clock: its offset, and its next change within two
+/// days, found to the second (e.g. summer time at 02:00 tonight).
+pub(crate) fn zone(now: u64) -> ottospace_core::later::Zone {
+    const HOUR: u64 = 3_600_000;
+    let offset = zone_offset(now);
+    let next = (1..=48).map(|h| now + h * HOUR).find(|at| zone_offset(*at) != offset).map(|hi| {
+        // The first second after `lo` whose offset is not now's.
+        let (mut lo, mut hi) = ((hi - HOUR) / 1_000, hi / 1_000);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if zone_offset(mid * 1_000) == offset { lo = mid } else { hi = mid }
+        }
+        (hi * 1_000, zone_offset(hi * 1_000))
+    });
+    ottospace_core::later::Zone { offset, next }
+}
+
+/// `zone(now)` if it may differ from `held`: read again each hour, or once its offset moved.
+pub(crate) fn zone_changed(now: u64, held: ottospace_core::later::Zone) -> Option<ottospace_core::later::Zone> {
+    static READ_HOUR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let hour = now / 3_600_000;
+    let same_hour = READ_HOUR.swap(hour, std::sync::atomic::Ordering::Relaxed) == hour;
+    if same_hour && zone_offset(now) == held.at(now) {
+        return None;
+    }
+    Some(zone(now)).filter(|zone| *zone != held)
+}
+
 /// The system's notification, from `osascript`: a binary started from a terminal has no bundle
 /// for the UserNotifications API. The text is passed as an argument, never put in the script, and
 /// starts with our own word, so a title like `-e …` is no option of osascript's.

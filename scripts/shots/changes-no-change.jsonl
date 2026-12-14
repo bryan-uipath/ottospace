@@ -1,0 +1,18 @@
+# Changes (`changes` flag): a file whose mode alone changed, opened from its row: no line changed, so
+# the diff view shows the file itself, its title `store.rs · no change`.
+{"env":{"OTTOSPACE_FEATURES":"changes"}}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"commit": "repos/notes"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n", "executable": true}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"until": "changes_bar.rows", "len": 1}
+{"click": {"rect": "changes_bar.rows.0.row"}}
+{"until": "changes_bar.rows.0.read", "is": true}
+{"until": "viewers.2.body", "is": "lines"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"settle": 600}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "no-change"}

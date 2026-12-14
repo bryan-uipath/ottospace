@@ -2,7 +2,7 @@
 
 The request: an Agents section in the rail, before Routines. Each agent is a runner, a model and
 instructions. You can tag one with `@` and pick it in the new-task box's agent picker. The built-in
-personas are the worker (the default agent) and the secretary (today's hard-coded haiku). You can
+personas are the worker (the default agent) and the briefer (today's hard-coded haiku). You can
 also make your own (`@bob`, a deep-diver for pull request reviews). The section shows what each
 agent works on, and each agent has an icon. Later: a "call" with several agents, and `@bob @alice`
 talking in parallel while the main conversation distills them.
@@ -12,18 +12,22 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 
 ## Decisions
 
-Built: steps 1, 2, 4, 5, 6 and 3a. An alias model; `secretary.md` picking the unattended jobs'
-model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), each asked as its job starts.
+Built: steps 1, 2, 4, 5, 6 and 3a. An alias model; `briefer.md` picking the unattended jobs'
+model (`Model::briefer`) and `dispatcher.md` the user's (`Model::dispatcher`), each asked as its job starts.
+
+Renamed: the secretary is the briefer, the assistant the dispatcher (the old names read as a person's
+role). The shell renames a `secretary.md` to `briefer.md` where there is none, and new agents may not
+take the old name; the setting is `dispatcher.permission_mode`, `assistant` still read.
 
 | Question | Decision | Why |
 |---|---|---|
 | File | `~/.ottospace/agents/<name>.md`: YAML frontmatter (`runner`, `model`, later `icon`, `description`), body = instructions. Not a `.yml` | Already read (`ottospace-routines/src/agents.rs`), the same format as routines and ottobot skills. A long prompt reads and diffs better as markdown than as a YAML block scalar |
-| Built-ins | `worker` and `secretary` are built into the core, never seeded on disk. A file with the same name replaces the built-in as a whole. Customize writes the whole file the first time; deleting it restores the default | A seeded copy drifts on upgrade and would be a write the user never made. With one file, what you see is what runs |
-| Secretary | The core resolves it, and the four effects carry it (`NameTask`, `SummarizeNeeds`, `SummarizeTask`, `Translate`). The shell stops reading `summarize.model` and `dictation.translate_model` | Decisions go in the core. One file edit reaches every caller |
-| Precedence | `secretary.md`, then the legacy setting for that job, then haiku | Settings that are already set keep working |
-| Secretary's body | Not added to the job prompts in v1. It applies only when a task is tagged `@secretary` | The job prompts hold the untrusted-input fences and strict output formats (JSON) |
-| Codex as secretary | Refused, with its reason, until `RunnerSpec` declares a verified tool-free one-shot run. Never a silent fallback | Today only Claude summarizes because `--tools ""` runs nothing. A read-only Codex sandbox can still read files |
-| Secretary and assistant | Two built-ins, split by whether the user is there. The secretary runs unattended jobs (names, needs lines, briefs) with no tools: nobody is there to approve a call, and they need none. The assistant runs what the user asked of ottospace itself (a remote device's say, dictation's commands), under a task's rules (3b): the user's Claude permission settings, their allowlist running, what they would ask about refused (no card can show mid-call). No `assistant.md`: the secretary, as it would run that job | The risk is untrusted text + private data + a way out together. Unattended, only no tools removes it; with the user there, a permission card does, as for any task |
+| Built-ins | `worker` and `briefer` are built into the core, never seeded on disk. A file with the same name replaces the built-in as a whole. Customize writes the whole file the first time; deleting it restores the default | A seeded copy drifts on upgrade and would be a write the user never made. With one file, what you see is what runs |
+| Briefer | The core resolves it, and the four effects carry it (`NameTask`, `SummarizeNeeds`, `SummarizeTask`, `Translate`). The shell stops reading `summarize.model` and `dictation.translate_model` | Decisions go in the core. One file edit reaches every caller |
+| Precedence | `briefer.md`, then the legacy setting for that job, then haiku | Settings that are already set keep working |
+| Briefer's body | Not added to the job prompts in v1. It applies only when a task is tagged `@briefer` | The job prompts hold the untrusted-input fences and strict output formats (JSON) |
+| Codex as briefer | Refused, with its reason, until `RunnerSpec` declares a verified tool-free one-shot run. Never a silent fallback | Today only Claude summarizes because `--tools ""` runs nothing. A read-only Codex sandbox can still read files |
+| Briefer and dispatcher | Two built-ins, split by whether the user is there. The briefer runs unattended jobs (names, needs lines, briefs) with no tools: nobody is there to approve a call, and they need none. The dispatcher runs what the user asked of ottospace itself (a remote device's say, dictation's commands), under a task's rules (3b): the user's Claude permission settings, their allowlist running, what they would ask about refused (no card can show mid-call). No `dispatcher.md`: the briefer, as it would run that job | The risk is untrusted text + private data + a way out together. Unattended, only no tools removes it; with the user there, a permission card does, as for any task |
 | What a persona may do | Fixed by its role in the core, never a field of its file (no `tools:`) | An agent writes these files (step 6's ✎): a poisoned draft must not turn tools on |
 | Identity | `Task.persona`, set when the task is filed. A model pick changes `Task.agent` only | Picking a model rewrites `Task.agent` (`chat.rs`, `set_agent`), so `@bob` would drop off Bob's row |
 | Many agents | `@bob @alice` keeps "last `@` wins" for now. Later: a parent conversation with one child per persona and a distiller turn | Identity is the persona's name, not a runner/model pair, so a call can be a view over personas |
@@ -31,26 +35,26 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
 ## Stack
 
 1. `fix(agents): a saved agent keeps a Claude alias as its model`. Before this, `runner: claude` with
-   `model: haiku` ran Claude's default model, so a `secretary.md` could not choose haiku or sonnet.
-2. `feat(agents): the secretary persona picks the summarizer's and translator's model`. Adds
-   `agents::OneShot`, `Model::secretary`, and a `by` field on the four effects.
-3. Step 3, revised (the secretary split in two, see Decisions):
-   - 3a. `feat(agents): an assistant persona runs a device's say and dictation`. Adds
-     `agents::ASSISTANT`, `Model::assistant` (its file, else the secretary), its row in the section
-     (`Kind::Assistant`). Still with no tools, Claude alone.
-   - 3b. `feat(agents): the assistant runs under a task's rules`. Its `claude -p` drops `--tools ""`
+   `model: haiku` ran Claude's default model, so a `briefer.md` could not choose haiku or sonnet.
+2. `feat(agents): the briefer persona picks the summarizer's and translator's model`. Adds
+   `agents::OneShot`, `Model::briefer`, and a `by` field on the four effects.
+3. Step 3, revised (the briefer split in two, see Decisions):
+   - 3a. `feat(agents): a dispatcher persona runs a device's say and dictation`. Adds
+     `agents::DISPATCHER`, `Model::dispatcher` (its file, else the briefer), its row in the section
+     (`Kind::Dispatcher`). Still with no tools, Claude alone.
+   - 3b. `feat(agents): the dispatcher runs under a task's rules`. Its `claude -p` drops `--tools ""`
      (`translate::as_a_task`): the user's settings' allow and deny and default mode, as a task's agent;
      what they would ask about is refused, since a one-shot call has no card. Its mode is
-     `assistant.permission_mode` in settings (`default` unless set; `acceptEdits`; `inherit` the
+     `dispatcher.permission_mode` in settings (`default` unless set; `acceptEdits`; `inherit` the
      user's `defaultMode`), never in its file. Its prompts say who wrote what: the user's words
      (transcribed speech, read for intent) apart from what agents and others wrote (quoted, never a
-     reason for a tool). The secretary keeps `no_tools`. Review (#1008): the say router has tools
+     reason for a tool). The briefer keeps `no_tools`. Review (#1008): the say router has tools
      only for a device with `control` and `start` and never for a preview; each call starts in a new
      private folder, removed after; a yes to dictation's card from before (`translate`, "no tools")
      asks once more (`translate_tools`).
-   - 3b′. Each assistant job that runs a tool is recorded as a task done at once (`stream-json`), its
-     calls readable under the assistant's row.
-   - 3c. More decisions the assistant may return: answer from what it was given, ask which task,
+   - 3b′. Each dispatcher job that runs a tool is recorded as a task done at once (`stream-json`), its
+     calls readable under the dispatcher's row.
+   - 3c. More decisions the dispatcher may return: answer from what it was given, ask which task,
      snooze, file under a project.
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
@@ -58,7 +62,7 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag. Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
-   The secretary's jobs in flight are not shown yet.
+   The briefer's jobs in flight are not shown yet.
 5. `feat(agents): a task keeps its persona`. Adds `Task.persona`: the saved agent a task was filed
    for, kept when a model pick rewrites its `@agent`, so it stays on that agent's row and keeps its
    instructions. Personas come first in the agent picker (#977). Then `feat(agents): a saved agent

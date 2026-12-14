@@ -107,11 +107,14 @@ impl Workspace {
             text: format!("runs in {}", ottospace_core::transcript::clean(folder)),
         });
         let lines = self.box_says();
-        // Where, who, and a project once some task has one: each what ↵ uses, as the native pickers.
-        let picks = m.compose_choices().map_or_else(Vec::new, |c| {
+        // Where, who, when (`later`), and a project once some task has one: each what ↵ uses, as the
+        // native pickers.
+        let choices = m.compose_choices();
+        let when = choices.as_ref().and_then(|c| c.when.clone());
+        let picks = choices.map_or_else(Vec::new, |c| {
             let project = m.compose_offers_project().then(|| c.project.unwrap_or_else(|| "no project".into()));
             let place = Some(c.place.unwrap_or_else(|| "no repository".into()));
-            [('>', place), ('@', Some(c.agent)), ('#', project)]
+            [('>', place), ('@', Some(c.agent)), ('~', c.when), ('#', project)]
                 .into_iter()
                 .filter_map(|(mark, label)| Some(BoxPick { mark, label: label? }))
                 .collect()
@@ -122,7 +125,7 @@ impl Workspace {
             hint: m.compose_status().unwrap_or_default(),
             images: m.compose_images().iter().map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
-            start: Some("Start ↵".into()),
+            start: Some(crate::new_task::start_label(when.as_deref()).into()),
             task: Some(TaskBox {
                 idle: false,
                 lines: lines.into_iter().collect(),

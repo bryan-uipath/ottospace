@@ -1,0 +1,12 @@
+# A task filed for later, not started: its conversation shows its message, a Paused line and a
+# composer whose Start sends what is written after it (`unstarted`); text written there (`written`).
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"look at how a new task shows in Later"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":500}
+{"shot":"unstarted"}
+{"click":"talk"}
+{"keys_typed":"use the staging data"}
+{"settle":300}
+{"shot":"written"}

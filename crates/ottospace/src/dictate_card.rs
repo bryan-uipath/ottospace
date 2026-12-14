@@ -1,7 +1,7 @@
 //! Dictation's command card (`ottospace_core::dictation::Card`): words kept at a shell prompt go
 //! to the translator, once the user said they may, and come back as one command to insert with ↵
 //! (a red one on a second ↵) or drop with Esc. Never run: inserted at the prompt, as typed. The
-//! translator is the assistant's `claude -p`, under the user's permission rules
+//! translator is the dispatcher's `claude -p`, under the user's permission rules
 //! (`ottospace_agents::translate`); in a test run, the stand-in `OTTOSPACE_TRANSLATE` names, or none.
 
 use std::io::{Read, Write};
@@ -82,12 +82,12 @@ fn translate(
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
-    let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the assistant's model is no model")?;
+    let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the dispatcher's model is no model")?;
     // The pane's folder goes as a fact in the input.
     one_shot_answer(argv, &input, "ottospace-translate")
 }
 
-/// `argv` (a `claude -p`: the secretary's with no tools, the assistant's under the user's rules),
+/// `argv` (a `claude -p`: the briefer's with no tools, the dispatcher's under the user's rules),
 /// told `input`: its raw answer. Waits: off the main thread. Also the summarizer's (`task_names`).
 pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
@@ -161,7 +161,7 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
-        let (by, mode) = (self.model.assistant(true), self.model.assistant_mode().flag());
+        let (by, mode) = (self.model.dispatcher(true), self.model.dispatcher_mode().flag());
         cx.spawn_in(window, async move |this, cx| {
             let answer =
                 cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by, mode) }).await;
@@ -228,7 +228,7 @@ impl Workspace {
                     "Your words, this folder's path and your shell go to Claude Code ({}), under your own \
                      Claude Code settings: what they allow it may run, what they would ask about is \
                      refused. Its command runs only when you press ↵ at the prompt.",
-                    self.model.assistant(true).map_or_else(|why| why, |by| by.model)
+                    self.model.dispatcher(true).map_or_else(|why| why, |by| by.model)
                 )))
                 .child(keys("↵ yes · esc type as said")),
             Stage::Translating => div().flex().flex_col().gap_1().child(heard).child(keys("Translating… · esc")),

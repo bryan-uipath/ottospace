@@ -1,0 +1,13 @@
+# A brief's bare `#120` (pull request) and `#121` (issue), no URL read: links in the task's GitHub
+# repository (`made-up/app`); `APP-4`, a ticket, stays dashed text. The web bundle (`--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"hi, can you help me fix the made-up login redirect so it keeps the return path >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.brief.open","is":true}
+{"settle":1500}
+{"shot":"links"}
