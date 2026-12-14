@@ -7752,7 +7752,7 @@ impl Model {
             // Only the user links a tab to a task: a client's task gets none.
             Action::TaskAdd { title, priority, state, tab: _, assign } => {
                 let id = self.file(title, priority, state);
-                self.tasks.assign(id, assign);
+                self.assign(id, assign);
             }
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
@@ -8375,7 +8375,7 @@ impl Model {
                     // The listed checkout, not where in it the session started: a task opens a
                     // terminal in its repository, and its tag names it.
                     self.tasks.tag(task, None, Some(session.repo));
-                    self.tasks.assign(task, Assign { agent: Some(runner.clone()), ..Assign::default() });
+                    self.assign(task, Assign { agent: Some(runner.clone()), ..Assign::default() });
                     self.tasks
                         .link(task, sessions::Link { runner: runner.clone(), id: id.clone(), state: Some(state) });
                     self.tasks.started(task, session.started);
@@ -10255,7 +10255,8 @@ impl Model {
     /// The instructions of task `id`'s saved agent, given again when its session goes on.
     pub fn task_instructions(&self, id: TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
-        let agent = task.agent.as_deref();
+        // Its persona's, after a model pick rewrote its `@agent`.
+        let agent = task.persona.as_deref().or(task.agent.as_deref());
         let saved = agent.and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
         joined(self.routine_authoring(task), saved.map(str::to_string))
     }
@@ -11329,7 +11330,7 @@ impl Model {
             }
         }
         let Draft { agent, paths, resolved, skills, refs, .. } = draft;
-        self.tasks.assign(id, Assign { agent, paths, resolved, skills });
+        self.assign(id, Assign { agent, paths, resolved, skills });
         let pointed = refs.iter().filter_map(|name| self.pointed(name, known.is_none())).collect();
         self.tasks.point(id, pointed);
         if made_up {
@@ -11490,7 +11491,7 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
         self.routines.filed.push(id);
         id
     }

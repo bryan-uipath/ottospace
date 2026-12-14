@@ -402,6 +402,10 @@ pub struct Task {
     /// Who works it, from an `@name`. Stored and shown; nothing acts on it yet.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The saved agent it was filed for (`@bob`): its row in Agents and its instructions, kept when
+    /// a model pick rewrites `agent`. `None`: the worker's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -891,6 +895,7 @@ impl Tasks {
             folder: None,
             worktree: None,
             agent,
+            persona: None,
             paths,
             resolved,
             skills,
@@ -1046,6 +1051,13 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// The saved agent it was filed for: `None`, the worker's.
+    pub fn set_persona(&mut self, id: TaskId, persona: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.persona = persona;
         }
     }
 
@@ -1441,6 +1453,7 @@ mod tests {
             folder: None,
             worktree: None,
             agent: None,
+            persona: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),

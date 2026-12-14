@@ -100,6 +100,9 @@ impl Model {
                 // Only a name that reads back as the tag (no space in it).
                 names.retain(|name| compose::taggable('@', name));
                 let default = self.default_agent();
+                // Personas first: the default, then the saved agents, then each runner and its models.
+                let saved = |name: &String| self.is_saved(name);
+                names.sort_by_key(|name| (!name.eq_ignore_ascii_case(default), !saved(name)));
                 let detail = |name: &str| match name.eq_ignore_ascii_case(default) {
                     true => "default".into(),
                     false => self.agent_kind(name),
