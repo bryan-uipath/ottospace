@@ -5547,6 +5547,9 @@ pub struct Model {
     /// the quit), and the first `now` after it (`settle_links`).
     #[serde(skip)]
     left: (Vec<(String, String, Option<u64>)>, Option<u64>),
+    /// The first tick's `now`: no done task clears in the minute after it (`clear_done`).
+    #[serde(skip)]
+    first_tick: Option<u64>,
     /// Tasks whose agent ran at the last save (`Drawer::running`): gone on with at the first tick.
     #[serde(skip)]
     pub(crate) resume_left: Vec<crate::tasks::TaskId>,
@@ -5909,6 +5912,7 @@ impl Default for Model {
             read_sessions: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
+            first_tick: None,
             resume_left: Vec::new(),
             resume_reads: Vec::new(),
             talk_titles: Vec::new(),
@@ -7792,6 +7796,7 @@ impl Model {
                 self.left.1.get_or_insert(now);
                 self.resume_agents(effects);
                 self.tasks.tick(now);
+                self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
                 self.retry_moves(effects);
@@ -11763,6 +11768,29 @@ impl Model {
         change(&mut self.tasks);
         if before.is_some() && self.tasks.get(id) != before.as_ref() {
             self.undo_offer = Some(Notice { moved, until: self.now.saturating_add(NOTICE_MS) });
+        }
+    }
+
+    /// A done row `DONE_KEPT_MS` old clears by itself, as its Clear would: hundreds of done rows
+    /// are no list. Not one in front of the user: its space open (a joined one's too), in the
+    /// drawer, selected, or its agent running. Not in the first minute: the layout's tabs come
+    /// back then. The undo stays the user's last move's.
+    fn clear_done(&mut self, now: u64) {
+        let first = *self.first_tick.get_or_insert(now);
+        if now.saturating_sub(first) < tasks::CLEAR_AFTER_START_MS {
+            return;
+        }
+        let old = |task: &Task| task.finished_at.is_some_and(|at| now.saturating_sub(at) >= tasks::DONE_KEPT_MS);
+        let talk = self.talk.as_ref().and_then(|talk| talk.task.task());
+        let clear: Vec<TaskId> = (self.tasks.list.iter())
+            .filter(|task| old(task) && self.done_row(task.id))
+            .map(|task| task.id)
+            .filter(|id| Some(*id) != talk && Some(*id) != self.selected_task())
+            .filter(|id| !self.agent_runs(&Subject::Task(*id)))
+            .filter(|id| !self.tabs.iter().any(|tab| tab.space == self.task_space(*id)))
+            .collect();
+        for task in self.tasks.list.iter_mut().filter(|task| clear.contains(&task.id)) {
+            task.dismissed = true;
         }
     }
 
@@ -22818,6 +22846,44 @@ mod tests {
         assert_eq!((listed(&m), m.undo_offer.map(|n| n.moved)), (vec![1], Some(Moved::Cleared)));
         m.update(Action::TaskUndo);
         assert_eq!(listed(&m), [1, 2]);
+    }
+
+    #[test]
+    fn a_task_done_a_week_ago_clears_by_itself_unless_it_is_in_front() {
+        let mut m = Model::default();
+        let titles = ["old", "recent", "open", "running", "snoozed", "selected", "older"];
+        for title in titles {
+            let state = if title == "running" { State::Running } else { State::Done };
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state, tab: None, assign: Assign::default() });
+        }
+        let day = crate::sessions::DAY_MS;
+        let now = 30 * day;
+        for task in &mut m.tasks.list {
+            task.finished_at = Some(if task.title == "recent" { now - 6 * day } else { now - 8 * day });
+        }
+        m.tasks.list[4].snoozed_until = Some(now + day);
+        m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
+        // The first tick: none clears in the minute after it, a restored layout's tabs not back yet.
+        m.update(Action::Tick { now: now - tasks::CLEAR_AFTER_START_MS }.sent_by(Origin::System));
+        m.update(Action::Tick { now: now - 1 }.sent_by(Origin::System));
+        assert!(m.tasks.list.iter().all(|task| !task.dismissed));
+        // The user's last move, a dismiss: still theirs to take back after the clear.
+        m.tasks.dismiss(4);
+        // Selected in list mode: `x` would take another row if it went from under the cursor.
+        m.update(Action::ToggleGroup { heading: Heading::Done });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let at = m.list_rows().iter().position(|row| *row == ListRow::Task(6));
+        m.list = at;
+        assert_eq!(m.selected_task(), Some(6));
+        m.update(Action::Tick { now }.sent_by(Origin::System));
+        let dismissed: Vec<(&str, bool)> =
+            m.tasks.list.iter().map(|task| (task.title.as_str(), task.dismissed)).collect();
+        // Only the week-old row: not one done 6 days ago, nor one whose space is open, nor one
+        // not done, nor one snoozed (it is no done row), nor the selected one.
+        let want = [true, false, false, true, false, false, true];
+        assert_eq!(dismissed, titles.iter().copied().zip(want).collect::<Vec<_>>());
+        m.tasks.undo();
+        assert!(!m.tasks.list[3].dismissed, "the undo stays the user's");
     }
 
     #[test]
