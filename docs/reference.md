@@ -1861,7 +1861,8 @@ stop: a client's click does none of them.
 **Verdicts.** A run's agent gets ottobot's `$OTTO_VERDICT`, `$OTTO_REPORT` and `$OTTO_REPORT_MD`,
 files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts). Its
 instructions give it a dark stylesheet for an HTML report, apollo-ui's future-dark colours as
-ottospace's own (`routines::REPORT_CSS`); a page with no background of its own is drawn on white. When its turn
+ottospace's own (`routines::REPORT_CSS`). A report in it is drawn clear, as the conversation is (the
+city behind its tab shows through at `opacity`); a page with no background of its own is drawn on white. When its turn
 ends (in the terminal view: when its agent exits), ottospace reads the verdict once (64 KB at most,
 never through a link) and removes the file, so a later turn says its own: `normal` makes the run
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,

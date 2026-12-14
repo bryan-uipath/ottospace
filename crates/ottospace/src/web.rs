@@ -2409,16 +2409,22 @@ mod cef_pages {
     /// (not through a symlink), and served from memory (`Served`).
     fn open_local(path: &std::path::Path) -> Option<Page> {
         let context = local_context()?;
-        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
+        let mut bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
+        // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
+        let mark = ottospace_core::routines::REPORT_MARK.as_bytes();
+        let clear = bytes.windows(mark.len()).any(|w| w == mark);
+        if clear {
+            bytes.extend_from_slice(b"<style>html,body{background:transparent!important}</style>");
+        }
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
-        open_in(&url, Some(context), None, Opened::Local(url.clone()))
+        open_in(&url, Some(context), None, Opened::Local(url.clone(), clear))
     }
 
     /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
     fn open_ours(url: &str, chat: bool) -> Option<Page> {
         let context = local_context()?;
-        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
+        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string(), false) };
         open_in(url, Some(context), None, opened)
     }
 
@@ -2445,8 +2451,8 @@ mod cef_pages {
     enum Opened {
         /// A web page; `true`: a DevTools pane's, whose links open nothing.
         Web(bool),
-        /// A page of ours, loading its URL alone.
-        Local(String),
+        /// A page of ours, loading its URL alone; `true`: drawn clear (`REPORT_MARK`).
+        Local(String, bool),
         /// The conversation's page: a page of ours that speaks to the app.
         Chat(String),
     }
@@ -2466,10 +2472,10 @@ mod cef_pages {
         if QUIT.get().is_some() {
             return None;
         }
-        let (tools, local, chat) = match opened {
-            Opened::Web(tools) => (tools, None, false),
-            Opened::Local(url) => (false, Some(url), false),
-            Opened::Chat(url) => (false, Some(url), true),
+        let (tools, local, chat, clear) = match opened {
+            Opened::Web(tools) => (tools, None, false, false),
+            Opened::Local(url, clear) => (false, Some(url), false, clear),
+            Opened::Chat(url) => (false, Some(url), true, true),
         };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
@@ -2503,8 +2509,8 @@ mod cef_pages {
             ..Default::default()
         };
         // Off-screen, an unset colour is a transparent canvas: a page with no background of its own
-        // (a report's `color:#222` alone) drew on the pane's dark. White, as a browser's; the chat's stays clear.
-        let background_color = if chat { 0 } else { 0xFFFF_FFFF };
+        // (a report's `color:#222` alone) drew on the pane's dark. White, as a browser's; the chat's and a marked report's stay clear.
+        let background_color = if clear { 0 } else { 0xFFFF_FFFF };
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(

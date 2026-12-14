@@ -1,7 +1,9 @@
 # A routine's HTML report written in its instructions' stylesheet (`routines::REPORT_CSS`, future-dark), in a
-# page pane (the web bundle, `routines` flag): drawn as the UI is.
+# page pane (the web bundle, `routines` flag): drawn clear as the conversation, over its tab's city (`opacity` 0.85).
 {"env":{"OTTOSPACE_FEATURES":"routines","OTTOSPACE_E2E_WEB":"1","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT":"{ROOT}/fixtures/report.html"}}
-{"cmd":"split","kind":"empty"}
+{"tree":"home/routines","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/home/routines"}
+{"until":"repos_bar.0"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}
 {"settle":300}

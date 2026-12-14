@@ -701,9 +701,12 @@ impl<'a> Entry<'a> {
     }
 }
 
+/// What marks a page in `REPORT_CSS`: ottospace draws it clear, over its pane's ground.
+pub const REPORT_MARK: &str = "--ottospace:report";
+
 /// A routine report's stylesheet: apollo-ui's future-dark tokens, as ottospace's own UI (`theme`).
 /// A run is asked to put it first in its HTML report and to colour by its variables and classes.
-pub(crate) const REPORT_CSS: &str = ":root{color-scheme:dark;--bg:#09090b;--raised:#18181b;--line:#27272a;\
+pub(crate) const REPORT_CSS: &str = ":root{--ottospace:report;color-scheme:dark;--bg:#09090b;--raised:#ffffff0f;--line:#27272a;\
 --fg:#fafafa;--muted:#9f9fa9;--link:#00d3f2;--ok:#00d492;--warn:#ffb900;--err:#ff8484;--info:#00d3f2;\
 --ok-bg:#002c22;--warn-bg:#461901;--err-bg:#460809;--info-bg:#053345}\
 body{background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,system-ui,sans-serif;max-width:900px;\
@@ -856,6 +859,7 @@ mod tests {
         let told = cron("ci", None).instructions("the user");
         // The stylesheet whole, its dark canvas first: a report that keeps it is never light.
         assert!(told.contains(REPORT_CSS) && REPORT_CSS.contains("--bg:#09090b"), "{told}");
+        assert!(REPORT_CSS.contains(REPORT_MARK), "a report in it is drawn clear");
         assert!(told.ends_with("Made up."), "the routine's body still comes last");
     }
 
