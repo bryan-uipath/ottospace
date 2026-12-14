@@ -4050,7 +4050,6 @@ case "$in" in
   *'<words>tell it to rebase</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main\"}" ;;
   *'<words>summarize this</words>'*) echo '{"do":"reply","task":null,"text":"It said: On it."}' ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
-  *'<words>what is on main</words>'*) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}'; echo '{"type":"result","is_error":false,"result":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Three commits.\\"}"}' ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4141,21 +4140,62 @@ esac
     assert_eq!(tasks().len(), 1);
     assert_eq!(view(&otto), before);
 
-    // A tool ran: the job is a done task of the Dispatcher group, its words its title.
-    let (status, ran) = device.post("say", &json!({"text": "what is on main"})).unwrap();
-    assert_eq!((status, &ran["show"]["text"]), (200, &json!("Three commits.")), "{ran}");
-    let state = otto.call(json!({"cmd": "state"}));
-    let jobs = state["tasks_bar"]["sections"].as_array().unwrap().iter().find(|s| s["heading"] == "dispatcher");
-    let jobs = jobs.unwrap_or_else(|| panic!("no Dispatcher group: {}", state["tasks_bar"]));
-    assert_eq!(jobs["count"], 1, "{jobs}");
-    let kept = std::fs::read_dir(root.join("home/dispatcher")).unwrap().count();
-    assert_eq!(kept, 1, "its folder kept, to reopen its session from");
-
     // The router was told the words and note as the user's, fenced, apart from what others wrote.
     let told = std::fs::read_to_string(&given).unwrap();
     assert!(told.contains("What the user said") && told.contains("<note>the red one</note>"), "{told}");
     assert!(told.contains("Context, written by agents and other people"), "{told}");
     assert!(told.contains(&format!("looking at: task {task}")), "{told}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A device as strong as the user: its say's router has tools. One that ran a tool is kept as a done
+/// task of the Dispatcher group, its words its title, its folder kept; one that ran none, nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_dispatcher_job_that_ran_a_tool_is_a_done_task_of_its_own_group() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("dispatcher-jobs", &[], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port, "control": true}));
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    // The router's stand-in streams as Claude Code does: a tool call, then its answer; or the answer alone.
+    let router = root.join("router");
+    let script = r#"#!/bin/sh
+in=$(cat)
+reply='{"type":"result","is_error":false,"result":"{\"do\":\"reply\",\"task\":null,\"text\":\"Three commits.\"}"}'
+case "$in" in
+  *'<words>what is on main</words>'*) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}' ;;
+esac
+echo "$reply"
+"#;
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let otto = launch_env("dispatcher-jobs", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+    let jobs = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        let sections = state["tasks_bar"]["sections"].as_array().cloned().unwrap_or_default();
+        sections.into_iter().find(|s| s["heading"] == "dispatcher").map(|s| s["count"].clone())
+    };
+    let kept = || std::fs::read_dir(root.join("home/dispatcher")).map_or(0, |dir| dir.count());
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+
+    // No tool: answered, nothing kept.
+    let (status, said) = device.post("say", &json!({"text": "hello there"})).unwrap();
+    assert_eq!((status, &said["show"]["text"]), (200, &json!("Three commits.")), "{said}");
+    assert_eq!((jobs(&otto), kept()), (None, 0));
+    // A tool ran: a done task of its own group, its folder kept to reopen its session from.
+    let (status, ran) = device.post("say", &json!({"text": "what is on main"})).unwrap();
+    assert_eq!((status, &ran["show"]["text"]), (200, &json!("Three commits.")), "{ran}");
+    assert_eq!((jobs(&otto), kept()), (Some(json!(1)), 1));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
