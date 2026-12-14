@@ -11,21 +11,18 @@ fn main() {
     let into = level.clone();
     let fed: Arc<Mutex<Option<Arc<ottospace_mac::speech::Recogniser>>>> = Arc::default();
     let feed = fed.clone();
-    let mic = ottospace_mac::mic::Mic::open(
-        move |samples, _| {
-            if let Some(recogniser) = feed.lock().unwrap().as_ref() {
-                recogniser.feed(samples);
-            }
-            let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt();
-            let mut level = into.lock().unwrap();
-            *level = (level.0.max(rms), level.1 + 1);
-        },
-        || println!("the input changed"),
-    )
+    let mic = ottospace_mac::mic::Mic::open(move |samples, _| {
+        if let Some(recogniser) = feed.lock().unwrap().as_ref() {
+            recogniser.feed(samples);
+        }
+        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt();
+        let mut level = into.lock().unwrap();
+        *level = (level.0.max(rms), level.1 + 1);
+    }, || println!("the input changed"))
     .expect("the microphone");
     println!("rate {}", mic.rate);
-    let recogniser =
-        ottospace_mac::speech::Recogniser::new(None, mic.rate, |heard| println!("{heard:?}")).expect("the recogniser");
+    let recogniser = ottospace_mac::speech::Recogniser::new(None, mic.rate, |heard| println!("{heard:?}"))
+        .expect("the recogniser");
     *fed.lock().unwrap() = Some(Arc::new(recogniser));
     for _ in 0..secs * 2 {
         std::thread::sleep(std::time::Duration::from_millis(500));

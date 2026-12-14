@@ -46,9 +46,7 @@ pub(crate) fn included(offered: &[(i32, &str)], parent: impl Fn(i32) -> Option<i
     let bundle = offered.iter().find(|(pid, _)| *pid == chosen).map_or("", |(_, bundle)| bundle);
     let mut helpers: Vec<i32> = offered
         .iter()
-        .filter(|(pid, helper)| {
-            *pid != chosen && same_maker(helper, bundle) && lineage(*pid, parent).any(|p| p == chosen)
-        })
+        .filter(|(pid, helper)| *pid != chosen && same_maker(helper, bundle) && lineage(*pid, parent).any(|p| p == chosen))
         .map(|(pid, _)| *pid)
         .collect();
     // SCK's list has no order: the same helpers are the same filter.
@@ -89,13 +87,8 @@ fn included_of(apps: &[SCRunningApplication], pid: i32) -> Vec<i32> {
 
 /// The filter that hears `pids` of `apps`.
 fn filter_of(display: &SCDisplay, apps: &[SCRunningApplication], pids: &[i32]) -> Result<SCContentFilter, String> {
-    let heard: Vec<&SCRunningApplication> =
-        pids.iter().filter_map(|p| apps.iter().find(|app| app.process_id() == *p)).collect();
-    SCContentFilter::create()
-        .with_display(display)
-        .with_including_applications(&heard, &[])
-        .build()
-        .map_err(|e| format!("{e}"))
+    let heard: Vec<&SCRunningApplication> = pids.iter().filter_map(|p| apps.iter().find(|app| app.process_id() == *p)).collect();
+    SCContentFilter::create().with_display(display).with_including_applications(&heard, &[]).build().map_err(|e| format!("{e}"))
 }
 
 impl AppAudio {
@@ -125,8 +118,8 @@ impl AppAudio {
             .with_excludes_current_process_audio(true)
             .with_sample_rate(RATE)
             .with_channel_count(1);
-        let mut stream =
-            SCStream::new_with_delegate(&filter, &config, Delegate(Arc::new(stopped))).map_err(|e| format!("{e}"))?;
+        let mut stream = SCStream::new_with_delegate(&filter, &config, Delegate(Arc::new(stopped)))
+            .map_err(|e| format!("{e}"))?;
         let samples: Samples = Arc::new(samples);
         let heard = move |sample: CMSampleBuffer, kind: SCStreamOutputType| {
             if kind != SCStreamOutputType::Audio {
@@ -144,9 +137,7 @@ impl AppAudio {
         };
         stream.add_output_handler(heard, SCStreamOutputType::Audio).map_err(|e| format!("{e}"))?;
         // The frames: taken and dropped, or SCK logs each one it has nowhere to put.
-        stream
-            .add_output_handler(|_: CMSampleBuffer, _: SCStreamOutputType| {}, SCStreamOutputType::Screen)
-            .map_err(|e| format!("{e}"))?;
+        stream.add_output_handler(|_: CMSampleBuffer, _: SCStreamOutputType| {}, SCStreamOutputType::Screen).map_err(|e| format!("{e}"))?;
         stream.start_capture().map_err(|e| format!("{e}"))?;
         let (count, stopped) = (AtomicUsize::new(pids.len()), AtomicBool::new(false));
         let playing = !played.is_empty();
@@ -238,7 +229,12 @@ fn titled_of(window: &SCWindow, pid: i32) -> bool {
 /// ScreenCaptureKit could not be asked. Waits on the system: off the main thread.
 pub fn window_ids(pid: i32) -> Option<Vec<u32>> {
     let content = SCShareableContent::get().ok()?;
-    let ids = content.windows().iter().filter(|w| titled_of(w, pid)).map(|w| w.window_id()).collect();
+    let ids = content
+        .windows()
+        .iter()
+        .filter(|w| titled_of(w, pid))
+        .map(|w| w.window_id())
+        .collect();
     Some(ids)
 }
 
@@ -270,13 +266,7 @@ pub fn play_as_app(path: &str) -> bool {
     let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(10., 10.));
     let style = NSWindowStyleMask::Borderless;
     let _window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            main.alloc(),
-            frame,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        )
+        NSWindow::initWithContentRect_styleMask_backing_defer(main.alloc(), frame, style, NSBackingStoreType::Buffered, false)
     };
     let sound = NSSound::initWithContentsOfFile_byReference(NSSound::alloc(), &NSString::from_str(path), false);
     let Some(sound) = sound.filter(|sound| sound.play()) else { return false };

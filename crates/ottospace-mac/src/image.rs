@@ -5,8 +5,9 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSGraphicsContext, NSImage, NSLineCapStyle, NSLineJoinStyle, NSStringDrawing,
+    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSFont,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSGraphicsContext, NSImage, NSLineCapStyle, NSLineJoinStyle,
+    NSStringDrawing,
 };
 use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use ottospace_core::capture::Shape;
@@ -119,10 +120,7 @@ pub fn annotate(png: &[u8], marks: &[Shape], rgb: u32, scale: f64) -> Option<Vec
                     let radius = 4.0 * scale;
                     NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius).fill();
                     unsafe {
-                        text.drawAtPoint_withAttributes(
-                            NSPoint::new(pill.origin.x + pad, pill.origin.y + pad / 2.0),
-                            Some(&dark),
-                        )
+                        text.drawAtPoint_withAttributes(NSPoint::new(pill.origin.x + pad, pill.origin.y + pad / 2.0), Some(&dark))
                     };
                     colour(rgb).set();
                 }
@@ -162,8 +160,7 @@ pub fn grid_png(grid: &Grid) -> Option<Vec<u8>> {
     let (cell_w, cell_h) = (grid.cell[0] * scale, grid.cell[1] * scale);
     let size = grid.font_size * scale;
     let named = |name: &str| NSFont::fontWithName_size(&NSString::from_str(name), size);
-    let plain = named(grid.font)
-        .unwrap_or_else(|| NSFont::userFixedPitchFontOfSize(size).unwrap_or_else(|| NSFont::systemFontOfSize(size)));
+    let plain = named(grid.font).unwrap_or_else(|| NSFont::userFixedPitchFontOfSize(size).unwrap_or_else(|| NSFont::systemFontOfSize(size)));
     let bold = named(&format!("{}-Bold", grid.font)).unwrap_or_else(|| plain.clone());
     draw_into(&bitmap, || {
         colour(grid.background).set();
@@ -199,8 +196,7 @@ mod tests {
 
     /// The RGBA pixels of a PNG, by way of AppKit's own decoder.
     fn pixels(png: &[u8]) -> (usize, usize, Vec<u8>) {
-        let bitmap =
-            NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(png)).expect("a PNG");
+        let bitmap = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(png)).expect("a PNG");
         let (w, h) = (bitmap.pixelsWide() as usize, bitmap.pixelsHigh() as usize);
         let (stride, data) = (bitmap.bytesPerRow() as usize, bitmap.bitmapData());
         let mut out = Vec::new();
@@ -259,20 +255,8 @@ mod tests {
     #[test]
     fn a_terminals_rows_are_drawn_in_their_cells_and_colours() {
         let run = |text: &str, fg, bg| Run { text: text.into(), fg, bg, bold: false };
-        let rows = vec![
-            vec![run("  ", 0xffffff, None), run("##", 0x00ff00, Some(0x0000ff))],
-            vec![],
-            vec![run("@@@@", 0xffffff, None)],
-        ];
-        let grid = Grid {
-            rows: &rows,
-            size: [80.0, 60.0],
-            cell: [10.0, 20.0],
-            font: "Menlo",
-            font_size: 13.0,
-            background: 0x101010,
-            scale: 2.0,
-        };
+        let rows = vec![vec![run("  ", 0xffffff, None), run("##", 0x00ff00, Some(0x0000ff))], vec![], vec![run("@@@@", 0xffffff, None)]];
+        let grid = Grid { rows: &rows, size: [80.0, 60.0], cell: [10.0, 20.0], font: "Menlo", font_size: 13.0, background: 0x101010, scale: 2.0 };
         let png = grid_png(&grid).expect("a picture");
         assert_eq!(png_size(&png), Some((160, 120)), "two pixels a point");
         // The first row's two blank cells are background; the next two have their own.

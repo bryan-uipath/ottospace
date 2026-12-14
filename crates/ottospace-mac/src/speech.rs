@@ -85,12 +85,7 @@ pub fn install(locale: Option<&str>, done: impl FnOnce(Result<(), String>) + Sen
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     /// A line, volatile until `is_final`; times in ms of the audio fed.
-    Line {
-        text: String,
-        start_ms: u64,
-        end_ms: u64,
-        is_final: bool,
-    },
+    Line { text: String, start_ms: u64, end_ms: u64, is_final: bool },
     Failed(String),
     /// No more: after `Recogniser` is dropped, the last lines made final.
     Finished,
