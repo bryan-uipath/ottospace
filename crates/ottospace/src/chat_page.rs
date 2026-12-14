@@ -731,7 +731,7 @@ impl Workspace {
         let checkout = self.chat_checkout(subject).filter(|_| !said);
         let pr = checkout
             .as_deref()
-            .and_then(|path| self.model.checkout_pr(path))
+            .and_then(|path| self.model.header_pr(path))
             .map(|pr| format!("#{}", pr.summary().number));
         let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
         Some(chat_page::Place { repo, path: place.path, pr, branch, full: place.full })

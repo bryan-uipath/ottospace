@@ -229,7 +229,15 @@ impl Pr {
         };
         Card {
             title: format!("#{} {}", self.number, shown(self.title.as_deref().unwrap_or(""), 120)),
-            state: format!("{} → {base}", if self.is_draft { "Draft" } else { "Open" }),
+            state: format!(
+                "{} → {base}",
+                match self.state.as_deref() {
+                    Some("MERGED") => "Merged",
+                    Some("CLOSED") => "Closed",
+                    _ if self.is_draft => "Draft",
+                    _ => "Open",
+                }
+            ),
             checks,
             review: review.into(),
             merge: merge.into(),
@@ -320,6 +328,11 @@ impl Pr {
 
     pub fn merged(&self) -> bool {
         self.state.as_deref() == Some("MERGED")
+    }
+
+    /// Merged or closed: from a branch's own read (the open list's have no state).
+    pub fn ended(&self) -> bool {
+        matches!(self.state.as_deref(), Some("MERGED" | "CLOSED"))
     }
 
     /// `owner/name` of the repository its branch is in, lower case.

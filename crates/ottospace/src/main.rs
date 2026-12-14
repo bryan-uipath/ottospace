@@ -8575,12 +8575,15 @@ impl Workspace {
     /// Hover: its card; the user's click opens it. Its drawn width, for the row to leave room.
     /// `of`: its control's kind, `repo-pr` on a Repos row, `talk-pr` in the chat's header,
     /// `task-pr:<id>` on a task's row, whose badge draws the icon (`task_glyph`): there no icon.
+    /// A header's (`top-pr`, `talk-pr`) also shows a merged or closed one, muted (`header_pr`).
     fn pr_marker(&self, of: &str, path: &str, cx: &mut Context<Self>) -> Option<(Stateful<Div>, f32)> {
         use ottospace_core::prs::Look;
-        let pr = self.model.checkout_pr(path)?;
+        let header = matches!(of, "top-pr" | "talk-pr");
+        let pr = if header { self.model.header_pr(path) } else { self.model.checkout_pr(path) }?;
         let (summary, card) = (pr.summary(), pr.card());
         let number = format!("#{}", summary.number);
         let (sign, color) = match summary.look {
+            _ if pr.ended() => (None, theme::MUTED),
             Look::Ready => (Some("✓"), theme::PICK),
             Look::Pending => (Some("●"), theme::SNEAK),
             Look::Failing => (Some("●"), theme::ERROR),
@@ -8588,7 +8591,7 @@ impl Workspace {
         };
         let iconed = !of.starts_with("task-pr");
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
-        let state = if summary.draft { theme::MUTED } else { theme::PICK };
+        let state = if summary.draft || pr.ended() { theme::MUTED } else { theme::PICK };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let icon = iconed.then_some(icon);
         let path = path.to_string();
