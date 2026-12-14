@@ -26604,8 +26604,8 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     let global = otto.control("routine-group:");
     assert!(global[1] < tops[0], "{global:?} {tops:?}");
     // The arm leads its row (its column is there on rows with none: names line up).
-    let (arm, row) = (otto.control("routine-arm:1"), rect(&rows[1]["row"]));
-    assert!(arm[0] - row[0] < 16.0, "the arm leads: {arm:?} {row:?}");
+    let arm = otto.control("routine-arm:1");
+    assert!(arm[0] - global[0] < 24.0, "the arm leads, under the heading's chevron: {arm:?} {global:?}");
     assert_eq!(arm[0], otto.control("routine-arm:2")[0], "arms aligned");
     let click = |o: &Otto| {
         let p = at(o.control("routine-group:"), 0.5, 0.5);
