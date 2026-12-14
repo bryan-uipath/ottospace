@@ -1043,6 +1043,8 @@ pub struct Place {
     pub repo: Option<String>,
     pub path: Option<String>,
     pub pr: Option<String>,
+    /// Its pull request merged or closed: drawn muted.
+    pub pr_ended: bool,
     pub branch: Option<String>,
     pub full: String,
 }

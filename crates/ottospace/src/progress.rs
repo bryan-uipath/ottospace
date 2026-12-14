@@ -153,10 +153,10 @@ pub struct PrCard(pub ottospace_core::prs::Card, pub u32);
 impl Render for PrCard {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let card = &self.0;
-        frame(card.title.clone(), self.1, card.state.clone())
-            .child(fact("Checks", card.checks.clone()))
-            .child(fact("Review", card.review.clone()))
-            .child(fact("Merge", card.merge.clone()))
+        // A merged or closed one's facts are empty (not read): left out.
+        let facts = [("Checks", &card.checks), ("Review", &card.review), ("Merge", &card.merge)];
+        let facts = facts.into_iter().filter(|(_, v)| !v.is_empty()).map(|(name, v)| fact(name, v.clone()));
+        frame(card.title.clone(), self.1, card.state.clone()).children(facts)
     }
 }
 

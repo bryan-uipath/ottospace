@@ -227,20 +227,20 @@ impl Pr {
             Merge::Blocked => "blocked",
             Merge::Unknown => "not known yet",
         };
+        let state = match () {
+            _ if self.merged() => "Merged",
+            _ if self.ended() => "Closed",
+            _ if self.is_draft => "Draft",
+            _ => "Open",
+        };
+        // An ended one's checks, review and merge are not read: none said.
+        let read = |fact: String| if self.ended() { String::new() } else { fact };
         Card {
             title: format!("#{} {}", self.number, shown(self.title.as_deref().unwrap_or(""), 120)),
-            state: format!(
-                "{} → {base}",
-                match self.state.as_deref() {
-                    Some("MERGED") => "Merged",
-                    Some("CLOSED") => "Closed",
-                    _ if self.is_draft => "Draft",
-                    _ => "Open",
-                }
-            ),
-            checks,
-            review: review.into(),
-            merge: merge.into(),
+            state: format!("{state} → {base}"),
+            checks: read(checks),
+            review: read(review.into()),
+            merge: read(merge.into()),
         }
     }
 

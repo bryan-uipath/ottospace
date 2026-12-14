@@ -828,7 +828,7 @@
     if (p.repo) { where.appendChild(el("i", null, p.repo)); if (p.path) where.appendChild(document.createTextNode(" › ")); }
     if (p.path) where.appendChild(document.createTextNode(p.path));
     if (p.branch) where.appendChild(document.createTextNode(" · " + p.branch));
-    if (p.pr) { line.appendChild(document.createTextNode(" · ")); const pr = headCtl(el("span", "pr", p.pr), "talk-pr"); pr.title = "Open the pull request"; line.appendChild(pr); }
+    if (p.pr) { line.appendChild(document.createTextNode(" · ")); const pr = headCtl(el("span", p.pr_ended ? "pr ended" : "pr", p.pr), "talk-pr"); pr.title = "Open the pull request"; line.appendChild(pr); }
     return line;
   }
 

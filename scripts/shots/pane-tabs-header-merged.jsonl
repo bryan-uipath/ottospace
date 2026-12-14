@@ -1,6 +1,9 @@
 # The repos-prs fixture, its gh-merged. Tabs in panes, the top row as the workspace's header: its worktree's pull request, #128, merged:
-# gone from the open list, still shown (muted) from its branch's own read; a click opens it.
+# gone from the open list, still shown (muted) from its branch's own read, at its commit (a made-up ref,
+# and a commondir so git reads it).
 {"env":{"OTTOSPACE_GH":"{ROOT}/gh-merged","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"write":"repos/canvas-app/.git/refs/heads/feature/rework-zoom-and-pan-for-very-large-boards","text":"1111111111111111111111111111111111111128\n"}
+{"write":"repos/canvas-app/.git/worktrees/canvas-app-3/commondir","text":"../..\n"}
 {"cmd":"task_new","line":"Rework zoom and pan >canvas-app-3"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.0.rows.1"}

@@ -13345,11 +13345,14 @@ impl Model {
         crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
     }
 
-    /// The pull request a header shows for `path`: its open one, else its branch's own, merged
-    /// or closed (#968 once merged: the open list no longer has it).
+    /// The pull request a header shows for `path`: its open one, else its branch's own merged or
+    /// closed one at the checkout's commit (#968 once merged; never an old one of a reused name).
     pub fn header_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
-        let branch = || self.checkout_branch(path);
-        self.checkout_pr(path).or_else(|| crate::prs::pick(branch()?.prs.as_deref()?, branch()?))
+        self.checkout_pr(path).or_else(|| {
+            let branch = self.checkout_branch(path)?;
+            let at = |pr: &&crate::prs::Pr| pr.ended() && branch.oid.is_some() && pr.head_ref_oid == branch.oid;
+            branch.prs.as_deref()?.iter().filter(|pr| crate::prs::ours(pr, branch)).find(at)
+        })
     }
 
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
@@ -23289,13 +23292,17 @@ mod tests {
             head_repository: Some(crate::prs::Named { name: "app".into() }),
             url: Some("https://github.com/o/app/pull/968".into()),
             state: Some("MERGED".into()),
+            head_ref_oid: Some("abc".into()),
             ..Default::default()
         };
+        // An older one of the same branch name, at another commit: never the header's.
+        let old = crate::prs::Pr { number: 12, head_ref_oid: Some("old".into()), ..merged.clone() };
         let branch = crate::prs::Branch {
             path: "/code/app-2".into(),
             name: "fix/zoom".into(),
             slug: Some("o/app".into()),
-            prs: Some(vec![merged]),
+            oid: Some("abc".into()),
+            prs: Some(vec![old.clone(), merged]),
             ..Default::default()
         };
         m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![branch] });
@@ -23304,6 +23311,9 @@ mod tests {
         assert_eq!(m.header_pr("/code/app-2").map(|pr| pr.number), Some(968));
         let open = Action::PrOpen { path: "/code/app-2".into() };
         assert_eq!(m.update(open), [Effect::OpenPr { url: "https://github.com/o/app/pull/968".into() }]);
+        let reused = crate::prs::Branch { oid: Some("new".into()), prs: Some(vec![old]), ..m.prs[0].2[0].clone() };
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![reused] });
+        assert_eq!(m.header_pr("/code/app-2"), None);
     }
 
     #[test]
