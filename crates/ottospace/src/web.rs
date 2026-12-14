@@ -313,7 +313,7 @@ mod cef_pages {
         posted: Vec<(String, std::time::Instant)>,
 
         scale: f32,
-        /// Chromium's newest IOSurface, wrapped, not copied.
+        /// Chromium's newest frame, copied into a buffer of ours (`Copier`).
         surface: Option<CVPixelBuffer>,
         /// When it came: an echo is timed to the first frame after the page drew it.
         painted: Option<std::time::Instant>,
@@ -675,7 +675,11 @@ mod cef_pages {
                     return;
                 }
                 // SAFETY: made above, owned here.
-                let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                let wrapped = unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) };
+                // Chromium reuses its surface once this returns: drawn later, it may hold a newer or
+                // older frame (lines jump back and forth). A copy of our own is drawn instead.
+                let Some(buffer) = COPIER.with_borrow_mut(|copier| copier.copy(&wrapped)) else { return };
+                let buffer = Some(buffer);
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
                     (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
@@ -713,7 +717,73 @@ mod cef_pages {
         }
     }
 
+    /// Copies Chromium's frames on the GPU into buffers of our own (a pool per size: the page's, a popup's).
+    #[derive(Default)]
+    struct Copier {
+        gpu: Option<(metal::Device, metal::CommandQueue, core_video::metal_texture_cache::CVMetalTextureCache)>,
+        pools: Vec<((usize, usize), core_video::pixel_buffer_pool::CVPixelBufferPool)>,
+    }
+
+    impl Copier {
+        /// `from`'s pixels in a buffer of ours, the GPU done with them; none without Metal.
+        fn copy(&mut self, from: &CVPixelBuffer) -> Option<CVPixelBuffer> {
+            use core_foundation::{boolean::CFBoolean, dictionary::CFDictionary, number::CFNumber, string::CFString};
+            use core_video::pixel_buffer::{CVPixelBufferKeys, kCVPixelFormatType_32BGRA};
+            use std::mem::ManuallyDrop;
+            if self.gpu.is_none() {
+                let device = metal::Device::system_default()?;
+                let cache =
+                    core_video::metal_texture_cache::CVMetalTextureCache::new(None, device.clone(), None).ok()?;
+                self.gpu = Some((device.clone(), device.new_command_queue(), cache));
+            }
+            let (_, queue, cache) = self.gpu.as_ref()?;
+            let size = (from.get_width(), from.get_height());
+            if !self.pools.iter().any(|(at, _)| *at == size) {
+                let key = |k: CVPixelBufferKeys| CFString::from(k);
+                let attributes = CFDictionary::from_CFType_pairs(&[
+                    (
+                        key(CVPixelBufferKeys::PixelFormatType),
+                        CFNumber::from(kCVPixelFormatType_32BGRA as i64).as_CFType(),
+                    ),
+                    (key(CVPixelBufferKeys::Width), CFNumber::from(size.0 as i64).as_CFType()),
+                    (key(CVPixelBufferKeys::Height), CFNumber::from(size.1 as i64).as_CFType()),
+                    (
+                        key(CVPixelBufferKeys::IOSurfaceProperties),
+                        CFDictionary::<CFString, CFString>::from_CFType_pairs(&[]).as_CFType(),
+                    ),
+                    (key(CVPixelBufferKeys::MetalCompatibility), CFBoolean::true_value().as_CFType()),
+                ]);
+                let pool = core_video::pixel_buffer_pool::CVPixelBufferPool::new(None, Some(&attributes)).ok()?;
+                // The newest two sizes: a resize's old one goes.
+                self.pools.truncate(1);
+                self.pools.insert(0, (size, pool));
+            }
+            let pool = &self.pools.iter().find(|(at, _)| *at == size)?.1;
+            let to = pool.create_pixel_buffer().ok()?;
+            let texture = |buffer: &CVPixelBuffer| {
+                let format = metal::MTLPixelFormat::BGRA8Unorm;
+                cache.create_texture_from_image(buffer.as_concrete_TypeRef(), None, format, size.0, size.1, 0).ok()
+            };
+            let (source, target) = (texture(from)?, texture(&to)?);
+            // `get_texture` wraps the cache's texture without retaining it: never released here.
+            let (source, target) =
+                (source.get_texture().map(ManuallyDrop::new)?, target.get_texture().map(ManuallyDrop::new)?);
+            let commands = queue.new_command_buffer();
+            let blit = commands.new_blit_command_encoder();
+            let whole = metal::MTLSize { width: size.0 as u64, height: size.1 as u64, depth: 1 };
+            let origin = metal::MTLOrigin { x: 0, y: 0, z: 0 };
+            blit.copy_from_texture(&source, 0, 0, origin, whole, &target, 0, 0, origin);
+            blit.end_encoding();
+            commands.commit();
+            // Before Chromium takes its surface back, as this callback returns.
+            commands.wait_until_completed();
+            Some(to)
+        }
+    }
+
     thread_local! {
+        /// Chromium's frames copied into buffers of our own (`on_accelerated_paint`).
+        static COPIER: RefCell<Copier> = RefCell::new(Copier::default());
         /// The window's scale, as a page last drew: a new page's first paint is at it, not a 2x
         /// one repainted at 1x (a 1x display's).
         static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(2.) };

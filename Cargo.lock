@@ -4355,6 +4355,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "metal",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "ottospace-agents",
