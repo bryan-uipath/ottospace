@@ -8435,12 +8435,6 @@ impl Workspace {
                             .children(task_title_cells(task, self.on(Feature::TaskNames)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
-                            // Its agent opened a file or page in its workspace while off screen.
-                            .children(
-                                row.opened.then(|| {
-                                    div().text_xs().text_color(rgb(theme::PRIMARY)).flex_none().child("opened")
-                                }),
-                            )
                             .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
                     .children(
@@ -8448,6 +8442,14 @@ impl Workspace {
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
                     .children(self.task_pending(id, row, cx))
+                    // Its agent opened a file or page in its workspace while another was on show.
+                    .children(row.opened.then(|| {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::PRIMARY))
+                            .h(px(18.))
+                            .child("Opened a file in its workspace")
+                    }))
                     // What its agent's last reply needs, summarized: the agent's words, drawn only.
                     .children(
                         self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
