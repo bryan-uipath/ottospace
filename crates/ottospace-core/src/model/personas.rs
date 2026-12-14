@@ -76,7 +76,7 @@ impl Model {
         let mut personas: Vec<Persona> = [worker, secretary].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
             // A saved agent's tag (`@secretary` too) is that file's row; any other task the worker's.
-            let owner = task.agent.as_deref().filter(|name| self.is_saved(name));
+            let owner = task.who().filter(|name| self.is_saved(name));
             let mine = |p: &&mut Persona| match owner {
                 Some(name) => p.kind != Kind::Worker && p.name.eq_ignore_ascii_case(name),
                 None => p.kind == Kind::Worker,
@@ -88,8 +88,24 @@ impl Model {
         personas
     }
 
+    /// Files `assign` on task `id`, and the saved agent its `@agent` names as its persona.
+    pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
+        self.tasks.assign(id, assign);
+        // The tag as kept: one too long to keep names no persona either.
+        if let Some(name) = self.tasks.get(id).and_then(|task| task.agent.clone()) {
+            self.file_persona(id, name);
+        }
+    }
+
+    /// `name` as task `id`'s persona, if it is a saved agent's.
+    pub(super) fn file_persona(&mut self, id: TaskId, name: String) {
+        if self.is_saved(&name) {
+            self.tasks.set_persona(id, Some(name));
+        }
+    }
+
     /// `name` is a saved agent's, as a tag reads it: a runner or its model never is.
-    fn is_saved(&self, name: &str) -> bool {
+    pub(super) fn is_saved(&self, name: &str) -> bool {
         agents::read(name, &self.models).runner.is_none()
             && self.saved_agents.iter().any(|saved| saved.name.eq_ignore_ascii_case(name))
     }
@@ -135,9 +151,26 @@ mod tests {
                 ("worker".into(), Kind::Saved, "codex".into(), false, vec![5]),
             ]
         );
+        // Filed for a saved agent: its persona; a runner's tag, none.
+        let persona = |m: &Model, id| m.tasks.get(id).and_then(|task| task.persona.clone());
+        assert_eq!(
+            (persona(&m, 2), persona(&m, 3), persona(&m, 4)),
+            (Some("Bob".into()), None, Some("secretary".into()))
+        );
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// The agent picker lists personas first: the default, the saved agents, then each runner.
+    #[test]
+    fn the_agent_picker_lists_the_default_then_the_saved_agents_then_the_runners() {
+        let mut m = Model::default();
+        let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.known.names.agents = vec!["bob".into()];
+        let names: Vec<String> = m.picker_rows('@').into_iter().map(|row| row.name).collect();
+        assert_eq!(names[..3], ["claude", "bob", "claude-fable-5-2"]);
     }
 
     #[test]

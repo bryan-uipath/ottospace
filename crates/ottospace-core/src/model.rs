@@ -7752,7 +7752,7 @@ impl Model {
             // Only the user links a tab to a task: a client's task gets none.
             Action::TaskAdd { title, priority, state, tab: _, assign } => {
                 let id = self.file(title, priority, state);
-                self.tasks.assign(id, assign);
+                self.assign(id, assign);
             }
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
@@ -8375,7 +8375,7 @@ impl Model {
                     // The listed checkout, not where in it the session started: a task opens a
                     // terminal in its repository, and its tag names it.
                     self.tasks.tag(task, None, Some(session.repo));
-                    self.tasks.assign(task, Assign { agent: Some(runner.clone()), ..Assign::default() });
+                    self.assign(task, Assign { agent: Some(runner.clone()), ..Assign::default() });
                     self.tasks
                         .link(task, sessions::Link { runner: runner.clone(), id: id.clone(), state: Some(state) });
                     self.tasks.started(task, session.started);
@@ -10001,8 +10001,13 @@ impl Model {
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
                         let bypass = self.routine_bypasses(task);
+                        // Its persona's instructions, after a model pick rewrote its `@agent`.
+                        let persona = task.persona.as_deref();
+                        let persona =
+                            persona.and_then(|name| agents::instructions(name, &self.models, &self.saved_agents));
                         let launch = launch.map(|launch| {
-                            let instructions = joined(authoring, launch.instructions.clone());
+                            let saved = launch.instructions.clone().or(persona.map(str::to_string));
+                            let instructions = joined(authoring, saved);
                             agents::Launch { skills, body, images, bypass, instructions, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
@@ -10255,8 +10260,7 @@ impl Model {
     /// The instructions of task `id`'s saved agent, given again when its session goes on.
     pub fn task_instructions(&self, id: TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
-        let agent = task.agent.as_deref();
-        let saved = agent.and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
+        let saved = task.who().and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
         joined(self.routine_authoring(task), saved.map(str::to_string))
     }
 
@@ -10273,7 +10277,7 @@ impl Model {
     pub(crate) fn agent_kind(&self, name: &str) -> String {
         let kind = agents::kind(name);
         let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
-        let Some(saved) = saved.filter(|_| agents::read(name, &self.models).runner.is_none()) else { return kind };
+        let Some(saved) = saved.filter(|_| self.is_saved(name)) else { return kind };
         let runner = saved.runner.map_or("no runner", |runner| runner.name());
         let model = saved.model.as_deref().map(|model| format!(" {model}")).unwrap_or_default();
         format!("{kind} · {runner}{model}")
@@ -11329,7 +11333,7 @@ impl Model {
             }
         }
         let Draft { agent, paths, resolved, skills, refs, .. } = draft;
-        self.tasks.assign(id, Assign { agent, paths, resolved, skills });
+        self.assign(id, Assign { agent, paths, resolved, skills });
         let pointed = refs.iter().filter_map(|name| self.pointed(name, known.is_none())).collect();
         self.tasks.point(id, pointed);
         if made_up {
@@ -11490,7 +11494,7 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.tasks.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
         self.routines.filed.push(id);
         id
     }

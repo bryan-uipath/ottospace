@@ -852,6 +852,7 @@ impl Gen<'_> {
                 tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed }
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
+            persona: self.rng.coin().then(|| self.name(AGENTS)),
             paths: self.names(DIRS, 2),
             resolved: self.names(DIRS, 2),
             skills: self.names(SKILLS, 2),

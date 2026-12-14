@@ -572,6 +572,8 @@ export interface Task {
   made?: { repo: string; branch: string; path: string; asked: string; root: string; removed: boolean };
   /** Who works it: `claude`, `codex`, or a saved agent's name. */
   agent: string | null;
+  /** The saved agent it was filed for (`@bob`), kept when a model pick rewrites `agent`. Absent: the worker's. */
+  persona?: string;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */

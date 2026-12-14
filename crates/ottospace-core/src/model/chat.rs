@@ -523,10 +523,23 @@ impl Model {
         self.send_queued(subject, effects);
     }
 
+    /// A task filed before personas were kept: the saved agent its tag names becomes its persona,
+    /// before a model pick rewrites the tag.
+    fn keep_persona(&mut self, subject: &Subject) {
+        let Some(id) = subject.task() else { return };
+        let task = self.tasks.get(id).filter(|task| task.persona.is_none());
+        if let Some(saved) = task.and_then(|task| task.agent.clone()) {
+            self.file_persona(id, saved);
+        }
+    }
+
     /// A model picked, kept for its resume: a task's `@agent` tag (on disk), a session's here.
     fn keep_model(&mut self, subject: &Subject, model: &str) {
         match (subject, self.runner_of(subject)) {
-            (Subject::Task(id), Some(runner)) => self.tasks.set_agent(*id, agents::tag(runner, model)),
+            (Subject::Task(id), Some(runner)) => {
+                self.keep_persona(subject);
+                self.tasks.set_agent(*id, agents::tag(runner, model))
+            }
             (Subject::Session { .. }, _) => {
                 self.session_models.retain(|(of, _)| of != subject);
                 self.session_models.push((subject.clone(), model.to_string()));
@@ -1373,6 +1386,8 @@ impl Model {
                     }
                     return;
                 }
+                // Its persona as the pick is made, while its tag still names it.
+                self.keep_persona(&subject);
                 // Mid-turn it waits for the turn's end (or the agent's): the turn goes on as it began.
                 if turn {
                     if let Some(chat) = self.chat_mut(&subject) {
@@ -2796,6 +2811,37 @@ pub(in crate::model) mod tests {
         assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         assert_eq!(m.row_menu(), None);
+    }
+
+    /// A model picked for a saved agent's task rewrites its tag; its persona keeps its row and
+    /// instructions. A task filed before personas were kept gets its saved agent as its persona.
+    #[test]
+    fn a_model_pick_keeps_a_saved_agents_task_its_persona() {
+        let mut m = two_live();
+        let saved = vec![crate::agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        let one = first(&m);
+        let id = m.tasks.list[0].id;
+        // As filed before personas were kept: `@bob`, no persona.
+        m.tasks.set_agent(id, "bob".into());
+        let model = Some("claude-opus-5-5".into());
+        events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
+        m.update(Action::TalkModel { model: "claude-haiku-5-5".into() });
+        let task = m.tasks.get(id).expect("the task");
+        assert_eq!((task.agent.as_deref(), task.persona.as_deref()), (Some("claude-haiku-5-5"), Some("bob")));
+        assert_eq!(m.task_instructions(id).as_deref(), Some("Be Bob."));
+        // A new session (its file gone) starts on the pick, with Bob's instructions.
+        match m.agent_start(&one).map(|(start, _)| start) {
+            Some(crate::agents::Start::New(launch)) => {
+                assert_eq!(
+                    (launch.model.as_deref(), launch.instructions.as_deref()),
+                    (Some("claude-haiku-5-5"), Some("Be Bob."))
+                )
+            }
+            other => panic!("a new session, not {other:?}"),
+        }
+        let bob = m.personas().into_iter().find(|p| p.name == "bob").expect("bob's row");
+        assert_eq!(bob.tasks, [id]);
     }
 
     /// A model picked while a turn runs waits for its end: the turn goes on as it began, and the
