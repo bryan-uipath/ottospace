@@ -82,6 +82,11 @@ pub enum RowAction {
     Clear,
 }
 
+/// How long a done task stays in the list before it clears by itself (`Model::clear_done`).
+pub const DONE_KEPT_MS: u64 = 7 * crate::sessions::DAY_MS;
+/// None clears this soon after the first tick: a restored layout's tabs are not back yet.
+pub const CLEAR_AFTER_START_MS: u64 = 60_000;
+
 /// Why a client's Clear is refused.
 pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 
@@ -173,13 +178,14 @@ pub struct RunFold {
 }
 
 /// A task row's badge, by where it works: `Pr` (its checkout's open pull request, coloured by
-/// its look), `Branch` (a linked worktree of its own, no pull request yet), else `Folder`
-/// (a repository's own checkout, or no checkout).
+/// its look), `Branch` (a linked worktree of its own, no pull request yet), `Routine` (a routine's
+/// run: told apart from the user's own tasks), else `Folder` (a repository's own checkout, or no checkout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glyph {
     Pr,
     Branch,
+    Routine,
     Folder,
 }
 
@@ -214,6 +220,15 @@ pub(crate) fn back(until: Option<u64>, now: u64) -> String {
     let Some(until) = until else { return "on reply".into() };
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
+/// A snoozed row's fact under Later (`later`): `back in 52m`, or `when it needs you` (snoozed in
+/// its header, back at its agent's news).
+pub(crate) fn when(until: Option<u64>, now: u64) -> String {
+    match until {
+        Some(_) => format!("back {}", back(until, now)),
+        None => "when it needs you".into(),
+    }
 }
 
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
@@ -401,6 +416,10 @@ pub struct Task {
     /// Who works it, from an `@name`. Stored and shown; nothing acts on it yet.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The saved agent it was filed for (`@bob`): its row in Agents and its instructions, kept when
+    /// a model pick rewrites `agent`. `None`: the worker's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -678,6 +697,11 @@ impl State {
 }
 
 impl Task {
+    /// Whose it is: its persona, else (filed before personas were kept) its `@agent` tag.
+    pub fn who(&self) -> Option<&str> {
+        self.persona.as_deref().or(self.agent.as_deref())
+    }
+
     /// Live and not done: shown outside the Tasks section's Done group. The owner: a done task
     /// shows only there, never as a repository row's or a workspace's badge or title.
     pub fn undone(&self) -> bool {
@@ -714,6 +738,10 @@ pub struct Queued {
     /// The images pasted with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
     pub images: Vec<Pasted>,
+    /// Queued by a remote device without `control`: never sent by itself to an agent that asks
+    /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -886,6 +914,7 @@ impl Tasks {
             folder: None,
             worktree: None,
             agent,
+            persona: None,
             paths,
             resolved,
             skills,
@@ -1044,6 +1073,13 @@ impl Tasks {
         }
     }
 
+    /// The saved agent it was filed for: `None`, the worker's.
+    pub fn set_persona(&mut self, id: TaskId, persona: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.persona = persona;
+        }
+    }
+
     /// Notes the session a task just filed was adopted from.
     pub fn link(&mut self, id: TaskId, session: crate::sessions::Link) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
@@ -1156,6 +1192,13 @@ impl Tasks {
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until != Some(until)) {
             self.undo = Some(Undo::Snooze { id, before: task.snoozed_until.replace(until) });
+        }
+    }
+
+    /// A device's snooze: no move of the user's, so their Undo stays theirs.
+    pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.snoozed_until = Some(until);
         }
     }
 
@@ -1429,6 +1472,7 @@ mod tests {
             folder: None,
             worktree: None,
             agent: None,
+            persona: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),

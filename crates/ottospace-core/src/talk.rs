@@ -99,8 +99,9 @@ pub const KEPT: usize = 8;
 pub fn monogram(title: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let words: Vec<Vec<&str>> = (title.split_whitespace())
-        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).collect::<Vec<_>>())
+        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).take(2).collect::<Vec<_>>())
         .filter(|word| !word.is_empty())
+        .take(2)
         .collect();
     let letters: Vec<&str> = match &words[..] {
         [] => Vec::new(),
@@ -128,27 +129,35 @@ fn is_letter(grapheme: &str) -> bool {
 /// then the first letter and the first letter (not a space) where this title differs from the
 /// earlier one's, else the first letter and the cell's place.
 pub fn monograms(titles: &[&str]) -> Vec<String> {
-    use unicode_segmentation::UnicodeSegmentation;
-    let letters = |title: &str| -> Vec<String> {
-        title.graphemes(true).filter(|g| is_letter(g)).map(str::to_uppercase).collect()
-    };
-    let mut out: Vec<String> = Vec::new();
+    // Each badge given, with the first cell that has it: a lookup, not a scan (hundreds of tasks).
+    let mut given: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<String> = Vec::with_capacity(titles.len());
     for (at, title) in titles.iter().enumerate() {
         let mut mono = monogram(title);
-        if let Some(earlier) = out.iter().position(|seen| *seen == mono) {
-            let (mine, theirs) = (letters(title), letters(titles[earlier]));
-            let first = mine.first().cloned().unwrap_or_default();
-            let parted = (1..mine.len())
-                .filter(|i| theirs.get(*i) != Some(&mine[*i]))
-                .map(|i| format!("{first}{}", mine[i]))
-                .find(|candidate| !out.contains(candidate));
+        if let Some(&earlier) = given.get(&mono) {
+            // Letters read only as far as a free badge: a title may be a long pasted prompt.
+            let mut mine = letters(title);
+            let first = mine.next().unwrap_or_default();
+            let theirs = letters(titles[earlier]).skip(1).map(Some).chain(std::iter::repeat(None));
+            let parted = (mine.zip(theirs))
+                .filter(|(m, t)| t.as_ref() != Some(m))
+                .map(|(m, _)| format!("{first}{m}"))
+                .find(|candidate| !given.contains_key(candidate));
             // Else its place, or the first number after it no cell has.
-            let numbered = (at + 1..).map(|n| format!("{first}{n}")).find(|candidate| !out.contains(candidate));
-            mono = parted.or(numbered).unwrap_or_default();
+            let numbered =
+                || (at + 1..).map(|n| format!("{first}{n}")).find(|candidate| !given.contains_key(candidate));
+            mono = parted.or_else(numbered).unwrap_or_default();
         }
+        given.entry(mono.clone()).or_insert(at);
         out.push(mono);
     }
     out
+}
+
+/// A title's letters, in capitals, read lazily.
+fn letters(title: &str) -> impl Iterator<Item = String> + '_ {
+    use unicode_segmentation::UnicodeSegmentation;
+    title.graphemes(true).filter(|g| is_letter(g)).map(str::to_uppercase)
 }
 
 /// A width asked for (a drag of the drawer's edge), as one it may have.

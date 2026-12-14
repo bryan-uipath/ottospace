@@ -366,7 +366,6 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
             ("changes-chip", _) => return self.click_changes_chip(number.unwrap_or(u32::MAX) as usize, window, cx),
-            ("bar", "close") => Some(Action::CloseSidebar),
             ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
@@ -424,7 +423,12 @@ impl Workspace {
                 self.remove_repo(name, window, cx);
                 None
             }
-            ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            // As its click: the repository's workspace, the new-task box open there.
+            ("repo-go", _) => {
+                self.repo_new_task(name.into(), Axis::Right, window, cx);
+                None
+            }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);

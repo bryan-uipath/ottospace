@@ -170,6 +170,9 @@ pub const LOCK_USERS: &str = "only the user locks or unlocks a worktree";
 pub const TERMINAL_IN: &str = "A terminal is in it: close its panes first";
 pub const TASK_IN: &str = "A task works in it: mark it done or dismiss it first";
 pub const LOCKED: &str = "Locked (git worktree lock): unlock it first";
+/// Delete Done Worktrees… with none: what the notice says.
+pub const NONE_DONE: &str =
+    "No worktree is done: none merged at its commit, or a finished task's with nothing to merge";
 /// Why the + makes none: no `worktrees_dir`, and no ottospace folder to put one in.
 pub const WORKTREES_NONE: &str = "No folder for worktrees in this run";
 
