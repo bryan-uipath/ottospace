@@ -1,0 +1,13 @@
+# A local file's path typed in a web pane's address (the web bundle): the page shows it. A refused
+# address leaves the field open and the toast says why.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"javascript:x"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"shot":"refused"}
+{"cmd":"key","keys":"cmd-a","as":"user"}
+{"keys_typed":"{ROOT}/page.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"shot":"file"}

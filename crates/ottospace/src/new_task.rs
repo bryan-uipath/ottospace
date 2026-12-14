@@ -40,7 +40,7 @@ impl Workspace {
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
-    /// then the box; ⌘O picks files. The rest edit the line. ⌘ shortcuts the line does not use
+    /// then the box. The rest edit the line. ⌘ shortcuts the line does not use
     /// still reach their bindings; pane ones wait.
     pub fn compose_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
@@ -75,10 +75,6 @@ impl Workspace {
             "n" if m.platform && m.alt && !m.shift && !m.control => Action::ComposeWorktree { new: None },
             // ✎: mark up a pane for the task, and come back.
             "m" if m.platform && m.shift && !m.alt && !m.control => Action::ComposePen,
-            "o" if m.platform && !m.shift && !m.alt && !m.control => {
-                self.pick_files(window, cx);
-                return cx.stop_propagation();
-            }
             // What types text is not stopped: the input method inserts it.
             _ => {
                 if self.field_key(event, window, cx) {
@@ -120,7 +116,7 @@ impl Workspace {
         self.dispatch(Action::ComposeAttach { paths: named, home, unreadable }, origin, window, cx);
     }
 
-    /// ⌘O, or the box's + button: the system's file picker. What is chosen goes into the line.
+    /// The box's + button: the system's file picker. What is chosen goes into the line.
     /// Not in a test run: nothing could answer the panel.
     pub fn pick_files(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -304,7 +300,7 @@ impl Workspace {
 
     /// The dropdown, hung under the line at its tag (over it, if the window has no room below),
     /// over what is under it: nothing in the box moves when it opens.
-    fn render_dropdown(&self, menu: &Dropdown, cx: &mut Context<Self>) -> gpui::Deferred {
+    pub(crate) fn render_dropdown(&self, menu: &Dropdown, cx: &mut Context<Self>) -> gpui::Deferred {
         // Above or below by the tallest it can be, not by its rows now: it never jumps as they change.
         let height = px(ROW * (complete::MAX_ROWS + 1) as f32 + 10.);
         let place = self.field_place(menu.start);
@@ -451,14 +447,7 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        // Its own width, not the picker's; the agent's, at the edge's right, opens leftward. Over the
-        // centred box, low in the window, it opens upward: below there may be no room.
-        let up = self.model.compose_centred();
-        let list = menu.map(|menu| {
-            let list = self.menu_list(&menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
-            let list = if up { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
-            gpui::deferred(if mark == '@' { list.right_0() } else { list.left_0() })
-        });
+        let list = menu.map(|menu| self.picker_list(&menu, mark == '@', cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
@@ -478,6 +467,15 @@ impl Workspace {
             )
             .children(list)
             .into_any_element()
+    }
+
+    /// A picker's open list, hung from its parent: its own width, not the picker's; `right` (the
+    /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
+    /// opens upward: below there may be no room.
+    pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
+        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+        let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
+        gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
 
     /// A chip per pasted image: its thumbnail, and × to take it off (`<mark>:<n>`, its ×'s label).
@@ -593,7 +591,7 @@ impl Workspace {
         };
         let attach = ui::button("compose-attach", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
             .child(self.controls.mark("compose-attach"))
-            .tooltip(tip("Attach files · ⌘O"))
+            .tooltip(tip("Attach files"))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -753,12 +751,24 @@ impl Workspace {
             .children(sheet)
     }
 
-    /// The line's placeholder: a quick note's, a new routine's (when, and what), or a task's.
-    fn compose_placeholder(&self, quick: bool) -> &'static str {
-        match (quick, self.model.compose_routine) {
-            (true, _) => "Jot it down",
-            (_, true) => "When, and what? e.g. weekdays 9am: check CI on main",
+    /// The line's placeholder: a quick note's, a new routine's (when, and what), an agent's, or a task's.
+    pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
+        match (quick, self.model.compose_routine, self.model.compose_agent.as_deref()) {
+            (true, ..) => "Jot it down",
+            (_, true, _) => "When, and what? e.g. weekdays 9am: check CI on main",
+            (_, _, Some("")) => "Who, and on what? e.g. reviews pull requests in depth, on sonnet",
+            (_, _, Some(_)) => "What should change? e.g. terser replies, on sonnet",
             _ => "What needs doing?",
+        }
+    }
+
+    /// The line over an open box that is not a task's: who writes the routine's or agent's file.
+    pub(crate) fn box_says(&self) -> Option<String> {
+        match self.model.compose_agent.as_deref() {
+            _ if self.model.compose_routine => Some(ROUTINE_SAYS.into()),
+            Some("") => Some("New agent: an agent writes its file.".into()),
+            Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
+            None => None,
         }
     }
 
@@ -791,10 +801,13 @@ impl Workspace {
             .justify_between()
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(match self.model.compose_routine {
-                true => "NEW ROUTINE",
-                false => "NEW TASK",
-            }))
+            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(
+                match (self.model.compose_routine, &self.model.compose_agent) {
+                    (true, _) => "NEW ROUTINE",
+                    (_, Some(_)) => "AGENT",
+                    _ => "NEW TASK",
+                },
+            ))
             .children(open.then_some(close));
         div()
             .id("new-task-drawer")
@@ -813,14 +826,8 @@ impl Workspace {
     /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the
     /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
     pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
-        let lifted = ui::lifted(div())
-            .id("new-task-centred")
-            .relative()
-            .w_full()
-            .occlude()
-            .child(self.centred_body(cx))
-            .child(self.controls.mark("new-task-centred"))
-            .child(crate::mark(&self.marks, crate::Mark::CentredBox));
+        // The page draws it (`chat_page::task_box`), the native box over it until it painted.
+        let lifted = self.box_page_or(|this, cx| this.native_task_centred(cx), cx);
         // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
         let glow = gpui::BoxShadow {
             color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),
@@ -829,6 +836,18 @@ impl Workspace {
             spread_radius: px(0.),
         };
         div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
+    }
+
+    /// The native box: its body lifted off what is under it.
+    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        ui::lifted(div())
+            .id("new-task-centred")
+            .relative()
+            .w_full()
+            .occlude()
+            .child(self.centred_body(cx))
+            .child(self.controls.mark("new-task-centred"))
+            .child(crate::mark(&self.marks, crate::Mark::CentredBox))
     }
 
     /// The centred box's body: its line, or with tabs in panes (no drawer) the editor while ⌃G has it.
@@ -877,9 +896,11 @@ impl Workspace {
                 .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
-        // A routine's line: who writes its file, and that nothing fires until the user arms it.
-        let routine = (open && self.model.compose_routine)
-            .then(|| div().text_xs().text_color(rgb(theme::COMPOSE)).child(ROUTINE_SAYS));
+        // A routine's or agent's line: who writes its file (a routine's: nothing fires until armed).
+        let routine = open
+            .then(|| self.box_says())
+            .flatten()
+            .map(|says| div().text_xs().text_color(rgb(theme::COMPOSE)).child(says));
         div()
             .flex()
             .flex_col()

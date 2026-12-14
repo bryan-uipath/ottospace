@@ -1,0 +1,14 @@
+# Starting a task with the page (`web_conversation`, the web bundle:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): recorded from the click on Start, so
+# what covers the page until it painted shows (#235: the native drawer flashed before it). `--record`.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"record the start >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1000}
+{"record":"start"}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"sleep_ms":1500}
+{"shot":"started"}

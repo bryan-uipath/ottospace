@@ -22,6 +22,8 @@ const MAX_ADDRESS: usize = 8192;
 pub enum Page {
     /// A routine run's `report.html` (`routines::report_path`).
     Report { task: crate::tasks::TaskId },
+    /// An HTML file an agent opened (`OpenPage`): its absolute path.
+    File { path: String },
 }
 
 /// A step through a page's history, or a reload.
@@ -135,6 +137,33 @@ pub(crate) fn web_url(url: &str) -> Option<String> {
     (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
+/// A local file's address as kept and shown: `file:///` and an absolute path, no host, no space or
+/// control character (escaped: `%20`), at most `MAX_ADDRESS` bytes. Only the user's typing opens one.
+fn file_url(url: &str) -> Option<String> {
+    let path = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("file:///")).map(|_| &url[7..])?;
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
+    (clean && path.len() > 1 && url.len() <= MAX_ADDRESS).then(|| url.to_string())
+}
+
+/// A file page's name for its title, as a viewer's: `file:///tmp/a%20b.html?x#y` → `a b.html`.
+/// None: not a file's address.
+pub fn file_name(url: &str) -> Option<String> {
+    let path = file_url(url)?[7..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_string();
+    let last = path.rsplit('/').next().unwrap_or_default();
+    Some(crate::links::decode(last).unwrap_or_else(|| last.to_string()))
+}
+
+/// What a web pane may show: a web page (`web_url`) or a local file (`file_url`).
+pub(crate) fn page_url(url: &str) -> Option<String> {
+    web_url(url).or_else(|| file_url(url))
+}
+
+/// Why a task may not read or act on a web pane: it shows no web page (a local file, or none known).
+pub(crate) const FILES_USERS: &str = "shows no web page (a local file, or none yet): no task reads or acts on it";
+
+/// Why a typed address opens nothing, for the toast.
+pub(crate) const NOT_AN_ADDRESS: &str = "Not an address: try https://… or a file's /path";
+
 /// A profile's name as kept (`Kind::Web::profile`), from what was typed: lower case, letters,
 /// digits, `-` and `_`, at most 32. None: none of them, or `default` (the default profile is none).
 pub fn profile_name(typed: &str) -> Option<String> {
@@ -157,12 +186,21 @@ fn without_user(url: &str) -> String {
 
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
 /// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
-/// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
+/// `https://` (`example.com/a`); a local file as `file:///path`, or an absolute path, its spaces
+/// escaped (`/tmp/a b#1.html` → `file:///tmp/a%20b%231.html`). None: another scheme (`javascript:`), a
+/// space in an address, or nothing.
 pub fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
     let lower = typed.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return web_url(typed);
+    }
+    if lower.starts_with("file:") {
+        return file_url(typed);
+    }
+    if typed.starts_with('/') {
+        let escaped = typed.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+        return file_url(&format!("file://{escaped}"));
     }
     let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
     if host_port.contains('@') {
@@ -246,10 +284,12 @@ impl Model {
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
 
-    /// ↵ in the address: a web address goes (`Effect::WebLoad`) and is the pane's; anything else
-    /// leaves the field open, as typed.
+    /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
+    /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
-        let Some(url) = address(typed) else { return };
+        let Some(url) = address(typed) else {
+            return effects.push(Effect::Notice { text: NOT_AN_ADDRESS.into() });
+        };
         self.mark_input = None;
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
@@ -261,14 +301,20 @@ impl Model {
 
     /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, its
     /// user and password taken out (the header names the host the page is on). Not a web address
-    /// (`about:blank`, an error page's): none, never the address before, which the page has left.
+    /// or a file (`about:blank`, an error page's): none, never the address before, which the page has left.
     pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
-        let url = web_url(&without_user(url)).unwrap_or_default();
+        let url = page_url(&without_user(url)).unwrap_or_default();
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
         {
             *was = url;
         }
+    }
+
+    /// Whether web pane `pane` shows anything but a web page (`web_url`): a local file, or an
+    /// address not kept (none). Never a task's: fails closed. False for any other pane.
+    pub fn shows_no_web_page(&self, pane: PaneId) -> bool {
+        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { url, .. }) if web_url(url).is_none())
     }
 
     /// The focused web pane's profile: a new page's (⌘B, a link opened beside it).
@@ -314,7 +360,7 @@ impl Model {
     /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
     /// has an HTML one.
     pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
-        let Page::Report { task } = &page;
+        let Page::Report { task } = &page else { return };
         if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
             return;
         }
@@ -326,11 +372,32 @@ impl Model {
         }
     }
 
-    /// What a page's header says in place of an address: `report · made-up-ci`.
+    /// `OpenPage`: a new page pane right of `beside` (default: the focused pane), taking no keyboard:
+    /// an agent shows the person a page, it never takes their typing. One showing it already reads its
+    /// file again (the agent rewrote it). A `beside` not on show: nothing, no tab switched.
+    pub(crate) fn page_file_open(&mut self, path: String, beside: Option<PaneId>, effects: &mut Vec<Effect>) {
+        if !crate::viewer::sound(&path) || beside.is_some_and(|id| !self.shown_panes().contains(&id)) {
+            return;
+        }
+        let page = Page::File { path };
+        if let Some(id) = self.page_pane(&page) {
+            return effects.push(Effect::PageReload { pane: Some(id) });
+        }
+        let keyboard = self.focused;
+        let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
+        self.focused = keyboard.or(Some(id));
+        effects.push(Effect::Opened(id));
+    }
+
+    /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
     pub fn page_title(&self, page: &Page) -> String {
-        let Page::Report { task } = page;
+        let task = match page {
+            Page::Report { task } => task,
+            Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
+        };
         let run = self.tasks.get(*task);
-        let name = run.map(|t| t.routine.clone().unwrap_or_else(|| t.title.clone())).unwrap_or_default();
+        let name = run.map(|t| t.routine.as_deref().map_or_else(|| t.title.clone(), crate::routines::shown));
+        let name = name.unwrap_or_default();
         format!("report · {name}")
     }
 
@@ -385,11 +452,23 @@ mod tests {
         assert_eq!(address("https://example.com/Q4%20report"), Some("https://example.com/Q4%20report".into()));
         let long = format!("https://example.com/?q={}", "a".repeat(4000));
         assert_eq!(address(&long), Some(long.clone()));
+        // A local file: its URL, or a path.
+        assert_eq!(address("file:///tmp/m/index.html"), Some("file:///tmp/m/index.html".into()));
+        assert_eq!(address(" /tmp/m/index.html "), Some("file:///tmp/m/index.html".into()));
+        assert_eq!(address("/tmp/a b%.html"), Some("file:///tmp/a%20b%25.html".into()));
+        assert_eq!(address("/tmp/q4#1?.html"), Some("file:///tmp/q4%231%3F.html".into()));
+        // Its title: the file's name, decoded, never a query or fragment.
+        assert_eq!(file_name("file:///tmp/a%20b.html?token=x#s/2"), Some("a b.html".into()));
+        assert_eq!(file_name("file:///tmp/docs/"), Some("docs".into()));
+        assert_eq!(file_name("https://example.com/a.html"), None);
         let refused = [
             "",
             "two words",
             "javascript:alert(1)",
-            "file:///etc/passwd",
+            "file://host/etc/passwd",
+            "file:///",
+            "file:///a b",
+            "/",
             "data:text/html,x",
             "about:blank",
             "mailto:a@b.c",
@@ -403,6 +482,20 @@ mod tests {
         for refused in refused {
             assert_eq!(address(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_typed_file_opens_and_stays_the_pages() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::WebAddressEdit { pane });
+        m.update(Action::FieldEdit { edit: Edit::Insert("/tmp/m/index.html".into()) });
+        let effects = m.update(Action::MarkSubmit);
+        let file = "file:///tmp/m/index.html".to_string();
+        assert!(effects.contains(&Effect::WebLoad { pane, url: file.clone() }), "{effects:?}");
+        // The page says it is there: kept.
+        m.update(Action::WebAt { pane, url: file.clone() });
+        assert_eq!(url(&m, pane), Some(file));
     }
 
     #[test]
@@ -427,10 +520,10 @@ mod tests {
         assert_eq!(m.keyboard_web(), Some(pane));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
         assert!(m.mark_input.is_none());
-        // Not a web address: the field stays, nothing loads.
+        // Not an address: the field stays, nothing loads, the toast says why.
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert("javascript:alert(1)".into()) });
-        assert_eq!(m.update(Action::MarkSubmit), []);
+        assert_eq!(m.update(Action::MarkSubmit), [Effect::Notice { text: NOT_AN_ADDRESS.into() }]);
         assert!(m.field().is_some());
         // A copy from it keeps it open, the words typed so far too.
         m.update(Action::Copied {
@@ -628,6 +721,33 @@ mod tests {
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(1 << 8), RendererEnd::Exited(1));
         assert_eq!((RendererEnd::signal(0x80 | 11), RendererEnd::signal(9)), (11, 9));
+    }
+
+    #[test]
+    fn a_clients_page_opens_right_of_the_focused_pane_and_leaves_it_the_keyboard() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let typing = m.focused;
+        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None };
+        assert_eq!(m.refusal(&open, Origin::Socket), None);
+        m.update(open.clone().sent_by(Origin::Socket));
+        let page = Page::File { path: "/tmp/brief/index.html".into() };
+        let id = m.page_pane(&page).expect("a page pane");
+        assert_eq!(m.focused, typing, "the keyboard stays");
+        assert_eq!(m.page_title(&page), "index.html");
+        // Right of the focused pane: the last leaf.
+        assert_eq!(m.layout.as_ref().map(|l| l.leaves().last().copied()), Some(Some(id)));
+        // Again: the one pane, read again, no second.
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::PageReload { pane: Some(id) }]);
+        assert_eq!(m.panes.iter().filter(|p| p.kind == Kind::Page { page: page.clone() }).count(), 1);
+        // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
+        let hidden = m.focused;
+        m.update(Action::NewTab);
+        let panes = m.panes.len();
+        m.update(Action::OpenPage { path: "index.html".into(), beside: None }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99) }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden }.sent_by(Origin::Socket));
+        assert_eq!(m.panes.len(), panes);
     }
 
     #[test]

@@ -188,6 +188,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  AgentsBar,
+  AgentRow,
   SkillRow,
   ChangesBar,
   ChangesPr,
@@ -211,6 +213,7 @@ import type {
   ReorderItem,
   Tab,
   Task,
+  Later,
   TaskPopReply,
   TaskNewReply,
   TaskReply,
@@ -336,7 +339,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills" || value === "changes") return value;
+  if (value === "skills" || value === "changes" || value === "agents") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -502,7 +505,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     current: bool(o.current, `${at}.current`),
     fact: orNull(str)(o.fact, `${at}.fact`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
-    glyph: oneOf(["pr", "branch", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
+    glyph: oneOf(["pr", "branch", "routine", "folder"] as const, "a glyph")(o.glyph, `${at}.glyph`),
     live: orNull(str)(o.live, `${at}.live`),
     thinking: orNull(num)(o.thinking, `${at}.thinking`),
     shimmer: bool(o.shimmer, `${at}.shimmer`),
@@ -587,6 +590,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
+    if (p.source === "file") return { type: "page", page: { source: "file", path: str(p.path, `${at}.page.path`) } };
     if (p.source !== "report") throw wrong(`${at}.page.source`, "a page's source", p.source);
     return { type: "page", page: { source: "report", task: num(p.task, `${at}.page.task`) } };
   }
@@ -813,6 +817,7 @@ function task(value: unknown, at: string): Task {
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
     snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
+    ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
     repo: orNull(str)(o.repo, `${at}.repo`),
@@ -820,6 +825,7 @@ function task(value: unknown, at: string): Task {
     ...(o.worktree === undefined ? {} : { worktree: str(o.worktree, `${at}.worktree`) }),
     ...(o.made === undefined ? {} : { made: made(o.made, `${at}.made`) }),
     agent: orNull(str)(o.agent, `${at}.agent`),
+    ...(o.persona === undefined ? {} : { persona: str(o.persona, `${at}.persona`) }),
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),
@@ -841,6 +847,7 @@ function task(value: unknown, at: string): Task {
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
+    ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -1758,6 +1765,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
     }))(o.kept_pages, `${at}.kept_pages`),
+    task_box_page: {
+      ...chatPage(o.task_box_page, `${at}.task_box_page`),
+      shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+    },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
     finish: orNull(finish)(o.finish, `${at}.finish`),
@@ -1993,6 +2004,7 @@ function checkoutRow(value: unknown, at: string): CheckoutRow {
     default: bool(o.default, `${at}.default`),
     label: str(o.label, `${at}.label`),
     pr: orNull(pullRequest)(o.pr, `${at}.pr`),
+    merged: orNull(num)(o.merged, `${at}.merged`),
     activity: oneOf(["idle", "working", "needs_you"] as const, "a checkout's activity")(o.activity, `${at}.activity`),
     pulsing: bool(o.pulsing, `${at}.pulsing`),
     done: bool(o.done, `${at}.done`),
@@ -2054,6 +2066,24 @@ function skillsBar(value: unknown, at: string): SkillsBar {
     on: bool(o.on, `${at}.on`),
     workspace: bool(o.workspace, `${at}.workspace`),
     rows: list(skillRow)(o.rows, `${at}.rows`),
+  };
+}
+
+function agentsBar(value: unknown, at: string): AgentsBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
+}
+
+function agentRow(value: unknown, at: string): AgentRow {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    kind: oneOf(["worker", "assistant", "secretary", "saved"] as const, "an agent's kind")(o.kind, `${at}.kind`),
+    detail: str(o.detail, `${at}.detail`),
+    broken: bool(o.broken, `${at}.broken`),
+    tasks: list(num)(o.tasks, `${at}.tasks`),
+    row: orNull(rect)(o.row, `${at}.row`),
+    task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };
 }
 
@@ -2246,7 +2276,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "web_conversation" || value === "side_questions") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2381,6 +2411,8 @@ function confirm(value: unknown, at: string): Confirm {
     close: orNull(num)(o.close, `${at}.close`),
     edited: orNull(num)(o.edited, `${at}.edited`),
     delete: orNull(str)(o.delete, `${at}.delete`),
+    // An older app has none.
+    delete_all: o.delete_all === undefined ? [] : list(str)(o.delete_all, `${at}.delete_all`),
     // An older app has neither field.
     discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
     done: o.done === undefined ? null : orNull(num)(o.done, `${at}.done`),
@@ -2398,6 +2430,19 @@ function unsent(value: unknown, at: string): Unsent {
   const o = fields(value, at);
   const kinds = ["message", "answer", "btw", "new_task", "capture", "editor", "comments"] as const;
   return { kind: oneOf(kinds, "a draft's kind")(o.kind, `${at}.kind`), place: str(o.place, `${at}.place`) };
+}
+
+function later(value: unknown, at: string): Later {
+  const o = fields(value, at);
+  const when = fields(o.when, `${at}.when`);
+  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
+  return {
+    when: { at: num(when.at, `${at}.when.at`) },
+    then: "start",
+    ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
+    ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
+  };
 }
 
 function made(value: unknown, at: string): { repo: string; branch: string; path: string; asked: string; root: string; removed: boolean } {
@@ -3320,6 +3365,7 @@ export function snapshot(value: unknown): Snapshot {
     quit_rows: list(rect)(o.quit_rows, "quit_rows"),
     confirm_buttons: list(rect)(o.confirm_buttons, "confirm_buttons"),
     settings_errors: num(o.settings_errors, "settings_errors"),
+    settings_warning: orNull(str)(o.settings_warning, "settings_warning"),
     editor: orNull(editor)(o.editor, "editor"),
     hosted: map(rect)(o.hosted, "hosted"),
     crop: map(num)(o.crop, "crop"),
@@ -3343,6 +3389,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_centred: bool(o.compose_centred, "compose_centred"),
     compose_placed: bool(o.compose_placed, "compose_placed"),
     compose_routine: bool(o.compose_routine, "compose_routine"),
+    compose_agent: orNull(str)(o.compose_agent, "compose_agent"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),
@@ -3368,6 +3415,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
     filed: orNull(filed)(o.filed, "filed"),

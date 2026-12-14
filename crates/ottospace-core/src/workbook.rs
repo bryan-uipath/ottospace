@@ -494,7 +494,7 @@ impl Model {
         // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
             let (web, profile) = match self.pane(pane.id).map(|open| &open.kind) {
-                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::web_url(url), profile.clone()),
+                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::page_url(url), profile.clone()),
                 _ => (pane.web(), pane.web_profile()),
             };
             pane.extra.clear();

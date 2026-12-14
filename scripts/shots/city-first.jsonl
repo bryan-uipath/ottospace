@@ -1,0 +1,15 @@
+# A code city's first show: a repository's tab, its terminal closed, its lattice and then its
+# city rising where it was. With --record, each frame's brightness over the city and the change
+# from the frame before (`measure`): the swap from the lattice, and any flash. 1,500 made-up files.
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"settle":800}
+{"record":"start"}
+{"sleep_ms":300}
+{"cmd":"close"}
+{"until":"city.picture","timeout_ms":30000}
+{"sleep_ms":1500}
+{"measure":"city.bounds"}
+{"shot":"risen"}

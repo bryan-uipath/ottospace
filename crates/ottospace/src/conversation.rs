@@ -600,11 +600,7 @@ impl Workspace {
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its
         // arguments as positional parameters. The script is fixed text.
-        let (shell, flags) = match std::env::var("OTTOSPACE_SHELL") {
-            Ok(test) => (test, "-c"),
-            // Interactive, as the terminal's: a `PATH` set in `.zshrc` finds the program too.
-            Err(_) => (crate::terminal::login_shell(), "-lic"),
-        };
+        let (shell, flags) = crate::terminal::script_shell();
         let mut command = Command::new(shell);
         command.args([flags, script, "ottospace-agent"]).args(&argv);
         command.envs(path);
@@ -796,14 +792,15 @@ impl Workspace {
                 if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, &images_dir) {
                     pasted.extend(images.iter().map(|image| (message_image(dir, image), image.clone())));
                 }
-                let Entry::Assistant { text, .. } = &item.entry else { continue };
+                let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
                 if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
-                let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
+                let text = ottospace_core::chat_page::settled(text.text(), *streaming);
+                let blocks = markdown::parse_reply(text, repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
@@ -1035,6 +1032,30 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
+    /// Row `id`'s, by its click or sneak label.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some("only the user's click opens a file".into());
+            return cx.notify();
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        let Some(path) = path else { return };
+        if let Some(why) = crate::viewer::open_refusal(&path) {
+            self.error = Some(why.into());
+            return cx.notify();
+        }
+        self.drawer.opened.push("viewer");
+        let open = Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None };
+        self.dispatch(open, Origin::User, window, cx);
+        cx.notify();
+    }
+
     /// The wheel over the transcript: scrolled up, it stays; back at the bottom, it follows again.
     /// The user scrolled the transcript: `up`, back from the latest, leaves it however little
     /// (a trackpad's first points are fewer than `LATEST`, and the next frame would pin it back),
@@ -1166,7 +1187,7 @@ impl Workspace {
             let rows = self.page_stop_body(None, stop, cx);
             return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
         }
-        // The page draws the transcript and its working line (`web_conversation`); the foot stays native.
+        // The page draws the transcript and its working line (the web build); the foot stays native.
         if let Some(page) = self.chat_page_body(subject, cx) {
             let heads = self.chat_page_heads(subject);
             // The page draws the composer too (slice 2): what docks on it, the offer line, the
@@ -1178,15 +1199,27 @@ impl Workspace {
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
                 let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces; its header, which the page draws):
-                // never a blank or stretched frame.
+                // Until it painted this conversation at its size, its ground covers it; past
+                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
+                // draws): never a stretched frame, nor the old drawer flashing before the page.
+                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
+                if let Some(wait) = wait {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        drop(this.update(cx, |_, cx| cx.notify()));
+                    })
+                    .detach();
+                }
                 let cover = (!shown).then(|| {
+                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
+                    if !native {
+                        return ground;
+                    }
                     let header = heads.then(|| self.talk_header(subject, cx)).flatten();
                     let native = div().size_full().flex().flex_col().children(header);
                     let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
-                    div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
+                    ground.child(native)
                 });
                 return div()
                     .relative()
@@ -1642,13 +1675,18 @@ impl Workspace {
                 let blocks = blocks.unwrap_or_else(|| Rc::new(markdown::parse(text.text(), None)));
                 let plain = markdown::plain(&blocks);
                 let (at, of) = (format!("{key}:{id}"), Links::Chat(subject.clone()));
-                let pictures = self.shown_pictures(&blocks);
+                let (pictures, through) = (self.shown_pictures(&blocks), self.talk_through(subject));
                 let body = div()
                     .flex()
                     .flex_col()
                     .gap_1p5()
                     .text_sm()
-                    .children(blocks.iter().enumerate().map(|(n, block)| self.block(&of, &at, n, block, &pictures, cx)))
+                    .children(
+                        blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(n, block)| self.block(&of, &at, n, block, &pictures, through, cx)),
+                    )
                     .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
                 self.with_copy(key, id, body, plain, text.text().to_string(), cx)
             }
@@ -1667,6 +1705,28 @@ impl Workspace {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
                             _ => div().truncate().child(line),
                         };
+                        // A read or written file's path: a click opens it beside, the row stays as it was.
+                        let words = match gist.file(repo.as_deref()) {
+                            Some(_) => {
+                                let (who, control) = (subject.clone(), format!("chat-file:{key}:{id}"));
+                                div()
+                                    .id(ElementId::Name(control.clone().into()))
+                                    .relative()
+                                    .min_w_0()
+                                    .child(self.controls.mark(control))
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
+                                    .child(words)
+                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        if !crate::chat_select::dragged(e) {
+                                            this.open_call_file(&who, id, window, cx)
+                                        }
+                                    }))
+                                    .into_any_element()
+                            }
+                            None => words.into_any_element(),
+                        };
                         let head = div()
                             .flex()
                             .flex_col()
@@ -1677,7 +1737,7 @@ impl Workspace {
                                     .gap_1p5()
                                     .min_w_0()
                                     .child(div().flex_none().child(gist.lead(tool)))
-                                    .child(words.min_w_0()),
+                                    .child(div().min_w_0().child(words)),
                             )
                             .children(gist.note().map(|note| div().truncate().opacity(0.75).child(note)));
                         // Open: the command whole and what it printed; another call, its detail.
@@ -1775,7 +1835,11 @@ impl Workspace {
     /// A running call's spinner, on the working line's frames (`ui::Sweep`) while it sweeps; still
     /// when it does not (Reduce Motion, waiting on the user, a background shell after its turn).
     fn spinner(&self, subject: &Subject) -> Div {
-        let still = self.working_still(subject);
+        self.spinner_glyph(self.working_still(subject))
+    }
+
+    /// The braille spinner, turning on the working line's frames unless `still`.
+    pub(crate) fn spinner_glyph(&self, still: bool) -> Div {
         let frame = if still { 0 } else { (crate::now_ms() / 100 % 10) as usize };
         let next = self.sweep.now(still).map(|(_, next)| next);
         let glyph = ottospace_core::transcript::SPINNER[frame];
@@ -1863,7 +1927,7 @@ impl Workspace {
     }
 
     /// A call whose gist shows: its words as the core gave them, its body below while open. A
-    /// click (or its sneak label) opens and closes it; nothing in it is a link.
+    /// click (or its sneak label) opens and closes it; only a read or written file's path is a link.
     #[allow(clippy::too_many_arguments)]
     fn gist_row(
         &self,
@@ -2095,7 +2159,8 @@ impl Workspace {
     }
 
     /// One block of a reply, or of a viewed markdown file. `pictures`: its message's, drawn
-    /// (`shown_pictures`); a click on one shows them over the window (Quick Look).
+    /// (`shown_pictures`); a click on one shows them over the window (Quick Look). `through`: its
+    /// pane's `1 - opacity` (`city_behind`), 0 on an opaque background.
     pub(crate) fn block(
         &self,
         of: &Links,
@@ -2103,12 +2168,16 @@ impl Workspace {
         n: usize,
         block: &Block,
         pictures: &[String],
+        through: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = format!("{at}.{n}");
         let blocks = |blocks: &[Block], at: &str, cx: &mut Context<Self>| {
-            let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, block)| self.block(of, at, i, block, pictures, cx)).collect();
+            let drawn: Vec<AnyElement> = blocks
+                .iter()
+                .enumerate()
+                .map(|(i, block)| self.block(of, at, i, block, pictures, through, cx))
+                .collect();
             div().flex_1().min_w_0().flex().flex_col().gap_1().children(drawn)
         };
         match block {
@@ -2173,7 +2242,7 @@ impl Workspace {
                             .flex()
                             .child(code_style(code).flex_none().px_2().py_1());
                         // A line past the edge fades there: the cue that it scrolls across.
-                        self.bars.across(&id, body, theme::RAISED)
+                        self.bars.across(&id, body, Fade::to(theme::RAISED))
                     }
                 };
                 let more = (*more > 0).then(|| muted(format!("… {more} more lines; Copy takes them all")).px_2());
@@ -2280,7 +2349,9 @@ impl Workspace {
                     }));
                 let id = format!("chat-table:{at}");
                 let row = div().id(ElementId::Name(id.clone().into())).overflow_x_scroll().flex().child(table);
-                self.bars.across(&id, row, theme::BACKGROUND).into_any_element()
+                // Over a see-through pane's city, as see-through (`city_behind`).
+                let fade = Fade { through, ..Fade::to(theme::BACKGROUND) };
+                self.bars.across(&id, row, fade).into_any_element()
             }
             Block::Image { path, alt } => match self.drawer.thumbs.get(path) {
                 Some(Thumb::Ready(image)) => {
@@ -2900,7 +2971,7 @@ impl Workspace {
         // Parsed with no repository: no local picture to show big.
         let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
             let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], cx)).collect();
+                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], 0., cx)).collect();
             div().flex().flex_col().gap_1p5().children(drawn)
         };
         let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {

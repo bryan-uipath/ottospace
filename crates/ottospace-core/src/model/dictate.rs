@@ -100,9 +100,15 @@ impl Model {
                 if self.dictate_open(&Target::Terminal(pane)) {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
-                    if !ask {
-                        effects.push(Effect::Translate { pane, card: id, words: words.clone() });
-                    }
+                    // A secretary that cannot translate: why, never a question or a call.
+                    let stage = match self.assistant(true) {
+                        Err(why) => Stage::Failed(why),
+                        Ok(_) if !ask => {
+                            effects.push(Effect::Translate { pane, card: id, words: words.clone() });
+                            stage
+                        }
+                        Ok(_) => stage,
+                    };
                     self.dictate_card = Some(Card { id, pane, words, stage });
                 }
             }
@@ -188,6 +194,9 @@ impl Model {
         let Some(card) = self.dictate_card.take() else { return };
         let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
+            (Stage::Ask, true) if let Err(why) = self.assistant(true) => {
+                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Failed(why) })
+            }
             (Stage::Ask, true) => {
                 effects.push(Effect::SaveTranslate { on: true });
                 effects.push(Effect::Translate { pane, card: id, words: words.clone() });
@@ -383,6 +392,22 @@ mod tests {
         let effects = m.update(Action::Close { pane: Some(1) });
         assert!(effects.contains(&close()), "{effects:?}");
         assert!(!system(&mut m, closed()).iter().any(|e| matches!(e, Effect::DictateType { .. })));
+    }
+
+    #[test]
+    fn a_secretary_that_cannot_translate_says_why_and_asks_nothing() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let secretary = crate::agents::Saved::new("secretary".into(), Some("codex"), Some("gpt-6-luna"), "");
+        system(&mut m, Action::SetSavedAgents { saved: vec![secretary], dir: None });
+        for ask in [true, false] {
+            // No question (its yes would be kept), no call: the card says why; ↵ types as said.
+            assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), ask }), []);
+            let stage = m.dictate_card.as_ref().map(|card| card.stage.clone());
+            assert!(matches!(&stage, Some(Stage::Failed(why)) if why.contains("codex")), "{stage:?}");
+            let typed = m.update(Action::DictateCardKey { enter: true });
+            assert_eq!(typed, [Effect::DictateType { pane: 1, words: "show the log".into(), as_said: true }]);
+        }
     }
 
     #[test]

@@ -108,6 +108,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     quit_rows: [],
     confirm_buttons: [],
     settings_errors: 0,
+    settings_warning: null,
     editor: null,
     hosted: {},
     crop: {},
@@ -130,6 +131,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     compose_centred: false,
     compose_placed: false,
     compose_routine: false,
+    compose_agent: null,
     quick_pills: null,
     compose_plan: null,
     compose_status: null,
@@ -160,6 +162,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    agents_bar: { on: false, rows: [] },
     changes_bar: {
       on: false,
       checkout: false,
@@ -297,6 +300,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
       },
       kept_pages: [],
+      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
@@ -433,9 +437,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "web_conversation", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "web_conversation", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["routines", "place_box", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {
@@ -444,6 +448,14 @@ test("an inspector pane parses: the pane it reads", () => {
   const panes = [{ id: 2, kind: { type: "inspector", of: 1 } }];
   const parsed = snapshot({ ...reply, state: { ...state, panes } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
+});
+
+test("an HTML file's page parses: its path", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const kind = { type: "page", page: { source: "file", path: "/tmp/brief.html" } };
+  const parsed = snapshot({ ...reply, state: { ...state, panes: [{ id: 2, kind }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, kind);
 });
 
 test("a conversation pane parses: whose it is", () => {

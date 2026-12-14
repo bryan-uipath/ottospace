@@ -1323,6 +1323,17 @@ impl Transcript {
     /// one; it is gone after. Else `None`, and the cursor on the question unanswered.
     pub fn reply(&mut self, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let chosen = self.form_mut()?.submit()?;
+        self.replied_with(chosen, at)
+    }
+
+    /// The first card, a question card, answered with `picks` (`Form::choose`): as `reply`.
+    /// `None` if they do not fit it.
+    pub fn reply_with(&mut self, picks: &[Vec<usize>], at: u64) -> Option<(u64, Vec<Chosen>)> {
+        let chosen = self.form_mut()?.choose(picks)?;
+        self.replied_with(chosen, at)
+    }
+
+    fn replied_with(&mut self, chosen: Vec<Chosen>, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let card = self.cards.pop_front()?;
         self.prompts_answered((at > 0).then_some(at));
         let form = card.ask.as_ref()?;
@@ -1575,6 +1586,8 @@ impl Transcript {
             Event::Error { kind, retrying } => {
                 if !retrying {
                     self.activity.failed(&kind);
+                    // Nothing more comes for the reply: whole as it stands (a held table row shows).
+                    self.settle();
                 }
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }

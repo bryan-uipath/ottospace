@@ -36,11 +36,7 @@ impl Model {
     /// The kept conversations in Terminal view (`talks_kept`), each read from its session's file to
     /// show read-only (`kept_transcript`): its runner, session id and folder, for the shell's readers.
     /// Not one drawn natively (`live`) or watched with no agent here: its own transcript is its page's.
-    /// None without `web_conversation`: no page to draw it.
     pub fn talks_kept_read(&self) -> Vec<(Subject, RunnerId, String, String)> {
-        if !self.features.on(Feature::WebConversation) {
-            return Vec::new();
-        }
         let read = |subject: Subject| {
             let own = |chat: &super::chat::Chat| {
                 chat.transcript.live || (chat.transcript.watched && !self.agent_runs(&subject))

@@ -1,4 +1,4 @@
-# The model chip's menu in the page (`web_conversation`, the web bundle: `--bin
+# The model chip's menu in the page (the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.4: opened while idle (`idle`), and
 # while a turn runs, a pick waiting for its end (`turn`). The stand-in `claude` replays
 # chat-page-model/fixtures.

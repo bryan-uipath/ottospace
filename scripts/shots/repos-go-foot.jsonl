@@ -1,0 +1,7 @@
+# A repository's → into its new, empty workspace, a task elsewhere (not a first run): the box at the place's foot, under its shortcuts.
+{"cmd":"task_new","line":"Rework zoom and pan >canvas-app-3"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.2"}
+{"click":"repo-go:{ROOT}/repos/canvas-app"}
+{"settle":500}
+{"shot":"after-arrow"}

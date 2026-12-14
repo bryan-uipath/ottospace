@@ -63,7 +63,7 @@ impl Reader {
 /// The change of the checkout at `root` to `head` (none: `HEAD`), from the first of `bases` git has:
 /// that base, the files (none: git failed, said too much, or has no `head`), and whether they were
 /// cut. Only where Repos lists it.
-fn read(
+pub(crate) fn read(
     root: &str,
     bases: &[String],
     head: Option<&str>,

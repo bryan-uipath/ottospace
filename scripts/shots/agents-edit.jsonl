@@ -1,0 +1,17 @@
+# Agents (`agents` flag): a row's ✎ on hover (Customize), and its click: the new-task box, its line
+# what the user wants of made-up `bob`, which an agent writes into bob's file.
+{"env":{"OTTOSPACE_FEATURES":"agents"}}
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Review the export PR @bob"}
+{"cmd":"section","section":"agents"}
+{"until":"agents_bar.rows.2","exists":true}
+{"settle":500}
+{"hover":"agent-edit:bob"}
+{"settle":300}
+{"shot":"hover"}
+{"click":"agent-edit:bob"}
+{"until":"compose_agent","is":"bob"}
+{"cmd":"key","keys":"m a k e space h i m space t e r s e r","as":"user"}
+{"settle":300}
+{"shot":"box"}

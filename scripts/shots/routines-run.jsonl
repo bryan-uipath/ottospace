@@ -13,3 +13,7 @@
 {"cmd":"section","section":"routines"}
 {"settle":500}
 {"shot":"row"}
+# Tasks: its run's badge is a routine's clock, not a task's folder.
+{"cmd":"section","section":"tasks"}
+{"settle":500}
+{"shot":"tasks"}

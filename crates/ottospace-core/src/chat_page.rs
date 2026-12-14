@@ -1,4 +1,4 @@
-//! The conversation drawer's transcript as a web page (`web_conversation` flag): what the page
+//! The conversation drawer's transcript as a web page: what the page
 //! shows, worked out from the transcript (`view`), and what the page may ask back (`ask`), a closed
 //! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
 //! Design: `docs/ai/web-conversation.md`.
@@ -240,6 +240,11 @@ pub struct Look<'a> {
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
 /// a run of calls is one group, open only by the user's hand).
 pub fn view(t: &Transcript, look: &Look) -> View {
+    around(t, look, rows(t, look))
+}
+
+/// The view's rows, the part that grows with the transcript.
+pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     let mine = |item: &&Item| match (look.drilled, &item.entry) {
         (None, _) => true,
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
@@ -278,6 +283,12 @@ pub fn view(t: &Transcript, look: &Look) -> View {
         rows.extend(row(all[n], look));
         n += 1;
     }
+    rows
+}
+
+/// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
+/// again per key, a long transcript's echo was late).
+pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
     let working = t.turn.as_ref().map(|turn| Working {
         label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
         elapsed_ms: look.now.saturating_sub(turn.since),
@@ -294,6 +305,13 @@ pub fn view(t: &Transcript, look: &Look) -> View {
     View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
+/// A streaming reply's text less a table row still being written: each half-typed cell
+/// re-balanced the table's columns, so lines above it jumped. E.g. `| a | b |\n| c` shows `| a | b |\n`.
+pub fn settled(text: &str, streaming: bool) -> &str {
+    let cut = text.rfind(['\n', '\r']).map_or(0, |n| n + 1);
+    if streaming && text[cut..].trim_start().starts_with('|') { &text[..cut] } else { text }
+}
+
 fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
@@ -301,7 +319,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
         Entry::Assistant { text, streaming } => {
-            Row::Say { id, born: item.born, text: text.text().to_string(), streaming: *streaming }
+            Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
         Entry::Tool { .. } => Row::Call(call_row(item, look)?),
         // A question card answered: one row, each answer in short; how many, when not all.
@@ -829,7 +847,52 @@ pub struct Foot {
     pub unread: Option<(usize, String)>,
     /// Their kinds shown under it: the user's click opened them.
     pub unread_open: bool,
+    /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
+    pub task: Option<TaskBox>,
 }
+
+/// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct TaskBox {
+    /// Closed: one line, a click opens it.
+    pub idle: bool,
+    /// Its words over the field: "NEW TASK", a routine's line.
+    pub lines: Vec<String>,
+    /// Its dropdowns, in order: where, who, and a project once some task has one.
+    pub picks: Vec<BoxPick>,
+    /// This checkout (false) or a new worktree (true), where there is a choice.
+    pub worktree: Option<bool>,
+    /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
+    pub chips: Vec<BoxChip>,
+    /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
+    pub tools: Vec<Tool>,
+    /// What it could not do (a name with no room), in the error colour.
+    pub note: Option<String>,
+    /// The tags the line understands, UTF-16 `[from, to)` and their mark: drawn in its colour.
+    pub tags: Vec<(usize, usize, char)>,
+}
+
+/// A dropdown: its picker's mark and what ↵ will use; a click opens its list.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BoxPick {
+    pub mark: char,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BoxChip {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tool {
+    pub id: &'static str,
+    pub tip: &'static str,
+}
+
+/// The box's tools a page may draw, by the native button's id.
+pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-editor", "compose-sheet"];
 
 /// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1043,6 +1106,8 @@ pub struct Place {
     pub repo: Option<String>,
     pub path: Option<String>,
     pub pr: Option<String>,
+    /// Its pull request merged: drawn in the merged colour.
+    pub pr_merged: bool,
     pub branch: Option<String>,
     pub full: String,
 }
@@ -1319,6 +1384,16 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// The new-task box (`TaskBox`): its closed line's click opens it.
+    Open,
+    /// Dropdown `mark`'s click: its picker's list.
+    More(char),
+    /// This checkout or a new worktree, the other.
+    Worktree,
+    /// A tool's click, by its id (`BOX_TOOLS`).
+    Tool(&'static str),
+    /// A chip's ×, by its id.
+    Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
     DiffPath {
         id: u64,
@@ -1442,7 +1517,12 @@ impl Ask {
             | Ask::Head(_)
             | Ask::Card { .. }
             | Ask::Question { .. }
-            | Ask::Menu(_) => Reach::Act,
+            | Ask::Menu(_)
+            | Ask::Open
+            | Ask::More(_)
+            | Ask::Worktree
+            | Ask::Tool(_)
+            | Ask::Chip(_) => Reach::Act,
         }
     }
 }
@@ -1585,6 +1665,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
+        }
+        Some(kind @ ("open" | "more" | "worktree" | "tool" | "chip")) => {
+            let task = view.foot.as_ref().and_then(|foot| foot.task.as_ref()).ok_or("no new-task box")?;
+            box_ask(kind, &value, task)
         }
         Some("menu") => {
             let menu = view.menu.as_ref().ok_or("no menu")?;
@@ -1745,6 +1829,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let n: usize = n.parse().ok()?;
                     return foot.filter(|foot| n < foot.images.len()).map(|_| ());
                 }
+                if let Some((foot, task)) = foot.and_then(|foot| Some((foot, foot.task.as_ref()?))) {
+                    return box_control(foot, task, name).then_some(());
+                }
                 // A message's image, by its row and place: `chat-image:<key>:<id>:<n>`.
                 if let Some(rest) = name.strip_prefix("chat-image:") {
                     let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
@@ -1825,6 +1912,45 @@ fn card_control(card: &CardView, name: &str) -> bool {
         "chat-deny-note" => card.note.is_none(),
         "deny-note" | "chat-deny-send" => card.note.is_some(),
         _ => false,
+    }
+}
+
+/// An ask of the new-task box's (`kind`), about what `task` shows.
+fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
+    match kind {
+        "open" if task.idle => Ok(Ask::Open),
+        "more" => {
+            let mark = value["mark"].as_str().and_then(|m| m.chars().next()).ok_or("no mark")?;
+            let on = task.picks.iter().any(|pick| pick.mark == mark);
+            on.then_some(Ask::More(mark)).ok_or_else(|| "no such dropdown".into())
+        }
+        "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
+        "tool" => {
+            let id = value["id"].as_str().ok_or("no tool")?;
+            let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
+            Ok(Ask::Tool(tool.id))
+        }
+        "chip" => {
+            let id = value["id"].as_str().ok_or("no chip")?;
+            let on = task.chips.iter().any(|chip| chip.id == id);
+            on.then(|| Ask::Chip(id.to_string())).ok_or_else(|| "no such chip".into())
+        }
+        _ => Err(format!("no {kind} on show")),
+    }
+}
+
+/// A control of the new-task box's on show, by its native id (`compose_rects`): the field's,
+/// its tools, its dropdowns (`picker:<mark>`), the chips' ×.
+fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
+    if let Some(mark) = name.strip_prefix("picker:") {
+        return mark.chars().count() == 1 && task.picks.iter().any(|pick| mark.starts_with(pick.mark));
+    }
+    match name {
+        "new-task-box" | "compose-edge" => true,
+        "place-box" => task.idle,
+        "compose-start" => foot.start.is_some(),
+        "pick:worktree" => task.worktree.is_some(),
+        _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }
 }
 
@@ -1943,6 +2069,23 @@ mod tests {
                 Row::Answer { .. } => "answer",
             })
             .collect()
+    }
+
+    /// The last push's rows, around the transcript as of now, are its view made again: a key's
+    /// push keeps them; the thinking line's clock still moves.
+    #[test]
+    fn the_last_rows_around_the_transcript_are_its_view() {
+        let (closed, open) = (|_: u64| false, |_: u64| true);
+        let mut t = transcript();
+        t.turn = Some(Turn { since: 1_000, from: 0, tool: Some("Grep".into()), tokens: None });
+        for look in [look(&closed, &closed), look(&open, &open)] {
+            let rows = rows(&t, &look);
+            assert_eq!(around(&t, &look, rows.clone()), view(&t, &look));
+            let later = Look { now: look.now + 5_000, ..look };
+            let kept = around(&t, &later, rows);
+            assert_eq!(kept.working, view(&t, &later).working);
+            assert_eq!(kept.working.map(|w| w.elapsed_ms), Some(65_000));
+        }
     }
 
     /// A message's images ride on its row for the shell to draw; the page's JSON never names them.
@@ -2168,6 +2311,55 @@ mod tests {
         view
     }
 
+    /// The new-task box's asks: only a dropdown, tool or chip it drew; none in a conversation.
+    #[test]
+    fn the_new_task_boxs_asks_are_about_what_it_shows() {
+        let task = TaskBox {
+            picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
+            worktree: Some(false),
+            chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
+            tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
+            ..Default::default()
+        };
+        let mut view = View::default();
+        let images = vec!["img-1".to_string()];
+        view.foot = Some(Foot { start: Some("Start".into()), images, task: Some(task), ..Default::default() });
+        let asked = |m: Value, view: &View| {
+            let mut m = m;
+            m.as_object_mut().map(|m| m.insert("key".into(), json!("box")));
+            ask(&m.to_string(), view, "box")
+        };
+        let asked = |m: Value| asked(m, &view);
+        assert_eq!(asked(json!({"t": "more", "mark": ">"})), Ok(Ask::More('>')));
+        assert_eq!(asked(json!({"t": "more", "mark": "@"})), Ok(Ask::More('@')));
+        assert!(asked(json!({"t": "more", "mark": "#"})).is_err(), "no project dropdown");
+        assert!(asked(json!({"t": "pick", "mark": ">", "name": "app"})).is_err(), "no inline options");
+        assert_eq!(asked(json!({"t": "worktree"})), Ok(Ask::Worktree));
+        assert_eq!(asked(json!({"t": "tool", "id": "compose-attach"})), Ok(Ask::Tool("compose-attach")));
+        assert!(asked(json!({"t": "tool", "id": "compose-pen"})).is_err(), "not drawn");
+        let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
+        assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
+        assert!(asked(json!({"t": "open"})).is_err(), "open already");
+        assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
+        // Its controls by their native ids; another's refused.
+        let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        // A pasted image's × with them: one report, all known.
+        let both =
+            asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
+        assert!(both.is_ok(), "{both:?}");
+        for name in ["picker:>", "picker:@", "pick:worktree", "compose-attach", "compose-start", "compose-folder-clear"]
+        {
+            assert!(rects(name).is_ok(), "{name}");
+        }
+        for name in ["read:>:0", "picker:#", "compose-tags", "compose-pen", "place-box", "talk-done", "talk-image:1"] {
+            assert!(rects(name).is_err(), "{name}");
+        }
+        // A conversation's composer has none of them.
+        view.foot.as_mut().map(|foot| foot.task = None);
+        let m = json!({"t": "more", "mark": ">", "key": "box"});
+        assert!(ask(&m.to_string(), &view, "box").is_err());
+    }
+
     /// The composer's asks: each about what it shows, the draft's places inside its text (UTF-16).
     #[test]
     fn the_composers_asks_are_about_what_it_shows() {
@@ -2251,6 +2443,31 @@ mod tests {
         assert_eq!((file.path.as_str(), file.added, file.removed), ("src/a.rs", 2, 1));
         assert!(file.lines.iter().any(|(sign, text)| *sign == '+' && text == "z"), "{:?}", file.lines);
         assert!(calls[0].diff.is_none(), "a command has none");
+    }
+
+    #[test]
+    fn a_streaming_table_shows_whole_rows_only() {
+        let mut t = Transcript::default();
+        let said = |t: &Transcript| match &view(t, &look(&|_| false, &|_| false)).rows[..] {
+            [Row::Say { text, .. }] => text.clone(),
+            rows => panic!("{rows:?}"),
+        };
+        t.fold(Event::TextDelta { text: Text::new("Steps:\n| a | b |\n| `long_na") }, 1);
+        assert_eq!(said(&t), "Steps:\n| a | b |\n", "the half-typed row waits");
+        t.fold(Event::TextDelta { text: Text::new("me` | c |\n") }, 1);
+        assert_eq!(said(&t), "Steps:\n| a | b |\n| `long_name` | c |\n");
+        t.fold(Event::TextDelta { text: Text::new("Then pro") }, 1);
+        assert!(said(&t).ends_with("Then pro"), "prose shows as it comes");
+        t.fold(Event::TextDelta { text: Text::new("se.\n| x") }, 1);
+        t.fold(Event::Text { text: Text::new("Steps:\n| a | b |\n| `long_name` | c |\nThen prose.\n| x") }, 1);
+        assert!(said(&t).ends_with("| x"), "a finished reply shows whole");
+        // A turn that fails mid-row: the reply is whole as it stands.
+        let mut t = Transcript::default();
+        t.fold(Event::TextDelta { text: Text::new("| a | b |\n| c") }, 1);
+        t.fold(Event::Error { kind: "overloaded".into(), retrying: false }, 1);
+        let shown = view(&t, &look(&|_| false, &|_| false));
+        assert!(matches!(&shown.rows[0], Row::Say { text, streaming: false, .. } if text.ends_with("| c")));
+        assert_eq!(settled("| a |\r| b", true), "| a |\r", "a bare CR ends a line too");
     }
 
     #[test]

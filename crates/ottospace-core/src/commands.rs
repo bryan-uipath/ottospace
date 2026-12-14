@@ -141,6 +141,7 @@ commands! {
     StopAgent: "Stop the Agent", Tasks;
     DialToggle: "Toggle Agent Dial", Tasks;
     AddToRepos: "Add Folder to Repos", Panes;
+    DeleteDoneWorktrees: "Delete Done Worktrees…", Panes;
     StartFresh: "Start Fresh", App;
     Features: "Features…", App;
     MarkPane: "Mark Pane", Marks;

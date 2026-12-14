@@ -9,7 +9,7 @@ use crate::vim::{self, Press};
 
 /// Why a client's listing or marks are refused: only the shell reads the folders.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace lists an explorer's folders";
-/// Said when ⌘⇧X finds no checkout to show.
+/// Said when ⌘O finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then the explorer";
 
 impl Model {
@@ -34,7 +34,7 @@ impl Model {
         Some((format!("{}/{}", root.trim_end_matches('/'), row.path), row.dir))
     }
 
-    /// ⌘⇧X, the palette or a Repos row: an explorer of `root` (default: the checkout on show),
+    /// ⌘O, the palette or a Repos row: an explorer of `root` (default: the checkout on show),
     /// beside the focused pane, or in it if it is empty. Only a checkout the Repos section lists.
     pub(crate) fn explorer_open(&mut self, root: Option<String>, axis: Axis, effects: &mut Vec<Effect>) {
         if let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) {

@@ -1,6 +1,6 @@
 # The conversation in a web view
 
-Status: decided by the owner 2026-12-06; the flag `web_conversation` is Preview, on by default (the web build; the lite build draws natively). Test runs keep it off unless they name it.
+Status: decided by the owner 2026-12-06; shipped behind the flag `web_conversation` (Preview, on by default), retired 2026-12-11: the web build always draws the page, the lite build natively.
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
@@ -28,7 +28,8 @@ of its own.
 - Over the city (`city_behind`): a conversation pane is see-through at `opacity`, as a terminal
   (`Model::see_through`). The push's `clear` makes the page's body and header transparent (Chromium's
   windowless pages paint transparent where the page does not); the window's background under it is
-  the dim, as under a terminal; cards stay raised. GPUI makes the IOSurface's premultiplied colour
+  the dim, as under a terminal; the transcript's cards (messages, groups, code) take a faint
+  lift the city shows through, the composer stays raised. GPUI makes the IOSurface's premultiplied colour
   straight before its blend (in the fork's `main`), so glows and text edges keep their
   brightness. The native drawer in its pane drops its ground alike.
 - Reduce Motion: the shell sends `still` with every push; `body.still` and
@@ -75,8 +76,8 @@ of its own.
 
 ## The lite build
 
-No Chromium: `chat_page_on()` is false, the native drawer draws as today. The flag on without
-Chromium (lite, or the web build with Chromium not started) changes nothing
+No Chromium: `chat_page_on()` is false, the native drawer draws as today. Without Chromium
+(lite, or the web build with Chromium not started) nothing changes
 (`web_conversation_without_chromium_keeps_the_native_drawer`).
 
 ## Decided (Bryan, 2026-12-06)
@@ -134,8 +135,8 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   against the card on show (its ticket, a button it shows) and dispatched as the user's.
 - **The question card** (`chat_page::AskView`, mockup §8.2) docks there too. One question: no
   tabs, no Review, Submit in place of Next. The recommended option is drawn without its
-  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone on it
-  sends nothing until the user moves (never one ↵ from a reflex). The answer still goes back with
+  "(Recommended)", wears `rec`, and has the cursor first; nothing is picked, and ↵ alone
+  answers with it. The answer still goes back with
   the label as the agent wrote it. A click is `Ask::Question`: a row of the tab on show, a tab,
   Next/Submit or Decline all, checked against the card on show and dispatched as `TalkAsk`, the
   user's. On Other… the row is the field: letters type.
@@ -147,8 +148,9 @@ Chromium (lite, or the web build with Chromium not started) changes nothing
   took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
 - The page has no btw: it is native only, behind `side_questions`.
-- **No blank flash:** the native drawer draws until the page drew the first push after it loaded
-  (`Sent::shown`).
+- **No flash of the native drawer:** until the page drew the first push after it loaded
+  (`Sent::shown`) its ground covers it; the native drawer only if it has not within `COVER_WAIT`
+  (1 s: a page stuck or slow). Before, the native drawer drew at once, then the page (#235).
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
   a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
   21–23 / 26–28, native 1–5 / 7–8). Native is timed to its render, the page to the first GPUI frame
@@ -173,7 +175,7 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
 - **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
 - The native header and context dot are not drawn while the page's header shows
-  (`chat_page_heads`); the cover draws the native one until the page painted.
+  (`chat_page_heads`); until the page painted, its ground covers it (the native one past `COVER_WAIT`).
 - Not yet: Reopen on a done task (no action), a row's own calls in the hover.
 
 ## The page draws on the app's frames
@@ -192,12 +194,11 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   idle. A change's goes at once.
 - While something moves (`moving`: the spinner, a transition) one a refresh; the page's clock asks
   one when its text changes. At rest none: no paint, no frame.
-- A paint has the window drawn and presented at that run loop pass's commit (`display_soon`, GPUI's
-  `displayLayer:`), not at the next display-link tick (below).
+- A paint has the window drawn at once, presented at the next display-link tick (below).
 - A group opens and closes on the click (`held`), its closed calls already in the page; the core's
   push confirms (`clicks`) and a refused click's row is sent again, reverting it.
-- The warm page opens with the flag, sized from the drawer until laid out; the native drawer is
-  drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
+- The warm page opens with the flag, sized from the drawer until laid out; its ground (the native
+  drawer past `COVER_WAIT`) is drawn over it until it painted its rows at its size (`chat_page_shown`, `chat_fits`), once per
   conversation: a resize after draws its last frame stretched until the new one, as before. Off
   show its clock and spinners wait (`__shown`) and its messages draw nothing.
 
@@ -219,13 +220,17 @@ timed to the first frame the window server showed (`displayTime`) with a pixel c
 on main after #823, ms p50: page key 32.2–34.6 against native 25.2–28.0, page click 32.3–36.2
 against native 26.7–32.2. The page's frame is ready about 6.5 ms after a key (paint 5.3, then the
 draw), sooner than native's display-link frame (7.6–8.3), but `window.draw` presents only at the next
-display-link tick, so a mid-refresh paint shows a refresh later. Now the drawer page's paint marks
-GPUI's layer for display (`ottospace_mac::window::display_soon`): GPUI's `displayLayer:` draws and
-presents it in that run loop pass's Core Animation commit. Before, it recreated the window's display
+display-link tick, so a mid-refresh paint shows a refresh later. #853 had the drawer page's paint mark
+GPUI's layer for display (`display_soon`): GPUI's `displayLayer:` drew and
+presented it in that run loop pass's Core Animation commit. Before, it recreated the window's display
 link on each call and leaked the old one (about 4.5 KB; the gpui fork's `main` (a6a1b07) pauses
 and resumes it instead). Three runs each, interleaved, same machine, ms p50: page click 31.5–32.2 →
 19.5–23.0 (native 16.6–25.4), page key 27.7–29.7 → 24.7–26.0 (native 17.1–20.4). Presenting from a
-task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner.
+task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner. #853
+is undone: its presents at the commit, beside the display link's own (left running since #947),
+froze the whole window until a resize gave the layer new drawables. One path again: a paint is drawn
+at once and presented at the tick. The stall watcher counts frames presented, not renders:
+a paint renders at once, so a dead link would otherwise pass for drawing.
 
 ### Beyond the drawer: a page per conversation pane
 
@@ -262,7 +267,7 @@ again, so no page swap. A session with no id known yet (Codex's, until found) or
 "Not shown". Its messages' images are not kept (a city's follow keeps none).
 
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
-the native drawer covers it meanwhile, no blank frame. Each row's JSON is not cached: building a
+its ground covers it meanwhile (the native drawer past `COVER_WAIT`). Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
 for it: a click shows before its push (8 ms there), a key's push carries the foot alone (1.4 ms).
 
@@ -272,14 +277,14 @@ Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms. Done |
+| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms; in a long transcript (400 entries of replies and calls) `a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript`: p50 ≤ a short one's + 3 ms (a key pushes the composer alone; the page measures only the controls in view). Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`: the newest row drawn over the composer; scrolled up, a row's rect unchanged as rows come; an opened row's and group's head's before and after. Done |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
-| First paint fast, no blank flash | page kept warm (below), the native drawer over it until it drew its rows: `scripts/chat-latency --first` |
+| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows (the native drawer past `COVER_WAIT`): `scripts/chat-latency --first` |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
 Dictation is kept exactly: Right Option, the mic, strip, cancel and keep controls, the ⇧ variant,
@@ -311,7 +316,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 | Key | Native | Slice | Test |
 |---|---|---|---|
-| ↵ | send (`TalkSend`); on a card nothing | 2, native key | `the_page_composer_types_queues_and_sends_now` |
+| ↵ | send (`TalkSend`); on a permission card nothing; on a question card its answer, the cursor's row (first the recommendation) | 2, native key | `the_page_composer_types_queues_and_sends_now` |
 | ⇧↵, ⌥↵ | new line | 2, native key | `scripts/shots/chat-page-queue.jsonl` |
 | ⌘↵ | send now (`TalkSendNow`) | 2, native key | native e2e; Send now's click: `the_page_composer_types_queues_and_sends_now` |
 | ⇥ | take the suggestion | 2, native key | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken` |
@@ -329,9 +334,9 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 - Core: `chat_page` (the view-model, `ask` and its refusals). Shell: the document's CSP, no
   `innerHTML`/`eval`, link numbering.
-- E2E: under `OTTOSPACE_E2E_WEB` with `OTTOSPACE_FEATURES=web_conversation`, the web bundle's binary
+- E2E: under `OTTOSPACE_E2E_WEB`, the web bundle's binary
   named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
   label `pr-e2e-web` runs them on a pull request).
-- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (native, page, a group opened);
+- Pictures: `scripts/shot chat-page --bin <web bundle binary>` (page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
   readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).

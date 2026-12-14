@@ -45,11 +45,12 @@ pub(crate) enum WebEdit {
 }
 
 /// Where a conversation page is drawn: the shown conversation's place (the drawer, or its pane), or
-/// another conversation pane on show (`pane_tabs`), each its own page.
+/// another conversation pane on show (`pane_tabs`), each its own page; or the new-task box's.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum ChatHost {
     Talk,
     Pane(PaneId),
+    Compose,
 }
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
@@ -145,7 +146,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn chat_body(&self, _host: ChatHost) -> Option<AnyElement> {
+    pub(crate) fn chat_body(&self, _host: ChatHost, _painted: bool) -> Option<AnyElement> {
         None
     }
 
@@ -197,6 +198,9 @@ pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::P
 /// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
 /// address it loads; None: its file is not there), on show, focused.
 pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
+
+/// The most a page of ours reads of its file.
+pub(crate) const MAX_PAGE: u64 = 16 << 20;
 
 /// Where `local_url` puts a page's file.
 const LOCAL: &str = "ottospace://local";
@@ -457,9 +461,6 @@ mod cef_pages {
         }
     }
 
-    /// The most a page of ours reads of its file.
-    const MAX_PAGE: u64 = 16 << 20;
-
     /// Our pages' context shut (`shut`): no page of ours opens before.
     static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -678,7 +679,10 @@ mod cef_pages {
                 let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
+                    (false, _) => {
+                        (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
+                        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+                    }
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
@@ -1527,9 +1531,11 @@ mod cef_pages {
         }
 
         /// The conversation page at `host`, following its place's size; None while it is not open, or
-        /// once its renderer quit (`chat_stopped`).
-        pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
+        /// once its renderer quit (`chat_stopped`). Not `painted`: laid out, its picture left out (an
+        /// old one of another size would show stretched: the new-task box opening).
+        pub(crate) fn chat_body(&self, host: ChatHost, painted: bool) -> Option<AnyElement> {
+            let open = |page: &&Page| page.frame.borrow().stopped.is_none();
+            CHAT.with_borrow(|chat| chat.get(&host).filter(open).map(|page| drawn(page, painted)))
         }
 
         /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it
@@ -1544,12 +1550,10 @@ mod cef_pages {
             pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
         }
 
-        /// Pane `pane`'s stopped page goes, so the next `sync` opens it again (a reload after a crash).
+        /// Pane `pane`'s page goes, so the next `sync` opens it again, its file read again (a reload
+        /// after a crash; an agent's open of the file again).
         pub(crate) fn reopen(&mut self, pane: PaneId) {
             let Pages::Running(pages) = self else { return };
-            if !pages.get(&pane).is_some_and(|page| page.frame.borrow().stopped.is_some()) {
-                return;
-            }
             if let Some(host) = pages.remove(&pane).and_then(|page| page.browser.host()) {
                 host.close_browser(1);
             }
@@ -1673,6 +1677,7 @@ mod cef_pages {
         (f.begun, f.sent) = (now, now);
         drop(f);
         crate::chat_trace::mark("bf", || serde_json::json!({}));
+        crate::freeze::stamp(&crate::freeze::PAGE_BEGIN);
         host.send_external_begin_frame();
     }
 
@@ -2004,9 +2009,15 @@ mod cef_pages {
 
     /// `page`'s newest frame; it follows its place's size.
     fn draw(page: &Page) -> AnyElement {
+        drawn(page, true)
+    }
+
+    /// `page` following its place's size; its newest frame `painted`, or none.
+    fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone();
-        let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
+        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let popup =
+            page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
             .relative()
             .size_full()
@@ -2081,6 +2092,7 @@ mod cef_pages {
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             PUMPING.set(true);
+            crate::freeze::stamp(&crate::freeze::PAGE_PUMP);
             do_message_loop_work();
             PUMPING.set(false);
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
@@ -2305,7 +2317,7 @@ mod cef_pages {
     /// (not through a symlink), and served from memory (`Served`).
     fn open_local(path: &std::path::Path) -> Option<Page> {
         let context = local_context()?;
-        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
         open_in(&url, Some(context), None, Opened::Local(url.clone()))

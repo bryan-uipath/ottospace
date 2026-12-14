@@ -368,7 +368,6 @@ impl Workspace {
             ("changes", "pr") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
-            ("bar", "close") => Some(Action::CloseSidebar),
             ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
@@ -426,7 +425,12 @@ impl Workspace {
                 self.remove_repo(name, window, cx);
                 None
             }
-            ("repo" | "repo-go", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
+            // As its click: the repository's workspace, the new-task box open there.
+            ("repo-go", _) => {
+                self.repo_new_task(name.into(), Axis::Right, window, cx);
+                None
+            }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
@@ -462,6 +466,11 @@ impl Workspace {
                 }
                 None
             }
+            // An agent's ✎, by its name: the box for the change, the user's own act.
+            ("agent-edit", _) => {
+                self.agent_draft(Some(name.to_string()), window, cx);
+                None
+            }
             // A routine's ▶, by its row's place: Run now, the user's own act.
             ("routine-run", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
@@ -477,6 +486,14 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineReport { name })
             }
+            // Its ≡, by its row's place: its file opens.
+            ("routine-file", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                let file = drawn.flatten().and_then(|n| self.model.routines.listed.iter().find(|r| r.name == n));
+                file.map(|routine| crate::routines::open_file(routine.file.clone()))
+            }
+            // A routine's run's row, by its task: it opens.
+            ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name
@@ -495,6 +512,10 @@ impl Workspace {
                 None
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
+            // A Routines group's heading, by its repository (none: global).
+            ("routine-group", _) => {
+                Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
+            }
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);

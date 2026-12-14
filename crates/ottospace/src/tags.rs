@@ -201,8 +201,13 @@ impl Roots {
 }
 
 /// The user's folder of saved agents, if there is a user's folder.
-fn agents_dir() -> Option<PathBuf> {
+pub(crate) fn agents_dir() -> Option<PathBuf> {
     config::get().home.as_ref().map(|home| home.join("agents"))
+}
+
+/// The saved agents as they read now: at start, before the reader's thread has sent any.
+pub(crate) fn saved_agents() -> Vec<Saved> {
+    agents_dir().as_deref().map(ottospace_routines::agents::read).unwrap_or_default()
 }
 
 /// The built-in runners and their models, then the saved agents.

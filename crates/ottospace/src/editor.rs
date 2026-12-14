@@ -22,6 +22,10 @@ pub struct Editor {
     file: PathBuf,
     /// The program it runs, once the shell has exec'd it.
     name: Option<String>,
+    /// Started cold (`Terminal::edit_launched`): the login shell first, then the editor.
+    cold: bool,
+    /// The first program seen in it while cold: the shell, until it execs the editor.
+    launcher: Option<String>,
 }
 
 impl Drop for Editor {
@@ -96,12 +100,32 @@ fn shown_name(name: Option<&str>) -> String {
     name.map(str::to_string).or_else(named).unwrap_or_else(|| "your editor".into())
 }
 
+impl Editor {
+    /// Cold, nothing drawn yet and the shell not yet exec'd: it reads its profile. Not an editor
+    /// that draws nothing here (`code -w`, its own window).
+    fn starting(&self) -> bool {
+        self.cold
+            && self.terminal.output_seq() == 0
+            && self.launcher.is_some()
+            && self.terminal.program() == self.launcher
+    }
+}
+
 impl Workspace {
+    /// The spinner over the editor's terminal while it starts; still under Reduce Motion.
+    fn editor_starting(&self) -> AnyElement {
+        let glyph = self.spinner_glyph(crate::dial::calm());
+        let words = "Starting your editor…";
+        let line = div().flex().gap_2().text_sm().text_color(rgb(theme::MUTED)).child(glyph).child(words);
+        div().absolute().inset_0().flex().items_center().justify_center().child(line).into_any_element()
+    }
+
     /// The core asked for the editor on `text`: the file, then the editor in the drawer's terminal.
     pub(crate) fn open_editor(&mut self, text: &str) -> Result<(), String> {
         let file = write_draft(text).map_err(|err| format!("editor: {err}"))?;
-        let started = Terminal::edit(&file.to_string_lossy(), &[]);
-        let editor = Editor { terminal: started.map_err(|err| format!("editor: {err}"))?, file, name: None };
+        let (terminal, warm) =
+            Terminal::edit_launched(&file.to_string_lossy(), &[]).map_err(|err| format!("editor: {err}"))?;
+        let editor = Editor { terminal, file, name: None, cold: !warm, launcher: None };
         self.drawer.editor = Some(editor);
         Ok(())
     }
@@ -113,6 +137,9 @@ impl Workspace {
         let Some(editor) = &mut self.drawer.editor else { return };
         if shown {
             editor.terminal.fit(self.drawer.body.get().size, self.cell);
+        }
+        if editor.cold && editor.launcher.is_none() {
+            editor.launcher = editor.terminal.program();
         }
         let shells = ["sh", "bash", "zsh", "dash", "fish", "login"];
         if let Some(name) = editor.terminal.program().filter(|name| !shells.contains(&name.as_str())) {
@@ -219,6 +246,8 @@ impl Workspace {
                 .size_full()
         });
         let opening = grid.is_none().then(|| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Opening…"));
+        // Until the editor draws (a login shell's profile can take seconds): a spinner, not a blank screen.
+        let starting = self.drawer.editor.as_ref().filter(|editor| editor.starting()).map(|_| self.editor_starting());
         div()
             .flex_1()
             .min_h_0()
@@ -235,6 +264,7 @@ impl Workspace {
                     .child(record)
                     .children(grid)
                     .children(opening)
+                    .children(starting)
                     .child(self.controls.mark("talk:editor-terminal".to_string()))
                     .on_mouse_down(
                         MouseButton::Left,
