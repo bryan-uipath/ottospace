@@ -393,6 +393,9 @@ pub struct Task {
     /// Hidden from the inbox until this time (milliseconds since 1970).
     #[serde(default)]
     pub snoozed_until: Option<u64>,
+    /// When it starts by itself (`later` flag), if the person said so: see `later`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<crate::later::Later>,
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
@@ -912,6 +915,7 @@ impl Tasks {
             state,
             priority,
             snoozed_until,
+            later: None,
             dismissed,
             project,
             repo,
@@ -1478,6 +1482,7 @@ mod tests {
             state: State::NeedsYou,
             priority: 2,
             snoozed_until: None,
+            later: None,
             dismissed: false,
             project: None,
             repo: None,

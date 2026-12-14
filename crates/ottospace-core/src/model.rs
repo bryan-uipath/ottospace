@@ -2668,6 +2668,10 @@ pub enum Action {
     SetRoutineArms {
         kept: crate::routines::Kept,
     },
+    /// `later.json` read at start: the person's consent to start tasks at their time (`later`). The shell's alone.
+    SetLaterArms {
+        arms: Vec<crate::later::Arm>,
+    },
     /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
     /// time, not the last tick's): times passed while paused are not made up. Only the user's.
     RoutinesPause {
@@ -3619,6 +3623,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
+            | Action::SetLaterArms { .. }
             | Action::RoutineArmsChanged
             | Action::RoutineVerdict { .. }
             | Action::RestoreProjects { .. }
@@ -4345,7 +4350,8 @@ impl Action {
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
-            | Action::BugRepo { .. } => None,
+            | Action::BugRepo { .. }
+            | Action::SetLaterArms { .. } => None,
         }
     }
 }
@@ -4661,6 +4667,10 @@ pub enum Effect {
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
         kept: crate::routines::Kept,
+    },
+    /// Write the tasks armed to start at their time to `later.json` (0600), replacing it.
+    SaveLaterArms {
+        arms: Vec<crate::later::Arm>,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -5132,6 +5142,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod later_start;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -5665,6 +5676,10 @@ pub struct Model {
     /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
     #[serde(skip)]
     pub routines: crate::routines::Routines,
+    /// Tasks armed to start at their time, and those started so (`later`). Not in the state:
+    /// what a task runs is the user's.
+    #[serde(skip)]
+    pub later: crate::later::Arms,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -5981,6 +5996,7 @@ impl Default for Model {
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
+            later: crate::later::Arms::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6385,6 +6401,7 @@ impl Model {
             {
                 Some(crate::routines::SHELLS_ALONE)
             }
+            Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -7496,9 +7513,10 @@ impl Model {
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ => self.act(action, &mut effects),
         }
-        // Only ottospace's own clock fires a routine.
+        // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
+            self.later_fires(&mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -9762,6 +9780,9 @@ impl Model {
                 }
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
+            // The shell's read of `later.json`; a user's is no read, and arms nothing.
+            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -10528,6 +10549,10 @@ impl Model {
             }
             _ => None,
         };
+        // Any start of a task takes its time back: it never starts twice.
+        if let Some(id) = subject.task() {
+            self.later_drop(id, effects);
+        }
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
@@ -11799,6 +11824,7 @@ impl Model {
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
     }
@@ -11823,6 +11849,7 @@ impl Model {
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let later = self.later_next();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [
@@ -11836,6 +11863,7 @@ impl Model {
             filed,
             hold,
             routine,
+            later,
             names,
         ]
         .into_iter()
@@ -12004,6 +12032,7 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 self.join_space(id, shares);
             }
@@ -14791,6 +14820,7 @@ mod tests {
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
+        Action::SetLaterArms { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15316,6 +15346,7 @@ mod tests {
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
+            Action::SetLaterArms { arms: Vec::new() },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -16144,6 +16175,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -25346,6 +25378,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
