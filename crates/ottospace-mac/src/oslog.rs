@@ -18,8 +18,7 @@ const DEFAULT: u8 = 0;
 /// The log's handle, made once; an address, so it may cross threads (os_log is thread-safe).
 fn handle() -> *mut c_void {
     static LOG: OnceLock<usize> = OnceLock::new();
-    *LOG.get_or_init(|| unsafe { os_log_create(c"dev.ottospace".as_ptr(), c"events".as_ptr()) } as usize)
-        as *mut c_void
+    *LOG.get_or_init(|| unsafe { os_log_create(c"dev.ottospace".as_ptr(), c"events".as_ptr()) } as usize) as *mut c_void
 }
 
 /// Writes `line` as one public string. A NUL in it ends it there.

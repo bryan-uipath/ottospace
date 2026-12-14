@@ -142,18 +142,20 @@ const STEADY: Duration = Duration::from_secs(1);
 /// it held `STEADY`, not each step of a drag.
 #[derive(Default)]
 pub(crate) struct Resizes {
-    size: Option<(i32, i32)>,
+    size: Option<(f32, f32)>,
     since: Option<Instant>,
 }
 
 impl Resizes {
-    /// The window's size before any change seen: the tick's, once.
-    pub(crate) fn seed(&mut self, size: (i32, i32)) {
-        self.size.get_or_insert(size);
+    /// The window's size at `now`, before any change seen: the tick's, once.
+    pub(crate) fn seed(&mut self, now: Instant, size: (f32, f32)) {
+        if self.size.is_none() {
+            (self.size, self.since) = (Some(size), Some(now));
+        }
     }
 
     /// The window's bounds changed at `now` to `size`: a resize of its own.
-    pub(crate) fn resized(&mut self, now: Instant, size: (i32, i32)) -> bool {
+    pub(crate) fn resized(&mut self, now: Instant, size: (f32, f32)) -> bool {
         if self.size == Some(size) {
             return false;
         }
@@ -176,13 +178,14 @@ mod tests {
     fn a_resize_is_the_first_size_change_after_a_steady_second() {
         let (start, mut r) = (Instant::now(), Resizes::default());
         let at = |ms: u64| start + Duration::from_millis(ms);
-        // A move (same size) is none.
-        r.seed((800, 600));
-        assert!(!r.resized(at(1500), (800, 600)));
+        // A move (same size) is none; a change in the second after the first size seen is none.
+        r.seed(at(0), (800., 600.));
+        assert!(!r.resized(at(500), (800., 600.)));
+        assert!(!r.resized(at(999), (800.5, 600.)));
         // A drag's first step is one; its next steps, close behind, are not.
-        assert!(r.resized(at(2000), (810, 600)));
-        assert!(!r.resized(at(2100), (820, 600)));
-        assert!(r.resized(at(3200), (830, 600)));
+        assert!(r.resized(at(2000), (810., 600.)));
+        assert!(!r.resized(at(2100), (820., 600.)));
+        assert!(r.resized(at(3200), (830., 600.)));
     }
 
     #[test]
