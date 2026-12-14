@@ -98,11 +98,13 @@ impl Model {
         }
     }
 
-    /// A quit row's name: its task's row title (its short name, if it has one), else its session's.
+    /// A quit row's name: its task's short name while `task_names` is on, as its row; else `named`.
     fn row_named(&self, subject: &Subject) -> String {
         match subject {
-            Subject::Task(id) => self.tasks.get(*id).map(|task| task.row_title().to_string()).unwrap_or_default(),
-            Subject::Session { .. } => self.named(subject),
+            Subject::Task(id) if self.features.on(crate::features::Feature::TaskNames) => {
+                self.tasks.get(*id).map(|task| task.row_title().to_string()).unwrap_or_default()
+            }
+            _ => self.named(subject),
         }
     }
 
@@ -274,7 +276,8 @@ mod tests {
         assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit ottospace?"));
     }
 
-    /// A task with a short name (`task_names`): its row says the name, not the long title.
+    /// A task with a short name (`task_names`): its row says the name, not the long title; the flag
+    /// off, the title.
     #[test]
     fn an_agent_row_says_its_tasks_short_name() {
         let (mut m, one) = live();
@@ -284,6 +287,9 @@ mod tests {
         }
         ask(&mut m);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · Login fix".to_string()])]);
+        // The flag off: the full title, as its row.
+        m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
     }
 
     /// A message in a conversation's composer: its row names the task, never the words.
