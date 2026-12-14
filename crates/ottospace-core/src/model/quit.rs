@@ -289,7 +289,8 @@ mod tests {
         ask(&mut m);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · Login fix".to_string()])]);
         // The flag off: the full title, as its row.
-        m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        let off = crate::features::Features::all().with(crate::features::Feature::TaskNames, false);
+        m.update(Action::SetFeatures { features: off });
         assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
     }
 
