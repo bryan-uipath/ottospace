@@ -14180,6 +14180,11 @@ fn launch_env(name: &str, env: &[(String, String)]) -> Otto {
     Otto::launch_with(name, &env)
 }
 
+/// The file `row_fixtures`' Write names: outside the checkout, as `/tmp` is.
+fn outside(repo: &Path) -> String {
+    repo.parent().unwrap_or(repo).join("notes.md").to_string_lossy().into_owned()
+}
+
 /// Made-up stream-json for the rows: a call of each tool kind (its result after it), a
 /// sub-agent with its start, a call of its own and its end, a permission check, a denial by a
 /// settings rule, a notification, a model fallback and a background shell that fails; last a command
@@ -14208,7 +14213,7 @@ fn row_fixtures(repo: &Path) -> Vec<(&'static str, String)> {
     let calls = [
         ("r", "Read", json!({"file_path": file("src/auth.rs")})),
         ("e", "Edit", json!({"file_path": file("src/auth.rs"), "old_string": "a", "new_string": "b"})),
-        ("w", "Write", json!({"file_path": "/elsewhere/notes.md", "content": "x"})),
+        ("w", "Write", json!({"file_path": outside(repo), "content": "x"})),
         ("g", "Grep", json!({"pattern": "redirect", "path": file("src")})),
         ("l", "Glob", json!({"pattern": "**/*.rs"})),
         ("f", "WebFetch", json!({"url": "https://docs.example.com/a?k=v", "prompt": "x"})),
@@ -14405,13 +14410,34 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     };
     sneak_to(&otto, &id(otto.controls()));
     assert_eq!(bash(&otto)["expanded"], true);
-    // A read or written file's path (any folder) is a link: the user's click opens it beside, in a viewer.
+    // The Write's file, outside the checkout, is a link: the user's click opens it beside, read,
+    // its row left shut; its sneak label opens it too.
+    std::fs::write(outside(&repo), "made-up notes\n").unwrap();
     let files = drawn(&otto, "chat-file:1:");
-    assert!(!files.is_empty(), "a path's link drawn");
-    let viewers = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["viewers"].as_object().map_or(0, |v| v.len());
-    let before = viewers(&otto);
-    otto.user_click(at(files[files.len() - 1].1, 0.5, 0.5));
-    otto.wait_for("a viewer beside", |o| (viewers(o) == before + 1).then_some(()));
+    let (link, frame) = files.last().cloned().expect("the Write's path drawn as a link");
+    let row = link.replacen("chat-file", "chat-row", 1);
+    let expanded = |o: &Otto| {
+        let id: usize = row.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap();
+        chat(o)["transcript"]["entries"][id]["expanded"].clone()
+    };
+    let shut = expanded(&otto);
+    let shown = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.into_iter().filter(|(_, v)| v["read"]["status"] == "shown").map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    assert!(shown(&otto).is_empty());
+    otto.user_click(at(frame, 0.5, 0.5));
+    let opened = otto.wait_for("the file read in a viewer beside", |o| shown(o).pop());
+    assert_eq!(expanded(&otto), shut, "the row stays as it was");
+    otto.call(json!({"cmd": "close", "pane": opened.parse::<u64>().unwrap()}));
+    otto.wait_for("its viewer closed", |o| shown(o).is_empty().then_some(()));
+    // A client's label opens none; the user's does.
+    sneak_to(&otto, &link);
+    assert!(shown(&otto).is_empty(), "a client's label opened the file");
+    let (_, labels) = sneak(&otto);
+    otto.call(json!({"cmd": "key", "keys": letters(&labels[&link]), "as": "user"}));
+    otto.wait_for("its label opens it", |o| shown(o).pop());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

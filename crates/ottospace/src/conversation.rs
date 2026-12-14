@@ -1036,9 +1036,21 @@ impl Workspace {
     }
 
     /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
-    fn open_call_file(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+    /// Row `id`'s, by its click or sneak label.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
         if self.input != Origin::User {
             self.error = Some("only the user's click opens a file".into());
+            return cx.notify();
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        let Some(path) = path else { return };
+        if let Some(why) = crate::viewer::open_refusal(&path) {
+            self.error = Some(why.into());
             return cx.notify();
         }
         self.drawer.opened.push("viewer");
@@ -1680,22 +1692,25 @@ impl Workspace {
                             _ => div().truncate().child(line),
                         };
                         // A read or written file's path: a click opens it beside, the row stays as it was.
-                        let words = match gist.file().map(str::to_string) {
-                            Some(path) => div()
-                                .id(ElementId::Name(format!("chat-file:{key}:{id}").into()))
-                                .relative()
-                                .min_w_0()
-                                .child(self.controls.mark(format!("chat-file:{key}:{id}")))
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
-                                .child(words)
-                                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    if !crate::chat_select::dragged(e) {
-                                        this.open_call_file(path.clone(), window, cx)
-                                    }
-                                }))
-                                .into_any_element(),
+                        let words = match gist.file(repo.as_deref()) {
+                            Some(_) => {
+                                let (who, control) = (subject.clone(), format!("chat-file:{key}:{id}"));
+                                div()
+                                    .id(ElementId::Name(control.clone().into()))
+                                    .relative()
+                                    .min_w_0()
+                                    .child(self.controls.mark(control))
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
+                                    .child(words)
+                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        if !crate::chat_select::dragged(e) {
+                                            this.open_call_file(&who, id, window, cx)
+                                        }
+                                    }))
+                                    .into_any_element()
+                            }
                             None => words.into_any_element(),
                         };
                         let head = div()

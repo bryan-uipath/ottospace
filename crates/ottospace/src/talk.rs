@@ -422,14 +422,15 @@ impl Workspace {
             }
             return true;
         }
-        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
-        if kind == "chat-row" || kind == "chat-group" {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
+        if kind == "chat-row" || kind == "chat-group" || kind == "chat-file" {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
                 match kind {
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
             }
