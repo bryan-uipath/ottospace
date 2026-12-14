@@ -6244,7 +6244,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Agents section lists the worker, the assistant, the secretary and each saved agent, with what each runs
+/// The Agents section lists the worker, the dispatcher, the briefer and each saved agent, with what each runs
 /// and its tasks; the user's click on a task's row opens its conversation. Behind its flag.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -6252,8 +6252,8 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let home = user_folder("agents-section", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
     std::fs::create_dir_all(home.join("agents")).unwrap();
     std::fs::write(home.join("agents/bob.md"), "---\nrunner: codex\nmodel: gpt-6-astra\n---\nMade up.\n").unwrap();
-    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
-    std::fs::write(home.join("agents/assistant.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
+    std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    std::fs::write(home.join("agents/dispatcher.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
     let home_s = home.to_str().unwrap();
     let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "agents")]);
     otto.call(json!({"cmd": "task_new", "line": "made-up review @bob"}));
@@ -6281,8 +6281,8 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
         read,
         [
             ("worker", "worker", "claude", json!([2])),
-            ("assistant", "assistant", "claude opus", json!([])),
-            ("secretary", "secretary", "claude sonnet", json!([])),
+            ("dispatcher", "dispatcher", "claude opus", json!([])),
+            ("briefer", "briefer", "claude sonnet", json!([])),
             ("bob", "saved", "codex gpt-6-astra", json!([1])),
         ]
     );
@@ -27905,16 +27905,16 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     let (given, model) = (dir.join("given"), dir.join("model"));
     let summarize = dir.join("summarize");
     let body = format!(
-        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_SECRETARY_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
+        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_BRIEFER_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
         given.display(),
         model.display()
     );
     std::fs::write(&summarize, body).unwrap();
     std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // The secretary's file picks its model over `summarize.model`.
+    // The briefer's file picks its model over `summarize.model`.
     let home = user_folder("task-names", r#"{"summarize": {"model": "haiku"}}"#);
     std::fs::create_dir_all(home.join("agents")).unwrap();
-    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
     let env = [
         ("OTTOSPACE_FEATURES", "task_names"),
         ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()),

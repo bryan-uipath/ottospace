@@ -54,14 +54,14 @@ mod tests {
     use ottospace_core::runner::RunnerId;
 
     #[test]
-    fn past_the_cap_the_secretary_still_reads() {
+    fn past_the_cap_the_briefer_still_reads() {
         let temp = crate::tests::temp("agents-cap");
         let dir = &temp.0;
         for at in 0..MAX_AGENTS {
             std::fs::write(dir.join(format!("a{at:03}.md")), "---\nrunner: claude\n---\n").unwrap();
         }
-        std::fs::write(dir.join("secretary.md"), "---\nrunner: codex\n---\n").unwrap();
-        std::fs::write(dir.join("assistant.md"), "---\nrunner: codex\n---\n").unwrap();
+        std::fs::write(dir.join("briefer.md"), "---\nrunner: codex\n---\n").unwrap();
+        std::fs::write(dir.join("dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
         let read = read(dir);
         assert_eq!(read.len(), MAX_AGENTS);
         for builtin in BUILTIN {
