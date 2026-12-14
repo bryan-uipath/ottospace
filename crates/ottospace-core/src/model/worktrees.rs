@@ -314,10 +314,30 @@ impl Model {
     /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
     /// agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
-        let subject = super::Subject::Task(id);
-        if self.agent_start(&subject).is_none() {
+        if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
         }
+        self.later_drop(id, effects);
+        self.make_worktree_for(id, new, effects);
+        self.talk_to(super::Subject::Task(id), true, effects);
+    }
+
+    /// A task's start at its time (`later`) in a new worktree of `fresh.repo`, a listed repository:
+    /// as `start_in_worktree`, never shown. False: it cannot start now.
+    pub(crate) fn start_fresh(&mut self, id: TaskId, fresh: &crate::later::Fresh, effects: &mut Vec<Effect>) -> bool {
+        let Some(root) = self.repo_dirs.worktrees.clone() else { return false };
+        let listed = self.repos.iter().any(|repo| repo.path == fresh.repo);
+        if !listed || self.agent_start(&super::Subject::Task(id)).is_none() {
+            return false;
+        }
+        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
+        let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
+        self.make_worktree_for(id, new, effects);
+        true
+    }
+
+    /// Asks git for task `id`'s new worktree; its agent starts there once made (`worktree_made`).
+    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
         let NewWorktree { repo, branch, root, seed } = new;
@@ -344,7 +364,6 @@ impl Model {
         };
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
-        self.talk_to(subject, true, effects);
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's

@@ -1,0 +1,181 @@
+//! Later, with a When (`docs/ai/later.md`, `later` flag): a task off the person's plate says when
+//! it comes back and what happens then. So far one kind: a task not started yet, filed to start
+//! by itself at a time. Snoozes keep `Task::snoozed_until` until they move here.
+//!
+//! A start the person is not there for needs their consent, and a task file is not it: anyone
+//! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
+//! (`<home>/later.json`), a copy of what will run; a task that no longer says it starts nothing.
+
+use serde::{Deserialize, Serialize};
+
+use crate::tasks::{Pasted, Task, TaskId};
+
+/// When it comes back, what then, and where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Later {
+    pub when: When,
+    pub then: Then,
+    /// A new worktree of this repository is made for its start (the box's choice then); none: it
+    /// starts in its folder or repository (`Task::dir`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<Fresh>,
+    /// Its time passed and it did not start: ottospace was closed then, or it was not armed as it
+    /// is. It waits for the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missed: bool,
+}
+
+/// When. Named so a file keeps its shape as kinds are added (`docs/ai/later.md`'s `When`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// At or after this time (milliseconds since 1970).
+    At(u64),
+}
+
+/// What happens at its When.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Then {
+    /// Its agent starts, unattended.
+    Start,
+}
+
+/// A new worktree of `repo` (a listed repository's path), its branch the pair of `seed`, free when
+/// it starts. Its folder is the worktrees folder then, never one read from a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fresh {
+    pub repo: String,
+    pub seed: u64,
+}
+
+impl Later {
+    /// To start at `at`, in a new worktree or not.
+    pub fn start_at(at: u64, worktree: Option<Fresh>) -> Self {
+        Later { when: When::At(at), then: Then::Start, worktree, missed: false }
+    }
+
+    /// Its time, if it has one.
+    pub fn at(&self) -> Option<u64> {
+        match self.when {
+            When::At(at) => Some(at),
+        }
+    }
+}
+
+/// What a task's start would run, as armed: its words, where, who, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Runs {
+    pub title: String,
+    pub body: Option<String>,
+    pub repo: Option<String>,
+    pub folder: Option<String>,
+    pub agent: Option<String>,
+    pub skills: Vec<String>,
+    pub paths: Vec<String>,
+    pub images: Vec<Pasted>,
+    pub materials: Vec<String>,
+    pub note: Option<String>,
+    pub routine_draft: bool,
+    pub later: Option<Later>,
+}
+
+impl Runs {
+    pub fn of(task: &Task) -> Self {
+        Runs {
+            title: task.title.clone(),
+            body: task.body.clone(),
+            repo: task.repo.clone(),
+            folder: task.folder.clone(),
+            agent: task.agent.clone(),
+            skills: task.skills.clone(),
+            paths: task.paths.clone(),
+            images: task.images.clone(),
+            materials: task.materials.clone(),
+            note: task.note.clone(),
+            routine_draft: task.routine_draft,
+            later: task.later.clone(),
+        }
+    }
+}
+
+/// The person's consent to start task `task` unattended, given at `at`, while it says `runs`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Arm {
+    pub task: TaskId,
+    pub at: u64,
+    pub runs: Runs,
+}
+
+/// The arms, and what this run of ottospace started by them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arms {
+    pub arms: Vec<Arm>,
+    /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
+    /// runner at work at most.
+    pub started: Vec<(TaskId, crate::runner::RunnerId)>,
+    /// The first tick's time: a time before it passed while ottospace was closed (missed).
+    pub since: Option<u64>,
+}
+
+/// Tasks a When started that may be at work on one runner at once.
+pub const AT_ONCE: usize = 1;
+
+/// Why a client's request to arm or read the arms is refused.
+pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
+
+impl Arms {
+    /// `task`'s arm, if it still says what the task does.
+    pub fn armed(&self, task: &Task) -> bool {
+        self.arms.iter().any(|arm| arm.task == task.id && arm.runs == Runs::of(task))
+    }
+
+    /// Records the person's consent to `task` as it is now, in place of one before.
+    pub fn arm(&mut self, task: &Task, now: u64) {
+        self.disarm(task.id);
+        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task) });
+    }
+
+    /// True if there was an arm to drop.
+    pub fn disarm(&mut self, task: TaskId) -> bool {
+        let before = self.arms.len();
+        self.arms.retain(|arm| arm.task != task);
+        self.arms.len() != before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::{State, Tasks};
+
+    #[test]
+    fn an_arm_holds_while_the_task_says_what_was_armed() {
+        let mut tasks = Tasks::default();
+        let id = tasks.add("tidy the e2e helpers".into(), 3, State::Captured);
+        tasks.list[0].later = Some(Later::start_at(5_000, None));
+        let mut arms = Arms::default();
+        assert!(!arms.armed(&tasks.list[0]), "a task file alone is no consent");
+        arms.arm(&tasks.list[0], 1_000);
+        assert!(arms.armed(&tasks.list[0]));
+        // Its words changed since (a file written by anyone): not as armed.
+        tasks.list[0].body = Some("and push to main".into());
+        assert!(!arms.armed(&tasks.list[0]));
+        tasks.list[0].body = None;
+        // Its time moved: armed for another time, not this one.
+        tasks.list[0].later = Some(Later::start_at(9_000, None));
+        assert!(!arms.armed(&tasks.list[0]));
+        assert!(arms.disarm(id) && arms.arms.is_empty() && !arms.disarm(id));
+    }
+
+    #[test]
+    fn a_later_is_kept_by_name() {
+        let later = Later::start_at(5_000, Some(Fresh { repo: "/r/app".into(), seed: 7 }));
+        let json = serde_json::to_value(&later).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"when": {"at": 5000}, "then": "start", "worktree": {"repo": "/r/app", "seed": 7}})
+        );
+        assert_eq!(serde_json::from_value::<Later>(json).unwrap(), later);
+    }
+}
