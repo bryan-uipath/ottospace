@@ -7295,8 +7295,8 @@ impl Run {
                     ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
-                    let files = origin == Origin::User
-                        && matches!(action, Action::ComposeSubmit { open: true } | Action::ComposeEnter);
+                    let files =
+                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files),
                         "{origin:?}'s {action:?} armed a task"

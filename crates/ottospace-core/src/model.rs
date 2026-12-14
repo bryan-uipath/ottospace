@@ -8328,11 +8328,11 @@ impl Model {
                 let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
                 // A time on the clock (`later`): filed, armed as it is, and started then by itself.
                 let when = self.compose_picked.when;
-                let at = when
-                    .at(self.now, &self.zone)
-                    .filter(|_| open && self.by_user && self.compose_pickers().contains(&'~'));
+                let at =
+                    when.at(self.now, &self.zone).filter(|_| self.by_user && self.compose_pickers().contains(&'~'));
                 // A time picked that has passed since (tonight, after 22:00): never a start now.
-                if when != crate::later::Clock::Now && at.is_none() && open && self.by_user {
+                let clock = self.by_user && self.compose_pickers().contains(&'~');
+                if when != crate::later::Clock::Now && at.is_none() && clock {
                     self.compose_picked.when = crate::later::Clock::Now;
                     effects.push(Effect::Notice { text: format!("{} has passed · pick another time", when.name()) });
                     return;

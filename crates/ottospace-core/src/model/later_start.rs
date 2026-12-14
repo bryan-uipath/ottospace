@@ -323,6 +323,19 @@ mod tests {
     }
 
     #[test]
+    fn filing_without_starting_keeps_the_time() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 1_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::User));
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!(task.later.as_ref().and_then(Later::at), Some(1_000 + 3_600_000));
+        assert!(m.later.armed(task));
+    }
+
+    #[test]
     fn a_clients_enter_with_a_time_arms_nothing() {
         let mut m = Model::default();
         m.later.read = true;
