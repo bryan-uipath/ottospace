@@ -21596,7 +21596,7 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
     // workspace's dot aside).
     let drawn = otto.drawn()["listen_rects"].clone();
     let ids: Vec<&str> = drawn.as_object().unwrap().keys().map(String::as_str).collect();
-    let marks = ["listen-hearing", "listen-header", "listen-dot"];
+    let marks = ["listen-hearing", "listen-header", "listen-dot", "listen-ear"];
     let button = |id: &&&str| id.contains(':') && !marks.iter().any(|mark| id.starts_with(mark));
     let controls: Vec<&&str> = ids.iter().filter(button).collect();
     let want = vec![&"listen-stop:header-1", &"listen-stop:view"];
@@ -21650,6 +21650,26 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
 
 /// The owner: with no conversation, ⌘⇧R opens the transcript in this drawer, as a click on the
 /// rail does; it does not jump to the tab of the pane being heard, in another workspace.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_transcript_names_the_recogniser_hearing_it() {
+    // Apple's by default; Whisper and its model when the flag and the settings choose it.
+    let whisper = r#"{"repos": [], "restore_layout": false, "features": {"whisper": true},
+        "speech": {"engine": "whisper", "whisper_model": "base.en"}}"#;
+    let default = r#"{"repos": [], "restore_layout": false}"#;
+    for (name, settings, want) in
+        [("ear-apple", default, "listen-ear:apple"), ("ear-whisper", whisper, "listen-ear:whisper:base.en")]
+    {
+        let otto = listen_otto_with(name, LISTEN_FIXTURE, settings);
+        otto.call(json!({"cmd": "split"}));
+        otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
+        otto.listen_finals(1);
+        let chip = otto.listen_rect(want);
+        let view = otto.listen_rect("listen-view");
+        assert!(chip[0] >= view[0] && chip[0] + chip[2] <= view[0] + view[2] + 1.0, "{chip:?} in {view:?}");
+    }
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_toggle_opens_the_transcript_here_from_another_workspace() {
