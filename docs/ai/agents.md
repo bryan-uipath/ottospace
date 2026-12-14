@@ -72,5 +72,10 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
    folder, carries `Task.agent_draft` and its agent is told how to write that file. The agent writes
    it, not the core: no `Effect::WriteAgent`. Reset is deleting a built-in's file (a later step may
    add ↺).
+   6b. `feat(agents): a row's ✎ opens its file`: `Action::AgentOpen` opens the file as its source in
+   a viewer; comments on it and ⌘↵ open its draft's box, the comments its line (one more ↵ files
+   it, the box showing what goes). A built-in with no file gets one first (`Effect::AgentSeed`, never
+   over one there): the only file the core writes, of what it runs now. The worker with no saved
+   default has no file: ✎ is its draft's box, as before.
 7. `feat(agents): an icon per agent that shows its work`.
 8. `chore(settings): retire summarize.model and dictation.translate_model`.

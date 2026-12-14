@@ -6378,7 +6378,7 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "agents"),
+        ("OTTOSPACE_FEATURES", "agents,diff_comments"),
     ];
     let otto = Otto::launch_with("agents-draft", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -6416,13 +6416,25 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
         std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("saved agent"))
     });
     assert!(argv.contains("not one of: bob"), "{argv}");
-    // Bob's ✎: the box for a change to Bob.
+    // Bob's ✎: his file in a viewer, its source; a comment on it, ⌘↵: the box for a change to Bob.
     otto.call(json!({"cmd": "section", "section": "agents"}));
-    let pen = at_rest("agent-edit:bob");
+    let pen = at_rest("agent-edit:@bob");
     // Hidden until hovered: the pointer comes first, as the user's does.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": pen[0], "y": pen[1], "as": "user"}));
     otto.user_click(pen);
-    otto.wait_for("the box, Bob's", |o| (o.call(json!({"cmd": "state"}))["compose_agent"] == "bob").then_some(()));
+    let bob = home.join("agents/bob.md");
+    let file = json!({"type": "file", "path": bob.to_str().unwrap()});
+    let pane = otto.wait_for("Bob's file", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let panes = state["state"]["panes"].as_array()?.clone();
+        panes.iter().find(|p| p["kind"] == file).and_then(|p| p["id"].as_u64())
+    });
+    let state = viewer_read(&otto, pane, line_count(&bob));
+    assert_eq!(view(&state, pane)["shows"], "code");
+    otto.user_key("shift-v c t e r s e r enter");
+    let reply = otto.user_key("cmd-enter");
+    assert_eq!(reply["compose_agent"], "bob");
+    assert!(reply["state"]["compose"].as_str().is_some_and(|line| line.contains("terser")), "{reply}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
