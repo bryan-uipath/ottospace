@@ -14,7 +14,7 @@ use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
 use crate::Workspace;
-use crate::dictate_card::{answer, no_tools_answer};
+use crate::dictate_card::{answer, one_shot_answer};
 use ottospace_core::agents::OneShot;
 
 /// A router runs: another `say` is refused at once, never queued.
@@ -36,9 +36,9 @@ fn route(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), input);
     }
-    let argv = ottospace_agents::translate::no_tools(&by.model, ottospace_agents::say::SYSTEM)
+    let argv = ottospace_agents::translate::as_a_task(&by.model, ottospace_agents::say::SYSTEM)
         .ok_or("the assistant's model is no model")?;
-    no_tools_answer(argv, input, "ottospace-say")
+    one_shot_answer(argv, input, "ottospace-say")
 }
 
 /// `reply` with the words beside it, so the device keeps them: added before the gate, never after.

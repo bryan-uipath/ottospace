@@ -1,5 +1,5 @@
 //! The router of a device's `POST say`: what the user said, to one decision, by one call of Claude
-//! Code in print mode with no tools, as the summarizer runs (`summarize`). The words, note and
+//! Code in print mode, the assistant's (`translate::as_a_task`): the user's own permission rules. The words, note and
 //! titles are data in the prompt (`Model::remote_say_input`); the answer is untrusted
 //! (`ottospace_core::model::remote_say::Decision::parse`).
 
@@ -23,14 +23,13 @@ listed.";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::translate::no_tools;
+    use crate::translate::as_a_task;
 
     #[test]
-    fn the_router_runs_with_no_tools() {
-        let argv = no_tools("haiku", SYSTEM).unwrap();
-        let tools = argv.args.iter().position(|arg| arg == "--tools").unwrap();
-        assert_eq!(argv.args[tools + 1], "");
+    fn the_router_runs_under_the_users_rules() {
+        let argv = as_a_task("haiku", SYSTEM).unwrap();
+        assert!(!argv.args.iter().any(|arg| arg == "--tools" || arg.contains("bypass")), "{:?}", argv.args);
         assert!(argv.args.ends_with(&["--system-prompt".to_string(), SYSTEM.to_string()]));
-        assert!(no_tools("haiku; rm -rf ~", SYSTEM).is_none());
+        assert!(as_a_task("haiku; rm -rf ~", SYSTEM).is_none());
     }
 }

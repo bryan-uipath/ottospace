@@ -23,7 +23,7 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
 | Precedence | `secretary.md`, then the legacy setting for that job, then haiku | Settings that are already set keep working |
 | Secretary's body | Not added to the job prompts in v1. It applies only when a task is tagged `@secretary` | The job prompts hold the untrusted-input fences and strict output formats (JSON) |
 | Codex as secretary | Refused, with its reason, until `RunnerSpec` declares a verified tool-free one-shot run. Never a silent fallback | Today only Claude summarizes because `--tools ""` runs nothing. A read-only Codex sandbox can still read files |
-| Secretary and assistant | Two built-ins, split by whether the user is there. The secretary runs unattended jobs (names, needs lines, briefs) with no tools: nobody is there to approve a call, and they need none. The assistant runs what the user asked of ottospace itself (a remote device's say, dictation's commands); from 3b with the worker's permission model. No `assistant.md`: the secretary, as it would run that job | The risk is untrusted text + private data + a way out together. Unattended, only no tools removes it; with the user there, a permission card does, as for any task |
+| Secretary and assistant | Two built-ins, split by whether the user is there. The secretary runs unattended jobs (names, needs lines, briefs) with no tools: nobody is there to approve a call, and they need none. The assistant runs what the user asked of ottospace itself (a remote device's say, dictation's commands), under a task's rules (3b): the user's Claude permission settings, their allowlist running, what they would ask about refused (no card can show mid-call). No `assistant.md`: the secretary, as it would run that job | The risk is untrusted text + private data + a way out together. Unattended, only no tools removes it; with the user there, a permission card does, as for any task |
 | What a persona may do | Fixed by its role in the core, never a field of its file (no `tools:`) | An agent writes these files (step 6's ✎): a poisoned draft must not turn tools on |
 | Identity | `Task.persona`, set when the task is filed. A model pick changes `Task.agent` only | Picking a model rewrites `Task.agent` (`chat.rs`, `set_agent`), so `@bob` would drop off Bob's row |
 | Many agents | `@bob @alice` keeps "last `@` wins" for now. Later: a parent conversation with one child per persona and a distiller turn | Identity is the persona's name, not a runner/model pair, so a call can be a view over personas |
@@ -38,8 +38,10 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
    - 3a. `feat(agents): an assistant persona runs a device's say and dictation`. Adds
      `agents::ASSISTANT`, `Model::assistant` (its file, else the secretary), its row in the section
      (`Kind::Assistant`). Still with no tools, Claude alone.
-   - 3b. The assistant with the worker's permission model: the user's allowlist runs, any other
-     call a permission card in needs-you.
+   - 3b. `feat(agents): the assistant runs under a task's rules`. Its `claude -p` drops `--tools ""`
+     (`translate::as_a_task`): the user's settings' allow and deny and default mode, as a task's agent;
+     what they would ask about is refused, since a one-shot call has no card. The secretary keeps
+     `no_tools`.
    - 3c. More decisions the assistant may return: answer from what it was given, ask which task,
      snooze, file under a project.
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist

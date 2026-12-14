@@ -78,12 +78,12 @@ fn translate(words: &str, folder: &str, shell: &str, by: Result<OneShot, String>
     }
     let argv = ottospace_agents::translate::claude(&by.model).ok_or("the assistant's model is no model")?;
     // The pane's folder goes as a fact in the input.
-    no_tools_answer(argv, &input, "ottospace-translate")
+    one_shot_answer(argv, &input, "ottospace-translate")
 }
 
-/// `argv` (a `claude -p` with no tools), told `input`: its raw answer. Waits: off the main thread.
+/// `argv` (a `claude -p`: the secretary's with no tools, the assistant's under the user's rules), told `input`: its raw answer. Waits: off the main thread.
 /// Also the summarizer's (`task_names`).
-pub(crate) fn no_tools_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
+pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
     // an empty folder of its own (`name`), never a pane's: no repository's `.claude` (its hooks) or
@@ -199,8 +199,9 @@ impl Workspace {
                 .gap_1()
                 .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Turn spoken requests into commands?"))
                 .child(muted(format!(
-                    "Your words, this folder's path and your shell go to Claude Code ({}), with no tools \
-                     and your own Claude Code settings. Nothing runs until you press ↵ at the prompt.",
+                    "Your words, this folder's path and your shell go to Claude Code ({}), under your own \
+                     Claude Code settings: what they allow it may run, what they would ask about is \
+                     refused. Its command runs only when you press ↵ at the prompt.",
                     self.model.assistant(true).map_or_else(|why| why, |by| by.model)
                 )))
                 .child(keys("↵ yes · esc type as said")),

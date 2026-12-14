@@ -152,7 +152,8 @@ pub(crate) fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String
 }
 
 /// Who runs a job the user asked for: `assistant.md` if there is one, else the secretary
-/// (`secretary(saved, legacy)`). As the secretary's, only with no tools for now: Claude alone.
+/// (`secretary(saved, legacy)`): as a task's agent, under the user's permission rules
+/// (`translate::as_a_task`). Claude alone until Codex's rules can be held (step 3d).
 pub(crate) fn assistant(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     match find(ASSISTANT, saved) {
         Some(file) => one_shot(file, legacy),
@@ -311,8 +312,8 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
     let secretary = "The secretary names and briefs tasks from untrusted text, so it runs only on `runner: \
                      claude` (with no tools); its body is used only when a task is tagged @secretary.";
     let assistant = "The assistant routes what the user says from a remote device and turns dictation into \
-                     commands; for now it runs only on `runner: claude` (with no tools); its body is used only \
-                     when a task is tagged @assistant.";
+                     commands, under the user's Claude Code permission rules; for now it runs only on `runner: \
+                     claude`; its body is used only when a task is tagged @assistant.";
     let secretary = match name {
         _ if name.eq_ignore_ascii_case(SECRETARY) => secretary,
         _ if name.eq_ignore_ascii_case(ASSISTANT) => assistant,

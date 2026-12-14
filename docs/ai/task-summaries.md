@@ -52,7 +52,7 @@ that context would be worth sharing."
   It would also spend the task's own model and context.
 - **Reuse what `task_names` built.** A `SYSTEM` prompt and an `input()` of its own beside
   `ottospace_agents::summarize` (a module `brief`, say), its argv by `translate::no_tools(model,
-  SYSTEM)`, run by the shell with `dictate_card::no_tools_answer`: no tools, no MCP, no session
+  SYSTEM)`, run by the shell with `dictate_card::one_shot_answer`: no tools, no MCP, no session
   kept, the user's settings alone, an empty folder, its own process group, one deadline. It can
   run nothing; its answer is text.
 - **The CLI is the setting's**, as for task names (`summarize.runner`, only `claude` today): a
