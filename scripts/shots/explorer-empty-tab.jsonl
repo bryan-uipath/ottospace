@@ -4,8 +4,11 @@
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-t"}
-{"settle": 1500}
+{"cmd": "key", "keys": "cmd-t", "as": "user"}
+{"cmd": "section", "section": "repos"}
+{"until": "state.sidebar", "is": "repos"}
+{"settle": 1000}
 {"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
-{"settle": 2500}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 1000}
 {"shot": "filled"}
