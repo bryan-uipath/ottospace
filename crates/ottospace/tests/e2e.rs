@@ -14405,6 +14405,13 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     };
     sneak_to(&otto, &id(otto.controls()));
     assert_eq!(bash(&otto)["expanded"], true);
+    // A read or written file's path (any folder) is a link: the user's click opens it beside, in a viewer.
+    let files = drawn(&otto, "chat-file:1:");
+    assert!(!files.is_empty(), "a path's link drawn");
+    let viewers = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["viewers"].as_object().map_or(0, |v| v.len());
+    let before = viewers(&otto);
+    otto.user_click(at(files[files.len() - 1].1, 0.5, 0.5));
+    otto.wait_for("a viewer beside", |o| (viewers(o) == before + 1).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

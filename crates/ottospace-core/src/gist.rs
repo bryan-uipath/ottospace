@@ -221,6 +221,13 @@ impl Gist {
         (self.kind == Kind::Command).then_some(command)
     }
 
+    /// The file a read or write call named, to open on the user's click: absolute, whole, one line
+    /// (`viewer::sound`). Any folder: the user chose to see what the agent touched (`/tmp` too).
+    pub fn file(&self) -> Option<&str> {
+        let path = self.what.text();
+        (self.kind == Kind::Path && !self.cut && crate::viewer::sound(path)).then_some(path)
+    }
+
     /// Its lines: those with words, as `line` reads them.
     pub fn shape(&self) -> Shape {
         let lines = self.what.text().lines().filter(|line| !line.trim().is_empty()).count();
@@ -313,6 +320,16 @@ mod tests {
         let padded = claude("Bash", &json!({"command": format!("echo ok{}; rm -rf ~", " ".repeat(MAX_GIST))})).unwrap();
         assert_eq!(padded.line(None), "echo ok …");
         assert!(padded.command().is_some_and(|command| command.ends_with("\n…")));
+    }
+
+    #[test]
+    fn a_read_or_write_names_its_file_to_open() {
+        let file = |tool, input| claude(tool, &input).and_then(|gist| gist.file().map(str::to_string));
+        assert_eq!(file("Read", json!({"file_path": "/tmp/shot/a.png"})).as_deref(), Some("/tmp/shot/a.png"));
+        assert_eq!(file("Write", json!({"file_path": "/w/app/x.rs"})).as_deref(), Some("/w/app/x.rs"));
+        assert_eq!(file("Read", json!({"file_path": "src/a.rs"})), None, "relative: not sound");
+        assert_eq!(file("Read", json!({"file_path": "/a\nb"})), None, "two lines: not sound");
+        assert_eq!(file("Bash", json!({"command": "/bin/ls"})), None, "not a path");
     }
 
     #[test]
