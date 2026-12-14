@@ -18,7 +18,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
+use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -90,6 +90,10 @@ pub(crate) struct Comments {
     /// What the panels last drew: the outline, and whether it read or built.
     drawn: (Option<Frame>, bool, bool),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
+    /// A take of ottospace's own window waits for its picture, taken before the box opens over it.
+    taking: bool,
+    /// That picture (window id, PNG; none if it failed), for the take's `CommentShot`.
+    preshot: Option<(u32, Option<Vec<u8>>)>,
 }
 
 impl Workspace {
@@ -122,8 +126,8 @@ impl Workspace {
         }
         let session = self.comments.session + u64::from(on);
         let fixture = self.comments.fixture.take();
-        self.comments =
-            Comments { panels: std::mem::take(&mut self.comments.panels), session, fixture, ..Default::default() };
+        let (panels, preshot) = (std::mem::take(&mut self.comments.panels), self.comments.preshot.take());
+        self.comments = Comments { panels, session, fixture, preshot, ..Default::default() };
         self.comments.covers = self.comment_covers();
         self.sync_comment_panels(true, cx);
     }
@@ -188,10 +192,48 @@ impl Workspace {
             Input::Key(Key::Escape) | Input::Click(Click::Right) => Action::CommentEnd,
             Input::Key(Key::Up) => Action::CommentWiden,
             Input::Key(Key::Down) => Action::CommentNarrow,
-            Input::Click(Click::Left) => Action::CommentTake,
+            Input::Click(Click::Left) if self.comments.taking => return,
+            Input::Click(Click::Left) => match self.own_outlined() {
+                Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
+                _ => Action::CommentTake,
+            },
         };
         self.dispatch(action, Origin::User, window, cx);
         self.comment_drawn(cx);
+    }
+
+    /// ottospace's own window, if the outline is on it: its id and size in points.
+    fn own_outlined(&self) -> Option<(u32, [f64; 2])> {
+        let outline = self.model.comment.as_ref()?.outline.as_ref()?;
+        let known = self.comments.known.as_ref().filter(|k| k.id == outline.window && k.live)?;
+        Some((known.id, [known.frame.w, known.frame.h]))
+    }
+
+    /// A click on ottospace's own window: its picture first, then the take, so the box that opens
+    /// with the take is not in it.
+    fn own_take(&mut self, (id, [w, h]): (u32, [f64; 2]), window: &Window, cx: &mut Context<Self>) {
+        self.comments.taking = true;
+        let scale = f64::from(window.scale_factor());
+        let (pw, ph) = ((w * scale).round().max(1.0) as usize, (h * scale).round().max(1.0) as usize);
+        let work = cx.background_executor().spawn(async move {
+            let rgba = ottospace_mac::capture::window_rgba(id, pw, ph).ok()?;
+            ottospace_mac::image::png_from_rgba(pw, ph, &rgba)
+        });
+        let session = self.comments.session;
+        cx.spawn_in(window, async move |this, cx| {
+            let png = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.comments.session != session || this.model.comment.is_none() {
+                    return;
+                }
+                this.comments.taking = false;
+                this.comments.preshot = Some((id, png));
+                this.dispatch(Action::CommentTake, Origin::User, window, cx);
+                this.comments.preshot = None;
+                this.comment_drawn(cx);
+            });
+        })
+        .detach();
     }
 
     /// The outline moved: the panels draw it again.
@@ -238,15 +280,17 @@ impl Workspace {
         }
         // ottospace's own: its tree is what it drew (`own_tree`), never read through accessibility.
         if found.pid == own {
-            let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
-            let under = ScreenWindow {
-                id: found.id,
-                pid: own,
-                frame: found.frame,
-                source,
-                ignored: false,
-                family: Family::AppKit,
+            let facts = rules::Facts {
+                app: "ottospace",
+                bundle: None,
+                title: "",
+                subrole: "AXStandardWindow",
+                identifier: None,
             };
+            let ignored = rules::ignores(&config::live().windows, &facts);
+            let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
+            let (id, frame, family) = (found.id, found.frame, Family::AppKit);
+            let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -254,7 +298,8 @@ impl Workspace {
             let w = windows.iter().find(|w| w.id == found.id)?;
             let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
             let family = if w.filled.is_some() { Family::Electron } else { Family::AppKit };
-            let under = ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false, family };
+            let under =
+                ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false, family, live: false };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -289,7 +334,7 @@ impl Workspace {
     pub(crate) fn comment_read(&mut self, id: u32, pid: i32, read: u64, window: &Window, cx: &mut Context<Self>) {
         // A made-up window's filled tree once its made-up mode filled.
         let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
-        let own = self.comments.known.as_ref().filter(|k| k.id == id && k.pid == std::process::id() as i32);
+        let own = self.comments.known.as_ref().filter(|k| k.id == id && k.live);
         let fixture = match own {
             Some(known) => Some(Some(self.own_tree(known.frame, window))),
             None => self.comments.fixture.as_ref().map(|windows| {
@@ -339,9 +384,7 @@ impl Workspace {
         let top = frame.h - f64::from(f32::from(window.viewport_size().height));
         let part = |role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>| {
             let [x, y, w, h] = rect(b).map(f64::from);
-            // Rows stacked edge to edge would each touch the next: a row's take would hold three.
-            let inset = if role == "AXRow" { 0.5 } else { 0. };
-            let frame = Some(Frame::new(frame.x + x, frame.y + top + y + inset, w, h - 2. * inset));
+            let frame = Some(Frame::new(frame.x + x, frame.y + top + y, w, h));
             Node {
                 role: role.into(),
                 value: value.filter(|v| !v.trim().is_empty()),
@@ -353,7 +396,16 @@ impl Workspace {
         // Panes, then controls, then what panes show: of two the same size, the one listed first holds
         // the other (a pane's own control round its rows).
         let (mut parts, mut inside) = (Vec::new(), Vec::new());
-        for id in self.model.shown_panes() {
+        // Zoomed out, panes' last bounds are stale; an open side overlay hides what is under it.
+        let panes = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
+        let marks = self.marks.borrow();
+        let covers: Vec<Bounds<Pixels>> = [true, false]
+            .into_iter()
+            .filter(|left| self.slides.open(*left))
+            .filter_map(|left| marks.get(&Mark::Overlay(left)).copied())
+            .collect();
+        let shows = |b: &Bounds<Pixels>| !covers.iter().any(|c| c.intersects(b));
+        for id in panes {
             let (Some(pane), Some(cell)) = (self.model.pane(id), self.cells.get(&id)) else { continue };
             let bounds = cell.get();
             let name = match &pane.kind {
@@ -364,7 +416,8 @@ impl Workspace {
             let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
             group.title = name;
             parts.push(group);
-            inside.extend(self.viewer_parts(id).into_iter().map(|(role, b, text)| part(role, b, Some(text), None)));
+            let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));
+            inside.extend(viewed.map(|(role, b, text)| part(role, b, Some(text), None)));
             if let Some(terminal) = self.terminals.get(&id) {
                 inside.push(part("AXList", bounds, None, None));
                 let row = self.cell.height;
@@ -373,7 +426,10 @@ impl Workspace {
                         bounds.origin + gpui::point(px(0.), row * n as f32),
                         gpui::size(bounds.size.width, row),
                     );
-                    inside.push(part("AXRow", at.intersect(&bounds), Some(line), None));
+                    let at = at.intersect(&bounds);
+                    if shows(&at) {
+                        inside.push(part("AXRow", at, Some(line), None));
+                    }
                 }
             }
         }
@@ -401,9 +457,16 @@ impl Workspace {
         let images = self.model.capture.as_ref().is_some_and(|bar| bar.images);
         let dir = collect::draft_dir(draft).filter(|_| images);
         let real = std::env::var_os("OTTOSPACE_E2E").is_none();
+        // ottospace's own window: the picture taken before the box opened over it.
+        let pre = self.comments.preshot.take().filter(|(of, _)| *of == id).map(|(_, png)| png);
         let work = cx.background_executor().spawn(async move {
-            let rgba = real.then(|| ottospace_mac::capture::window_rgba(id, pw, ph)).and_then(Result::ok)?;
-            let png = ottospace_mac::image::png_from_rgba(pw, ph, &rgba)?;
+            let png = match pre {
+                Some(png) => png?,
+                None => {
+                    let rgba = real.then(|| ottospace_mac::capture::window_rgba(id, pw, ph)).and_then(Result::ok)?;
+                    ottospace_mac::image::png_from_rgba(pw, ph, &rgba)?
+                }
+            };
             let failed = dir.as_ref().and_then(|dir| config::write_private(dir, &format!("{n}.png"), &png).err());
             Some((png, dir, failed))
         });
@@ -569,5 +632,5 @@ fn read_under(found: Listed) -> ScreenWindow {
     let ignored = rules::ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
-    ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family }
+    ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false }
 }

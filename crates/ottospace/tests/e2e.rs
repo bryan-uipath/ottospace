@@ -8887,7 +8887,7 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
         outline.is_object().then_some(outline)
     });
     assert_eq!(outline["role"], "AXRow", "{outline}");
-    assert_eq!(outline["frame"]["h"], 17.0, "one line, inset from its neighbours: {outline}");
+    assert_eq!(outline["frame"]["h"], 18.0, "one line: {outline}");
     assert_eq!(input(json!({"key": "up"}))["state"]["comment"]["outline"]["role"], "AXList");
     input(json!({"key": "down"}));
     let state = otto.call(json!({"cmd": "state"})).to_string();

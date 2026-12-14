@@ -928,10 +928,16 @@ impl Workspace {
                 Some(("AXGroup", at, markdown::plain(std::slice::from_ref(block))))
             })),
             Body::Lines(..) | Body::Diff(..) => {
-                let texts = self.row_texts(id, None).unwrap_or_default();
-                let first = (-f32::from(offset.y) / LINE).floor().max(0.) as usize;
-                let rows = (f32::from(shown.size.height) / LINE).ceil() as usize + 1;
-                parts.extend(texts.into_iter().enumerate().skip(first).take(rows).filter_map(|(row, text)| {
+                let count = match &view.body {
+                    Body::Lines(lines, ..) => lines.len(),
+                    Body::Diff(patch, _) => patch.rows.len(),
+                    _ => 0,
+                };
+                let first = ((-f32::from(offset.y) / LINE).floor().max(0.) as usize).min(count);
+                let last = (first + (f32::from(shown.size.height) / LINE).ceil() as usize + 1).min(count);
+                // Only the rows on show are read: a long file's others are never copied.
+                let texts = (first < last).then(|| self.row_texts(id, Some([first as u32, last as u32 - 1]))).flatten();
+                parts.extend(texts.unwrap_or_default().into_iter().zip(first..).filter_map(|(text, row)| {
                     let y = shown.origin.y + offset.y + px(row as f32 * LINE);
                     let at = on_show(Bounds::new(point(shown.origin.x, y), gpui::size(shown.size.width, px(LINE))))?;
                     Some(("AXRow", at, text))

@@ -207,22 +207,22 @@ pub fn nest(mut root: Node, parts: Vec<Node>) -> Node {
             (0..i).rev().find(|&j| parts[j].frame.is_some_and(|outer| within(&frame, &outer)))
         })
         .collect();
+    let place = |n: &Node| n.frame.map_or((0.0, 0.0), |f| (f.y, f.x));
+    let by_place = |a: &Node, b: &Node| place(a).partial_cmp(&place(b)).unwrap_or(std::cmp::Ordering::Equal);
     // Children are taken from the last part back: a parent always comes before its children.
     let mut kids: Vec<Vec<Node>> = vec![Vec::new(); parts.len()];
     let mut top = Vec::new();
     for i in (0..parts.len()).rev() {
         let mut part = std::mem::take(&mut parts[i]);
         part.children.extend(std::mem::take(&mut kids[i]));
-        let place = |n: &Node| n.frame.map_or((0.0, 0.0), |f| (f.y, f.x));
-        part.children.sort_by(|a, b| place(a).partial_cmp(&place(b)).unwrap_or(std::cmp::Ordering::Equal));
+        part.children.sort_by(by_place);
         match parents[i] {
             Some(j) => kids[j].push(part),
             None => top.push(part),
         }
     }
     root.children.extend(top);
-    let place = |n: &Node| n.frame.map_or((0.0, 0.0), |f| (f.y, f.x));
-    root.children.sort_by(|a, b| place(a).partial_cmp(&place(b)).unwrap_or(std::cmp::Ordering::Equal));
+    root.children.sort_by(by_place);
     root
 }
 
