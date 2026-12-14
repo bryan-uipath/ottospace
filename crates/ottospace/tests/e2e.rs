@@ -27478,6 +27478,27 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
         file.and_then(|path| path.as_str().map(PathBuf::from))
     });
     assert_eq!(viewed.canonicalize().ok(), kept.canonicalize().ok(), "{viewed:?}");
+    // Its viewer has two tabs, on Memory: the run that wrote them over them, a link.
+    let state = otto.call(json!({"cmd": "state"}))["state"].clone();
+    let pane = state["panes"].as_array().and_then(|p| p.iter().find(|p| p["kind"]["type"] == "file").cloned());
+    let pane = pane.and_then(|p| p["id"].as_u64()).unwrap_or_default();
+    let tabs = &state["viewers"][pane.to_string()]["routine"];
+    assert_eq!((tabs["name"].as_str(), tabs["memory"].as_bool()), (Some("made-up-ci"), Some(true)), "{tabs}");
+    otto.wait_for("the run that wrote them", |o| o.control_opt("notes-writer:1"));
+    let shown = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}))["state"].clone();
+        let file = state["panes"].as_array()?.iter().find(|p| p["id"] == pane)?["kind"]["path"].as_str()?.to_string();
+        Some((file, state["viewers"][pane.to_string()]["routine"]["memory"].as_bool()?))
+    };
+    // File: its routine's file, in the same pane.
+    otto.user_click(at(otto.wait_for("its File tab", |o| o.control_opt(&format!("viewer-tab:{pane}:file"))), 0.5, 0.5));
+    let file = otto.wait_for("its file shown", |o| shown(o).filter(|(_, memory)| !memory));
+    assert!(file.0.ends_with("made-up-ci.md"), "{file:?}");
+    // Tab in it: Memory again.
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    otto.call(json!({"cmd": "key", "key": "tab"}));
+    let notes = otto.wait_for("its notes shown again", |o| shown(o).filter(|(_, memory)| *memory));
+    assert_eq!(PathBuf::from(notes.0).canonicalize().ok(), kept.canonicalize().ok());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);

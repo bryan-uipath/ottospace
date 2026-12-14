@@ -640,6 +640,10 @@ function viewer(value: unknown, at: string): Viewer {
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
   if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
+  if (o.routine !== undefined) {
+    const r = fields(o.routine, `${at}.routine`);
+    view.routine = { name: str(r.name, `${at}.routine.name`), file: str(r.file, `${at}.routine.file`), notes: str(r.notes, `${at}.routine.notes`), memory: bool(r.memory, `${at}.routine.memory`) };
+  }
   return view;
 }
 

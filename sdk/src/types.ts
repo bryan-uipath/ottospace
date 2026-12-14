@@ -373,6 +373,8 @@ export interface Viewer {
   diff: boolean;
   /** Rows picked to comment on (`V`, `diff_comments`): where it started and where its cursor is, from 0. */
   select?: [number, number];
+  /** A routine's viewer (`routines`): its file and its notes, a tab each; `memory`, the notes' on show. */
+  routine?: { name: string; file: string; notes: string; memory: boolean };
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */

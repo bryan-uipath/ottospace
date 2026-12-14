@@ -29,7 +29,7 @@ use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -2541,6 +2541,19 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
+    |g| {
+        let name = format!("routine-{}", g.rng.below(4));
+        Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
+    },
+    |g| {
+        let notes = (0..g.rng.below(4)).map(|n| Notes {
+            name: format!("routine-{n}"),
+            modified: g.rng.below(1000) as u64,
+            bytes: g.rng.below(5000) as u64,
+        });
+        Action::SetRoutineNotes { notes: notes.collect() }
+    },
+    |g| Action::ViewerTab { pane: g.rng.coin().then(|| g.file_pane()), memory: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
@@ -2557,7 +2570,9 @@ const MAKERS: &[Make] = &[
             file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
-        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
+        Action::SetRoutineArms {
+            kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time(), seen: Default::default() },
+        }
     },
     |g| {
         // Arms of tasks as made up, some for a task as the model may hold it.
@@ -5136,6 +5151,7 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let later_before = m.later.arms.clone();
+        let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
@@ -7295,7 +7311,15 @@ impl Run {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
-                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or a routine's notes shown, seen: its arms and pause as they were.
+                    let shown = matches!(
+                        action,
+                        Action::RoutineView { .. }
+                            | Action::ViewerTab { .. }
+                            | Action::ViewerKey { .. }
+                            | Action::SetRoutineNotes { .. }
+                    ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
+                    ensure!(armed || fired || back || shown, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // A verdict is read for a routine run whose turn just ended, needing the user.
@@ -7305,7 +7329,8 @@ impl Run {
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {
-                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let asked = origin == Origin::User
+                        && matches!(action, Action::RoutineReport { .. } | Action::RoutineRunOpen { .. });
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
@@ -8268,6 +8293,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Notes",
         "Skill",
         "SkillName",
         "Saved",

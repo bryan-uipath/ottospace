@@ -267,6 +267,26 @@ pub struct Viewer {
     /// `d` typed over a selection, waiting for `c` (delete its comment).
     #[serde(skip)]
     pub delete: bool,
+    /// A routine's viewer: its file and its notes, a tab each (Tab switches).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<RoutineTabs>,
+}
+
+/// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RoutineTabs {
+    pub name: String,
+    pub file: String,
+    pub notes: String,
+    /// The notes' tab shows.
+    pub memory: bool,
+}
+
+impl RoutineTabs {
+    /// The path its tab on show reads.
+    pub fn path(&self) -> &str {
+        if self.memory { &self.notes } else { &self.file }
+    }
 }
 
 /// A change of a picture's zoom.

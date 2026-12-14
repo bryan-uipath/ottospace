@@ -9211,6 +9211,8 @@ impl Workspace {
                 }
                 None => div().child("waiting for frames…").into_any_element(),
             }
+        } else if let Some(tabs) = self.model.viewer(id).and_then(|view| view.routine.clone()) {
+            self.routine_viewer(id, &tabs, cx)
         } else if let Kind::File { path } = &pane.kind {
             self.viewer_body(id, path, cx)
         } else if let Kind::Explorer { root } = &pane.kind {

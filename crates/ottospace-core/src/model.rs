@@ -2644,6 +2644,22 @@ pub enum Action {
     RoutineRuns {
         name: String,
     },
+    /// The routine `name` in a viewer with two tabs, its file and its notes (`notes`, the shell's
+    /// `$OTTO_MEMORY` path), on the notes' (`memory`) or the file's. One showing it in the tab is reused.
+    RoutineView {
+        name: String,
+        notes: String,
+        memory: bool,
+    },
+    /// Each routine's notes file as the shell last read it, by name. The shell's alone.
+    SetRoutineNotes {
+        notes: Vec<crate::routines::Notes>,
+    },
+    /// A routine's viewer `pane` (default: the focused one) shows its other tab (`memory`: that one).
+    ViewerTab {
+        pane: Option<PaneId>,
+        memory: Option<bool>,
+    },
     /// Unfold the open runs of the routine `name` past `crate::routines::OPEN_CAP`, or fold them again.
     RoutineFold {
         name: String,
@@ -3255,6 +3271,8 @@ impl Action {
                 | Action::NewEmptyTab
                 | Action::EditSettings
                 | Action::OpenFile { .. }
+                | Action::RoutineView { .. }
+                | Action::ViewerTab { .. }
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
                 | Action::OpenDiff { .. }
@@ -3500,6 +3518,8 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::ViewerTab { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3633,6 +3653,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetRoutineNotes { .. }
             | Action::SetSkills { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
@@ -3870,6 +3891,9 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::ViewerTab { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -9808,6 +9832,18 @@ impl Model {
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
+            Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
+            Action::SetRoutineNotes { notes } => {
+                self.routines.notes = notes;
+                // Notes rewritten while their tab shows are seen.
+                let shown: Vec<String> = (self.viewers.values())
+                    .filter_map(|view| view.routine.as_ref().filter(|tabs| tabs.memory).map(|tabs| tabs.name.clone()))
+                    .collect();
+                for name in shown {
+                    self.notes_seen(&name, effects);
+                }
+            }
+            Action::ViewerTab { pane, memory } => self.viewer_tab(pane, memory, effects),
             Action::RoutineArm { name, on } => {
                 if self.routines.arm(&name, on, self.now) {
                     effects.push(self.save_routines());
@@ -11794,6 +11830,24 @@ impl Model {
         runs.sort_by_key(|task| std::cmp::Reverse(task.id));
         runs.truncate(crate::routines::RUNS_SHOWN);
         runs
+    }
+
+    /// The routine `name`'s notes file as last read.
+    pub fn routine_notes(&self, name: &str) -> Option<&crate::routines::Notes> {
+        self.routines.notes.iter().find(|notes| notes.name == name)
+    }
+
+    /// Whether the routine `name`'s notes changed since the user last saw them.
+    pub fn routine_notes_unseen(&self, name: &str) -> bool {
+        let seen = self.routines.seen.get(name);
+        self.routine_notes(name).is_some_and(|notes| seen.is_none_or(|seen| *seen < notes.modified))
+    }
+
+    /// The run that last wrote the routine `name`'s notes: its latest run started by then.
+    pub fn routine_notes_writer(&self, name: &str) -> Option<TaskId> {
+        let modified = self.routine_notes(name)?.modified;
+        let started = |t: &&Task| t.started_at.or(t.created).is_some_and(|at| at <= modified);
+        self.tasks.list.iter().filter(|t| routine_of(t, name)).filter(started).map(|t| t.id).max()
     }
 
     /// Run `task` opened from its row: not done, its conversation; done (or dismissed), its report if it
@@ -14926,6 +14980,9 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::RoutineRuns { .. },
+        Action::RoutineView { .. },
+        Action::SetRoutineNotes { .. },
+        Action::ViewerTab { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -15448,6 +15505,9 @@ mod tests {
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineRuns { name: "ci".into() },
+            Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
+            Action::SetRoutineNotes { notes: Vec::new() },
+            Action::ViewerTab { pane: None, memory: None },
             Action::RoutineNew,
             Action::AgentDraft { name: None },
             Action::RoutineReport { name: "ci".into() },
