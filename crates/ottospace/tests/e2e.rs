@@ -7850,6 +7850,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
     // Its id's letters or its name finds it, first (the core test types `routines` itself).
+    // An Experimental flag, found first, has its flask.
+    let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
+    assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
     for query in ["a x m o d e", "a c c e s s"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
