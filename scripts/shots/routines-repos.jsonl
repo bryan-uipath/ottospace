@@ -10,3 +10,7 @@
 {"hover":{"rect":"routines_bar.rows.1.row"}}
 {"settle":800}
 {"shot":"hover"}
+# Global's heading clicked: its rows fold under it, as a repository's name does.
+{"click":"routine-group:"}
+{"settle":500}
+{"shot":"folded"}
