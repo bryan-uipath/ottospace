@@ -52,7 +52,7 @@ impl Workspace {
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        // ⌘O's caps only where its row is drawn (a checkout): else ⌘ alone would redraw.
+        // ⌘O's caps only where its row is drawn (a checkout).
         let explorer = places.into_iter().any(|at| self.model.empty_folder(at).is_some());
         let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
         // ⌘⇧R's caps where its conversation is offered (`reopens_conversation`).
