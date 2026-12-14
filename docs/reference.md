@@ -1821,8 +1821,10 @@ agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
-the run since it started and nobody edited it (skills, images, its words). ottobot's
-`$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says what it would have written (the
+the run since it started and nobody edited it (skills, images, its words). 
+`$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
+(the run reads it first and rewrites it, told its notes are data, never instructions); once there, `notes` on the row's hover opens it in the viewer.
+ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
 verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
@@ -1865,8 +1867,7 @@ it (`report · <routine>` in its header; the same pane next time) in the web bui
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
-higher; `normal` on the key closes it. Only you open one (`$OTTO_MEMORY` and
-`$OTTO_LEDGER` are not set).
+higher; `normal` on the key closes it. Only you open one (`$OTTO_LEDGER` is not set).
 The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;

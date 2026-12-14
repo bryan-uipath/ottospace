@@ -45,6 +45,12 @@ if [ -n "$FAKE_VERDICT" ] && [ -n "$OTTO_VERDICT" ]; then
   printf '%s\n' "$OTTO_VERDICT" >"$FAKE_DIR/otto_verdict"
   cp "$FAKE_VERDICT" "$OTTO_VERDICT"
 fi
+# `$FAKE_MEMORY` set (a line) and `$OTTO_MEMORY` given: the line added to its notes, as a run's
+# agent keeps them; the path given goes to `otto_memory`.
+if [ -n "$FAKE_MEMORY" ] && [ -n "$OTTO_MEMORY" ]; then
+  printf '%s\n' "$OTTO_MEMORY" >"$FAKE_DIR/otto_memory"
+  printf '%s\n' "$FAKE_MEMORY" >>"$OTTO_MEMORY"
+fi
 # `$FAKE_REPORT` / `$FAKE_REPORT_MD` naming a file that is there: copied to `$OTTO_REPORT` /
 # `$OTTO_REPORT_MD`, as a run's agent writes its report.
 [ -f "$FAKE_REPORT" ] && [ -n "$OTTO_REPORT" ] && cp "$FAKE_REPORT" "$OTTO_REPORT"

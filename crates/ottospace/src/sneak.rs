@@ -490,6 +490,12 @@ impl Workspace {
                 let file = drawn.flatten().and_then(|n| self.model.routines.listed.iter().find(|r| r.name == n));
                 file.map(|routine| crate::routines::open_file(routine.file.clone()))
             }
+            // Its `notes`, by its row's place: its memory opens.
+            ("routine-notes", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                let file = drawn.flatten().and_then(|n| crate::config::memory_file(&n));
+                file.map(|path| crate::routines::open_file(path.to_string_lossy().into_owned()))
+            }
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A Projects row, by its place: its note opens.

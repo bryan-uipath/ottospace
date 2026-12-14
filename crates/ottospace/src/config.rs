@@ -190,6 +190,13 @@ pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {
     std::path::absolute(home.join("runs").join(ottospace_core::routines::run_folder(task))).ok()
 }
 
+/// Routine `name`'s notes, kept between its runs (`$OTTO_MEMORY`): `<home>/routine-memory/<folder>/notes.md`.
+pub fn memory_file(name: &str) -> Option<PathBuf> {
+    let home = get().home.as_ref()?;
+    let folder = home.join("routine-memory").join(ottospace_core::routines::memory_folder(name));
+    std::path::absolute(folder.join("notes.md")).ok()
+}
+
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
 /// until it starts again.
 fn routines_locked(home: &Path) -> bool {
