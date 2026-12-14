@@ -7711,7 +7711,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -7730,7 +7730,7 @@ impl Run {
                     // A brief: the user's Copy, its links only those it keeps checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
-                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
                     ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
