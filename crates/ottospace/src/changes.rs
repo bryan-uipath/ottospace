@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::changes::{Area, Local, Locals, parse_status};
+use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, trees};
 use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
@@ -123,39 +123,59 @@ impl Workspace {
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
             .unwrap_or_default();
         let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
-        for (at, ((area, path), status)) in files.iter().enumerate() {
-            if at == 0 || files[at - 1].0.0 != *area {
-                let n = files.iter().filter(|(row, _)| row.0 == *area).count();
-                if *area == Area::Branch {
-                    children.extend(self.branch_heading(pr, n, cx));
-                } else {
-                    children.push(heading(&self.branch_label(*area, pr), n).into_any_element());
-                }
+        let rows: Vec<Row> = files.iter().map(|(row, _)| row.clone()).collect();
+        for (area, lines) in trees(&rows) {
+            let n = lines.iter().filter(|line| matches!(line, Tree::File { .. })).count();
+            if area == Area::Branch {
+                children.extend(self.branch_heading(pr, n, cx));
+            } else {
+                children.push(heading(&self.branch_label(area, pr), n).into_any_element());
             }
-            let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
-            let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-            let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
-                let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
-                let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
-                let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
-                div().flex_none().flex().gap_1().children(add).children(del)
-            });
-            let row = sidebar_row(("change", at), self.model.list == Some(at))
-                .when(read, |row| row.opacity(0.55))
-                .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(if read {
-                    "✓"
-                } else {
-                    ""
-                }))
-                .child(letter(*area, *status))
-                .child(cut_text(file.to_string()).flex_none().max_w(px(160.)))
-                .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
-                .children(lines)
-                .child(mark(&self.marks, Mark::Change(at)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
-                }));
-            children.push(row.into_any_element());
+            for line in lines {
+                let (at, depth) = match line {
+                    Tree::Folder { name, depth } => {
+                        children.push(folder_row(name, depth).into_any_element());
+                        continue;
+                    }
+                    Tree::File { at, depth } => (at, depth),
+                };
+                let ((area, path), status) = &files[at];
+                let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
+                let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
+                let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
+                    let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
+                    let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
+                    let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
+                    div().flex_none().flex().gap_1().children(add).children(del)
+                });
+                let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
+                // A rename's hover names the file it was renamed from.
+                let from = (*status == Status::Renamed)
+                    .then(|| self.model.changes_from(&files[at].0))
+                    .flatten()
+                    .map(|from| format!("Renamed from {from}"));
+                let row = sidebar_row(("change", at), self.model.list == Some(at))
+                    .gap_1()
+                    .pl(px(indent(depth)))
+                    .when(read, |row| row.opacity(0.55))
+                    // The icon in the change's colour, as the city's changes layer; a removed file struck out.
+                    .child(icon(file, false).text_color(rgb(tint(*area, *status))))
+                    .child(
+                        cut_text(file.to_string())
+                            .flex_1()
+                            .when(*status == Status::Removed, |name| name.line_through()),
+                    )
+                    .children(lines)
+                    .children(tick)
+                    .child(mark(&self.marks, Mark::Change(at)))
+                    .when_some(from, |row, tip| {
+                        row.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
+                    }));
+                children.push(row.into_any_element());
+            }
         }
         // Why the branch group is missing.
         let said = match branch.map(|b| &b.listing) {
@@ -301,18 +321,30 @@ impl Workspace {
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// Where list mode's row `at` is among the section's children: the checkout's line, and a
-    /// heading over each area, come before it.
+    /// Each area's lines, in order: its folders and files (`changes::trees`, `at` a row of
+    /// `changes_files`).
+    fn changes_lines(&self) -> Vec<(Area, Vec<Tree>)> {
+        let rows: Vec<Row> = self.model.changes_files().into_iter().map(|(row, _)| row).collect();
+        trees(&rows)
+    }
+
+    /// Where list mode's row `at` is among the section's children: the checkout's line, each
+    /// area's heading, and the folders over it come before it.
     pub(crate) fn changes_child(&self, at: usize) -> usize {
-        let files = self.model.changes_files();
-        let headings = (0..=at.min(files.len().saturating_sub(1)))
-            .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
-            .count();
         // The branch heading's strip and note come before its rows too.
         let under =
             usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone.is_some());
-        let branch = files.get(at).is_some_and(|(row, _)| row.0 == Area::Branch);
-        at + headings + 1 + if branch { under } else { 0 }
+        let mut child = 1;
+        for (area, lines) in self.changes_lines() {
+            child += 1 + if area == Area::Branch { under } else { 0 };
+            for line in lines {
+                if matches!(line, Tree::File { at: here, .. } if here == at) {
+                    return child;
+                }
+                child += 1;
+            }
+        }
+        child
     }
 
     /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
@@ -378,14 +410,29 @@ fn heading(label: &str, count: usize) -> gpui::Div {
         .child(muted(format!("· {count}")))
 }
 
-/// A row's letter, coloured as the city's changes layer: `A`, `M`, `D`, `R`; `U` untracked.
-fn letter(area: Area, status: Status) -> impl IntoElement {
-    let (text, colour) = match (area, status) {
-        (Area::Untracked, _) => ("U", theme::COMPOSE),
-        (_, Status::Added) => ("A", status.colour()),
-        (_, Status::Modified) => ("M", status.colour()),
-        (_, Status::Renamed) => ("R", status.colour()),
-        (_, Status::Removed) => ("D", status.colour()),
-    };
-    div().flex_none().w(px(10.)).text_xs().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(text)
+/// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
+fn indent(depth: usize) -> f32 {
+    crate::explorer_pane::indent(depth.min(8))
+}
+
+/// A file's or folder's Codicon, as the explorer pane draws it.
+fn icon(name: &str, dir: bool) -> gpui::Svg {
+    crate::explorer_pane::icon_svg(crate::explorer_pane::icon(name, dir, true, false))
+}
+
+/// A folder's line: always open, not a row list mode stops on.
+fn folder_row(name: String, depth: usize) -> gpui::Div {
+    let row = div().flex_none().min_h(px(crate::ROW)).flex().items_center().gap_1().pr_2().pl(px(indent(depth)));
+    // The row's border and text size, so a folder lines up with the files under it.
+    let row = row.border_1().border_color(gpui::transparent_black()).text_size(px(theme::TEXT_ROW));
+    row.text_color(rgb(theme::MUTED)).child(icon(&name, true)).child(cut_text(name).flex_1())
+}
+
+/// A file's icon colour: its status's; a rename violet (the city's blue is a modification's), untracked its own.
+fn tint(area: Area, status: Status) -> u32 {
+    match (area, status) {
+        (Area::Untracked, _) => theme::COMPOSE,
+        (_, Status::Renamed) => theme::VISUAL,
+        _ => status.colour(),
+    }
 }
