@@ -3290,6 +3290,19 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
     assert_eq!((&popped["task"]["title"], &popped["opened"]), (&json!("idea"), &json!(true)));
     assert_eq!(otto.raw(r#"{"cmd":"task_hold","id":9}"#)["ok"], false, "no such task");
     assert_eq!(otto.raw(r#"{"cmd":"task_add","title":"x","state":"sleeping"}"#)["ok"], false, "no such state");
+
+    // `task_new` with a body (an agent's follow-up): filed captured, its body after the line's, nothing shown.
+    let active = otto.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    let filed = otto.call(json!({"cmd": "task_new", "line": "follow up #api p2", "body": "it retries on 429 #x"}));
+    let task = &filed["task"];
+    assert_eq!(
+        (&task["title"], &task["state"], &task["project"]),
+        (&json!("follow up"), &json!("captured"), &json!("api"))
+    );
+    assert_eq!(task["body"], "it retries on 429 #x");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["active"], active, "no space opened");
+    let long = json!({"cmd": "task_new", "line": "x", "body": "y".repeat(20_001)});
+    assert_eq!(otto.raw(&long.to_string())["ok"], false, "a body over 20000 characters");
 }
 
 #[test]
@@ -19748,7 +19761,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 11, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 12, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.

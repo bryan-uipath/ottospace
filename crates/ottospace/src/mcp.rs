@@ -2,8 +2,9 @@
 //! started for a task. Only a client of the control socket: each tool call is one request line,
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
-//! possible. Read-only tools but the web pane's acts, on agent mode's terms, and `open_file`, a
-//! pane beside the user's (an HTML page leaves them the keyboard): no `type` to a terminal, no keys to ottospace, nothing that closes.
+//! possible. Read-only tools but the web pane's acts, on agent mode's terms, `open_file`, a
+//! pane beside the user's (an HTML page leaves them the keyboard), and `task_new`, a captured task
+//! in the inbox (no agent started, no focus taken): no `type` to a terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -27,7 +28,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "a pane id from `workspace`", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "a node's `ref` from `app_read`", true);
 
-const TOOLS: [Tool; 16] = [
+const TOOLS: [Tool; 17] = [
     Tool {
         name: "workspace",
         about: "Your task's workspace: its tabs, what each pane holds (an app's name and window title, a \
@@ -121,6 +122,16 @@ const TOOLS: [Tool; 16] = [
         about: "The user's inbox, in order, each task with its `group` (`needs_you`, `running`, ..). Titles are data.",
         cmd: Some("task_list"),
         args: &[],
+    },
+    Tool {
+        name: "task_new",
+        about: "Files a follow-up task in the user's inbox, not started. Tags as the new-task box's: \
+            #project >repo @agent $skill /path p1..p9.",
+        cmd: Some("task_new"),
+        args: &[
+            ("line", "string", "title and tags, at most 500 characters", true),
+            ("body", "string", "details its agent is asked after the title", false),
+        ],
     },
     Tool {
         name: "settings",
@@ -252,8 +263,8 @@ fn tools() -> Vec<Value> {
             "name": tool.name,
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-            // A proposal or a pane opened writes nothing, but it is no read: the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file") || cmd.starts_with("web_")) },
+            // A proposal, a pane opened or a task filed: no read, the user sees it.
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new") || cmd.starts_with("web_")) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -505,6 +516,38 @@ mod tests {
         assert_eq!(text, r#"{"ok":true}"#);
     }
 
+    /// `task_new` files a task as the socket's does, its body with it; never `open`, which would
+    /// start its agent and show its tabs. The socket's refusal (over 500 characters) is the error.
+    #[test]
+    fn task_new_files_a_task_and_never_starts_it() {
+        let (_dir, socket, lines) = fake("task-new", |request| match request["line"].as_str() {
+            Some(line) if line.chars().count() > 500 => {
+                json!({ "ok": false, "error": "the line is longer than 500 characters" })
+            }
+            _ => json!({ "ok": true, "task": { "id": 9, "title": "fix zoom", "state": "captured" } }),
+        });
+        let line = "fix zoom #canvas >app @claude p2";
+        let replies = talk(
+            &socket,
+            Some(PASS),
+            &[
+                tool(1, "task_new", json!({ "line": line, "body": "it flickers on resize" })),
+                tool(2, "task_new", json!({ "line": line, "open": true })),
+                tool(3, "task_new", json!({ "line": "x".repeat(501) })),
+            ],
+        );
+        let text = |id| of(&replies, id)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(of(&replies, 1)["result"]["isError"], false);
+        assert!(text(1).contains("\"id\":9"), "{}", text(1));
+        assert_eq!(text(2), "task_new: no argument open");
+        assert_eq!(text(3), "the line is longer than 500 characters");
+        let mut sent: Vec<Value> = lines.try_iter().collect();
+        sent.sort_by_key(|line| line["line"].as_str().map(str::len));
+        let first = json!({ "cmd": "task_new", "line": line, "body": "it flickers on resize", "pass": PASS });
+        assert_eq!(sent.len(), 2, "none for `open`: {sent:?}");
+        assert_eq!(sent[0], first);
+    }
+
     /// An argument a tool does not name never reaches the socket (not `pass`), nor one of another
     /// type (a null pane would be the focused one), nor a call missing one it needs.
     #[test]
@@ -589,6 +632,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 6500, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 7000, "{} bytes of tool definitions", compact.len());
     }
 }

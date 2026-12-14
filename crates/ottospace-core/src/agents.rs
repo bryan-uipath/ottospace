@@ -702,12 +702,13 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
     served && runner.spec().mcp.is_some()
 }
 
-/// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written) and
-/// `open_file` (a pane beside the user's):
+/// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
+/// `open_file` (a pane beside the user's) and `task_new` (a captured task, nothing started):
 /// what a runner lets run unasked.
-pub const MCP_TOOLS: [&str; 11] = [
+pub const MCP_TOOLS: [&str; 12] = [
     "workspace",
     "open_file",
+    "task_new",
     "app_read",
     "app_look",
     "capture",

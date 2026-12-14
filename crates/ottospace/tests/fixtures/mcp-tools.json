@@ -296,6 +296,30 @@
       }
     },
     {
+      "name": "task_new",
+      "description": "Files a follow-up task in the user's inbox, not started. Tags as the new-task box's: #project >repo @agent $skill /path p1..p9.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "string",
+            "description": "title and tags, at most 500 characters"
+          },
+          "body": {
+            "type": "string",
+            "description": "details its agent is asked after the title"
+          }
+        },
+        "required": [
+          "line"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "settings",
       "description": "The user's settings.json as it is now: its keys (private ones only named, in `withheld`) and what is wrong in it. What each key means: `guide` topic `settings`. Only the user changes them.",
       "inputSchema": {

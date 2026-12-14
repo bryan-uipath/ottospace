@@ -294,7 +294,8 @@ mod tests {
         let mut m = dialog("octo/hello");
         m.update(Action::CloneChoose { index: None });
         m.update(Action::CloneClose { cancel: false });
-        let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Default::default(), open: false };
+        let line =
+            |line: &str| Action::TaskFromLine { line: line.into(), known: Default::default(), open: false, body: None };
         m.update(line("a #alpha"));
         m.update(line("h #hello"));
         m.update(Action::ToggleSection { section: Section::Tasks });

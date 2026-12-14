@@ -211,7 +211,7 @@ mod tests {
         let repos =
             vec![crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] }];
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
-        m.update(Action::TaskFromLine { line: "other".into(), known: Default::default(), open: false });
+        m.update(Action::TaskFromLine { line: "other".into(), known: Default::default(), open: false, body: None });
         m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Axis::Right });
         assert_eq!((m.panes.len(), m.compose_placed(), m.compose_at_foot()), (0, false, true));
     }
