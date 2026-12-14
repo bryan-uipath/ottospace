@@ -15,6 +15,9 @@ pub const MAX_ROUTINES: usize = 200;
 /// The most open runs of one routine the Tasks section lists; the rest fold into one row.
 pub const OPEN_CAP: usize = 5;
 
+/// The most runs of one routine listed under its row in the Routines section, newest first.
+pub const RUNS_SHOWN: usize = 5;
+
 /// The longest name or reason kept, in characters.
 const MAX_TEXT: usize = 200;
 /// How late a scheduled fire may still start: ticks and reads lag, a machine wakes. Later, it was
@@ -161,6 +164,8 @@ pub struct Routines {
     pub resumed: u64,
     /// The groups the user folded, by repository (None: global), as Repos' names fold. Not kept.
     pub folded: Vec<Option<String>>,
+    /// The routines whose runs show under their rows, by name in lower case. Not kept.
+    pub runs_shown: Vec<String>,
 }
 
 /// A row of the section, in its order.
@@ -501,6 +506,22 @@ impl Routines {
     /// Whether the group of `repo` (None: global) is folded.
     pub fn is_folded(&self, repo: Option<&str>) -> bool {
         self.folded.iter().any(|f| f.as_deref() == repo)
+    }
+
+    /// Whether the routine `name`'s runs show under its row.
+    pub fn runs_open(&self, name: &str) -> bool {
+        self.runs_shown.contains(&name.to_lowercase())
+    }
+
+    /// Shows the routine `name`'s runs under its row, or folds them away.
+    pub fn toggle_runs(&mut self, name: &str) {
+        let key = name.to_lowercase();
+        match self.runs_shown.iter().position(|n| *n == key) {
+            Some(at) => {
+                self.runs_shown.remove(at);
+            }
+            None => self.runs_shown.push(key),
+        }
     }
 
     /// Folds the group of `repo`, or unfolds it.
@@ -968,7 +989,7 @@ mod tests {
         // Done: opening the routine leaves it done (nothing resumes it).
         m.update(Action::AgentExited { task: Subject::Task(first) }.sent_by(Origin::System));
         m.tasks.set_state(first, State::Done);
-        let effects = m.update(Action::RoutineOpen { name: "ci".into() });
+        let effects = m.update(Action::RoutineRunOpen { task: first });
         assert_eq!(m.tasks.get(first).map(|t| t.state), Some(State::Done));
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         // A client's ↵ on the row opens nothing.
@@ -1258,6 +1279,54 @@ mod tests {
             m.refusal(&Action::RoutineVerdict { task: other, text: None, report: None }, Origin::Socket),
             Some(SHELLS_ALONE)
         );
+    }
+
+    #[test]
+    fn a_routines_runs_fold_under_its_row_and_a_run_opens_its_conversation_report_or_done_row() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Effect, Model, Origin, Section};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        // Six runs, the oldest done with no report, the next done with one.
+        for _ in 0..6 {
+            m.update(Action::RoutineRun { name: "ci".into() });
+            let id = m.routine_last("ci").map(|t| t.id).unwrap_or_default();
+            m.update(Action::AgentExited { task: crate::talk::Subject::Task(id) }.sent_by(Origin::System));
+            m.tasks.set_state(id, State::Done);
+        }
+        let runs: Vec<u32> = m.routine_runs("ci").iter().map(|t| t.id).collect();
+        assert_eq!(runs.len(), RUNS_SHOWN);
+        assert!(runs.windows(2).all(|w| w[0] > w[1]), "newest first: {runs:?}");
+        let (newest, with_report) = (runs[0], runs[1]);
+        m.tasks.set_report(with_report, Some(Report::Markdown));
+        m.tasks.set_state(newest, State::NeedsYou);
+        m.update(Action::ToggleSection { section: Section::Routines });
+        let (global, ci) = (ListRow::RoutineGroup(None), ListRow::Routine("ci".into()));
+        // Folded at first: ↵ on the row shows its runs, again folds them.
+        assert_eq!((m.list_rows(), m.list), (vec![global.clone(), ci.clone()], Some(1)));
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        let mut shown = vec![global.clone(), ci.clone()];
+        shown.extend(runs.iter().map(|id| ListRow::RoutineRun(*id)));
+        assert_eq!(m.list_rows(), shown);
+        // A fold over a selected run moves the selection to its routine.
+        m.update(Action::ListMove { delta: 2 });
+        m.update(Action::RoutineRuns { name: "CI".into() });
+        assert_eq!((m.list_rows(), m.list), (vec![global, ci], Some(1)));
+        m.update(Action::RoutineRuns { name: "ci".into() });
+        // Not done: its conversation. Done with a report: the report. Done without: its row in Done.
+        m.update(Action::RoutineRunOpen { task: newest });
+        assert_eq!(m.talk.as_ref().map(|t| t.task.clone()), Some(crate::talk::Subject::Task(newest)));
+        let effects = m.update(Action::RoutineRunOpen { task: with_report });
+        assert!(effects.contains(&Effect::OpenReport { task: with_report, report: Report::Markdown }), "{effects:?}");
+        m.update(Action::RoutineRunOpen { task: runs[2] });
+        assert_eq!(m.sidebar, Some(Section::Tasks));
+        let at = m.list.and_then(|at| m.list_rows().get(at).cloned());
+        assert_eq!(at, Some(ListRow::Task(runs[2])));
+        assert_eq!(m.tasks.get(runs[2]).map(|t| t.state), Some(State::Done), "nothing resumes it");
+        // A client opens none.
+        assert_eq!(m.refusal(&Action::RoutineRunOpen { task: runs[2] }, Origin::Socket), Some(USERS_ALONE));
     }
 
     #[test]

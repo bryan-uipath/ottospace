@@ -126,7 +126,7 @@ impl Workspace {
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
     /// work; a file that did not read first, in red, its reason on hover. Its hover says its file.
-    /// A click shows its latest run; ▶ runs it now.
+    /// A click folds its last runs under it (`RUNS_SHOWN`), ≡ on hover opens its file; ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
@@ -164,13 +164,14 @@ impl Workspace {
             }
             let row = sidebar_row(("routine", at), self.model.list == Some(listed));
             listed += 1;
-            let (row, tip) = match *entry {
+            let (row, tip, runs) = match *entry {
                 Entry::Broken(broken) => {
                     let file = broken.file.rsplit('/').next().unwrap_or(&broken.file).to_string();
                     let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(file));
                     (
                         row.child(slot()).child(name).child(row_meta("can't read")),
                         format!("{}\n{}", broken.why, short(&broken.file, &home)),
+                        Vec::new(),
                     )
                 }
                 Entry::Routine(routine) => {
@@ -226,9 +227,31 @@ impl Workspace {
                     });
                     // No arm (an event trigger): its column, empty.
                     let arm = arm.map(IntoElement::into_any_element).unwrap_or_else(|| slot().into_any_element());
+                    // Its runs' chevron, in a column of its own: blank with none.
+                    let runs = self.model.routine_runs(&routine.name);
+                    let shown = !runs.is_empty() && self.model.routines.runs_open(&routine.name);
+                    let fold = (!runs.is_empty()).then(|| ui::fold_mark(shown).text_color(rgb(theme::MUTED)));
+                    let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
                     let label = cut_text(routine.label().to_string()).flex_1();
-                    let row = row.child(arm).child(label).children(bypass);
-                    let (open, run) = (routine.name.clone(), routine.name.clone());
+                    let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
+                    let (open, run, file) = (routine.name.clone(), routine.name.clone(), routine.file.clone());
+                    // ≡ on hover (always while sneak labels): its file in the viewer, as a skill's.
+                    let read = div()
+                        .id(("routine-file", at))
+                        .relative()
+                        .flex_none()
+                        .px_1()
+                        .rounded_sm()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
+                        .when(self.model.sneak.is_none(), |b| b.invisible().group_hover("routine-row", |s| s.visible()))
+                        .child("≡")
+                        .child(self.controls.mark(format!("routine-file:{at}")))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.dispatch(open_file(file.clone()), this.input, window, cx);
+                        }));
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
                     let (glyph, id, control) = match at_work {
@@ -271,24 +294,59 @@ impl Workspace {
                                 this.dispatch(Action::RoutineReport { name: name.clone() }, this.input, window, cx);
                             }))
                     });
-                    let row = row.child(meta).children(report).child(play).on_click(cx.listener(
+                    let row = row.child(meta).child(read).children(report).child(play).on_click(cx.listener(
                         move |this, _, window, cx| {
-                            let open = Action::RoutineOpen { name: open.clone() };
-                            this.dispatch(open, this.input, window, cx);
+                            this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                         },
                     ));
-                    (row, tip(routine, armed, paused, verdict.as_ref(), &home))
+                    let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
+                    (row, tip(routine, armed, paused, verdict.as_ref(), &home), runs)
                 }
             };
             let row = row
                 .child(mark(&self.marks, Mark::Routine(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
             rows.push(row.into_any_element());
+            rows.extend(runs);
         }
         children.extend(well(rows, 0.));
         let list = div().id("routines").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
         self.bars.tracked("routines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// A routine's runs shown under its row, newest first, each a list row (`listed` counts them):
+    /// its state's dot in the tasks' colours, how long ago, its verdict. A click opens it
+    /// (`RoutineRunOpen`: its conversation, report, or row in Done).
+    fn routine_run_rows(
+        &self,
+        runs: &[&ottospace_core::tasks::Task],
+        listed: &mut usize,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let slot = || div().flex_none().w(px(16.));
+        runs.iter()
+            .map(|run| {
+                let (id, selected) = (run.id, self.model.list == Some(*listed));
+                *listed += 1;
+                let color = run.group().map_or(theme::MUTED, theme::task);
+                let dot = div().flex_none().size(px(6.)).rounded_full().bg(rgb(color));
+                let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
+                let verdict = run.verdict.as_ref().map(|v| row_meta(format!("{:?}", v.level).to_lowercase()));
+                let control = format!("routine-runrow:{id}");
+                sidebar_row(("routine-runrow", id as usize), selected)
+                    .child(slot())
+                    .child(div().flex_none().w(px(10.)).flex().items_center().child(dot))
+                    .child(cut_text(when).flex_1().text_color(rgb(theme::MUTED)))
+                    .children(verdict)
+                    .child(self.controls.mark(control))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// A group's heading: a chevron, its repository's name (or Global) and how many; a click or ↵
@@ -503,4 +561,9 @@ fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>,
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A routine's file opened in the viewer beside, as a skill's.
+pub(crate) fn open_file(path: String) -> Action {
+    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
 }

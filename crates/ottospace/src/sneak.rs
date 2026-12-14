@@ -479,6 +479,14 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineReport { name })
             }
+            // Its ≡, by its row's place: its file opens.
+            ("routine-file", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                let file = drawn.flatten().and_then(|n| self.model.routines.listed.iter().find(|r| r.name == n));
+                file.map(|routine| crate::routines::open_file(routine.file.clone()))
+            }
+            // A routine's run's row, by its task: it opens.
+            ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name

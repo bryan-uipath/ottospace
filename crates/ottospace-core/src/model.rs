@@ -2624,8 +2624,13 @@ pub enum Action {
     RoutineRun {
         name: String,
     },
-    /// Show the conversation of the routine `name`'s latest run, if it has one. Only the user's.
-    RoutineOpen {
+    /// Open the routine run `task` (a click on its row): a run not done, its conversation; a done
+    /// one, its report if it wrote one, else its row in Tasks' Done (nothing resumes it). Only the user's.
+    RoutineRunOpen {
+        task: TaskId,
+    },
+    /// Show the routine `name`'s last runs under its row (`routines::RUNS_SHOWN`), or fold them away.
+    RoutineRuns {
         name: String,
     },
     /// Unfold the open runs of the routine `name` past `crate::routines::OPEN_CAP`, or fold them again.
@@ -3236,7 +3241,7 @@ impl Action {
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
-                | Action::RoutineOpen { .. }
+                | Action::RoutineRunOpen { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -3473,6 +3478,7 @@ impl Action {
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3709,7 +3715,7 @@ impl Action {
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -3834,12 +3840,13 @@ impl Action {
             }
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -6353,7 +6360,7 @@ impl Model {
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -8495,6 +8502,17 @@ impl Model {
             }
             Action::SessionsRange { range } => self.sessions_range = range,
             // List mode's selection stays on its row, or goes to the heading that folded it away.
+            // List mode's selection stays on its row, or goes to the routine whose runs folded away.
+            Action::RoutineRuns { name } => {
+                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+                self.routines.toggle_runs(&name);
+                if let Some(row) = selected {
+                    let rows = self.list_rows();
+                    let head =
+                        |r: &ListRow| matches!(r, ListRow::Routine(n) if n.to_lowercase() == name.to_lowercase());
+                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(head));
+                }
+            }
             Action::RoutineGroupFold { repo } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.routines.fold(repo.clone());
@@ -8601,7 +8619,9 @@ impl Model {
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine shows its latest run, as a click does.
-                Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                // ↵ on a routine folds its runs, as a click does; on a run opens it.
+                Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
+                Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -9763,11 +9783,7 @@ impl Model {
             }
             // Shows a run not done: opening a done one would take it up again (`revive`), which
             // Tasks' Done list is for.
-            Action::RoutineOpen { name } => {
-                if let Some(id) = self.routine_last(&name).filter(|task| task.undone()).map(|task| task.id) {
-                    self.talk_to(Subject::Task(id), false, effects);
-                }
-            }
+            Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
             Action::RoutineNew if self.routines.dir.is_none() => {}
@@ -9777,17 +9793,11 @@ impl Model {
             }
             // A done run's too: reading its report takes nothing up again.
             // A viewer of it in the focused tab already: focused, not a second one.
-            Action::RoutineReport { name } => match self.routine_report(&name) {
-                Some((task, report)) => match self.report_viewer(task, report) {
-                    // Its page takes the keyboard from the list, as when it opened.
-                    Some(_) if report == crate::routines::Report::Html => {
-                        self.page_open(web::Page::Report { task }, effects)
-                    }
-                    Some(id) => self.focus(id, effects),
-                    None => effects.push(Effect::OpenReport { task, report }),
-                },
-                None => {}
-            },
+            Action::RoutineReport { name } => {
+                if let Some((task, report)) = self.routine_report(&name) {
+                    self.report_open(task, report, effects);
+                }
+            }
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
                 (self.calendar.on, self.calendar.notify, self.calendar.links_only) = (on, notify, links_only);
                 self.calendar.options(hide_free, colors);
@@ -11632,6 +11642,52 @@ impl Model {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
     }
 
+    /// The routine `name`'s last runs, newest first: at most `routines::RUNS_SHOWN`.
+    pub fn routine_runs(&self, name: &str) -> Vec<&Task> {
+        let mut runs: Vec<&Task> = self.tasks.list.iter().filter(|task| routine_of(task, name)).collect();
+        runs.sort_by_key(|task| std::cmp::Reverse(task.id));
+        runs.truncate(crate::routines::RUNS_SHOWN);
+        runs
+    }
+
+    /// Run `task` opened from its row: not done, its conversation; done, its report if it wrote
+    /// one, else its row in Tasks' Done, selected (nothing resumes it). No routine's run: nothing.
+    fn routine_run_open(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        let Some(run) = self.tasks.get(task).filter(|t| t.routine.is_some()) else { return };
+        let (undone, report) = (run.undone(), run.report);
+        match (undone, report) {
+            (true, _) => self.talk_to(Subject::Task(task), false, effects),
+            (false, Some(report)) => self.report_open(task, report, effects),
+            (false, None) => self.reveal_done(task, effects),
+        }
+    }
+
+    /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
+    fn report_open(&mut self, task: TaskId, report: crate::routines::Report, effects: &mut Vec<Effect>) {
+        match self.report_viewer(task, report) {
+            // Its page takes the keyboard from the list, as when it opened.
+            Some(_) if report == crate::routines::Report::Html => self.page_open(web::Page::Report { task }, effects),
+            Some(id) => self.focus(id, effects),
+            None => effects.push(Effect::OpenReport { task, report }),
+        }
+    }
+
+    /// Done task `id` shown where it is listed: the Tasks section open, its Done heading (or its
+    /// project's Done line) unfolded, its row selected.
+    fn reveal_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let project = self.tasks.get(id).map(|t| t.project.clone());
+        if self.sidebar != Some(Section::Tasks) {
+            self.act(Action::ToggleSection { section: Section::Tasks }, effects);
+        }
+        self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday));
+        if let Some(project) = project.filter(|p| !self.open_done.contains(p)) {
+            self.open_done.push(project);
+        }
+        if let Some(at) = self.list_rows().iter().position(|row| *row == ListRow::Task(id)) {
+            self.list = Some(at);
+        }
+    }
+
     /// The routine `name`'s latest run that wrote a report, and which: one at work hides none.
     pub fn routine_report(&self, name: &str) -> Option<(TaskId, crate::routines::Report)> {
         let runs = self.tasks.list.iter().filter(|task| routine_of(task, name));
@@ -13065,8 +13121,18 @@ impl Model {
                 let mut rows = Vec::new();
                 for (repo, entries) in self.routines.grouped() {
                     rows.push(ListRow::RoutineGroup(repo.map(str::to_string)));
-                    if !self.routines.is_folded(repo) {
-                        rows.extend(entries.into_iter().map(row));
+                    if self.routines.is_folded(repo) {
+                        continue;
+                    }
+                    for entry in entries {
+                        let runs = match entry {
+                            crate::routines::Entry::Routine(r) if self.routines.runs_open(&r.name) => {
+                                self.routine_runs(&r.name).iter().map(|t| ListRow::RoutineRun(t.id)).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        rows.push(row(entry));
+                        rows.extend(runs);
                     }
                 }
                 rows
@@ -14691,12 +14757,13 @@ mod tests {
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
-        Action::RoutineOpen { .. },
+        Action::RoutineRunOpen { .. },
         Action::RoutineNew,
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
+        Action::RoutineRuns { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -15215,7 +15282,8 @@ mod tests {
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetSavedAgents { saved: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
-            Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineRunOpen { task: 1 },
+            Action::RoutineRuns { name: "ci".into() },
             Action::RoutineNew,
             Action::RoutineReport { name: "ci".into() },
             Action::PageOpen { page: web::Page::Report { task: 1 } },
@@ -15983,7 +16051,7 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
-                    | Action::RoutineOpen { .. }
+                    | Action::RoutineRunOpen { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -25184,7 +25252,7 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
-                    | Action::RoutineOpen { .. }
+                    | Action::RoutineRunOpen { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
