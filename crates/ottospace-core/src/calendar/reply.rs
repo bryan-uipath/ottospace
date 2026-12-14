@@ -222,11 +222,13 @@ fn free(busy: &[(u64, u64)], windows: &[(u64, u64)]) -> Vec<(u64, u64)> {
 }
 
 /// A title or place as a client gets it: one line of characters that show, capped, and no word
-/// that looks like a link (`https://…`, `zoom.us/j/1?pwd=…`, `www.…`): a join link holds a passcode.
+/// that looks like a link (`https://…`, `//zoom.us/…`, `zoom.us/j/1?pwd=…`, `www.…`, `sip:…`): a join link holds a passcode.
 pub(crate) fn text(raw: &str) -> String {
     let link = |w: &&str| {
         let host = w.split('/').next().unwrap_or_default();
-        w.contains("://") || w.to_ascii_lowercase().starts_with("www.") || (w.contains('/') && host.contains('.'))
+        let lower = w.to_ascii_lowercase();
+        let dial = ["sip:", "sips:", "tel:"].iter().any(|scheme| lower.starts_with(scheme));
+        w.contains("//") || dial || lower.starts_with("www.") || (w.contains('/') && host.contains('.'))
     };
     let words: Vec<&str> = raw.split_whitespace().filter(|w| !link(w)).collect();
     crate::capture::plain(&words.join(" "), MAX_TITLE)

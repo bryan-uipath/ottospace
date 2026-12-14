@@ -1,5 +1,5 @@
 //! The router of a device's `POST say`: what the user said, to one decision, by one call of Claude
-//! Code in print mode, the assistant's (`translate::as_a_task`): the user's own permission rules. The words, note and
+//! Code in print mode, the dispatcher's (`translate::as_a_task`): the user's own permission rules. The words, note and
 //! titles are data in the prompt (`Model::remote_say_input`); the answer is untrusted
 //! (`ottospace_core::model::remote_say::Decision::parse`).
 

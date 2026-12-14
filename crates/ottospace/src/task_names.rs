@@ -14,7 +14,7 @@ use crate::Workspace;
 use crate::dictate_card::{answer, one_shot_answer};
 use ottospace_core::agents::OneShot;
 
-/// `input` to the secretary `by` told `system` (`summarize::claude`, `needs` or `brief`): its raw
+/// `input` to the briefer `by` told `system` (`summarize::claude`, `needs` or `brief`): its raw
 /// answer. In a test run, the program `stand_in` names. Waits: off the main thread.
 fn summarize(
     input: &str,
@@ -27,14 +27,14 @@ fn summarize(
         let stand_in = std::env::var(stand_in).map_err(|_| "no summarizer in a test run")?;
         return answer(stand_in_for(stand_in, &by), input);
     }
-    let argv = system(&by.model).ok_or("the secretary's model is no model")?;
+    let argv = system(&by.model).ok_or("the briefer's model is no model")?;
     one_shot_answer(argv, input, "ottospace-summarize")
 }
 
-/// A test run's stand-in for the secretary, told its model (`OTTOSPACE_SECRETARY_MODEL`).
+/// A test run's stand-in for the briefer, told its model (`OTTOSPACE_BRIEFER_MODEL`).
 pub(crate) fn stand_in_for(program: String, by: &OneShot) -> Command {
     let mut command = Command::new(program);
-    command.env("OTTOSPACE_SECRETARY_MODEL", &by.model);
+    command.env("OTTOSPACE_BRIEFER_MODEL", &by.model);
     command
 }
 
@@ -86,8 +86,8 @@ impl Workspace {
             ),
             _ => return self.name_next(window, cx),
         };
-        // Asked as it starts, not when queued: an edit of `secretary.md` meanwhile holds.
-        let by = self.model.secretary();
+        // Asked as it starts, not when queued: an edit of `briefer.md` meanwhile holds.
+        let by = self.model.briefer();
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { summarize(&input, system, stand_in, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {

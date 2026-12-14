@@ -1553,7 +1553,7 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('/')]) },
+    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('~'), Some('/')]) },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1577,8 +1577,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#']);
-        let name = g.rng.coin().then(|| g.name(&["app", "claude", "codex-gpt-6-astra", "ana", "--yolo"]));
+        let mark = g.rng.pick(&['>', '@', '#', '~']);
+        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour"];
+        let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
     |g| {
@@ -2581,6 +2582,12 @@ const MAKERS: &[Make] = &[
             crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
+    },
+    |g| {
+        let offset = g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]);
+        let change = g.time();
+        let next = g.rng.pick(&[None, Some((change, offset + 3_600))]);
+        Action::SetZone { zone: crate::later::Zone { offset, next } }
     },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
@@ -5883,8 +5890,23 @@ impl Run {
         ensure!(!selects || !effects.iter().any(acts), "{origin:?}'s {action:?} started an agent: {effects:?}");
         // A card's row brings its card to the front (`card_first`, and Deny's message goes): an
         // order, not what the transcript holds.
+        // A preview (`settle_preview`) is no transcript: made and dropped as the shown task changes.
+        let previews: Vec<Subject> = (m.chats.iter().chain(&chats_before))
+            .filter(|chat| chat.transcript.preview)
+            .map(|chat| chat.subject.clone())
+            .collect();
         let ordered = |chats: &[crate::model::chat::Chat]| {
             let mut chats = chats.to_vec();
+            for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
+                (chat.transcript, chat.asked) = (Default::default(), None);
+            }
+            let blank = |c: &crate::model::chat::Chat| {
+                c.transcript == Default::default()
+                    && c.draft.text().is_empty()
+                    && c.images.is_empty()
+                    && c.queued.is_none()
+            };
+            chats.retain(|chat| !(previews.contains(&chat.subject) && blank(chat)));
             for chat in chats.iter_mut().filter(|_| matches!(action, Action::TaskCard { .. })) {
                 chat.transcript.cards.make_contiguous().sort_by_key(|card| card.ticket);
                 chat.deny = false;
@@ -7236,8 +7258,10 @@ impl Run {
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && task.task().is_some_and(|id| queued_before.contains(&id));
+                        && (task.task().is_some_and(|id| queued_before.contains(&id))
+                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
                     ensure!(
                         (user && (shown || decided) || device || held) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
@@ -7303,7 +7327,13 @@ impl Run {
                     let spent = arms.len() < later_before.len();
                     ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    ensure!(arms.len() <= later_before.len(), "{origin:?}'s {action:?} armed a task");
+                    // Only the user's own ↵ with a time on the clock arms one more.
+                    let files =
+                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
+                    ensure!(
+                        arms.len() <= later_before.len() + usize::from(files),
+                        "{origin:?}'s {action:?} armed a task"
+                    );
                 }
                 Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User

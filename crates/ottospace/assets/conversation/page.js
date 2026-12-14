@@ -649,7 +649,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #" };
+  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -701,7 +701,9 @@
     const picks = el("span", "picks");
     const pick = (cls, mark, label, id, tip) => {
       const p = ctl(el("span", "pick" + cls), id);
-      if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      // The clock's mark is a clock, never typed.
+      if (mark === "~") p.appendChild(icon("clock", "m ti"));
+      else if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
@@ -710,7 +712,7 @@
     };
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
-      pick(p.mark === ">" ? " where" : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
+      pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
       if (p.mark === ">" && t.worktree != null) {
         const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
         w.lastChild.textContent = "⇄";

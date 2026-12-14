@@ -1901,6 +1901,10 @@ impl Workspace {
                             // A snoozed task returns when its time comes, and the offer to undo goes.
                             // A dispatch also carries out what a tick with no window held.
                             let now = now_ms();
+                            // The box's clock says local times: a zone change (travel, summer time) follows.
+                            if let Some(zone) = calendar::zone_changed(now, this.model.zone) {
+                                this.dispatch(Action::SetZone { zone }, Origin::System, window, cx);
+                            }
                             if this.model.due(now) || !this.held_effects.is_empty() {
                                 this.dispatch(Action::Tick { now }, Origin::System, window, cx);
                                 cx.notify();
@@ -2076,6 +2080,7 @@ impl Workspace {
         if let Some(arms) = config::read_later_arms() {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
+        model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());
@@ -2092,7 +2097,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
-        // Before the first tick: a job asked at start must follow `secretary.md`.
+        // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
@@ -5454,6 +5459,7 @@ impl Workspace {
                     "picker:#",
                     "picker:>",
                     "picker:@",
+                    "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
