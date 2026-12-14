@@ -12,5 +12,7 @@
 {"settle":100}
 {"shot":"runs"}
 {"click":"routine-file:0"}
-{"settle":800}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":600}
 {"shot":"file"}

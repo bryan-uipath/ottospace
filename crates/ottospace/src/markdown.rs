@@ -265,6 +265,8 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_GFM;
+    // A file's YAML frontmatter (a skill's, a routine's): a code block, not a heading.
+    let options = if caps == FILE { options | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS } else { options };
     let mut b = Builder {
         repo,
         shared,
@@ -397,6 +399,7 @@ impl Builder<'_> {
                 };
                 self.frames.push(Frame::Code { label: label.filter(|label| !label.is_empty()), text: String::new() });
             }
+            Tag::MetadataBlock(_) => self.frames.push(Frame::Code { label: Some("yaml".into()), text: String::new() }),
             Tag::List(start) => self.open(Frame::List { start, items: Vec::new() }),
             Tag::Item => self.open(Frame::Item(None, Vec::new(), Vec::new())),
             Tag::Table(align) => {
@@ -431,6 +434,7 @@ impl Builder<'_> {
             | TagEnd::Heading(_)
             | TagEnd::BlockQuote(_)
             | TagEnd::CodeBlock
+            | TagEnd::MetadataBlock(_)
             | TagEnd::List(_)
             | TagEnd::Item
             | TagEnd::FootnoteDefinition
@@ -1054,6 +1058,17 @@ mod tests {
         let answer = "**SQLite** fits: `one` writer, [docs](https://example.com).\n\n- Redis pays off\n- *None*";
         assert_eq!(plain_line(answer), "SQLite fits: one writer, docs. - Redis pays off - None");
         assert_eq!(plain_line("  "), "");
+    }
+
+    /// A viewed file's frontmatter is a `yaml` code block; a reply's `---` is a rule, as before.
+    #[test]
+    fn a_files_frontmatter_is_a_yaml_block() {
+        let text = "---\nname: made-up\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+        let blocks = parse_with(text, REPO, FILE);
+        let Block::Code { label, copy, .. } = &blocks[0] else { panic!("{blocks:?}") };
+        assert_eq!((label.as_deref(), copy.as_str()), (Some("yaml"), "name: made-up\ntrigger:\n  cron: \"0 7 * * *\""));
+        assert_eq!(kind(&blocks[1]), "para");
+        assert_ne!(kind(&parse(text, REPO)[0]), "code");
     }
 
     #[test]
