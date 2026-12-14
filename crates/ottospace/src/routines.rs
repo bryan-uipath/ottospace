@@ -344,9 +344,14 @@ impl Workspace {
                     (row, tip(routine, armed, paused, last, &home), runs)
                 }
             };
-            let row = row
-                .child(mark(&self.marks, Mark::Routine(at)))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+            // No tooltip while its menu is open: it would cover the menu.
+            let menu_open = match (entry, self.model.row_menu()) {
+                (Entry::Routine(r), Some((menu, _))) => menu.row == MenuOf::Row(ListRow::Routine(r.name.clone())),
+                _ => false,
+            };
+            let row = row.child(mark(&self.marks, Mark::Routine(at))).when(!menu_open, |row| {
+                row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            });
             rows.push(row.into_any_element());
             rows.extend(runs);
         }
