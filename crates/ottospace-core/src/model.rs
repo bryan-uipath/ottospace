@@ -10309,6 +10309,17 @@ impl Model {
         live.iter().map(|task| Subject::Task(task.id)).zip(talk::monograms(&titles)).collect()
     }
 
+    /// What `badges` reads, hashed: the same number, the same badges. The shell works them out
+    /// again only when it changes (hundreds of tasks' letters each frame held the main thread).
+    pub fn badges_of(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for task in self.tasks.list.iter().filter(|task| !task.dismissed) {
+            (task.id, &task.title).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// Opens a conversation's space and the drawer on it, with the keyboard if its agent runs.
     /// `start`: and starts its agent (or goes on with its session) if it does not run; selecting
     /// a conversation never does. A session's opens while it is listed, its agent runs or its space is open.
@@ -14041,6 +14052,21 @@ mod tests {
 
     fn typed(m: &Model) -> Option<&str> {
         m.sneak.as_ref().map(|s| s.typed.as_str())
+    }
+
+    #[test]
+    fn badges_are_worked_out_again_only_when_a_live_tasks_title_or_the_list_changes() {
+        let mut m = Model::default();
+        let a = m.tasks.add("fix the login".into(), 1, State::Running);
+        m.tasks.add("fix the logout".into(), 1, State::Done);
+        let before = m.badges_of();
+        m.tasks.list[0].state = State::Done;
+        assert_eq!(m.badges_of(), before, "a state is no badge's");
+        m.tasks.list[0].title = "tidy up".into();
+        let renamed = m.badges_of();
+        assert_ne!(renamed, before);
+        m.tasks.dismiss(a);
+        assert_ne!(m.badges_of(), renamed);
     }
 
     #[test]
