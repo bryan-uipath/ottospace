@@ -7,7 +7,7 @@
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
 {"cmd":"type","pane":1,"text":"clear; for i in 1 2 3 4 5 6; do printf 'made-up line %s \\033[1;97mbright bold\\033[0m \\033[32mgreen\\033[0m \\033[44;97m blue cells \\033[0m\\n' $i; done; printf 'done\\n'\r"}
 {"cmd":"wait","pane":1,"pattern":"^done$"}
-{"cmd":"key","keys":"cmd-shift-x","as":"user"}
+{"cmd":"key","keys":"cmd-o","as":"user"}
 {"until":"explorers.2.rows","exists":true}
 {"settle":3000}
 {"shot":"over-85"}

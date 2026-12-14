@@ -109,7 +109,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌃A | Debug: outline the focused app pane's accessibility targets (parked panes only) |
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
-| ⌘⇧X | [File explorer](#file-explorer) of the checkout on show, beside the focused pane |
+| ⌘O | [File explorer](#file-explorer) of the checkout on show, beside the focused pane |
 | ⌥⌘I / ⌥⌘⇧I | In the web bundle: the focused page's DevTools in a pane right of / below it (also Inspect Page and Inspect Page Below in the Pane menu and the palette); one open already is focused, and on DevTools the key goes back to its page. Chromium's own DevTools page, connected to the page through a WebSocket on 127.0.0.1 at a secret path. Its page closed, the pane stays and says so; a restart brings it back empty |
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
@@ -175,7 +175,7 @@ While the quit question is over a field, nothing edits it.
 **The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
 ([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
 its question as the placeholder; inside its field what it will point at (a folder taken from a
-path's dropdown, the quick note's pills) and its bottom edge: + (attach files, ⌘O), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
+path's dropdown, the quick note's pills) and its bottom edge: + (attach files), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
 picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, by name, no mark: `web`, `app · main` (where
 the agent starts: a repository, the workspace's folder, or "no repository"), `claude` (the
 `default_agent` from the start, so ↵ needs no choice). A click on one, or Tab with no tag to
@@ -211,7 +211,7 @@ a click that would put it aside waits too.
 | Tab | Takes the highlighted row, or the first |
 | ↑ / ↓ or ⌃P / ⌃N | Move over the dropdown's rows. With no dropdown: a row of the text up or down, from the first or last to its start or end (⌃P / ⌃N only the dropdown's) |
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
-| ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
+| `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
 | Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
@@ -240,7 +240,7 @@ a click that would put it aside waits too.
   path typed out and never taken is only a word of the task.
 - **Tags that are understood** are drawn in their colour on a faint chip, in the line itself;
   a word that names nothing stays plain.
-- **Files.** Files and folders dragged from Finder onto the box, picked with ⌘O, or copied in
+- **Files.** Files and folders dragged from Finder onto the box, picked with +, or copied in
   Finder and pasted (⌘V), each go in as a `/path` word, after the word the cursor is in: one
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default
@@ -1198,7 +1198,7 @@ empty pane's, nothing.
 One empty state, wherever there is nothing: a workspace's or a task's empty tab, a repository's
 tab after its last pane closed, and an empty pane (a split, ⌘T, a pane whose content went). The lattice, and over it, just above the middle, the
 rows of what fills it, each its key as caps (as the keymap has it; a held ⌘ lights them) and a
-click does what the key does: Open an app (⌘E), Terminal (⌘D), File explorer (⌘⇧X, only where the
+click does what the key does: Open an app (⌘E), Terminal (⌘D), File explorer (⌘O, only where the
 place has a checkout Repos lists), New task (⌘N; it starts in that workspace). A row shows only
 where its key fills that place: an empty pane beside others shows Open an app, and File explorer
 with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing); one alone in its tab
@@ -1214,7 +1214,7 @@ With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-
 instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last
 pane closed, a tab or workspace chosen) opens the box, typing; a client's step opens none. Esc
 puts its line aside: the box stays, blurred, with that line, and a click or ⌘N brings it back.
-⌘D, ⌘E, ⌘⇧X or a move to another tab or workspace puts the line aside the same way.
+⌘D, ⌘E, ⌘O or a move to another tab or workspace puts the line aside the same way.
 
 ## File viewer
 
@@ -1268,7 +1268,7 @@ keyboard stays where it was; opened again, it reads its file again.
 
 ## File explorer
 
-⌘⇧X, File Explorer in the palette or the View menu, or **Open in explorer** in a Repos row's
+⌘O, File Explorer in the palette or the View menu, or **Open in explorer** in a Repos row's
 right click opens a pane of the checkout's tree: the tab's checkout, else its space's (a task's
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
 says so.

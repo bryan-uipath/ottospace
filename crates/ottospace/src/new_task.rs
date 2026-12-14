@@ -40,7 +40,7 @@ impl Workspace {
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
-    /// then the box; ⌘O picks files. The rest edit the line. ⌘ shortcuts the line does not use
+    /// then the box. The rest edit the line. ⌘ shortcuts the line does not use
     /// still reach their bindings; pane ones wait.
     pub fn compose_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
@@ -75,10 +75,6 @@ impl Workspace {
             "n" if m.platform && m.alt && !m.shift && !m.control => Action::ComposeWorktree { new: None },
             // ✎: mark up a pane for the task, and come back.
             "m" if m.platform && m.shift && !m.alt && !m.control => Action::ComposePen,
-            "o" if m.platform && !m.shift && !m.alt && !m.control => {
-                self.pick_files(window, cx);
-                return cx.stop_propagation();
-            }
             // What types text is not stopped: the input method inserts it.
             _ => {
                 if self.field_key(event, window, cx) {
@@ -120,7 +116,7 @@ impl Workspace {
         self.dispatch(Action::ComposeAttach { paths: named, home, unreadable }, origin, window, cx);
     }
 
-    /// ⌘O, or the box's + button: the system's file picker. What is chosen goes into the line.
+    /// The box's + button: the system's file picker. What is chosen goes into the line.
     /// Not in a test run: nothing could answer the panel.
     pub fn pick_files(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -595,7 +591,7 @@ impl Workspace {
         };
         let attach = ui::button("compose-attach", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
             .child(self.controls.mark("compose-attach"))
-            .tooltip(tip("Attach files · ⌘O"))
+            .tooltip(tip("Attach files"))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {

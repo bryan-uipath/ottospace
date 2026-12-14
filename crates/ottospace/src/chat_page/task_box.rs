@@ -78,7 +78,7 @@ impl Workspace {
         let tools = || {
             let tool = |id, tip| Tool { id, tip };
             vec![
-                tool("compose-attach", "Attach files · ⌘O"),
+                tool("compose-attach", "Attach files"),
                 tool("compose-pen", "Mark up a pane for it · ⌘⇧M"),
                 tool("compose-editor", "Write it in your editor · ⌃G"),
                 tool("compose-sheet", "Tags you can type · ⌘/"),
