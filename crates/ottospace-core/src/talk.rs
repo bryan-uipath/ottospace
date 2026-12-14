@@ -99,7 +99,7 @@ pub const KEPT: usize = 8;
 pub fn monogram(title: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let words: Vec<Vec<&str>> = (title.split_whitespace())
-        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).collect::<Vec<_>>())
+        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).take(2).collect::<Vec<_>>())
         .filter(|word| !word.is_empty())
         .take(2)
         .collect();

@@ -10304,9 +10304,13 @@ impl Model {
     /// Each live (not dismissed) task's badge letters, by `talk::monograms`, oldest task first
     /// so a new task's letters give way. The same letters on the top row, the rows and the drawer.
     pub fn badges(&self) -> Vec<(Subject, String)> {
-        let live: Vec<&Task> = self.tasks.list.iter().filter(|task| !task.dismissed).collect();
-        let titles: Vec<&str> = live.iter().map(|task| task.title.as_str()).collect();
-        live.iter().map(|task| Subject::Task(task.id)).zip(talk::monograms(&titles)).collect()
+        let (ids, titles): (Vec<TaskId>, Vec<&str>) = self.badged().unzip();
+        ids.into_iter().map(Subject::Task).zip(talk::monograms(&titles)).collect()
+    }
+
+    /// What `badges` reads: each live task's id and title, in order. `badges_of` hashes the same.
+    fn badged(&self) -> impl Iterator<Item = (TaskId, &str)> {
+        self.tasks.list.iter().filter(|task| !task.dismissed).map(|task| (task.id, task.title.as_str()))
     }
 
     /// What `badges` reads, hashed: the same number, the same badges. The shell works them out
@@ -10314,8 +10318,8 @@ impl Model {
     pub fn badges_of(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for task in self.tasks.list.iter().filter(|task| !task.dismissed) {
-            (task.id, &task.title).hash(&mut hasher);
+        for badged in self.badged() {
+            badged.hash(&mut hasher);
         }
         hasher.finish()
     }
