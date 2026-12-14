@@ -1,5 +1,4 @@
 #!/bin/sh
-# A stand-in for gh: logged in, each repository's open list; a branch's own read (`--head`): #128, merged.
+# A stand-in for gh: logged in, and each repository's fixture.
 [ "$1" = auth ] && exit 0
-case "$*" in *--head*) cat "{ROOT}/prs/$(basename "$PWD")-merged.json" 2>/dev/null || echo '[]'; exit 0;; esac
 cat "{ROOT}/prs/$(basename "$PWD").json"
