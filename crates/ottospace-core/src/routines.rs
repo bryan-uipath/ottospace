@@ -269,23 +269,26 @@ impl Level {
     }
 }
 
-/// A run's folder in `<home>/runs`, where its agent writes `$OTTO_VERDICT` and its report: by
-/// its task's number and filing time, as numbers start again in another tasks folder.
 /// A routine's memory folder, by its name (`<home>/routine-memory/<this>/notes.md`, `$OTTO_MEMORY`):
 /// a readable slug (lower case, anything but a letter, digit, `_` or `-` as `-`), then a hash of the
 /// whole name, so no two routines share one: `/code/app/ci` → `code-app-ci-<16 hex>`, never `..`.
 pub fn memory_folder(name: &str) -> String {
+    let name = name.to_lowercase();
     let kept = |c: char| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' };
-    let slug: String = name.to_lowercase().chars().map(kept).collect();
+    // At most `MEMORY_SLUG` characters (all ASCII): a folder's name is 255 bytes at most.
+    let slug: String = name.chars().map(kept).take(MEMORY_SLUG).collect();
     let slug = slug.trim_matches('-');
     let slug = if slug.is_empty() { "routine" } else { slug };
-    // FNV-1a, 64 bits: stable across builds, as the folder must be.
-    let hash = name
-        .to_lowercase()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    // FNV-1a, 64 bits, of the whole name: stable across builds, as the folder must be.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     format!("{slug}-{hash:016x}")
 }
+
+/// The longest slug of a memory folder's name, before its hash.
+const MEMORY_SLUG: usize = 100;
+
+/// A run's folder in `<home>/runs`, where its agent writes `$OTTO_VERDICT` and its report: by
+/// its task's number and filing time, as numbers start again in another tasks folder.
 
 pub fn run_folder(task: &crate::tasks::Task) -> String {
     format!("{}-{}", task.id, task.created.unwrap_or(0))
@@ -1312,6 +1315,10 @@ mod tests {
         assert_eq!(memory_folder("CI"), memory_folder("ci"));
         assert_ne!(memory_folder("/code/app/ci"), memory_folder("code-app-ci"));
         assert_eq!(memory_folder("ci"), "ci-08a25707b54a2461");
+        // A long name: its slug cut, its hash of the whole name kept apart.
+        let long = format!("/{}/ci", "r".repeat(300));
+        assert!(memory_folder(&long).len() <= MEMORY_SLUG + 17);
+        assert_ne!(memory_folder(&long), memory_folder(&format!("{long}2")));
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub struct Read {
     repos: Vec<String>,
     listed: Vec<Routine>,
     broken: Vec<Broken>,
-    /// The routines whose notes file is there (`config::memory_file`).
+    /// The memory folders holding notes (`noted_folders`).
     memories: Vec<String>,
 }
 
@@ -44,7 +44,7 @@ pub struct Reader {
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
-    /// The routines whose notes file the last read found: their rows offer it.
+    /// The memory folders the last read found notes in (`routines::memory_folder`): their rows offer them.
     memories: Vec<String>,
 }
 
@@ -60,10 +60,7 @@ impl Reader {
                 }
                 let (dir, repos) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
-                // A plain file, never a link: `notes` opens only what its runs wrote.
-                let plain = |f: PathBuf| std::fs::symlink_metadata(f).is_ok_and(|meta| meta.is_file());
-                let noted = |r: &&Routine| config::memory_file(&r.name).is_some_and(plain);
-                let memories = listed.iter().filter(noted).map(|r| r.name.clone()).collect();
+                let memories = noted_folders();
                 if done.send(Read { dir, repos, listed, broken, memories }).is_err() {
                     return;
                 }
@@ -190,7 +187,6 @@ impl Workspace {
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let last = self.model.routine_last(&routine.name);
                     let state = last.map(|run| run.state);
-                    let verdict = last.and_then(|run| run.verdict.clone());
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
@@ -305,7 +301,7 @@ impl Workspace {
                     let notes = self
                         .routines
                         .memories
-                        .contains(&routine.name)
+                        .contains(&routines::memory_folder(&routine.name))
                         .then(|| config::memory_file(&routine.name))
                         .flatten()
                         .map(|path| {
@@ -339,7 +335,7 @@ impl Workspace {
                         }),
                     );
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, armed, paused, state, verdict.as_ref(), &home), runs)
+                    (row, tip(routine, armed, paused, last, &home), runs)
                 }
             };
             let row = row
@@ -372,11 +368,7 @@ impl Workspace {
                 let icon = self.run_icon(run);
                 let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
                 // Its state and verdict in words, on hover: the agent's headline as plain text.
-                let tip = match (run.state, &run.verdict) {
-                    (State::Running, _) => "running".to_string(),
-                    (_, Some(v)) => said(v),
-                    (state, None) => format!("{state:?}").to_lowercase(),
-                };
+                let tip = run_said(run);
                 let control = format!("routine-runrow:{id}");
                 sidebar_row(("routine-runrow", id as usize), selected)
                     .child(slot())
@@ -405,16 +397,17 @@ impl Workspace {
         let icon = |path: &'static str, color: u32| {
             gpui::svg().path(path).flex_none().size(px(theme::ICON_SM)).text_color(rgb(color)).into_any_element()
         };
+        // Put away (dismissed, snoozed, held): muted, as Tasks shows it, never loud again.
+        if run.group().is_none() {
+            return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
+        }
         match (run.state, run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
             (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
             (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::SNEAK),
             (State::Done, _) => icon("icons/run-done.svg", theme::PICK),
-            _ => {
-                let color = run.group().map_or(theme::MUTED, theme::task);
-                div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)).into_any_element()
-            }
+            _ => crate::home::dot(run.group().map_or(theme::MUTED, theme::task)).size(px(6.)).into_any_element(),
         }
     }
 
@@ -529,6 +522,18 @@ impl Reader {
     }
 }
 
+/// The memory folders under `config::memory_dir` holding notes: each a folder itself and its
+/// `notes.md` a plain file, neither a link. One read of the folder, not one per routine.
+fn noted_folders() -> Vec<String> {
+    let Some(root) = config::memory_dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
+    let plain = |path: &std::path::Path, dir: bool| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() })
+    };
+    let noted = |path: &std::path::Path| plain(path, true) && plain(&path.join("notes.md"), false);
+    entries.flatten().filter(|e| noted(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+}
+
 /// What a routine run writes, in its folder (`config::run_dir`): its verdict, and its report as HTML
 /// or markdown, each with the variable ottobot names it by.
 const RUN_FILES: [(&str, &str); 3] =
@@ -540,14 +545,14 @@ impl Workspace {
     /// so the verdict read at its turn's end is its own. None: no run, or no folder.
     pub(crate) fn run_vars(&self, id: Option<TaskId>, fresh: bool) -> Vec<(&'static str, String)> {
         use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::PermissionsExt;
         let run = id.and_then(|id| self.model.tasks.get(id)).filter(|task| task.routine.is_some());
-        let Some(dir) = run.and_then(config::run_dir) else { return Vec::new() };
         // Its folder itself, never a link to another one (whose files a fresh start would remove).
-        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).is_ok();
-        if !made || !plain_dir(&dir) {
-            return Vec::new();
-        }
-        let files = RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file)));
+        let made = |dir: &std::path::Path| {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).is_ok() && plain_dir(dir)
+        };
+        let dir = run.and_then(config::run_dir).filter(|dir| made(dir));
+        let files = dir.iter().flat_map(|dir| RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file))));
         let mut vars: Vec<_> = files
             .map(|(var, path)| {
                 if fresh {
@@ -556,10 +561,11 @@ impl Workspace {
                 (var, path.to_string_lossy().into_owned())
             })
             .collect();
-        // Its notes, kept between runs (never removed): its folder made (0700), itself, not a link.
+        // Its notes, kept between runs (never removed), apart from the run's files: its folder made
+        // and kept 0700 (one made before keeps its mode otherwise), itself, not a link.
         let memory = run.and_then(|task| task.routine.as_deref()).and_then(config::memory_file);
         let kept = memory.as_ref().and_then(|file| file.parent()).is_some_and(|folder| {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).is_ok() && plain_dir(folder)
+            made(folder) && std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).is_ok()
         });
         // Its notes a plain file or none yet: never written through a link to another.
         let plain = |file: &PathBuf| std::fs::symlink_metadata(file).map_or(true, |meta| meta.is_file());
@@ -617,8 +623,7 @@ fn tip(
     routine: &Routine,
     armed: Armed,
     paused: bool,
-    state: Option<State>,
-    verdict: Option<&Verdict>,
+    last: Option<&ottospace_core::tasks::Task>,
     home: &str,
 ) -> String {
     let trigger = match &routine.trigger {
@@ -639,15 +644,26 @@ fn tip(
     });
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
-    let last = match state {
-        Some(State::Running) => Some("last run: running".to_string()),
-        _ => verdict.map(|v| format!("last run: {}", said(v))),
-    };
+    let last = last.map(|run| format!("last run: {}", run_said(run)));
     [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
+/// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
+fn run_said(run: &ottospace_core::tasks::Task) -> String {
+    let state = match run.state {
+        State::Running => Some("running"),
+        State::NeedsYou if run.verdict.is_none() => Some("needs you"),
+        State::Done if run.verdict.is_none() => Some("done"),
+        _ => None,
+    };
+    let state =
+        state.map(str::to_string).or_else(|| run.verdict.is_none().then(|| format!("{:?}", run.state).to_lowercase()));
+    [state, run.verdict.as_ref().map(said)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// A verdict in words: its level, and its headline if it has one.
