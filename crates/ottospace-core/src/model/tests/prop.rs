@@ -2502,6 +2502,10 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| {
+        use crate::routines::Group;
+        Action::RoutineGroupFold { group: g.rng.pick(&[Group::Broken, Group::Armed, Group::Off]) }
+    },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -8118,6 +8122,7 @@ fn code(sent: &Envelope) -> String {
         ("kind", "Kind"),
         ("state", "State"),
         ("heading", "Heading"),
+        ("group", "crate::routines::Group"),
         ("section", "Section"),
         ("source", "Source"),
         ("key", "Shortcut"),

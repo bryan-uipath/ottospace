@@ -1767,7 +1767,8 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 `watch every 3h` for the others. `bypass` marks a routine whose `permission_mode` is
 `bypassPermissions`. Hover a row for its trigger, model, permissions and file. A file that did not
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
-reason on hover.
+reason on hover. Rows sit under headings that fold as Repos' names do (a click or ↵):
+**Can't read**, **Armed** (● and ◐), **Not armed**. Each row's arm glyph leads it, in one column.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays

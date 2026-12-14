@@ -25341,6 +25341,22 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     assert!(rows[3]["next_fire"].is_null());
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    // Under headings, as Repos' names: Can't read, then Not armed. Each arm in one column.
+    let (broken, off) = (otto.control("routine-group:broken"), otto.control("routine-group:off"));
+    assert!(broken[1] < tops[0] && tops[0] < off[1] && off[1] < tops[1], "{broken:?} {off:?} {tops:?}");
+    assert_eq!(otto.control("routine-arm:1")[0], otto.control("routine-arm:2")[0], "arms aligned");
+    // A click on a heading folds its rows; again unfolds them.
+    let click = |o: &Otto, id: &str| {
+        let p = at(o.control(id), 0.5, 0.5);
+        for action in ["down", "up"] {
+            o.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1]}));
+        }
+    };
+    click(&otto, "routine-group:off");
+    otto.wait_for("Not armed folded", |o| o.control_opt("routine-run:1").is_none().then_some(()));
+    assert!(otto.control_opt("routine-group:broken").is_some());
+    click(&otto, "routine-group:off");
+    otto.wait_for("Not armed unfolded", |o| o.control_opt("routine-run:1"));
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("made-up-ci") && !state.contains("watcher"), "no name in the state");
     drop(otto);

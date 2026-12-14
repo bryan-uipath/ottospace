@@ -493,6 +493,9 @@ impl Workspace {
                 None
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
+            ("routine-group", _) => {
+                serde_json::from_value(serde_json::json!(name)).ok().map(|group| Action::RoutineGroupFold { group })
+            }
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);

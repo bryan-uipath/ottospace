@@ -77,7 +77,8 @@ file; each file opened plain: no link, no pipe). A `.md` file is a routine when 
 a top-level `trigger` (block or flow style); one with none is skipped, one that does not read is
 listed as broken with its reason. Cron reads as ottobot's croner 2 does (`0/10` reads, a year does
 not), in local time; `check_every` as ottobot's durations (`30m`, `1h 30m`). The core
-(`routines.rs`) orders the rows: broken files, then crons by next fire, then event and watch
+(`routines.rs`) orders the rows under headings (`Group`: broken, armed, not armed; each folds,
+`Action::RoutineGroupFold`, a row of list mode), each crons by next fire, then event and watch
 triggers, then crons that never fire again; a second file of a name (after cleaning, any case) is
 broken. The shell reads the folder on a thread while the section is open (on opening, then every
 10 s). The state's `routines_bar` gives each row's kind, next fire, `bypass` and rect, never a name,

@@ -8,11 +8,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routine, Trigger, Verdict};
+use ottospace_core::routines::{Armed, Broken, Entry, Group, Kept, Level, Report, Routine, Trigger, Verdict};
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
-use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// What one read of the folder found.
 pub struct Read {
@@ -114,8 +114,9 @@ impl Workspace {
         }
     }
 
-    /// The Routines section: each routine's name and when it next fires (`bypass` if its file
-    /// asks for it), or its run at work; a file that did not read first, in red, its reason on hover.
+    /// The Routines section, under headings that fold as Repos' names do (`Group`): each routine's
+    /// arm first, in a column of its own, its name and when it next fires (`bypass` if its file
+    /// asks for it), or its run at work; a file that did not read, in red, its reason on hover.
     /// A click shows its latest run; ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -128,24 +129,42 @@ impl Workspace {
                 .child(self.controls.mark("routines-empty:add"))
                 .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
         });
-        let mut children = Vec::new();
+        let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
             Entry::Broken(_) => None,
         });
         *self.routines.drawn.borrow_mut() = drawn.collect();
-        for (at, entry) in ordered.into_iter().enumerate() {
-            let row = sidebar_row(("routine", at), self.model.list == Some(at));
+        // Each entry under its heading, as `ordered` lists them. `at`: its place among the entries
+        // (controls, marks); `listed`: among the list's rows, headings and unfolded rows.
+        let grouped = self.model.routines.grouped();
+        let counts: Vec<(Group, usize)> = grouped.iter().map(|(group, entries)| (*group, entries.len())).collect();
+        let entries = grouped.into_iter().flat_map(|(group, entries)| entries.into_iter().map(move |e| (group, e)));
+        let (mut heading, mut listed) = (None, 0);
+        // The arm's column: as wide on every row, so the names line up.
+        let slot = || div().flex_none().w(px(16.)).flex().justify_center();
+        for (at, (group, entry)) in entries.enumerate() {
+            if heading != Some(group) {
+                children.extend(well(std::mem::take(&mut rows), 0.));
+                heading = Some(group);
+                let count = counts.iter().find(|(g, _)| *g == group).map_or(0, |(_, n)| *n);
+                children.push(self.routine_heading(group, count, listed, cx).into_any_element());
+                listed += 1;
+            }
+            if self.model.routines.folded.contains(&group) {
+                continue;
+            }
+            let row = sidebar_row(("routine", at), self.model.list == Some(listed));
+            listed += 1;
             let (row, tip) = match entry {
                 Entry::Broken(broken) => {
                     let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(broken.file.clone()));
-                    (row.child(name).child(row_meta("can't read")), broken.why.clone())
+                    (row.child(slot()).child(name).child(row_meta("can't read")), broken.why.clone())
                 }
                 Entry::Routine(routine) => {
                     let bypass = routine
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
-                    let row = row.child(cut_text(routine.name.clone()).flex_1()).children(bypass);
                     let last = self.model.routine_last(&routine.name);
                     let state = last.map(|run| run.state);
                     let verdict = last.and_then(|run| run.verdict.clone());
@@ -181,7 +200,9 @@ impl Workspace {
                             .id(("routine-arm", at))
                             .relative()
                             .flex_none()
-                            .px_1()
+                            .w(px(16.))
+                            .flex()
+                            .justify_center()
                             .rounded_sm()
                             .text_xs()
                             .text_color(rgb(color))
@@ -195,7 +216,9 @@ impl Workspace {
                                 this.dispatch(arm, this.input, window, cx);
                             }))
                     });
-                    let row = row.children(arm);
+                    // No arm (an event trigger): its column, empty.
+                    let arm = arm.map(IntoElement::into_any_element).unwrap_or_else(|| slot().into_any_element());
+                    let row = row.child(arm).child(cut_text(routine.name.clone()).flex_1()).children(bypass);
                     let (open, run) = (routine.name.clone(), routine.name.clone());
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
@@ -251,11 +274,27 @@ impl Workspace {
             let row = row
                 .child(mark(&self.marks, Mark::Routine(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
-            children.push(row.into_any_element());
+            rows.push(row.into_any_element());
         }
-        let list = div().id("routines").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        children.extend(well(rows, 0.));
+        let list = div().id("routines").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
         self.bars.tracked("routines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// A heading of the section: a chevron, its name and how many; a click folds it.
+    /// `listed`: its place among the list's rows.
+    fn routine_heading(&self, group: Group, count: usize, listed: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let (open, selected) = (!self.model.routines.folded.contains(&group), self.model.list == Some(listed));
+        let name = serde_json::json!(group).as_str().unwrap_or_default().to_string();
+        let id = gpui::ElementId::Name(format!("routine-group:{name}").into());
+        ui::section_heading(id, open, group.title(), count, None, ui::State::focus(selected))
+            .when(listed > 0, |d| d.mt_1())
+            .mb_1()
+            .child(self.controls.mark(format!("routine-group:{name}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::RoutineGroupFold { group }, this.input, window, cx);
+            }))
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and

@@ -2534,6 +2534,10 @@ pub enum Action {
     RoutineFold {
         name: String,
     },
+    /// Fold a heading of the Routines section, or unfold it.
+    RoutineGroupFold {
+        group: crate::routines::Group,
+    },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, in a build that draws pages).
     PageOpen {
@@ -3364,6 +3368,7 @@ impl Action {
             | Action::ComposeSubmit { .. }
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3713,6 +3718,7 @@ impl Action {
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -8290,6 +8296,7 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
+            Action::RoutineGroupFold { group } => self.routines.fold(group),
             // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
                 let key = name.to_lowercase();
@@ -8388,6 +8395,7 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine shows its latest run, as a click does.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                Some(ListRow::RoutineGroup(group)) => self.act(Action::RoutineGroupFold { group }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
@@ -12720,12 +12728,20 @@ impl Model {
             Some(Section::Projects) => {
                 self.projects.ordered().into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())).collect()
             }
+            // Each heading, then its routines unless it is folded.
             Some(Section::Routines) => {
                 let row = |entry| match entry {
                     crate::routines::Entry::Broken(b) => ListRow::RoutineFile(b.file.clone()),
                     crate::routines::Entry::Routine(r) => ListRow::Routine(r.name.clone()),
                 };
-                self.routines.ordered().into_iter().map(row).collect()
+                let mut rows = Vec::new();
+                for (group, entries) in self.routines.grouped() {
+                    rows.push(ListRow::RoutineGroup(group));
+                    if !self.routines.folded.contains(&group) {
+                        rows.extend(entries.into_iter().map(row));
+                    }
+                }
+                rows
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
             Some(Section::Changes) => {
@@ -14300,6 +14316,7 @@ mod tests {
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
+        Action::RoutineGroupFold { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -14812,6 +14829,7 @@ mod tests {
             Action::RoutineReport { name: "ci".into() },
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
+            Action::RoutineGroupFold { group: crate::routines::Group::Armed },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
