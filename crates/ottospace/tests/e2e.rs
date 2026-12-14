@@ -8897,6 +8897,52 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Comment mode over ottospace's own window: a viewed file's line under the pointer is outlined
+/// as a row, ↑ widens it to the file's list, and a click takes that line alone, its text and the
+/// file's name in the brief, never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
+    let home = user_folder("comment-own", r#"{"repos": []}"#);
+    let file = home.join("notes.rs");
+    let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere")];
+    let otto = Otto::launch_with("comment-own", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let state = viewer_read(&otto, 2, 80);
+    // A test run's own window is from 0, 0: the pointer is in window points.
+    let pane = rect(&state["bounds"]["2"]);
+    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    input(json!({"at": [pane[0] + pane[2] * 0.5, pane[1] + pane[3] * 0.3]}));
+    let outline = otto.wait_for("the line under the pointer", |o| {
+        let outline = o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"].clone();
+        outline.is_object().then_some(outline)
+    });
+    assert_eq!(outline["role"], "AXRow", "{outline}");
+    assert_eq!(outline["frame"]["h"], 18.0, "one line: {outline}");
+    assert_eq!(input(json!({"key": "up"}))["state"]["comment"]["outline"]["role"], "AXList");
+    input(json!({"key": "down"}));
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("made-up line"), "a line's text: {state}");
+
+    let taken = input(json!({"click": "left"}));
+    assert_eq!((&taken["mode"], &taken["state"]["comment"]), (&json!("compose"), &Value::Null), "{}", taken["state"]);
+    otto.user_key("f i x space i t");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let text = brief["materials"][0]["captured"].to_string();
+    assert_eq!(text.matches("made-up line ").count(), 1, "the line alone: {text}");
+    assert!(text.contains("notes.rs"), "the file's name: {text}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Comment mode over an Electron app's window (Slack's), with `ax_mode`: its tree is one web area
 /// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
 /// read again once it fills, and a message is outlined; the mode ends and it goes off.
