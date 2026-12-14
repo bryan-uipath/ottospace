@@ -11447,16 +11447,14 @@ impl Model {
         self.file_titled(line, known, None, false)
     }
 
-    /// `body` after the task's own (its line's lines after the title): its agent is asked both.
+    /// `body` after the task's own lines, as if typed under its line: its agent is asked it, and
+    /// its first message and a refiling show it (`line`). Its tags were not read.
     fn add_body(&mut self, id: TaskId, body: Option<String>) {
-        // Its indentation kept, as the box's: only blank lines around it go.
-        let body = body.map(|body| body.trim_start_matches(['\n', '\r']).trim_end().to_string());
-        let Some(body) = body.filter(|body| !body.trim().is_empty()) else { return };
-        let own = self.tasks.list.iter().find(|task| task.id == id).and_then(|task| task.body.clone());
-        let body = match own {
-            Some(own) => format!("{own}\n{body}"),
-            None => body,
-        };
+        let Some(body) = body.as_deref().and_then(compose::body) else { return };
+        let Some(task) = self.tasks.get(id) else { return };
+        let after = |own: Option<&str>| own.map_or_else(|| body.clone(), |own| format!("{own}\n{body}"));
+        let (line, body) = (after(task.line.as_deref()), after(task.body.as_deref()));
+        self.tasks.set_line(id, &line);
         self.tasks.set_body(id, Some(body));
     }
 
@@ -19560,8 +19558,8 @@ mod tests {
         assert_eq!(task.body.as_deref(), Some(format!("{long}\nmore").as_str()));
     }
 
-    /// A client's `body` is asked after the line's own lines; its tags are text; a line with no
-    /// title files nothing, never titled by the body. A blank body is none.
+    /// A client's `body` is asked after the line's own lines, and shown with them; its tags are
+    /// text; a line with no title files nothing, never titled by the body. A blank body is none.
     #[test]
     fn a_body_given_with_a_line_is_asked_after_its_own() {
         let mut m = Model::default();
@@ -19573,6 +19571,8 @@ mod tests {
         file(&mut m, "fix pan\nwhen dragging", "on resize too");
         file(&mut m, "#canvas", "a title?");
         file(&mut m, "fix nothing", " \n ");
+        // Shown as typed under the line: the first message and a refiling have it.
+        assert_eq!(m.tasks.list[1].line.as_deref(), Some("fix pan\nwhen dragging\non resize too"));
         let filed: Vec<_> =
             m.tasks.list.iter().map(|t| (t.title.as_str(), t.project.as_deref(), t.body.as_deref())).collect();
         assert_eq!(

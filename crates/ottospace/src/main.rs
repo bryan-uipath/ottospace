@@ -3820,8 +3820,10 @@ impl Workspace {
                     failure = Some(format!("the line is longer than {MAX_TITLE} characters"));
                     None
                 }
-                Request::TaskNew { body: Some(body), .. } if body.chars().count() > MAX_PROMPT => {
-                    failure = Some(format!("the body is longer than {MAX_PROMPT} characters"));
+                Request::TaskNew { line, body: Some(body), .. }
+                    if line.chars().count() + body.chars().count() >= MAX_PROMPT =>
+                {
+                    failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
                     None
                 }
                 Request::TaskNew { line, open, body } => {

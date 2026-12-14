@@ -417,8 +417,8 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   repository. The task keeps them as `repo` (a path), `agent`, `paths`, `skills`. `agent` is the
   agent the user's click starts in the drawer, and its first message asks for its `skills`; nothing acts on `paths` yet. It
   replies like `task_add`. A line with no title, or longer than 500 characters, is refused.
-  `"body"`: its details, asked of its agent after the title, as lines typed under it (no tags
-  read; at most 20000 characters).
+  `"body"`: its details, as lines typed under the line: its agent is asked them after the title,
+  and its first message shows them. No tags are read in it; line and body under 20000 characters.
   `"open":true` starts no agent (only the user does), and a client's new task has no tab to
   show: the reply's `opened` is false.
 - `task_add` takes `agent` and `skills` only if `task_new` would know the names (`claude`,

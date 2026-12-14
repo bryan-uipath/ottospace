@@ -293,6 +293,10 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     if tool.name == "tasks" {
         return said(json!({ "ok": true, "inbox": brief_rows(&parsed["inbox"]) }).to_string(), false);
     }
+    // Where the task filed is, not its body back: the agent wrote it.
+    if tool.name == "task_new" {
+        return said(json!({ "ok": true, "task": where_is(&parsed["task"]) }).to_string(), false);
+    }
     // Its reply is the whole state, other tasks' words too: the agent learns only that it opened.
     if tool.name == "open_file" {
         return said(json!({ "ok": true }).to_string(), false);
@@ -317,12 +321,12 @@ const TASK_FIELDS: [&str; 9] =
     ["id", "title", "group", "state", "priority", "project", "repo", "started_at", "finished_at"];
 
 fn brief_rows(inbox: &Value) -> Vec<Value> {
-    let keep = |row: &Value| -> Value {
-        let kept: serde_json::Map<String, Value> =
-            TASK_FIELDS.iter().filter_map(|key| Some((key.to_string(), row.get(*key)?.clone()))).collect();
-        Value::Object(kept)
-    };
-    inbox.as_array().map(|rows| rows.iter().map(keep).collect()).unwrap_or_default()
+    inbox.as_array().map(|rows| rows.iter().map(where_is).collect()).unwrap_or_default()
+}
+
+/// A task's `TASK_FIELDS` alone.
+fn where_is(task: &Value) -> Value {
+    Value::Object(TASK_FIELDS.iter().filter_map(|key| Some((key.to_string(), task.get(*key)?.clone()))).collect())
 }
 
 /// The request line a tool sends: its `cmd` and the arguments given, of their names and types
@@ -518,13 +522,14 @@ mod tests {
 
     /// `task_new` files a task as the socket's does, its body with it; never `open`, which would
     /// start its agent and show its tabs. The socket's refusal (over 500 characters) is the error.
+    /// Its reply says where the task is, not the body the agent wrote.
     #[test]
     fn task_new_files_a_task_and_never_starts_it() {
         let (_dir, socket, lines) = fake("task-new", |request| match request["line"].as_str() {
             Some(line) if line.chars().count() > 500 => {
                 json!({ "ok": false, "error": "the line is longer than 500 characters" })
             }
-            _ => json!({ "ok": true, "task": { "id": 9, "title": "fix zoom", "state": "captured" } }),
+            _ => json!({ "ok": true, "task": { "id": 9, "title": "fix zoom", "state": "captured", "body": "words" } }),
         });
         let line = "fix zoom #canvas >app @claude p2";
         let replies = talk(
@@ -538,7 +543,8 @@ mod tests {
         );
         let text = |id| of(&replies, id)["result"]["content"][0]["text"].as_str().unwrap().to_string();
         assert_eq!(of(&replies, 1)["result"]["isError"], false);
-        assert!(text(1).contains("\"id\":9"), "{}", text(1));
+        let want = json!({ "ok": true, "task": { "id": 9, "title": "fix zoom", "state": "captured" } });
+        assert_eq!(serde_json::from_str::<Value>(&text(1)).unwrap(), want, "its body not echoed");
         assert_eq!(text(2), "task_new: no argument open");
         assert_eq!(text(3), "the line is longer than 500 characters");
         let mut sent: Vec<Value> = lines.try_iter().collect();

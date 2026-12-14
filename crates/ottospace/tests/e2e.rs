@@ -3299,10 +3299,13 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
         (&task["title"], &task["state"], &task["project"]),
         (&json!("follow up"), &json!("captured"), &json!("api"))
     );
-    assert_eq!(task["body"], "it retries on 429 #x");
+    assert_eq!(
+        (&task["body"], &task["line"]),
+        (&json!("it retries on 429 #x"), &json!("follow up #api p2\nit retries on 429 #x"))
+    );
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["active"], active, "no space opened");
-    let long = json!({"cmd": "task_new", "line": "x", "body": "y".repeat(20_001)});
-    assert_eq!(otto.raw(&long.to_string())["ok"], false, "a body over 20000 characters");
+    let long = json!({"cmd": "task_new", "line": "x", "body": "y".repeat(19_999)});
+    assert_eq!(otto.raw(&long.to_string())["ok"], false, "line and body of 20000 characters");
 }
 
 #[test]
