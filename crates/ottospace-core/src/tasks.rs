@@ -683,6 +683,11 @@ impl State {
 }
 
 impl Task {
+    /// Whose it is: its persona, else (filed before personas were kept) its `@agent` tag.
+    pub fn who(&self) -> Option<&str> {
+        self.persona.as_deref().or(self.agent.as_deref())
+    }
+
     /// Live and not done: shown outside the Tasks section's Done group. The owner: a done task
     /// shows only there, never as a repository row's or a workspace's badge or title.
     pub fn undone(&self) -> bool {

@@ -76,8 +76,7 @@ impl Model {
         let mut personas: Vec<Persona> = [worker, secretary].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
             // A saved agent's tag (`@secretary` too) is that file's row; any other task the worker's.
-            // Its persona, else (filed before personas were kept) its tag.
-            let owner = task.persona.as_deref().or(task.agent.as_deref()).filter(|name| self.is_saved(name));
+            let owner = task.who().filter(|name| self.is_saved(name));
             let mine = |p: &&mut Persona| match owner {
                 Some(name) => p.kind != Kind::Worker && p.name.eq_ignore_ascii_case(name),
                 None => p.kind == Kind::Worker,
@@ -91,10 +90,9 @@ impl Model {
 
     /// Files `assign` on task `id`, and the saved agent its `@agent` names as its persona.
     pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
-        let agent = assign.agent.clone();
         self.tasks.assign(id, assign);
-        self.tasks.set_persona(id, None);
-        if let Some(name) = agent {
+        // The tag as kept: one too long to keep names no persona either.
+        if let Some(name) = self.tasks.get(id).and_then(|task| task.agent.clone()) {
             self.file_persona(id, name);
         }
     }
