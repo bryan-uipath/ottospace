@@ -5,11 +5,11 @@
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}
 {"settle":800}
-{"hover":"routine-arm:0","at":[5,0.5]}
+{"hover":"routine-notes:0"}
 {"settle":100}
 {"shot":"row"}
 {"click":"routine-notes:0"}
 {"settle":500}
-{"cmd":"section","section":"routines"}
+{"click":"pane:1"}
 {"settle":600}
 {"shot":"notes"}
