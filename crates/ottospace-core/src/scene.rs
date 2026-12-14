@@ -57,6 +57,9 @@ const MARGIN: f32 = 0.04;
 /// The fitted city's middle sits this far below the picture's (a share of its height: 0.66 of the
 /// way down), so the room over it holds the sky, beams, names and agents' icons.
 pub const LOWER: f32 = 0.16;
+/// Over the new-task box's room, the city sits lower in what is left (0.72 of the way down): its
+/// front's names hang into that room, not off the picture.
+pub const FOOT_LOWER: f32 = 0.22;
 /// A beam rises above a box's top as high as the city's highest top stands, and at least this
 /// (plan units: the plan is 1 deep): in a city of few files towers are tall, and so are beams.
 const BEAM: f32 = 0.2;
@@ -363,8 +366,9 @@ impl Camera {
 }
 
 /// The fitted view of `blocks` in a picture `aspect` wide to 1 tall: looking down `PITCH` from
-/// `YAW` off the plan's front, as near as leaves `MARGIN` round every box.
-fn frame(blocks: &[Block], aspect: f32, lower: f32) -> Option<Fit> {
+/// `YAW` off the plan's front, as near as leaves `MARGIN` round every box, and `room` (shares of
+/// the height) clear over the top and bottom: a tall tab's hints, the new-task box.
+fn frame(blocks: &[Block], aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
     let lo = blocks.iter().fold([f32::MAX; 3], |lo, b| std::array::from_fn(|i| lo[i].min(b.min[i])));
     let hi = blocks.iter().fold([f32::MIN; 3], |hi, b| std::array::from_fn(|i| hi[i].max(b.max[i])));
     if blocks.is_empty() || aspect.is_nan() || aspect <= 0. {
@@ -375,9 +379,9 @@ fn frame(blocks: &[Block], aspect: f32, lower: f32) -> Option<Fit> {
     let at = |distance: f32| Fit { distance, target, lower }.camera(&View::default(), aspect);
     let fits = |camera: &Camera| {
         all.corners().all(|p| {
-            camera
-                .project(p)
-                .is_some_and(|(x, y)| (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN..=1. - MARGIN).contains(&y))
+            camera.project(p).is_some_and(|(x, y)| {
+                (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN + head..=1. - MARGIN - foot).contains(&y)
+            })
         })
     };
     // Nearer frames tighter: the nearest distance that still fits.
@@ -460,6 +464,7 @@ pub struct Layout {
     pub layers: Arc<[Layer]>,
     fit: Option<Fit>,
     aspect: f32,
+    room: [f32; 2],
     lit_floor: f32,
 }
 
@@ -474,7 +479,7 @@ impl Layout {
     /// the grid shown while its folder was read (an empty plan's), to its own. The grid it grows
     /// from moves back as its towers rise, never in a jump.
     pub fn rising(&self, view: &View, t: f32) -> Scene {
-        let ground = self.fit.and_then(|fit| frame(&self.blocks[..1], self.aspect, fit.lower));
+        let ground = self.fit.and_then(|fit| frame(&self.blocks[..1], self.aspect, fit.lower, self.room));
         // As fast as the first buildings grow (`risen`): the camera is back before a tower is up.
         let eased = self.fit.zip(ground).map(|(fit, ground)| {
             let t = risen(t, 0.);
@@ -521,6 +526,12 @@ impl Layout {
 /// `atlas` laid out as a city for a picture `aspect` wide to 1 tall, its fitted middle `lower`
 /// below the picture's (`scene`): what a camera does not change.
 pub fn layout(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32) -> Layout {
+    layout_over(atlas, lit, aspect, lower, [0., 0.])
+}
+
+/// `layout`, `room` (shares of the height) kept clear over the picture's top and bottom: the grid
+/// runs under a tall tab's hints and the new-task box, the city stands between.
+pub fn layout_over(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32, room: [f32; 2]) -> Layout {
     let ground = Block { min: [0., -0.01, 0.], max: [WIDE, 0., 1.], kind: Kind::Ground, place: None, district: None };
     let mut blocks = vec![ground];
     // A typical lot's side: e.g. 0.24 for 28 files, 0.018 for 5,000 (where the constants rule).
@@ -610,8 +621,8 @@ pub fn layout(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32) -> La
         layer.block += blocks.len();
     }
     blocks.extend(buildings);
-    let fit = frame(&blocks, aspect, lower);
-    Layout { blocks, layers: layers.into(), fit, aspect, lit_floor: highest + LIT_ABOVE }
+    let fit = frame(&blocks, aspect, lower, room);
+    Layout { blocks, layers: layers.into(), fit, aspect, room, lit_floor: highest + LIT_ABOVE }
 }
 
 impl Camera {
@@ -1236,6 +1247,22 @@ mod tests {
         assert_eq!(fitted, scene(&atlas, &lit, 1.4, &View::default()));
         for (cut, whole) in fitted.blocks.iter().zip(&laid.blocks) {
             assert!(cut.max[1] <= whole.max[1] && cut.min == whole.min && cut.kind == whole.kind);
+        }
+    }
+
+    /// With room kept over the top (a tall tab's hints) and bottom (the new-task box), the fitted
+    /// city stands between them, whole: the picture, its grid, still takes all of the floor.
+    #[test]
+    fn the_fitted_city_keeps_clear_of_its_room() {
+        for (aspect, room) in [(1.4, [0., 0.15]), (0.6, [0.3, 0.]), (0.6, [0.3, 0.1])] {
+            let lower = room[0] + (0.5 + LOWER) * (1. - room[0] - room[1]) - 0.5;
+            let s = layout_over(&many(), &[], aspect, lower, room).scene(&View::default());
+            let camera = s.camera.unwrap();
+            for b in &s.blocks {
+                let [x, y, w, h] = camera.bounds(b).unwrap();
+                assert!(x >= MARGIN - 1e-3 && x + w <= 1. - MARGIN + 1e-3, "{room:?}: {b:?}");
+                assert!(y >= MARGIN + room[0] - 1e-3 && y + h <= 1. - MARGIN - room[1] + 1e-3, "{room:?}: {b:?}");
+            }
         }
     }
 
