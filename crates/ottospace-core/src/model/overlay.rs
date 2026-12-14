@@ -4,7 +4,8 @@
 //! included. Each is ephemeral: it closes after use.
 //!
 //! - The sidebar closes on its toggle (⌘⇧L, its rail cell, ←), Esc in its list, a click outside it,
-//!   the keyboard leaving it, or a move it made: a tab, a space or a pane chosen from it.
+//!   the keyboard leaving it, a move it made: a tab, a space or a pane chosen from it, or an
+//!   empty pane filled (its explorer, a terminal) under it.
 //! - The drawer folds on its toggle (⌘⇧R, →|, its rail item), a click outside it, or the keyboard
 //!   leaving it for a pane. Esc in a conversation stays the agent's.
 //! - The user's opening of the sidebar gives its list the keyboard; Esc or the toggle gives it back
@@ -52,8 +53,11 @@ pub(super) struct Before {
     collapsed: bool,
     paned: Option<Subject>,
     target: Target,
-    view: (u32, Owner, Option<PaneId>),
+    view: View,
 }
+
+/// The tab, the space, the focused pane, and whether that pane is empty: a pane filled is a move too.
+type View = (u32, Owner, Option<PaneId>, bool);
 
 impl Model {
     /// The drawer is pulled out over the panes, an edge of them left showing: the user's choice,
@@ -73,8 +77,14 @@ impl Model {
     }
 
     /// The view an overlay rule compares the step with.
+    fn overlay_view(&self) -> View {
+        let empty = self.focused.and_then(|id| self.pane(id)).is_some_and(|p| p.kind == super::Kind::Empty);
+        (self.tabs[self.active].id, self.space().clone(), self.focused, empty)
+    }
+
+    /// What an overlay rule compares the step with.
     pub(super) fn overlay_before(&self, sent: &Envelope) -> Before {
-        let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
+        let view = self.overlay_view();
         Before {
             origin: sent.origin,
             action: sent.action.clone(),
@@ -220,7 +230,7 @@ impl Model {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
             }
         } else if before.sidebar && self.sidebar.is_some() && !own {
-            let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
+            let view = self.overlay_view();
             let esc = matches!(before.action, Action::LeaveList) && left(before.target);
             // The drawer's own keys take the keyboard beside it: both may be open.
             let drawer = matches!(
@@ -639,5 +649,20 @@ mod tests {
         m.update(Action::TalkToggle);
         m.update(Action::TaskSetState { id: 1, state: crate::tasks::State::NeedsYou }.sent_by(Origin::System));
         assert!(m.drawer_collapsed());
+    }
+
+    /// A client opened the sidebar over an empty tab: the user's ⌘D (or ⌘O) fills that pane under
+    /// it, focus unmoved. It closes, as for a move: else it covers the new pane's left.
+    #[test]
+    fn filling_the_empty_pane_under_the_sidebar_closes_it() {
+        let mut m = workspace();
+        // ⌘T as the shell sends it: a tab of one empty pane, focused.
+        m.update(Action::NewEmptyTab);
+        let empty = m.focused;
+        assert!(empty.and_then(|id| m.pane(id)).is_some_and(|p| p.kind == Kind::Empty));
+        m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
+        assert_eq!(m.sidebar, Some(Section::Repos));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!((m.focused, m.sidebar), (empty, None));
     }
 }
