@@ -7205,6 +7205,7 @@ impl Model {
         }
         self.settle_compose_to();
         self.settle_agent();
+        self.settle_preview();
         // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
@@ -9544,6 +9545,11 @@ impl Model {
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             Action::TalkStart => {
+                // Words written in its composer go with the start, as its ↵ sends them.
+                let written = self.shown_draft_chat().is_some_and(|chat| !chat.draft.text().trim().is_empty());
+                if written && self.shown_chat().is_none() {
+                    return self.chat_act(Action::TalkSend, effects);
+                }
                 if let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) {
                     self.talk_to(subject, true, effects);
                 }

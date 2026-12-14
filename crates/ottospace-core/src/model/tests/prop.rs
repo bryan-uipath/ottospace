@@ -5867,8 +5867,19 @@ impl Run {
         ensure!(!selects || !effects.iter().any(acts), "{origin:?}'s {action:?} started an agent: {effects:?}");
         // A card's row brings its card to the front (`card_first`, and Deny's message goes): an
         // order, not what the transcript holds.
+        // A preview (`settle_preview`) is no transcript: made and dropped as the shown task changes.
         let ordered = |chats: &[crate::model::chat::Chat]| {
             let mut chats = chats.to_vec();
+            for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
+                (chat.transcript, chat.asked) = (Default::default(), None);
+            }
+            let blank = |c: &crate::model::chat::Chat| {
+                c.transcript == Default::default()
+                    && c.draft.text().is_empty()
+                    && c.images.is_empty()
+                    && c.queued.is_none()
+            };
+            chats.retain(|chat| !blank(chat));
             for chat in chats.iter_mut().filter(|_| matches!(action, Action::TaskCard { .. })) {
                 chat.transcript.cards.make_contiguous().sort_by_key(|card| card.ticket);
                 chat.deny = false;

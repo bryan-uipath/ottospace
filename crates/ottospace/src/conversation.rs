@@ -634,10 +634,11 @@ impl Workspace {
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
     /// and its transcript is left, natively or watched.
     pub(crate) fn is_native(&self, subject: &Subject) -> bool {
-        let kept = self
-            .model
-            .chat(subject)
-            .is_some_and(|chat| chat.transcript.watched || self.model.talk_view(subject) == View::Native);
+        // A preview whose start failed: Not running, with Edit as new task (`talk_body`).
+        let failed = |chat: &chat::Chat| chat.transcript.preview && self.drawer.failed.contains(subject);
+        let kept = self.model.chat(subject).is_some_and(|chat| {
+            !failed(chat) && (chat.transcript.watched || self.model.talk_view(subject) == View::Native)
+        });
         self.drawer.native.contains_key(subject) || (kept && !self.drawer.agents.contains_key(subject))
     }
 
@@ -3227,6 +3228,7 @@ impl Workspace {
             }
             _ if chat.transcript.turn.is_some() => ("Write the next message", "↵ queues · ⌘↵ sends now · esc stops"),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
+            _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
@@ -4044,6 +4046,7 @@ pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)>
             Some(("ended · resumed", Some(format!("The agent ended{how}"))))
         }
         Notice::Resumed { here: true, ended: None } => Some(("resumed", None)),
+        Notice::Paused => Some(("paused", Some("Not started: Start sends its task".into()))),
         _ => None,
     }
 }
@@ -4096,6 +4099,7 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Resumed { here: false, .. } => {
             "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
         }
+        Notice::Paused => "Paused.".into(),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
         // ottospace's own record of what the task did in an app pane (agent mode).
