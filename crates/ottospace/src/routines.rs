@@ -208,13 +208,9 @@ impl Workspace {
                     };
                     let name = routine.name.clone();
                     let arm = cron.then(|| {
-                        div()
+                        slot()
                             .id(("routine-arm", at))
                             .relative()
-                            .flex_none()
-                            .w(px(16.))
-                            .flex()
-                            .justify_center()
                             .rounded_sm()
                             .text_xs()
                             .text_color(rgb(color))

@@ -489,11 +489,7 @@ impl Routines {
     pub fn grouped(&self) -> Vec<(Option<&str>, Vec<Entry<'_>>)> {
         let mut groups: Vec<(Option<&str>, Vec<Entry>)> = Vec::new();
         for entry in self.ordered() {
-            // As `Entry::repo`, but borrowed from the list, not the entry.
-            let of = match entry {
-                Entry::Broken(b) => b.repo.as_deref(),
-                Entry::Routine(r) => r.repo.as_deref(),
-            };
+            let of = entry.repo();
             match groups.last_mut() {
                 Some((repo, entries)) if *repo == of => entries.push(entry),
                 _ => groups.push((of, vec![entry])),
@@ -655,9 +651,9 @@ impl Routines {
     }
 }
 
-impl Entry<'_> {
+impl<'a> Entry<'a> {
     /// The repository it is of: its group. None: global.
-    pub fn repo(&self) -> Option<&str> {
+    pub fn repo(&self) -> Option<&'a str> {
         match self {
             Entry::Broken(b) => b.repo.as_deref(),
             Entry::Routine(r) => r.repo.as_deref(),
@@ -1439,6 +1435,16 @@ mod tests {
         assert_eq!(m.list, Some(1));
         m.update(Action::RoutineGroupFold { repo: None });
         assert_eq!((m.list_rows(), m.list), (vec![global.clone(), app.clone(), app_ci.clone()], Some(0)));
+        // A first read into list mode already on (the section opened empty): it starts on a routine.
+        let mut fresh = Model::default();
+        fresh.update(
+            Action::SetRoutines { dir: Some("/r".into()), listed: vec![], broken: vec![] }.sent_by(Origin::System),
+        );
+        fresh.update(Action::ToggleSection { section: Section::Routines });
+        assert_eq!(fresh.list, Some(0));
+        let read = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(9))], broken: vec![] };
+        fresh.update(read.sent_by(Origin::System));
+        assert_eq!(fresh.list, Some(1));
         // ↵ on a heading unfolds it, and folds it again; a click folds another.
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!(m.list_rows(), [global.clone(), ci, app.clone(), app_ci]);

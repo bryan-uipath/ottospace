@@ -9704,8 +9704,13 @@ impl Model {
                 }
             }
             Action::SetRoutines { dir, listed, broken } => {
+                // Open on an empty list, list mode starts past the first read's heading, as on opening.
+                let was_empty = self.sidebar == Some(Section::Routines) && self.list_rows().is_empty();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !self.routines.on() {
                     self.section_gone(Section::Routines);
                 }

@@ -26603,7 +26603,10 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     // Under Global's heading, which folds as a repository's name; each arm in one column.
     let global = otto.control("routine-group:");
     assert!(global[1] < tops[0], "{global:?} {tops:?}");
-    assert_eq!(otto.control("routine-arm:1")[0], otto.control("routine-arm:2")[0], "arms aligned");
+    // The arm leads its row (its column is there on rows with none: names line up).
+    let (arm, row) = (otto.control("routine-arm:1"), rect(&rows[1]["row"]));
+    assert!(arm[0] - row[0] < 16.0, "the arm leads: {arm:?} {row:?}");
+    assert_eq!(arm[0], otto.control("routine-arm:2")[0], "arms aligned");
     let click = |o: &Otto| {
         let p = at(o.control("routine-group:"), 0.5, 0.5);
         for action in ["down", "up"] {
