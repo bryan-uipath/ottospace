@@ -337,6 +337,7 @@ impl Model {
                     beside: anchor,
                     reuse: true,
                     at: None,
+                    owner: None,
                 };
                 self.act(open, effects);
                 // The viewer it shows in takes the keyboard, as a diff's does.

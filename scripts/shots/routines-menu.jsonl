@@ -1,0 +1,10 @@
+# A routine's ⋯ on hover (`routines` flag): its menu, Open file or Delete routine….
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"write":"home/routines/made-up-ci.md","text":"---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n"}
+{"write":"home/routines/made-up-triage.md","text":"---\nname: made-up-triage\ntrigger:\n  cron: \"0 9 * * 1-5\"\n---\n\nMade-up instructions.\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":2}
+{"hover":{"rect":"routines_bar.rows.0.row"}}
+{"settle":100}
+{"shot":"hover"}

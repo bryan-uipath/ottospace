@@ -90,7 +90,9 @@ One line of JSON, parsed by `summary::Summary::parse`:
   `links::target`, has no `&` or `\`, and its host (`calendar::host`, port aside) is exactly
   `github.com` or one in `summarize.hosts` (no subdomains). A pull request's URL must pass
   `prs::openable`, and then names it: `#712` from the URL, whatever the model called it.
-  Anything else is drawn as text.
+  A bare `#N` pull request or issue with no URL links in the task checkout's GitHub repository,
+  built by the core (`summary::repo_link`: `https://github.com/<slug>/pull|issues/N`), never the
+  model's. Anything else is drawn as text.
 - **Checked again when used.** The host rule is applied again with the settings of the moment
   before a link is drawn, opened, copied or given to an agent: a host taken out of
   `summarize.hosts` takes its links with it.

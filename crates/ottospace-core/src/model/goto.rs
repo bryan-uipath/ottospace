@@ -127,7 +127,7 @@ impl Model {
         }
         if let (Some(file), Some(folder)) = (file, row.folder) {
             let path = format!("{}/{file}", folder.trim_end_matches('/'));
-            let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None };
+            let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
             self.act(open, effects);
         }
     }

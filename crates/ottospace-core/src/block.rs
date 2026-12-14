@@ -179,11 +179,51 @@ pub struct Listed {
     pub frame: Frame,
 }
 
-/// The frontmost ordinary window (layer 0) holding `point`, unless it is process `own`'s: no
-/// window behind ottospace's is picked unseen. Comment mode's overlay floats above layer 0.
-/// `None`: the desktop, or ottospace.
-pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32) -> Option<Listed> {
-    windows.iter().find(|w| w.layer == 0 && holds(&w.frame, point)).filter(|w| w.pid != own).copied()
+/// The frontmost ordinary window (layer 0) holding `point`: ottospace's own `main` window too (its
+/// tree the shell's), never another of process `own`'s; no window behind one is picked unseen.
+/// Comment mode's overlay floats above layer 0. `None`: the desktop, or another of ottospace's.
+pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32, main: Option<u32>) -> Option<Listed> {
+    let front = windows.iter().find(|w| w.layer == 0 && holds(&w.frame, point));
+    front.filter(|w| w.pid != own || Some(w.id) == main).copied()
+}
+
+/// A tree of `root` and `parts` listed flat (ottospace's own window: what it drew, as the shell
+/// lists it): each part under the smallest one that holds it, larger first (of two the same, the
+/// one listed first), siblings top to bottom. A part without a frame is left out.
+pub fn nest(mut root: Node, parts: Vec<Node>) -> Node {
+    let mut parts: Vec<Node> = parts.into_iter().filter(|p| p.frame.is_some()).collect();
+    let area = |n: &Node| n.frame.map_or(0.0, |f| f.w * f.h);
+    parts.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let within = |inner: &Frame, outer: &Frame| {
+        inner.x >= outer.x
+            && inner.y >= outer.y
+            && inner.x + inner.w <= outer.x + outer.w
+            && inner.y + inner.h <= outer.y + outer.h
+    };
+    // Each part's parent: the last placed before it that holds it, the smallest so far.
+    let parents: Vec<Option<usize>> = (0..parts.len())
+        .map(|i| {
+            let frame = parts[i].frame.unwrap_or_default();
+            (0..i).rev().find(|&j| parts[j].frame.is_some_and(|outer| within(&frame, &outer)))
+        })
+        .collect();
+    let place = |n: &Node| n.frame.map_or((0.0, 0.0), |f| (f.y, f.x));
+    let by_place = |a: &Node, b: &Node| place(a).partial_cmp(&place(b)).unwrap_or(std::cmp::Ordering::Equal);
+    // Children are taken from the last part back: a parent always comes before its children.
+    let mut kids: Vec<Vec<Node>> = vec![Vec::new(); parts.len()];
+    let mut top = Vec::new();
+    for i in (0..parts.len()).rev() {
+        let mut part = std::mem::take(&mut parts[i]);
+        part.children.extend(std::mem::take(&mut kids[i]));
+        part.children.sort_by(by_place);
+        match parents[i] {
+            Some(j) => kids[j].push(part),
+            None => top.push(part),
+        }
+    }
+    root.children.extend(top);
+    root.children.sort_by(by_place);
+    root
 }
 
 #[cfg(test)]
@@ -284,10 +324,41 @@ mod tests {
     }
 
     #[test]
-    fn the_window_under_a_point_is_the_frontmost_ordinary_one_not_ours() {
+    fn parts_listed_flat_nest_by_what_holds_them_and_a_row_is_picked() {
+        // ottospace's window: a pane, its rows in a list, a button in the status bar, and a
+        // control as large as the pane, listed after it.
+        let row = |y: f64, text: &str| {
+            let mut n = node("AXRow", [10., y, 380., 18.], vec![]);
+            n.value = Some(text.into());
+            n
+        };
+        let parts = vec![
+            row(58., "two"),
+            node("AXButton", [770., 580., 20., 14.], vec![]),
+            node("AXGroup", [0., 0., 400., 560.], vec![]),
+            row(40., "one"),
+            node("AXList", [10., 30., 380., 500.], vec![]),
+            node("AXButton", [0., 0., 400., 560.], vec![]),
+        ];
+        let root = nest(window(vec![]), parts);
+        let roles = |n: &Node| n.children.iter().map(|c| c.role.clone()).collect::<Vec<_>>();
+        assert_eq!(roles(&root), ["AXGroup", "AXButton"], "the pane, then the status bar's button");
+        let pane = &root.children[0];
+        assert_eq!(roles(pane), ["AXButton"], "the pane's own control, under the pane listed first");
+        let list = &pane.children[0].children[0];
+        assert_eq!(
+            list.children.iter().map(|r| r.value.clone().unwrap_or_default()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(picked(&root, [50., 60.]), Some(("AXRow".into(), vec![0, 0, 0, 1])));
+        assert_eq!(picked(&root, [775., 585.]), Some(("AXButton".into(), vec![1])));
+    }
+
+    #[test]
+    fn the_window_under_a_point_is_the_frontmost_ordinary_one_or_ottospaces_main() {
         let at = |id, pid, layer, x| Listed { id, pid, layer, frame: Frame::new(x, 0., 100., 100.) };
         // Front to back: ottospace's overlay (floating, layer 3), a menu (25), a chat, a browser
-        // half behind it, ottospace's own window over a mail window.
+        // half behind it, ottospace's main window over a mail window, another of its own over a note.
         let windows = [
             at(1, 99, 3, 0.),
             at(2, 10, 25, 0.),
@@ -295,11 +366,15 @@ mod tests {
             at(4, 30, 0, 50.),
             at(5, 99, 0, 200.),
             at(6, 40, 0, 200.),
+            at(7, 99, 0, 400.),
+            at(8, 50, 0, 400.),
         ];
-        assert_eq!(front_at(&windows, [60., 10.], 99).map(|w| w.id), Some(3));
-        assert_eq!(front_at(&windows, [120., 10.], 99).map(|w| w.id), Some(4));
-        assert_eq!(front_at(&windows, [250., 10.], 99), None, "never the mail window behind ottospace's");
-        assert_eq!(front_at(&windows, [500., 10.], 99), None);
+        assert_eq!(front_at(&windows, [60., 10.], 99, Some(5)).map(|w| w.id), Some(3));
+        assert_eq!(front_at(&windows, [120., 10.], 99, Some(5)).map(|w| w.id), Some(4));
+        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5)).map(|w| w.id), Some(5), "ottospace's own");
+        assert_eq!(front_at(&windows, [250., 10.], 99, None), None, "never the mail window behind ottospace's");
+        assert_eq!(front_at(&windows, [450., 10.], 99, Some(5)), None, "never the note behind its other window");
+        assert_eq!(front_at(&windows, [600., 10.], 99, Some(5)), None);
     }
 
     #[test]

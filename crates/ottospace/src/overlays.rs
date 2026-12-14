@@ -106,7 +106,7 @@ impl Slides {
     }
 
     /// Whether that side is open in the model, not only drawn sliding back.
-    fn open(&self, left: bool) -> bool {
+    pub(crate) fn open(&self, left: bool) -> bool {
         if left { self.left.opening } else { self.right.opening }
     }
 }

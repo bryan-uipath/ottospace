@@ -316,7 +316,9 @@ impl Model {
                 crate::Kind::Terminal
                 | crate::Kind::Explorer { .. }
                 | crate::Kind::File { .. }
-                | crate::Kind::Conversation { .. },
+                | crate::Kind::Conversation { .. }
+                // A routine's report: one in its stylesheet (`routines::REPORT_CSS`) is drawn clear.
+                | crate::Kind::Page { page: crate::model::web::Page::Report { .. } },
             ) => self.opacity,
             _ => 1.,
         }
@@ -1977,6 +1979,19 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         assert_eq!(m.pane_opacity(talk), 0.7);
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
+    }
+
+    /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
+    #[test]
+    fn a_report_pane_lets_its_tabs_city_show() {
+        let mut m = task_in_app();
+        let page = Kind::Page { page: crate::model::web::Page::Report { task: 1 } };
+        let report = m.open(page, Axis::Right, None, &mut Vec::new());
+        m.update(Action::SettingsRead { text: r#"{"opacity": 0.7}"#.into(), written: true }.sent_by(Origin::System));
+        assert_eq!(m.pane_opacity(report), 0.7);
+        // Alone, it is enough for a city behind.
+        assert!(m.city_behind().is_some());
+        assert_eq!(m.see_through_panes(), [(report, 0.7)]);
     }
 
     /// A spin is a full turn, in motion all the way (half-size pictures, as a drag), and leaves

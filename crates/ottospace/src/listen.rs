@@ -974,7 +974,14 @@ impl Workspace {
             self.error = Some(why.into());
             return cx.notify();
         }
-        let open = Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None };
+        let open = Action::OpenFile {
+            path,
+            axis: ottospace_core::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+        };
         self.dispatch(open, self.input, window, cx);
     }
 

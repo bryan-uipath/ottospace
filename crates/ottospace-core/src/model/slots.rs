@@ -2599,7 +2599,14 @@ mod tests {
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![crate::model::PickItem::File] });
         m.update(Action::PickerChoose { index: Some(0) });
         m.update(system(Action::NewWindowFailed { text: "no".into() }));
-        m.update(Action::OpenFile { path: "/tmp/a.md".into(), axis: Right, beside: None, reuse: false, at: None });
+        m.update(Action::OpenFile {
+            path: "/tmp/a.md".into(),
+            axis: Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+        });
         assert_eq!(m.pane(2).map(|p| p.kind.clone()), Some(Kind::File { path: "/tmp/a.md".into() }));
         assert!(!m.slots.contains_key(&2));
     }
