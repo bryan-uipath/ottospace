@@ -975,9 +975,10 @@ impl Tasks {
     }
 
     /// Filed from the box's agent line: its agent writes the agent `name`'s file.
-    pub fn set_dispatched(&mut self, id: TaskId) {
+    /// A dispatcher job, done at `now`: cleared with the rest of Done in time.
+    pub fn set_dispatched(&mut self, id: TaskId, now: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
-            task.dispatched = true;
+            (task.dispatched, task.finished_at) = (true, Some(now).filter(|now| *now > 0));
         }
     }
 

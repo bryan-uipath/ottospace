@@ -12090,7 +12090,7 @@ impl Model {
         if self.sidebar != Some(Section::Tasks) {
             self.act(Action::ToggleSection { section: Section::Tasks }, effects);
         }
-        self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday | Heading::Dispatcher));
+        self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday));
         self.folded_projects.retain(|p| *p != project);
         if !self.open_done.contains(&project) {
             self.open_done.push(project);

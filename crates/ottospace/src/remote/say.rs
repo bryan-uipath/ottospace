@@ -111,10 +111,11 @@ impl Workspace {
                     Ok((answer, job)) => (Ok(answer), job),
                     Err(why) => (Err(why), None),
                 };
-                // Words holding the device's pass are kept nowhere: neither title nor session.
+                // Words or a note holding the device's pass are kept nowhere: neither title nor session.
                 let token = this.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
                 match job {
-                    Some(job) if super::hidden(&text, token) != text => job.dropped(),
+                    Some(job) if super::hidden(&said, token) != said => job.dropped(),
                     Some(job) => drop(this.dispatch(job.filed(&text), Origin::System, window, cx)),
                     None => {}
                 }

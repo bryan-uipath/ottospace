@@ -113,9 +113,20 @@ impl Job {
         Some(Job { session, folder })
     }
 
-    /// Not kept: its folder removed (its words held what must not be kept).
+    /// Not kept: its folder removed, and the transcript Claude Code wrote of it
+    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty).
     pub(crate) fn dropped(self) {
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude")));
+        // As Claude Code names it: from the folder's real path (`/tmp` is `/private/tmp`).
+        let real = std::fs::canonicalize(&self.folder).unwrap_or_else(|_| self.folder.clone());
         let _ = std::fs::remove_dir_all(&self.folder);
+        // A test run starts no Claude: nothing of the user's is touched.
+        let Some(config) = config.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none()) else { return };
+        let project = config.join("projects").join(ottospace_sessions::claude::slug(&real));
+        let _ = std::fs::remove_file(project.join(format!("{}.jsonl", self.session)));
+        let _ = std::fs::remove_dir(project);
     }
 
     /// Filed as a done task titled `title`: what the user said.
@@ -134,16 +145,13 @@ pub(crate) fn dispatcher_answer(
 ) -> Result<(String, Option<Job>), String> {
     let Some(job) = Job::new() else { return one_shot_answer(argv, input, name).map(|answer| (answer, None)) };
     let argv = ottospace_agents::translate::kept(argv, &job.session);
-    let streamed = crate::talk::shell_run(argv.program, &argv.args, None).and_then(|(script, args, path)| {
-        // As `one_shot_answer`, from the job's own folder: no repository's `.claude` or `CLAUDE.md`.
-        let mut command = Command::new(crate::terminal::login_shell());
-        command.args(["-lic", script, name]).args(&args).envs(path).current_dir(&job.folder);
-        answer_up_to(command, input, STREAM_MAX).and_then(|out| ottospace_agents::translate::streamed(&out))
-    });
+    let streamed = in_folder(&argv, name, &job.folder)
+        .and_then(|command| answer_up_to(command, input, STREAM_MAX))
+        .and_then(|out| ottospace_agents::translate::streamed(&out));
     match streamed {
         Ok((answer, true)) => Ok((answer, Some(job))),
         other => {
-            let _ = std::fs::remove_dir_all(&job.folder);
+            job.dropped();
             other.map(|(answer, _)| (answer, None))
         }
     }
@@ -163,14 +171,19 @@ pub(crate) fn stand_in_answer(command: Command, input: &str) -> Result<(String, 
 /// `argv` (a `claude -p`: the briefer's with no tools, the dispatcher's under the user's rules),
 /// told `input`: its raw answer. Waits: off the main thread. Also the summarizer's (`task_names`).
 pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
-    let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
-    // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
-    // an empty folder of its own, new each call and removed after, never a pane's: no repository's
-    // `.claude` (its hooks) or `CLAUDE.md` loads, and no call finds what an earlier one wrote.
+    // From an empty folder of its own, new each call and removed after: no call finds what an
+    // earlier one wrote.
     let empty = Fresh::new(name)?;
+    answer(in_folder(&argv, name, &empty.0)?, input)
+}
+
+/// `argv` as an agent runs, from `folder`, never a pane's: the user's login shell finds `claude`,
+/// the arguments positional; no repository's `.claude` (its hooks) or `CLAUDE.md` loads.
+fn in_folder(argv: &ottospace_agents::Argv, name: &str, folder: &std::path::Path) -> Result<Command, String> {
+    let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(&empty.0);
-    answer(command, input)
+    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(folder);
+    Ok(command)
 }
 
 /// A private folder of one call (`<tmp>/<name>-<pid>-<n>`, 0700), removed when dropped.
