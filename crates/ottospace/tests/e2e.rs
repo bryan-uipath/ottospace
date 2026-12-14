@@ -4093,9 +4093,10 @@ esac
     assert_eq!(tasks().len(), 1);
     assert_eq!(view(&otto), before);
 
-    // The router was told the words and note as untrusted, fenced.
+    // The router was told the words and note as the user's, fenced, apart from what others wrote.
     let told = std::fs::read_to_string(&given).unwrap();
-    assert!(told.contains("untrusted content") && told.contains("<note>the red one</note>"), "{told}");
+    assert!(told.contains("What the user said") && told.contains("<note>the red one</note>"), "{told}");
+    assert!(told.contains("Context, written by agents and other people"), "{told}");
     assert!(told.contains(&format!("looking at: task {task}")), "{told}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
