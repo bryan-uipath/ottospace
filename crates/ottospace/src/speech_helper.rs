@@ -5,9 +5,8 @@
 //! takes Float32 LE samples on stdin and writes one JSON line per event on stdout.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 
 use ottospace_mac::speech::{self, Heard, Status};
 use serde_json::{Value, json};
@@ -51,15 +50,9 @@ fn listen(rate: Option<f64>) -> i32 {
         say(&json!({ "error": "no sample rate" }));
         return 2;
     };
-    let (finished, end) = mpsc::channel();
-    let on = move |heard: Heard| match heard {
-        Heard::Line { text, start_ms, end_ms, is_final } => {
-            say(&json!({ "line": { "text": text, "start_ms": start_ms, "end_ms": end_ms, "final": is_final } }))
-        }
-        Heard::Failed(why) => say(&json!({ "failed": why })),
-        Heard::Finished => drop(finished.send(())),
-    };
-    let recogniser = match speech::Recogniser::new(None, rate, on) {
+    // Callbacks can come before `new` returns: they wait in `heard`, so `ready` is always first.
+    let (send, heard) = mpsc::channel::<Heard>();
+    let recogniser = match speech::Recogniser::new(None, rate, move |said| drop(send.send(said))) {
         Ok(recogniser) => recogniser,
         Err(why) => {
             say(&json!({ "not_started": why.code(), "why": why.to_string() }));
@@ -67,6 +60,17 @@ fn listen(rate: Option<f64>) -> i32 {
         }
     };
     say(&json!({ "ready": true }));
+    let writer = std::thread::spawn(move || {
+        for said in heard {
+            match said {
+                Heard::Line { text, start_ms, end_ms, is_final } => say(&json!({
+                    "line": { "text": text, "start_ms": start_ms, "end_ms": end_ms, "final": is_final }
+                })),
+                Heard::Failed(why) => say(&json!({ "failed": why })),
+                Heard::Finished => break,
+            }
+        }
+    });
     let mut stdin = std::io::stdin().lock();
     let mut bytes = vec![0u8; 16_384];
     let mut samples = Vec::with_capacity(4_096);
@@ -85,7 +89,7 @@ fn listen(rate: Option<f64>) -> i32 {
         recogniser.feed(&samples);
     }
     drop(recogniser);
-    let _ = end.recv();
+    let _ = writer.join();
     say(&json!({ "finished": true }));
     0
 }
@@ -130,8 +134,12 @@ pub(crate) fn install() -> Result<(), String> {
 /// The parent's side of `listen`: fed as `speech::Recogniser` is, answering with the same `Heard`.
 /// Dropped: its stdin closes, the child makes its last lines final, then `Finished`.
 pub(crate) struct Recogniser {
-    stdin: Mutex<Option<ChildStdin>>,
+    /// To the thread writing the child's stdin: the capture callback never waits on the pipe.
+    samples: mpsc::SyncSender<Vec<u8>>,
 }
+
+/// About 4 s of 16 kHz buffers: past it the child is stuck, and samples are dropped.
+const QUEUED: usize = 64;
 
 impl Recogniser {
     /// A child hearing `rate` Hz mono samples, or why not: `log` gets the code of a failed start
@@ -149,14 +157,18 @@ impl Recogniser {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|why| format!("the speech helper did not start: {why}"))?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
+            reap(child);
             return Err("the speech helper has no pipes".into());
         };
         let mut lines = BufReader::new(stdout).lines();
         let first = lines.next().and_then(Result::ok).and_then(|line| serde_json::from_str::<Value>(&line).ok());
         let first = first.unwrap_or_default();
         if first["ready"] != true {
+            // Its stdin closed first: a child waiting on it ends.
+            drop(stdin);
+            let _ = child.kill();
             reap(child);
             if let Some(code) = first["not_started"].as_str() {
                 log(code.into());
@@ -165,34 +177,34 @@ impl Recogniser {
             }
             return Err(first["error"].as_str().unwrap_or("the speech helper stopped").to_string());
         }
-        let on = Arc::new(on);
         std::thread::Builder::new()
             .name("speech-helper".into())
             .spawn(move || read(lines, child, on))
             .map_err(|why| format!("no thread for the speech helper: {why}"))?;
-        Ok(Recogniser { stdin: Mutex::new(Some(stdin)) })
+        let (samples, queued) = mpsc::sync_channel::<Vec<u8>>(QUEUED);
+        // Ends when `Recogniser` drops (its stdin closes with it) or the child is gone.
+        std::thread::Builder::new()
+            .name("speech-helper-in".into())
+            .spawn(move || {
+                for bytes in queued {
+                    if stdin.write_all(&bytes).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|why| format!("no thread for the speech helper: {why}"))?;
+        Ok(Recogniser { samples })
     }
 
     pub(crate) fn feed(&self, samples: &[f32]) {
-        let Ok(mut stdin) = self.stdin.lock() else { return };
-        let bytes: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
-        // The child gone: the reader says so (`Failed`), and no more is written.
-        if stdin.as_mut().is_some_and(|pipe| pipe.write_all(&bytes).is_err()) {
-            *stdin = None;
-        }
-    }
-}
-
-impl Drop for Recogniser {
-    fn drop(&mut self) {
-        if let Ok(mut stdin) = self.stdin.lock() {
-            stdin.take();
-        }
+        let bytes = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        // Full (a stuck child) or gone (the reader says so, `Failed`): dropped.
+        let _ = self.samples.try_send(bytes);
     }
 }
 
 /// The child's lines as `Heard`, until it finishes or dies; then it is waited for.
-fn read(lines: impl Iterator<Item = std::io::Result<String>>, child: Child, on: Arc<dyn Fn(Heard) + Send + Sync>) {
+fn read(lines: impl Iterator<Item = std::io::Result<String>>, child: Child, on: impl Fn(Heard)) {
     let mut finished = false;
     for line in lines.map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
