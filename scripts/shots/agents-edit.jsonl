@@ -5,7 +5,7 @@
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Review the export PR @bob"}
 {"cmd":"section","section":"agents"}
-{"until":"agents_bar.rows","len":4}
+{"until":"agents_bar.rows.2","exists":true}
 {"settle":500}
 {"hover":"agent-edit:bob"}
 {"settle":300}

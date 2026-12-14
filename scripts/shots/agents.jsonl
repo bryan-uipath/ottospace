@@ -9,6 +9,6 @@
 {"cmd":"task_new","line":"Write the release notes"}
 {"cmd":"task_set_state","id":2,"state":"running"}
 {"cmd":"section","section":"agents"}
-{"until":"agents_bar.rows","len":4}
+{"until":"agents_bar.rows.2","exists":true}
 {"settle":500}
 {"shot":"list"}
