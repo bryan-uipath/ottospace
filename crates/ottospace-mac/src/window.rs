@@ -71,6 +71,15 @@ pub unsafe fn visible(ns_view: *mut c_void) -> bool {
     view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible))
 }
 
+/// True while the view has the keyboard: its window's first responder.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, on the main thread.
+pub unsafe fn first_responder(ns_view: *mut c_void) -> bool {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    view.window().and_then(|window| window.firstResponder()).is_some_and(|r| std::ptr::addr_eq(&*r, view))
+}
+
 /// Makes GPUI draw its window again when frames stopped coming, as after a display went away.
 /// GPUI 0.2 draws on a CVDisplayLink of the window's display, made again only by its own
 /// `windowDidChangeScreen:`, occlusion and activation handlers; made while the displays change,

@@ -171,6 +171,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // At a resize (`Workspace::note_resize`): ages in ms, flags 1 or 0.
         "resized" => &["render_ms", "present_ms", "step_ms", "key_ms", "app_key_ms", "link", "visible", "key"],
         "stall" => &["stalled_ms", "n"],
+        // A freeze's history saved in `<home>/freezes/` (`freeze`): why, and whether it looked frozen.
+        "freeze_saved" => &["why", "frozen"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
         // `stall-<secs>.txt`; `main_waits`: each hour, the pings' waits past 50, 100, 250, 750 ms.
@@ -449,6 +451,7 @@ mod tests {
                     "link": 1, "visible": 1, "key": 1 }),
             ),
             ("stall", json!({ "stalled_ms": 1500, "n": 1 })),
+            ("freeze_saved", json!({ "why": "resized", "frozen": 1 })),
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
@@ -524,7 +527,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 37, "{text}");
+        assert_eq!(text.lines().count(), 38, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)
