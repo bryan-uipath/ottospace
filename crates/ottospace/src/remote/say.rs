@@ -111,8 +111,12 @@ impl Workspace {
                     Ok((answer, job)) => (Ok(answer), job),
                     Err(why) => (Err(why), None),
                 };
-                if let Some(job) = job {
-                    this.dispatch(job.filed(&text), Origin::System, window, cx);
+                // Words holding the device's pass are kept nowhere: neither title nor session.
+                let token = this.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                match job {
+                    Some(job) if super::hidden(&text, token) != text => job.dropped(),
+                    Some(job) => drop(this.dispatch(job.filed(&text), Origin::System, window, cx)),
+                    None => {}
                 }
                 // Through the replies' one gate: the words may hold a live pass.
                 let routed = this.remote_routed(answer, &text, &context, propose);

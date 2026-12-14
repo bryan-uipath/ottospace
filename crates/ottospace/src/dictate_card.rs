@@ -113,6 +113,11 @@ impl Job {
         Some(Job { session, folder })
     }
 
+    /// Not kept: its folder removed (its words held what must not be kept).
+    pub(crate) fn dropped(self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+
     /// Filed as a done task titled `title`: what the user said.
     pub(crate) fn filed(self, title: &str) -> Action {
         let folder = self.folder.to_string_lossy().into_owned();
@@ -239,8 +244,11 @@ impl Workspace {
                 Err(why) => (Err(why), None),
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(job) = job {
-                    this.dispatch(job.filed(&said), Origin::System, window, cx);
+                // Words holding a pass are kept nowhere: neither title nor session.
+                match job {
+                    Some(job) if crate::pass::hide(&said) != said => job.dropped(),
+                    Some(job) => drop(this.dispatch(job.filed(&said), Origin::System, window, cx)),
+                    None => {}
                 }
                 this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();
