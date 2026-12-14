@@ -45,7 +45,7 @@ impl Model {
             return;
         }
         // A refused secretary: nothing asked, so a fixed file asks at the next tick.
-        if !ticked || self.secretary(false).is_err() {
+        if !ticked || self.secretary().is_err() {
             return;
         }
         for (id, title) in self.names_wanted().collect::<Vec<_>>() {
@@ -132,7 +132,7 @@ impl Model {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
             return;
         }
-        if !ticked || self.secretary(false).is_err() {
+        if !ticked || self.secretary().is_err() {
             return;
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn the_secretarys_file_picks_its_model_over_the_setting_and_a_refused_one_asks_nothing() {
-        let model = |m: &Model| m.secretary(false).ok().map(|one| one.model);
+        let model = |m: &Model| m.secretary().ok().map(|one| one.model);
         let mut m = Model::default();
         let text = r#"{"summarize": {"model": "sonnet"}}"#.into();
         m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));

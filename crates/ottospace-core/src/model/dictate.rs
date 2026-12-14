@@ -101,7 +101,7 @@ impl Model {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
                     // A secretary that cannot translate: why, never a question or a call.
-                    let stage = match self.secretary(true) {
+                    let stage = match self.assistant(true) {
                         Err(why) => Stage::Failed(why),
                         Ok(_) if !ask => {
                             effects.push(Effect::Translate { pane, card: id, words: words.clone() });
@@ -194,7 +194,7 @@ impl Model {
         let Some(card) = self.dictate_card.take() else { return };
         let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
-            (Stage::Ask, true) if let Err(why) = self.secretary(true) => {
+            (Stage::Ask, true) if let Err(why) = self.assistant(true) => {
                 self.dictate_card = Some(Card { id, pane, words, stage: Stage::Failed(why) })
             }
             (Stage::Ask, true) => {

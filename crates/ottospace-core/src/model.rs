@@ -681,7 +681,7 @@ pub enum Section {
     Calendar,
     /// The projects folder's projects. Only while `projects_dir` is set.
     Projects,
-    /// The agents: the worker, the secretary and the saved ones, each with its tasks.
+    /// The agents: the worker, the assistant, the secretary and the saved ones, each with its tasks.
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
@@ -5396,7 +5396,7 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
-    /// The secretary's model where `secretary.md` names none: `summarize.model`, then
+    /// The secretary's and assistant's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
     legacy_models: (String, String),
@@ -10343,12 +10343,17 @@ impl Model {
         joined(authoring, saved.map(str::to_string))
     }
 
-    /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
-    /// summarizer's (names, needs lines, briefs, a device's say). Asked as each job starts, so a
-    /// queued one follows an edit.
-    pub fn secretary(&self, translate: bool) -> Result<agents::OneShot, String> {
+    /// Who runs an unattended job (`agents::secretary`): names, needs lines, briefs. Asked as each
+    /// job starts, so a queued one follows an edit.
+    pub fn secretary(&self) -> Result<agents::OneShot, String> {
+        agents::secretary(&self.saved_agents, &self.legacy_models.0)
+    }
+
+    /// Who runs a job the user asked for (`agents::assistant`): `translate` dictation's (its model
+    /// `dictation.translate_model` by default), else a remote device's say (`summarize.model`).
+    pub fn assistant(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
-        agents::secretary(&self.saved_agents, if translate { dictation } else { summarize })
+        agents::assistant(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -11618,10 +11623,10 @@ impl Model {
             crate::model::personas::WORKER => {
                 Some(format!("the default agent, `default_agent` {:?}", self.default_agent()))
             }
-            agents::SECRETARY => Some(match self.secretary(false) {
-                Ok(one) => format!("runner {}, model {}", one.runner.name(), one.model),
-                Err(why) => why,
-            }),
+            agents::SECRETARY | agents::ASSISTANT => {
+                let one = if name == agents::SECRETARY { self.secretary() } else { self.assistant(false) };
+                Some(one.map_or_else(|why| why, |one| format!("runner {}, model {}", one.runner.name(), one.model)))
+            }
             _ => None,
         };
         Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))

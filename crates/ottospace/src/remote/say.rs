@@ -73,7 +73,7 @@ impl Workspace {
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
-        let by = self.model.secretary(false);
+        let by = self.model.assistant(false);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
                 .background_executor()

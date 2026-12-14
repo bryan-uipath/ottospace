@@ -1275,7 +1275,7 @@ export interface AgentsBar {
 
 export interface AgentRow {
   name: string;
-  kind: "worker" | "secretary" | "saved";
+  kind: "worker" | "assistant" | "secretary" | "saved";
   /** What it runs (`claude haiku`), or why it runs nothing. */
   detail: string;
   /** It runs nothing: `detail` says why. */

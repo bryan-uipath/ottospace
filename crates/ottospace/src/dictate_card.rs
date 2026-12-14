@@ -136,7 +136,7 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
-        let by = self.model.secretary(true);
+        let by = self.model.assistant(true);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -201,7 +201,7 @@ impl Workspace {
                 .child(muted(format!(
                     "Your words, this folder's path and your shell go to Claude Code ({}), with no tools \
                      and your own Claude Code settings. Nothing runs until you press ↵ at the prompt.",
-                    self.model.secretary(true).map_or_else(|why| why, |by| by.model)
+                    self.model.assistant(true).map_or_else(|why| why, |by| by.model)
                 )))
                 .child(keys("↵ yes · esc type as said")),
             Stage::Translating => div().flex().flex_col().gap_1().child(heard).child(keys("Translating… · esc")),

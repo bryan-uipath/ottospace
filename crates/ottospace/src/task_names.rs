@@ -87,7 +87,7 @@ impl Workspace {
             _ => return self.name_next(window, cx),
         };
         // Asked as it starts, not when queued: an edit of `secretary.md` meanwhile holds.
-        let by = self.model.secretary(false);
+        let by = self.model.secretary();
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { summarize(&input, system, stand_in, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
