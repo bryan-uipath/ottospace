@@ -163,6 +163,7 @@ mod slot_icon;
 mod slot_panes;
 mod sneak;
 mod sneak_apps;
+mod speech_helper;
 mod stall;
 mod status_bar;
 mod syntax;
@@ -11757,6 +11758,10 @@ fn main() {
     // Hidden: a session's file replayed through the city's live path, to debug a quiet city.
     if args.get(1).is_some_and(|a| a == "city-replay") {
         city_replay::main(&args[2..]);
+    }
+    // Hidden: Apple's recogniser in a child of its own, one per transcript (`speech_helper`).
+    if args.get(1).is_some_and(|a| a == "speech-helper") {
+        speech_helper::main(&args[2..]);
     }
     // Brings back windows stranded off screen; no app need run.
     if args.get(1).is_some_and(|a| a == "rescue") {
