@@ -1273,17 +1273,19 @@ export interface ChangesBar {
   rows: ChangeRow[];
   /** The branch group's base. */
   base: ChangesBase;
-  /** A stacked pull request's strip, root first; empty unless its pull request has one. Never a name. */
+  /** A stacked pull request's stack, root first; empty unless its pull request has one. Never a name. */
   stack: StackChip[];
-  /** The task's pull requests' chips (its own first, then those its brief names); empty unless two. Never a number. */
+  /** The pull request menu's rows (the stack in order, then the task's others); empty unless two. Never a number. */
   prs: ChangesPr[];
+  /** Where the pull request button (`#991 ▾`) was drawn, while its menu has rows. */
+  pr_button: Rect | null;
 }
 
 export interface ChangesPr {
   /** Its change is the branch group's. */
   shown: boolean;
-  /** Where it was drawn, while the section shows it. */
-  rect: Rect | null;
+  /** The task's (the checkout's own, or named in its brief); a stack's others are drawn faded. */
+  task: boolean;
 }
 
 export interface ChangesBase {
@@ -1299,8 +1301,6 @@ export interface ChangesBase {
 
 export interface StackChip {
   place: "root" | "parent" | "me" | "child";
-  /** Where it was drawn, while the strip shows. */
-  rect: Rect | null;
 }
 
 export interface ChangeRow {

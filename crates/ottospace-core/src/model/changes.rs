@@ -29,14 +29,55 @@ impl Model {
         crate::changes::stack(prs.map_or(&[][..], |(_, prs, _)| prs.as_slice()), me)
     }
 
-    /// The open pull requests of the section's checkout's tasks: the checkout's own first, then
-    /// each its tasks' briefs name in the same repository (`#985 · #991`). None unless two or more.
+    /// The pull requests the section's menu offers: the checkout's own stack in order (a stacked
+    /// one's), then its tasks' others (`changes_pr_task`); none unless two or more.
     pub fn changes_prs(&self) -> Vec<&crate::prs::Pr> {
-        let Some(root) = self.changes_root() else { return Vec::new() };
-        let Some((_, open, _)) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root))
-        else {
-            return Vec::new();
-        };
+        let Some(open) = self.changes_open_prs() else { return Vec::new() };
+        let own = self.changes_root().and_then(|root| self.checkout_pr(root));
+        let stack = own.map(|me| crate::changes::stack(open, me)).unwrap_or_default();
+        let stacked =
+            stack.iter().any(|c| matches!(c.place, crate::changes::Place::Parent | crate::changes::Place::Child));
+        let numbers = stack.iter().filter(|_| stacked).filter_map(|chip| chip.number);
+        let mut all: Vec<&crate::prs::Pr> = numbers.filter_map(|n| open.iter().find(|pr| pr.number == n)).collect();
+        for pr in self.changes_task_prs() {
+            if !all.iter().any(|had| had.number == pr.number) {
+                all.push(pr);
+            }
+        }
+        if all.len() < 2 {
+            all.clear();
+        }
+        all
+    }
+
+    /// Whether pull request `number` is the section's checkout's tasks' (`changes_task_prs`): others
+    /// of its stack are drawn faded in the menu.
+    pub fn changes_pr_task(&self, number: u32) -> bool {
+        self.changes_task_prs().iter().any(|pr| pr.number == number)
+    }
+
+    /// Where the pull request shown stands in the menu's stack, and of how many: `(2, 4)`. None unless stacked.
+    pub fn changes_stack_place(&self) -> Option<(usize, usize)> {
+        let shown = self.changes_pr()?.number;
+        let Some(open) = self.changes_open_prs() else { return None };
+        let own = self.checkout_pr(self.changes_root()?)?;
+        let stack = crate::changes::stack(open, own);
+        let numbers: Vec<u32> = stack.iter().filter_map(|chip| chip.number).collect();
+        let at = numbers.iter().position(|n| *n == shown)?;
+        (numbers.len() > 1).then_some((at + 1, numbers.len()))
+    }
+
+    /// The open pull requests of the section's checkout's repository, as Repos last read them.
+    fn changes_open_prs(&self) -> Option<&[crate::prs::Pr]> {
+        let root = self.changes_root()?;
+        let (_, open, _) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root))?;
+        Some(open.as_slice())
+    }
+
+    /// The open pull requests of the section's checkout's tasks: the checkout's own first, then
+    /// each its tasks' briefs name in the same repository (`#985 · #991`).
+    fn changes_task_prs(&self) -> Vec<&crate::prs::Pr> {
+        let (Some(root), Some(open)) = (self.changes_root(), self.changes_open_prs()) else { return Vec::new() };
         let mut all: Vec<&crate::prs::Pr> = self.checkout_pr(root).into_iter().collect();
         let tasks = self.tasks.list.iter().filter(|t| !t.dismissed && self.task_checkout(t) == Some(root));
         let artifacts = tasks.filter_map(|t| self.brief(t.id)).flat_map(|brief| &brief.artifacts);
@@ -49,9 +90,6 @@ impl Model {
             if let Some(pr) = open.iter().find(same).filter(|pr| !all.iter().any(|had| had.number == pr.number)) {
                 all.push(pr);
             }
-        }
-        if all.len() < 2 {
-            all.clear();
         }
         all
     }
@@ -69,12 +107,19 @@ impl Model {
         pr.head_ref_oid.as_deref().is_some_and(crate::review::commit_id).then_some(pr)
     }
 
+    /// Whether the menu's pull request `number` can be shown: the checkout's own, or one with a commit to read.
+    pub fn changes_pr_readable(&self, number: Option<u32>) -> bool {
+        let own = self.changes_root().and_then(|root| self.checkout_pr(root)).map(|pr| pr.number);
+        let pr = self.changes_prs().into_iter().find(|pr| Some(pr.number) == number);
+        number == own || pr.is_some_and(|pr| pr.head_ref_oid.as_deref().is_some_and(crate::review::commit_id))
+    }
+
     /// The commit the branch group ends at: the other pull request's picked; none: `HEAD`.
     fn changes_head(&self) -> Option<String> {
         self.changes_picked_pr()?.head_ref_oid.clone()
     }
 
-    /// The user picked one of the task's pull requests (`changes_prs`; none or the checkout's own:
+    /// The user picked a pull request of the menu (`changes_prs`; none or the checkout's own:
     /// back to it). A base picked goes with the one it was of.
     pub(crate) fn changes_pick_pr(&mut self, number: Option<u32>) {
         let own = self.changes_root().and_then(|root| self.checkout_pr(root)).map(|pr| pr.number);
@@ -758,5 +803,28 @@ mod tests {
         m.update(Action::ChangesPr { number: Some(686) });
         prs_at(&mut m, "feature", &listed[..1]);
         assert_eq!((m.changes_bar.pr, m.changes_pr().map(|pr| pr.number)), (None, Some(685)));
+    }
+
+    /// A stacked pull request's menu: the stack in order, the task's own lit, others faded; the
+    /// button's place `3/4`; another of it read from its commit.
+    #[test]
+    fn a_stacks_pull_requests_are_the_menus_in_order() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = open_on(crate::model::chat::tests::two_live());
+        m.tasks.list[0].worktree = Some(ROOT.into());
+        let stack: Vec<(u32, &str, &str, Option<&str>)> =
+            STACK.iter().map(|(n, h, b)| (*n, *h, *b, Some(OID))).collect();
+        prs_at(&mut m, "feature", &stack);
+        let numbers: Vec<u32> = m.changes_prs().iter().map(|pr| pr.number).collect();
+        assert_eq!(numbers, [683, 684, 685, 686]);
+        let task: Vec<bool> = numbers.iter().map(|n| m.changes_pr_task(*n)).collect();
+        assert_eq!(task, [false, false, true, false], "only the checkout's is the task's");
+        assert_eq!(m.changes_stack_place(), Some((3, 4)));
+        m.update(Action::RowMenu { row: MenuOf::ChangesPr, dots: None, keys: true });
+        assert_eq!(m.menu_label(Item::Pr(2)), "✓ #685");
+        assert!(m.menu_faded(Item::Pr(0)) && !m.menu_faded(Item::Pr(2)));
+        m.update(Action::RowMenuChoose { index: Some(3) });
+        assert_eq!((m.changes_pr().map(|pr| pr.number), m.changes_stack_place()), (Some(686), Some((4, 4))));
+        assert_eq!(m.changes_bar.own.as_ref().and_then(|own| own.head.as_deref()), Some(OID));
     }
 }

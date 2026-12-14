@@ -4428,7 +4428,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            MenuOf::ChangesBase => m.sidebar == Some(Section::Changes) && m.changes_root().is_some(),
+            MenuOf::ChangesBase | MenuOf::ChangesPr => {
+                m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
+            }
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()

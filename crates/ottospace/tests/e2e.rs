@@ -25591,13 +25591,12 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
     let otto = Otto::launch_with("changes-stack", &env);
     otto.call(json!({"cmd": "open_repo", "path": app_s}));
     otto.user_key("cmd-shift-g");
-    // The branch group read from n files, its strip drawn.
+    // The branch group read from n files.
     let branch = |o: &Otto, n: usize, picked: bool| {
         let s = o.drawn();
         let bar = s["changes_bar"].clone();
         let rows = bar["rows"].as_array()?.iter().filter(|r| r["area"] == "branch").count();
-        let drawn = bar["stack"].as_array()?.iter().all(|c| !c["rect"].is_null());
-        (bar["branch"] == "read" && rows == n && bar["base"]["picked"] == picked && drawn).then_some(s)
+        (bar["branch"] == "read" && rows == n && bar["base"]["picked"] == picked).then_some(s)
     };
     // This pull request alone, from its parent's branch: s3.rs.
     let state = otto.wait_for("the pull request's own change", |o| branch(o, 1, false));
@@ -25605,22 +25604,24 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
     assert_eq!(places, [&json!("root"), &json!("parent"), &json!("parent"), &json!("me"), &json!("child")]);
     assert_eq!(state["changes_bar"]["base"]["choices"], 4);
     assert!(!state.to_string().contains("store-new") && !state.to_string().contains("Secret"), "no name in the state");
+    // Its pull request's menu: the stack in order, this one shown and the task's, the others faded.
+    let prs: Vec<(bool, bool)> = (state["changes_bar"]["prs"].as_array().unwrap().iter())
+        .map(|p| (p["shown"] == true, p["task"] == true))
+        .collect();
+    assert_eq!(prs, [(false, false), (false, false), (true, true), (false, false)]);
     // `b`: the menu, its words drawn, never in the state (`Model::menu_label`); the whole stack: s1–s3.
     let menu = otto.user_key("b")["row_menu"].clone();
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
     assert_eq!((labels, &menu["selected"]), (vec!["Base"; 4], &json!(0)));
     otto.user_key("down down enter");
     otto.wait_for("the whole stack's change", |o| branch(o, 3, true));
-    // A click on #683's chip: with #684, s2 and s3.
-    let state = otto.wait_for("the strip", |o| branch(o, 3, true));
-    otto.user_click(at(rect(&state["changes_bar"]["stack"][1]["rect"]), 0.5, 0.5));
-    let state = otto.wait_for("with its parent", |o| branch(o, 2, true));
-    // #684's chip is the default: no pick. #686's, on this one, does nothing.
-    otto.user_click(at(rect(&state["changes_bar"]["stack"][2]["rect"]), 0.5, 0.5));
-    let state = otto.wait_for("back to the default", |o| branch(o, 1, false));
-    otto.user_click(at(rect(&state["changes_bar"]["stack"][4]["rect"]), 0.5, 0.5));
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(branch(&otto, 1, false).is_some(), "a child's chip picks nothing");
+    // With #684: s2 and s3; then the default again.
+    otto.user_key("b");
+    otto.user_key("down enter");
+    otto.wait_for("with its parent", |o| branch(o, 2, true));
+    otto.user_key("b");
+    otto.user_key("enter");
+    otto.wait_for("back to the default", |o| branch(o, 1, false));
 }
 
 #[test]
@@ -25694,29 +25695,33 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
         (s["drawer"]["native"]["chats"]["1"]["summary"]["state"] == "ready").then_some(())
     });
     otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
-    // The branch group's n rows read, the chips drawn, the one at `shown` lit.
+    // The branch group's n rows read, the menu's two rows the task's, the one at `shown` shown; its button drawn.
     let read = |o: &Otto, n: usize, shown: usize| {
         let s = o.drawn();
         let bar = s["changes_bar"].clone();
         let rows = bar["rows"].as_array()?.iter().filter(|r| r["area"] == "branch").count();
-        let chips = bar["prs"].as_array()?;
-        let lit: Vec<bool> = chips.iter().map(|c| c["shown"] == true).collect();
-        let want: Vec<bool> = (0..2).map(|at| at == shown).collect();
-        let drawn = chips.iter().all(|c| !c["rect"].is_null());
-        (bar["branch"] == "read" && rows == n && lit == want && drawn).then_some(s)
+        let prs = bar["prs"].as_array()?;
+        let lit: Vec<(bool, bool)> = prs.iter().map(|c| (c["shown"] == true, c["task"] == true)).collect();
+        let want: Vec<(bool, bool)> = (0..2).map(|at| (at == shown, true)).collect();
+        (bar["branch"] == "read" && rows == n && lit == want && !bar["pr_button"].is_null()).then_some(s)
     };
     let state = otto.wait_for("the checkout's own: f.rs", |o| read(o, 1, 0));
     assert!(!state.to_string().contains("Secret") && !state.to_string().contains(&oid), "no title or commit");
-    // The chip at rest: the sidebar slides in.
+    // The button at rest (the sidebar slides in), then its menu: #6, the second row.
     let last = std::cell::Cell::new(None);
-    let chip = otto.wait_for("#6's chip at rest", |o| {
-        let now = rect(&read(o, 1, 0)?["changes_bar"]["prs"][1]["rect"]);
+    let button = otto.wait_for("the button at rest", |o| {
+        let now = rect(&read(o, 1, 0)?["changes_bar"]["pr_button"]);
         (last.replace(Some(now)) == Some(now)).then_some(now)
     });
-    otto.user_click(at(chip, 0.5, 0.5));
+    otto.user_click(at(button, 0.5, 0.5));
+    let menu = otto.wait_for("its menu", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
+    assert_eq!(menu["items"].as_array().map(Vec::len), Some(2), "{menu}");
+    otto.user_key("down down enter");
     let state = otto.wait_for("#6's, not checked out: o1.rs and o2.rs", |o| read(o, 2, 1));
     assert_eq!(state["changes_bar"]["pr"], true);
-    otto.user_click(at(rect(&state["changes_bar"]["prs"][0]["rect"]), 0.5, 0.5));
+    otto.user_click(at(rect(&state["changes_bar"]["pr_button"]), 0.5, 0.5));
+    otto.wait_for("its menu again", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
+    otto.user_key("down enter");
     otto.wait_for("back to its own", |o| read(o, 1, 0));
 }
 

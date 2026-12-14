@@ -1,5 +1,5 @@
 # Changes (`changes` flag): a task whose brief names two pull requests, #5 (checked out) and #6 (the
-# `docs` branch, not checked out), from a stand-in gh. A click on #6's chip reads its change, not checked out (fixtures: `changes-prs`).
+# `docs` branch, not checked out), from a stand-in gh. The button's menu (both the task's), then #6: its change, not checked out (fixtures: `changes-prs`).
 {"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_TASK_SUMMARY": "{ROOT}/brief", "OTTOSPACE_GH": "{ROOT}/gh"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/src/store.rs", "text": "pub struct Store {\n    pub next: u32,\n}\n"}
@@ -20,7 +20,10 @@
 {"until": "changes_bar.branch", "is": "read"}
 {"settle": 800}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
-{"click": "changes-pr:1"}
+{"click": "changes:pr"}
+{"settle": 400}
+{"shot": "menu"}
+{"cmd": "key", "keys": "down down enter", "as": "user"}
 {"until": "changes_bar.prs.1.shown", "is": true}
 {"until": "changes_bar.branch", "is": "read"}
 {"settle": 800}

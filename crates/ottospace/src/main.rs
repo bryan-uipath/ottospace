@@ -617,6 +617,7 @@ impl AssetSource for Assets {
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
+            "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
@@ -834,8 +835,6 @@ enum Mark {
     Skill(usize),
     /// A row of the Changes section, by its place in the list.
     Change(usize),
-    /// A chip of the Changes section's stack strip, by its place.
-    StackChip(usize),
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,

@@ -2069,12 +2069,13 @@ function changesBar(value: unknown, at: string): ChangesBar {
     base: changesBase(o.base, `${at}.base`),
     stack: list(stackChip)(o.stack, `${at}.stack`),
     prs: list(changesPr)(o.prs, `${at}.prs`),
+    pr_button: orNull(rect)(o.pr_button, `${at}.pr_button`),
   };
 }
 
 function changesPr(value: unknown, at: string): ChangesPr {
   const o = fields(value, at);
-  return { shown: bool(o.shown, `${at}.shown`), rect: orNull(rect)(o.rect, `${at}.rect`) };
+  return { shown: bool(o.shown, `${at}.shown`), task: bool(o.task, `${at}.task`) };
 }
 
 function changesBase(value: unknown, at: string): ChangesBase {
@@ -2091,7 +2092,6 @@ function stackChip(value: unknown, at: string): StackChip {
   const o = fields(value, at);
   return {
     place: oneOf(["root", "parent", "me", "child"] as const, "a stack chip's place")(o.place, `${at}.place`),
-    rect: orNull(rect)(o.rect, `${at}.rect`),
   };
 }
 

@@ -365,8 +365,9 @@ impl Workspace {
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
-            ("changes-chip", _) => return self.click_changes_chip(number.unwrap_or(u32::MAX) as usize, window, cx),
-            ("changes-pr", _) => return self.click_changes_pr(number.unwrap_or(u32::MAX) as usize, window, cx),
+            ("changes", "pr") => {
+                return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
+            }
             ("bar", "close") => Some(Action::CloseSidebar),
             ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
