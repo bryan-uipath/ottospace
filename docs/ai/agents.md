@@ -12,7 +12,7 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 
 ## Decisions
 
-Planned, not built, past the stack's steps 1, 2, 4 and 5's first half: an alias model, and `secretary.md` picking
+Planned, not built, past the stack's steps 1, 2, 4 and 5: an alias model, and `secretary.md` picking
 the summarizer's, translator's and a device's say router's model (`Model::secretary`, asked as each job starts).
 
 | Question | Decision | Why |
@@ -39,8 +39,8 @@ the summarizer's, translator's and a device's say router's model (`Model::secret
    The secretary's jobs in flight are not shown yet.
 5. `feat(agents): a task keeps its persona`. Adds `Task.persona`: the saved agent a task was filed
    for, kept when a model pick rewrites its `@agent`, so it stays on that agent's row and keeps its
-   instructions. Personas come first in the agent picker. Then `feat(agents): worker persona`:
-   `default_agent` may name a saved agent.
+   instructions. Personas come first in the agent picker (#977). Then `feat(agents): a saved agent
+   may be the default`: `default_agent` may name one; the worker's row says which.
 6. `feat(agents): customize, reset, and + writes an agent through an agent`: `AgentNew` (as
    `RoutineNew`), `AgentEdit`, `Effect::WriteAgent`.
 7. `feat(agents): an icon per agent that shows its work`.
