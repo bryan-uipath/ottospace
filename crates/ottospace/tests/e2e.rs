@@ -3321,6 +3321,34 @@ fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
+    let home = support::temp(&format!("ottospace-e2e-later-clock-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let otto = Otto::launch_with("later-clock", &[LATER, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    assert_eq!(otto.user_key("cmd-n")["compose_choices"]["when"], "now");
+    otto.user_key("t i d y");
+    // Keys only: Tab to the clock (#, >, @, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
+    for mark in ["#", ">", "@", "~"] {
+        assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
+    }
+    otto.wait_for("tomorrow's row", |o| {
+        let list = o.user_key("down");
+        let at = list["compose_picker"]["selected"].as_u64()? as usize;
+        (list["compose_picker"]["rows"][at]["name"] == "tomorrow").then_some(())
+    });
+    let taken = otto.user_key("enter");
+    let when = taken["compose_choices"]["when"].as_str().unwrap_or_default().to_string();
+    assert!(when.starts_with("tomorrow "), "{}", taken["compose_choices"]);
+    let filed = otto.user_key("enter");
+    assert_eq!(filed["notice"], format!("Later · {when}"));
+    let task = &filed["state"]["tasks"]["list"][0];
+    assert!(task["later"]["when"]["at"].as_u64().is_some() && task["session"].is_null(), "{task}");
+    let arms = std::fs::read_to_string(home.join("later.json")).unwrap_or_default();
+    assert!(arms.contains("\"tidy\""), "armed by the user's ↵: {arms}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     let otto = Otto::launch("tasks-bar");
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));

@@ -2864,7 +2864,7 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean } | null;
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words (`later`): `now`, `at 22:00`. Null: the flag is off. */ when: string | null } | null;
   /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */

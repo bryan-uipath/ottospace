@@ -399,6 +399,8 @@ pub(crate) struct Picked {
     pub(crate) agent: Option<String>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
+    /// When ↵ starts it (`later`): now, or at a time, by itself.
+    pub(crate) when: crate::later::Clock,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -2684,6 +2686,10 @@ pub enum Action {
     SetLaterArms {
         arms: Vec<crate::later::Arm>,
     },
+    /// The system's time zone (`later::Zone`): the box's clock says local times. The shell's alone.
+    SetZone {
+        zone: crate::later::Zone,
+    },
     /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
     /// time, not the last tick's): times passed while paused are not made up. Only the user's.
     RoutinesPause {
@@ -3637,6 +3643,7 @@ impl Action {
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
+            | Action::SetZone { .. }
             | Action::RoutineArmsChanged
             | Action::RoutineVerdict { .. }
             | Action::RestoreProjects { .. }
@@ -3850,6 +3857,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
+            Action::SetZone { .. } => None,
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5698,6 +5706,9 @@ pub struct Model {
     /// what a task runs is the user's.
     #[serde(skip)]
     pub later: crate::later::Arms,
+    /// The system's time zone (`SetZone`).
+    #[serde(skip)]
+    pub zone: crate::later::Zone,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6016,6 +6027,7 @@ impl Default for Model {
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
+            zone: crate::later::Zone::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6421,6 +6433,7 @@ impl Model {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
+            Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -8313,6 +8326,17 @@ impl Model {
                 let named = self.capture_title().filter(|_| untitled);
                 // A new worktree only by the user's own ↵ that starts it.
                 let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
+                // A time on the clock (`later`): filed, armed as it is, and started then by itself.
+                let when = self.compose_picked.when;
+                let at =
+                    when.at(self.now, &self.zone).filter(|_| self.by_user && self.compose_pickers().contains(&'~'));
+                // A time picked that has passed since (tonight, after 22:00): never a start now.
+                let clock = self.by_user && self.compose_pickers().contains(&'~');
+                if when != crate::later::Clock::Now && at.is_none() && clock {
+                    self.compose_picked.when = crate::later::Clock::Now;
+                    effects.push(Effect::Notice { text: format!("{} has passed · pick another time", when.name()) });
+                    return;
+                }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
                 // "no repository" chosen: the task does not take the workspace's checkout.
@@ -8327,9 +8351,18 @@ impl Model {
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
-                    match worktree {
-                        Some(new) => self.start_in_worktree(id, new, effects),
-                        None => self.start_sharing(id, open, shares, effects),
+                    match (at, worktree) {
+                        (Some(at), new) => {
+                            if shares && new.is_none() {
+                                self.share_place(id);
+                            }
+                            let fresh = new.map(worktrees::NewWorktree::fresh);
+                            self.later_file(id, crate::later::Later::start_at(at, fresh), effects);
+                            let text = format!("Later · {}", when.label(self.now, &self.zone));
+                            effects.push(Effect::Notice { text });
+                        }
+                        (None, Some(new)) => self.start_in_worktree(id, new, effects),
+                        (None, None) => self.start_sharing(id, open, shares, effects),
                     }
                 }
             }
@@ -9817,6 +9850,8 @@ impl Model {
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
             Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
             Action::SetLaterArms { .. } => {}
+            Action::SetZone { zone } if !self.by_user => self.zone = zone,
+            Action::SetZone { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -11017,7 +11052,7 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '@') {
+        if !matches!(mark, '#' | '>' | '@' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
         // Only a name its picker lists.
@@ -11027,6 +11062,12 @@ impl Model {
             return;
         }
         self.compose_picker = None;
+        // The clock's choice is no tag: nothing in the line changes.
+        if mark == '~' {
+            let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
+            self.compose_picked.when = clock.unwrap_or_default();
+            return;
+        }
         // The default agent is no choice: none is kept for it.
         let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
         // The quick note keeps its project as its own (its pill's × too).
@@ -11146,6 +11187,10 @@ impl Model {
                 }
                 Enter::Add => {}
             }
+        }
+        // A time on the clock: ↵ files it for then.
+        if let Some(when) = self.compose_choices().and_then(|c| c.when).filter(|when| when != "now") {
+            return Some(format!("↵ files it · {when} · Esc"));
         }
         // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
@@ -14931,6 +14976,7 @@ mod tests {
         Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
         Action::SetLaterArms { .. },
+        Action::SetZone { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15459,6 +15505,7 @@ mod tests {
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
+            Action::SetZone { zone: crate::later::Zone::default() },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -16288,6 +16335,7 @@ mod tests {
                         Some(crate::routines::SHELLS_ALONE)
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
+                    Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -19634,6 +19682,7 @@ mod tests {
     /// A box over one terminal, with two repositories, two agents, a skill and three projects.
     fn composing() -> Model {
         let mut m = Model::default();
+        m.later.read = true;
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m);
         for line in ["a #canvas", "b #canvas", "c #Cables", "d #flow-canvas"] {
@@ -20355,7 +20404,7 @@ mod tests {
         let choices = |m: &Model| m.compose_choices().expect("pickers");
         let c = choices(&m);
         assert_eq!((c.project, c.place, c.agent.as_str(), c.default), (None, None, "claude", true));
-        assert_eq!(m.compose_pickers(), ['#', '>', '@']);
+        assert_eq!(m.compose_pickers(), ['#', '>', '@', '~']);
         // A typed tag fills its picker, and the picker's list opens on it.
         keys(&mut m, "fix zoom >app #canvas ");
         let c = choices(&m);
@@ -20427,7 +20476,9 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
-        // To the agent's: ⇧Tab from the line goes to the last.
+        // To the agent's: ⇧Tab from the line goes to the last, the clock's, then the agent's.
+        m.update(Action::ComposePickerStep { delta: -1 });
+        assert_eq!(open(&m), Some('~'));
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('@'));
         let said = "↵ takes claude · ⌥↵ makes it the default · Esc closes the list";
@@ -25491,6 +25542,7 @@ mod tests {
                         Some(crate::routines::SHELLS_ALONE)
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
+                    Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
