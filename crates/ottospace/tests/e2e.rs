@@ -27496,7 +27496,7 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
     assert!(file.0.ends_with("made-up-ci.md"), "{file:?}");
     // Tab in it: Memory again.
     otto.call(json!({"cmd": "focus", "pane": pane}));
-    otto.call(json!({"cmd": "key", "key": "tab"}));
+    otto.call(json!({"cmd": "key", "keys": "tab"}));
     let notes = otto.wait_for("its notes shown again", |o| shown(o).filter(|(_, memory)| *memory));
     assert_eq!(PathBuf::from(notes.0).canonicalize().ok(), kept.canonicalize().ok());
     drop(otto);
