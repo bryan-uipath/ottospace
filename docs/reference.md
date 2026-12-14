@@ -1915,10 +1915,14 @@ menu reads the group from another base, this section only (Review lists and the 
 request's): this pull request alone (the default), with each parent in turn, the whole stack, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
-takes its pick back to the default, said under the heading. A stacked pull request (on another's
-branch, or another on its) has a strip under the heading, `main › #683 › #684 › #685 › #686`, from
-the open pull requests Repos reads (also while Changes is open): lit from the base to this one, a
-click on the root or a parent reads from it, those stacked on this one dimmed. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
+takes its pick back to the default, said under the heading. The heading names the pull request
+shown as a button, its icon and number (`#991`), a stack's icon and place for a stacked one (on
+another's branch, or another on its: `#685 3/4`), from the open pull requests Repos reads (also
+while Changes is open). Its ▾ menu lists the stack in order and the checkout's task's other pull
+requests (its brief names them, open in the same repository), each with its title, the one shown
+checked, a stack's not the task's faded: taking another reads its change instead, from its base to
+its head commit, without checking it out (only if this checkout has that commit: nothing is
+fetched); its rows open their diffs to it. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
 naming the file it was renamed from, removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
@@ -1928,8 +1932,9 @@ counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged 
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the
 branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
-rect, the base's `picked`, `gone`, `choices` and `button` rect, and the strip's chips' `place`
-(`root`, `parent`, `me`, `child`) and rect, never a path or a branch's name. Design: [review/plan.md](ai/review/plan.md).
+rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
+(`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the
+`pr_button` rect, never a path, a number or a branch's name. Design: [review/plan.md](ai/review/plan.md).
 
 ### Code city
 

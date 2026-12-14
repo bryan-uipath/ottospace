@@ -1966,7 +1966,8 @@ pub enum Action {
     ReviewOpen {
         root: Option<String>,
     },
-    /// What the shell read of the change of the checkout at `root`, asked from `asked`: the base it came from
+    /// What the shell read of the change of the checkout at `root`, asked from `asked` to `head`
+    /// (`review::Change::head`): the base it came from
     /// (none: git has none of them) and its files (none: git could not). The shell's alone.
     ReviewListed {
         root: String,
@@ -1974,6 +1975,7 @@ pub enum Action {
         base: Option<String>,
         files: Option<Vec<crate::review::File>>,
         cut: bool,
+        head: Option<String>,
     },
     /// A key in the focused review list.
     ReviewKey {
@@ -1992,6 +1994,11 @@ pub enum Action {
     /// the default), as the user's pick in its base menu or a click on its stack strip.
     ChangesBase {
         base: Option<String>,
+    },
+    /// The Changes section's branch group shows the task's pull request `number`
+    /// (`Model::changes_prs`; none: the checkout's own), as the user's click on its chip.
+    ChangesPr {
+        number: Option<u32>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -3755,6 +3762,7 @@ impl Action {
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
+            | Action::ChangesPr { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::DiffCommentsDiscard
@@ -3869,7 +3877,7 @@ impl Action {
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
-            Action::ChangesBase { .. } => Some(Feature::Changes),
+            Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::DiffCommentsSend
@@ -9320,11 +9328,14 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
-            Action::ReviewListed { root, asked, base, files, cut } => self.review_listed(root, asked, base, files, cut),
+            Action::ReviewListed { root, asked, base, files, cut, head } => {
+                self.review_listed(root, asked, base, files, cut, head)
+            }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
+            Action::ChangesPr { number } => self.changes_pick_pr(number),
             Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
             Action::DiffCommentsSend => self.comments_send(effects),
@@ -14851,6 +14862,7 @@ mod tests {
         Action::ReviewClick { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
+        Action::ChangesPr { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::DiffCommentsSend,
@@ -15368,11 +15380,12 @@ mod tests {
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
-            Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false },
+            Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
+            Action::ChangesPr { number: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::DiffCommentsSend,

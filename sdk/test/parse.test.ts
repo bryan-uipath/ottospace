@@ -171,6 +171,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       rows: [],
       base: { picked: false, gone: false, choices: 0, button: null },
       stack: [],
+      prs: [],
+      pr_button: null,
     },
     filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
     week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },

@@ -2075,7 +2075,7 @@ const MAKERS: &[Make] = &[
                 binary: g.rng.one_in(6),
             })
             .collect();
-        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
+        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
@@ -2105,6 +2105,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ChangesBase {
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
+    |g| Action::ChangesPr { number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -4465,7 +4466,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            MenuOf::ChangesBase => m.sidebar == Some(Section::Changes) && m.changes_root().is_some(),
+            MenuOf::ChangesBase | MenuOf::ChangesPr => {
+                m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
+            }
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()

@@ -192,6 +192,7 @@ import type {
   AgentRow,
   SkillRow,
   ChangesBar,
+  ChangesPr,
   ChangesBase,
   ChangeRow,
   StackChip,
@@ -2097,7 +2098,14 @@ function changesBar(value: unknown, at: string): ChangesBar {
     rows: list(changeRow)(o.rows, `${at}.rows`),
     base: changesBase(o.base, `${at}.base`),
     stack: list(stackChip)(o.stack, `${at}.stack`),
+    prs: list(changesPr)(o.prs, `${at}.prs`),
+    pr_button: orNull(rect)(o.pr_button, `${at}.pr_button`),
   };
+}
+
+function changesPr(value: unknown, at: string): ChangesPr {
+  const o = fields(value, at);
+  return { shown: bool(o.shown, `${at}.shown`), task: bool(o.task, `${at}.task`) };
 }
 
 function changesBase(value: unknown, at: string): ChangesBase {
@@ -2114,7 +2122,6 @@ function stackChip(value: unknown, at: string): StackChip {
   const o = fields(value, at);
   return {
     place: oneOf(["root", "parent", "me", "child"] as const, "a stack chip's place")(o.place, `${at}.place`),
-    rect: orNull(rect)(o.rect, `${at}.rect`),
   };
 }
 
@@ -2557,7 +2564,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "base", "skills", "calendar", "marks", "transcript",
+      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);

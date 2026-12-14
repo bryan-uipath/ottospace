@@ -1,0 +1,31 @@
+# Changes (`changes` flag): a task whose brief names two pull requests, #5 (checked out) and #6 (the
+# `docs` branch, not checked out), from a stand-in gh. The button's menu (both the task's), then #6: its change, not checked out (fixtures: `changes-prs`).
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_TASK_SUMMARY": "{ROOT}/brief", "OTTOSPACE_GH": "{ROOT}/gh"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/src/store.rs", "text": "pub struct Store {\n    pub next: u32,\n}\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/docs/store.md", "text": "# The store\n\nA made-up store of notes.\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nSee docs/store.md.\n"}
+{"commit": "repos/notes", "branch": "docs"}
+{"write": "repos/notes/src/store.rs", "text": "pub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"commit": "repos/notes", "branch": "store-take", "from": "main"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "Add the store's take and its docs >notes"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.native.chats.1.summary.state", "is": "ready"}
+{"cmd": "section", "section": "changes", "as": "user"}
+{"until": "changes_bar.prs", "len": 2}
+{"until": "changes_bar.branch", "is": "read"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"click": "changes:pr"}
+{"settle": 400}
+{"shot": "menu"}
+{"cmd": "key", "keys": "down down enter", "as": "user"}
+{"until": "changes_bar.prs.1.shown", "is": true}
+{"until": "changes_bar.branch", "is": "read"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "other"}

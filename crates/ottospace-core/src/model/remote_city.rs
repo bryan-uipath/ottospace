@@ -231,6 +231,7 @@ mod tests {
             base: Some("main".into()),
             files: Some(files),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
     }

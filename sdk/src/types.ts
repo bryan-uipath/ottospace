@@ -1311,8 +1311,19 @@ export interface ChangesBar {
   rows: ChangeRow[];
   /** The branch group's base. */
   base: ChangesBase;
-  /** A stacked pull request's strip, root first; empty unless its pull request has one. Never a name. */
+  /** A stacked pull request's stack, root first; empty unless its pull request has one. Never a name. */
   stack: StackChip[];
+  /** The pull request menu's rows (the stack in order, then the task's others); empty unless two. Never a number. */
+  prs: ChangesPr[];
+  /** Where the pull request button (`#991 ▾`) was drawn, while its menu has rows. */
+  pr_button: Rect | null;
+}
+
+export interface ChangesPr {
+  /** Its change is the branch group's. */
+  shown: boolean;
+  /** The task's (the checkout's own, or named in its brief); a stack's others are drawn faded. */
+  task: boolean;
 }
 
 export interface ChangesBase {
@@ -1328,8 +1339,6 @@ export interface ChangesBase {
 
 export interface StackChip {
   place: "root" | "parent" | "me" | "child";
-  /** Where it was drawn, while the strip shows. */
-  rect: Rect | null;
 }
 
 export interface ChangeRow {
@@ -1861,7 +1870,7 @@ export interface RowMenu {
     item: "rename" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "skills" | "calendar" | "marks" | "transcript";
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript";
     label: string;
     why: string | null;
     rect: Rect | null;

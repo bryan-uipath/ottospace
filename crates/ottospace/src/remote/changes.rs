@@ -48,7 +48,7 @@ fn head(root: &str) -> Option<String> {
 
 /// Task `task`'s changed files. No base git has: none, `base` null.
 fn list(task: u32, ask: &ChangeAsk, roots: &[String]) -> Reply {
-    match crate::review_pane::read(&ask.root, &ask.bases, roots) {
+    match crate::review_pane::read(&ask.root, &ask.bases, None, roots) {
         (Some(_), None, _) => said(503, "git could not read the change"),
         (base, files, cut) => {
             Reply::Json(200, json!(remote_changes::changes(task, base, &files.unwrap_or_default(), cut)))
@@ -58,7 +58,7 @@ fn list(task: u32, ask: &ChangeAsk, roots: &[String]) -> Reply {
 
 /// One file's diff, only of a file in the list: else 404.
 fn file(task: u32, ask: &ChangeAsk, roots: &[String], path: &str) -> Reply {
-    let (base, files) = match crate::review_pane::read(&ask.root, &ask.bases, roots) {
+    let (base, files) = match crate::review_pane::read(&ask.root, &ask.bases, None, roots) {
         (Some(_), None, _) => return said(503, "git could not read the change"),
         (base, files, _) => (base, files.unwrap_or_default()),
     };
@@ -66,7 +66,7 @@ fn file(task: u32, ask: &ChangeAsk, roots: &[String], path: &str) -> Reply {
         return said(404, "not found");
     };
     let full = format!("{}/{}", ask.root.trim_end_matches('/'), file.path);
-    let base = Base { root: ask.root.clone(), base, from: file.from.clone() };
+    let base = Base { root: ask.root.clone(), base, from: file.from.clone(), head: None };
     match crate::viewer::base_patch(&full, &base, roots) {
         // Another file's patch (a rename's old path is now a folder): not this file's lines.
         Ok(Some(patch)) if patch.from != file.from => said(503, "git could not read the diff"),
