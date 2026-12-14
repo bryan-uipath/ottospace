@@ -25625,6 +25625,98 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_switches_between_a_tasks_pull_requests() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Opened #5 and #6."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("changes-prs", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // A real checkout: `feature` (#5, checked out) adds f.rs; `other` (#6, not checked out) o1.rs and o2.rs.
+    let app = root.join("repos/app");
+    std::fs::remove_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |files: &[&str]| {
+        for file in files {
+            std::fs::write(app.join(file), "made-up\n").unwrap();
+        }
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", files[0]]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    commit(&["a.rs"]);
+    git(&app, &["checkout", "-q", "-b", "other"]);
+    commit(&["o1.rs", "o2.rs"]);
+    let out = Command::new("git").arg("-C").arg(&app).args(["rev-parse", "HEAD"]).output().unwrap();
+    let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    commit(&["f.rs"]);
+    let pr = |n: u32, head: &str, oid: &str| {
+        json!({"number": n, "title": format!("Secret title {n}"), "headRefName": head, "baseRefName": "main",
+            "headRefOid": oid, "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"},
+            "isCrossRepository": false, "url": format!("https://github.com/o/app/pull/{n}")})
+    };
+    std::fs::write(root.join("answer.json"), json!([pr(5, "feature", ""), pr(6, "other", &oid)]).to_string()).unwrap();
+    let script = |body: String, at: &Path| {
+        std::fs::write(at, body).unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let gh = root.join("gh");
+    script(format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display()), &gh);
+    // The brief names both, and an issue.
+    let brief = root.join("brief");
+    let link = |n: u32| format!(r##"{{"kind":"pr","ref":"#{n}","url":"https://github.com/o/app/pull/{n}"}}"##);
+    let answer = format!(
+        r##"{{"status":"Two made-up fixes","next":"Review","artifacts":[{},{},{{"kind":"issue","ref":"#7"}}]}}"##,
+        link(5),
+        link(6)
+    );
+    script(format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n"), &brief);
+    let app = app.canonicalize().unwrap();
+    for (key, value) in [
+        ("OTTOSPACE_FEATURES", "changes,task_summaries"),
+        ("OTTOSPACE_TASK_SUMMARY", brief.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ] {
+        env.push((key.into(), value.into()));
+    }
+    let otto = launch_env("changes-prs", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": format!("fix login /{}", app.display())}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the brief", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["drawer"]["native"]["chats"]["1"]["summary"]["state"] == "ready").then_some(())
+    });
+    otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
+    // The branch group's n rows read, the chips drawn, the one at `shown` lit.
+    let read = |o: &Otto, n: usize, shown: usize| {
+        let s = o.drawn();
+        let bar = s["changes_bar"].clone();
+        let rows = bar["rows"].as_array()?.iter().filter(|r| r["area"] == "branch").count();
+        let chips = bar["prs"].as_array()?;
+        let lit: Vec<bool> = chips.iter().map(|c| c["shown"] == true).collect();
+        let want: Vec<bool> = (0..2).map(|at| at == shown).collect();
+        let drawn = chips.iter().all(|c| !c["rect"].is_null());
+        (bar["branch"] == "read" && rows == n && lit == want && drawn).then_some(s)
+    };
+    let state = otto.wait_for("the checkout's own: f.rs", |o| read(o, 1, 0));
+    assert!(!state.to_string().contains("Secret") && !state.to_string().contains(&oid), "no title or commit");
+    otto.user_click(at(rect(&state["changes_bar"]["prs"][1]["rect"]), 0.5, 0.5));
+    let state = otto.wait_for("#6's, not checked out: o1.rs and o2.rs", |o| read(o, 2, 1));
+    assert_eq!(state["changes_bar"]["pr"], true);
+    otto.user_click(at(rect(&state["changes_bar"]["prs"][0]["rect"]), 0.5, 0.5));
+    otto.wait_for("back to its own", |o| read(o, 1, 0));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     // A made-up routine due every second, run by the agents crate's stand-in `claude`, whose
     // first turn asks: the run waits on the user, so later seconds pass over it.
