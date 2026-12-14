@@ -12078,12 +12078,15 @@ impl Model {
         let day = self.local_day;
         let today = |task: &Task| day > 0 && task.finished_at.is_some_and(|at| at >= day);
         // `later` on: what waits is one heading, Later, in place of Snoozed.
-        let snoozed = if self.features.on(Feature::Later) { Heading::Later } else { Heading::Snoozed };
+        let later = self.features.on(Feature::Later);
+        let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if today(task) => Heading::DoneToday,
-                // Snoozed in its header: off Needs you until its agent's news.
+                // Snoozed in its header: off Needs you until its agent's news. With `later`, also
+                // while its turn runs (its row keeps the running dot).
                 Heading::NeedsYou if self.snoozed(task.id) => snoozed,
+                Heading::Running if later && self.snoozed(task.id) => Heading::Later,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
@@ -12099,7 +12102,7 @@ impl Model {
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         let when = |place: &TaskPlace| match place.task.snoozed_until {
-            _ if place.heading != Heading::Later => (0, 0),
+            _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -12252,7 +12255,10 @@ impl Model {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
                     row.fact = Some(tasks::back(task.snoozed_until, now));
-                } else if heading == Heading::Later && (task.snoozed_until.is_some() || self.snoozed(task.id)) {
+                } else if heading == Heading::Later
+                    && self.features.on(Feature::Later)
+                    && (task.snoozed_until.is_some() || self.snoozed(task.id))
+                {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(task.snoozed_until, now));
                 }
@@ -12361,8 +12367,9 @@ impl Model {
             title: task.title.clone(),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            // `later` on: snoozed, captured and on hold are all Later.
+            // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
             state: if self.features.on(Feature::Later)
+                && task.state.group().is_some_and(|g| g != tasks::Group::Done)
                 && (task.snoozed_until.is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
@@ -19048,6 +19055,7 @@ mod tests {
         m.update(Action::ListSnooze { until: 9 });
         let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Later), task(3)];
         assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
+        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until), Some(9));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.

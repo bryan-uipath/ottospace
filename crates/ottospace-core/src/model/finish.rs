@@ -887,6 +887,31 @@ mod tests {
         assert_eq!(card(&m, 2), Some("Snoozed"));
     }
 
+    /// `later` on: snoozed mid-turn, it waits under Later while it works; done, its card says Done.
+    /// Off: a header snooze kept over a hold changes nothing of Later's order or words.
+    #[test]
+    fn with_later_a_task_snoozed_while_it_works_waits_under_later() {
+        use crate::tasks::{Group, Heading};
+        let mut m = idle();
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskAwait { id: 1 });
+        let place =
+            |m: &Model| m.task_places().into_iter().map(|p| (p.heading, p.group, p.task.id)).collect::<Vec<_>>();
+        assert_eq!(place(&m), [(Heading::Later, Group::Running, 1)]);
+        let fact = |m: &Model| m.task_sections(0)[0].rows[0].fact.clone();
+        assert_eq!(fact(&m).as_deref(), Some("when it needs you"));
+        m.update(Action::TaskSetState { id: 1, state: State::Done });
+        assert_eq!(m.card(1, 0).map(|c| c.state), Some("Done"));
+        // Off: held with its snooze kept, it reads as held.
+        let mut m = idle();
+        let off = m.features.clone().with(crate::features::Feature::Later, false);
+        m.update(Action::SetFeatures { features: off });
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::RowHold { id: 1 });
+        assert!(m.snoozed(1), "the snooze is kept over the hold");
+        assert_ne!(fact(&m).as_deref(), Some("when it needs you"));
+    }
+
     #[test]
     fn a_snoozed_task_that_asks_comes_back() {
         let ask = Event::Permission {
