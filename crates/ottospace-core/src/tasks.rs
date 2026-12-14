@@ -217,6 +217,15 @@ pub(crate) fn back(until: Option<u64>, now: u64) -> String {
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
 
+/// A snoozed row's fact under Later (`later`): `back in 52m`, or `when it needs you` (snoozed in
+/// its header, back at its agent's news).
+pub(crate) fn when(until: Option<u64>, now: u64) -> String {
+    match until {
+        Some(_) => format!("back {}", back(until, now)),
+        None => "when it needs you".into(),
+    }
+}
+
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskSection {

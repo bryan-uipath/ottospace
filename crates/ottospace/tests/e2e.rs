@@ -21,6 +21,7 @@ const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
+const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -3254,6 +3255,33 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
     assert_eq!((&popped["task"]["title"], &popped["opened"]), (&json!("idea"), &json!(true)));
     assert_eq!(otto.raw(r#"{"cmd":"task_hold","id":9}"#)["ok"], false, "no such task");
     assert_eq!(otto.raw(r#"{"cmd":"task_add","title":"x","state":"sleeping"}"#)["ok"], false, "no such state");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {
+    let otto = Otto::launch_with("later-heading", &[LATER]);
+    let headings = |reply: &Value| -> Vec<(String, Vec<(u64, Value)>)> {
+        let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
+        let rows = |s: &Value| {
+            s["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_u64().unwrap(), r["fact"].clone())).collect()
+        };
+        sections.iter().map(|s| (s["heading"].as_str().unwrap().to_string(), rows(s))).collect()
+    };
+    otto.call(json!({"cmd": "task_add", "title": "ask", "state": "needs_you"}));
+    otto.call(json!({"cmd": "task_new", "line": "idea"}));
+    // The user's `s` on the selected row: snoozed an hour, under Later before the captured idea.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    if otto.call(json!({"cmd": "state"}))["mode"] != "list" {
+        otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    }
+    otto.user_key("s");
+    let reply = otto.call(json!({"cmd": "state"}));
+    let later = headings(&reply);
+    assert_eq!(later.len(), 1, "one heading, no Snoozed: {later:?}");
+    assert_eq!((later[0].0.as_str(), later[0].1[0].clone()), ("later", (1, json!("back in 1h"))));
+    assert_eq!(later[0].1[1].0, 2);
+    assert_eq!(reply["tasks_progress"]["cards"]["1"]["state"], "Later");
 }
 
 #[test]
