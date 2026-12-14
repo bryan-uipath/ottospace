@@ -3243,9 +3243,6 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
     // the first pane: Home holds none).
     otto.call(json!({"cmd": "select_tab", "index": 0}));
     assert_eq!(otto.claim(3)["state"]["tabs"][2]["space"], json!({"kind": "task", "id": 3}));
-    // Its Start leaves the user's keys in its chat (#1016): their Esc gives them back, so a
-    // client's step is not refused as under their typing.
-    otto.user_key("escape");
     otto.call(json!({"cmd": "select_tab", "index": 1}));
     let inbox = |o: &Otto| -> Vec<(String, String)> {
         let rows = o.call(json!({"cmd": "task_list"}))["inbox"].as_array().unwrap().clone();
