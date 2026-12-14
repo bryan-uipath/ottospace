@@ -90,7 +90,7 @@ const TOOLS: [Tool; 17] = [
     },
     Tool {
         name: "open_file",
-        about: "Shows the user a file beside them: HTML as a page, keyboard left theirs; else a viewer, which takes it.",
+        about: "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
         cmd: Some("open_file"),
         args: &[("path", "string", "absolute", true)],
     },

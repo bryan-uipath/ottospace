@@ -1974,6 +1974,26 @@ pub(in crate::model) mod tests {
         assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.preview));
     }
 
+    /// A start that fails with nothing written gives the keyboard back: Not running has no composer.
+    #[test]
+    fn a_failed_start_with_nothing_written_gives_the_keyboard_back() {
+        let mut m = Model::default();
+        add(&mut m, "fix login");
+        let (one, id) = (first(&m), m.tasks.list[0].id);
+        m.update(Action::TaskTalk { id });
+        m.update(Action::TalkStart);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.keys));
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert!(m.talk.as_ref().is_some_and(|talk| !talk.keys));
+        assert_eq!(m.refusal(&Action::SelectTab { index: 0 }, Origin::Socket), None);
+        // With words written, the composer stays, and the keyboard in it.
+        m.update(Action::TalkKeys { on: true });
+        typed(&mut m, "use the staging db");
+        m.update(Action::TalkStart);
+        m.update(Action::AgentExited { task: one }.sent_by(Origin::System));
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.keys));
+    }
+
     /// An empty ↵ in a task not started starts it; its preview is kept, cleared, until it runs.
     #[test]
     fn an_empty_enter_starts_a_task_not_started() {

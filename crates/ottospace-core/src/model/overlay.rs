@@ -511,7 +511,14 @@ mod tests {
     fn a_viewers_count_goes_with_the_keyboard_to_the_sidebar() {
         let mut m = workspace();
         let at = None;
-        m.update(Action::OpenFile { path: "/w/main.rs".into(), axis: Axis::Right, beside: None, reuse: false, at });
+        m.update(Action::OpenFile {
+            path: "/w/main.rs".into(),
+            axis: Axis::Right,
+            beside: None,
+            reuse: false,
+            at,
+            owner: None,
+        });
         m.update(Action::ViewerKey { key: "g".into() });
         assert_eq!(m.viewer_pending().as_deref(), Some("g"));
         let pane = m.keyboard_viewer();

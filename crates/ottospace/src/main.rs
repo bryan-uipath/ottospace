@@ -2781,6 +2781,18 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::TrashRoutine { file } => {
+                    let done = match std::env::var_os("OTTOSPACE_E2E") {
+                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
+                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
+                    };
+                    match done {
+                        Ok(()) => self.routines.read_now(),
+                        // No path in the toast: its words reach socket replies.
+                        Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
+                    }
+                }
                 Effect::Clone { id, provider, remote, staging, dest, make_dir } => {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
@@ -2857,6 +2869,7 @@ impl Workspace {
                             beside: None,
                             reuse: true,
                             at: None,
+                            owner: None,
                         }),
                         // A build that draws pages: in a pane of ours, as the user asked.
                         (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
@@ -3929,25 +3942,33 @@ impl Workspace {
                     failure = Some("open_file: lines count from 1".into());
                     None
                 }
-                Request::OpenFile { path, beside, line, last } => match viewer::open_refusal(&path) {
-                    Some(why) => {
-                        failure = Some(why);
-                        None
-                    }
-                    // HTML drawn as a page of ours, in a build that draws pages and a file it reads
-                    // (plain, no symlink, at most `MAX_PAGE`); else its source.
-                    None if line.is_none()
-                        && ottospace_core::viewer::lang_of(&path) == Some(ottospace_core::viewer::Lang::Html)
-                        && self.web.running()
-                        && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                Request::OpenFile { path, beside, line, last } => {
+                    // A task's agent's opens in its workspace (`owner_place`), beside its own panes alone.
+                    match viewer::open_refusal(&path)
+                        .map_or_else(|| self.model.file_owner(self.caller(pass.as_ref()), beside), Err)
                     {
-                        Some(Action::OpenPage { path, beside })
+                        Err(why) => {
+                            failure = Some(why);
+                            None
+                        }
+                        // HTML drawn as a page of ours, in a build that draws pages and a file it reads
+                        // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                        Ok(owner)
+                            if line.is_none()
+                                && ottospace_core::viewer::lang_of(&path)
+                                    == Some(ottospace_core::viewer::Lang::Html)
+                                && self.web.running()
+                                && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
+                        {
+                            Some(Action::OpenPage { path, beside, owner })
+                        }
+                        Ok(owner) => {
+                            let at =
+                                line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
+                            Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner })
+                        }
                     }
-                    None => {
-                        let at = line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
-                        Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at })
-                    }
-                },
+                }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
                     // All of it the user's, what it says too.
@@ -6935,6 +6956,11 @@ impl Workspace {
                 let Some(path) = self.model.selected_repo() else { return };
                 Action::RepoFold { path, fold: Some(side < 0) }
             }
+            // In Agents, the same for the selected row's agent.
+            Some(ListKey::Side(side)) if self.model.sidebar == Some(Section::Agents) => {
+                let Some(name) = self.model.selected_agent() else { return };
+                Action::AgentFold { name, fold: Some(side < 0) }
+            }
             Some(ListKey::Today) if self.model.sidebar == Some(Section::Calendar) => {
                 Action::CalendarDay { step: DayStep::Today }
             }
@@ -8017,9 +8043,11 @@ impl Workspace {
             // A window with no title says whose it is.
             Kind::App { title, name, .. } if title.is_empty() => name.clone(),
             Kind::App { title, .. } => title.clone(),
-            // A diff view says so: `main.rs · diff`.
+            // A diff view says so: `main.rs · diff`, or `main.rs · no change` showing the file.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
-                format!("{} · diff", viewer::name_and_dir(path).0)
+                let same =
+                    self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
+                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
@@ -8439,6 +8467,14 @@ impl Workspace {
                             .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
                     )
                     .children(self.task_pending(id, row, cx))
+                    // Its agent opened a file or page in its workspace while another was on show.
+                    .children(row.opened.then(|| {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::PRIMARY))
+                            .h(px(18.))
+                            .child("Opened a file in its workspace")
+                    }))
                     // What its agent's last reply needs, summarized: the agent's words, drawn only.
                     .children(
                         self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
@@ -11341,8 +11377,11 @@ impl Render for Workspace {
                 _ => None,
             })
             .collect();
-        let local =
-            pages.iter().map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id)));
+        let local = pages.iter().map(|(id, page)| {
+            // An agent's `open_file` page loads images beside it; a routine's report its file alone.
+            let images = matches!(page, ottospace_core::model::web::Page::File { .. });
+            (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), images)
+        });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         // The conversation's page, made warm with the flag, painting only while on show; told what a

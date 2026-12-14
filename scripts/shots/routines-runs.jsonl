@@ -11,7 +11,9 @@
 {"hover":"routine-arm:0","at":[5,0.5]}
 {"settle":100}
 {"shot":"runs"}
-{"click":"routine-file:0"}
+{"click":"routine-menu:0"}
+{"settle":200}
+{"click":"row-menu:0"}
 {"settle":500}
 {"cmd":"section","section":"routines"}
 {"settle":600}

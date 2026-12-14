@@ -13,6 +13,6 @@
 {"click":"pane:1"}
 {"settle":600}
 {"shot":"notes"}
-{"click":"viewer-tab:1:file"}
+{"cmd":"key","keys":"tab"}
 {"settle":600}
 {"shot":"file"}
