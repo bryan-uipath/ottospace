@@ -11350,8 +11350,11 @@ impl Render for Workspace {
                 _ => None,
             })
             .collect();
-        let local =
-            pages.iter().map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id)));
+        let local = pages.iter().map(|(id, page)| {
+            // An agent's `open_file` page loads images beside it; a routine's report its file alone.
+            let images = matches!(page, ottospace_core::model::web::Page::File { .. });
+            (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), images)
+        });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         // The conversation's page, made warm with the flag, painting only while on show; told what a

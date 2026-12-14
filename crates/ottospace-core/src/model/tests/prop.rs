@@ -3500,7 +3500,7 @@ fn check(m: &Model) -> Result<(), String> {
     check_filed(m)?;
     check_zoom(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
-    ensure!(!m.opened_behind(m.space()), "the workspace on show is marked opened");
+    ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
     if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
         let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);

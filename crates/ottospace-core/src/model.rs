@@ -5489,9 +5489,10 @@ pub struct Model {
     /// first. Paths: never in the state.
     #[serde(skip)]
     pub(crate) recent_files: Vec<String>,
-    /// Spaces a task's agent opened a file or page in while off screen: their rows marked (`owner_place`).
+    /// Each task whose agent opened a file or page in its workspace while off screen, and that
+    /// workspace: its row marked until on show (`owner_place`).
     #[serde(skip)]
-    pub(crate) opened_behind: Vec<Owner>,
+    pub(crate) opened_behind: Vec<(Owner, TaskId)>,
     /// The accessibility inspector, while it is open.
     pub inspector: Option<Inspector>,
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
@@ -12538,7 +12539,7 @@ impl Model {
             pending,
             more,
             needs,
-            opened: self.opened_behind(&self.task_space(task.id)),
+            opened: self.opened_behind(task.id),
             fold: None,
         }
     }
@@ -13439,13 +13440,7 @@ impl Model {
     /// A new tab on show, at the end of space `of`'s tabs: the space comes onto the row if it
     /// was not there, or was hidden.
     pub(crate) fn push_tab_of(&mut self, of: Owner) {
-        self.next_tab += 1;
-        let title = self.free_title();
-        self.add_space(&of);
-        let at = self.space_end(&of);
-        let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
-        self.tabs.insert(at, tab);
-        self.active = at;
+        self.active = self.push_tab_behind(of);
     }
 
     /// Where a tab joining space `of` goes: after its last tab, else before the tabs of the
@@ -17328,6 +17323,66 @@ mod tests {
         let panes = m.panes.len();
         m.update(file("/w/b.md", Some(99)).sent_by(Origin::Socket));
         assert_eq!((m.space(), m.panes.len()), (&here, panes), "no live task 99: nothing opens");
+    }
+
+    /// Off screen: a page shown elsewhere is not the owner's (it opens in its workspace); a file at
+    /// lines moves the viewer of it there; a task sharing the workspace is not marked.
+    #[test]
+    fn a_tasks_open_behind_keeps_to_its_workspace_and_its_own_row() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "write the brief", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        // A second task filed from its workspace joins it.
+        m.update(Action::OpenCompose { text: "plan the week".into() });
+        m.update(Action::ComposeEnter);
+        let joined = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
+        assert_eq!(m.task_space(joined), task_space(task));
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner };
+        m.update(page(None).sent_by(Origin::Socket));
+        let here = m.space().clone();
+        m.update(page(Some(task)).sent_by(Origin::Socket));
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
+        assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
+        let at = |first| Some(crate::viewer::Lines { first, last: first });
+        let lines = |at| Action::OpenFile {
+            path: "/w/a.md".into(),
+            axis: Right,
+            beside: None,
+            reuse: false,
+            at,
+            owner: Some(task),
+        };
+        m.update(lines(at(5)).sent_by(Origin::Socket));
+        let viewers = m.viewers.len();
+        m.update(lines(at(40)).sent_by(Origin::Socket));
+        assert_eq!(m.viewers.len(), viewers, "the viewer of it moves, no second one");
+    }
+
+    /// Its workspace on show, its conversation kept behind a pane tab: the page opens beside the pane drawn.
+    #[test]
+    fn a_tasks_page_opens_while_its_conversation_is_behind_a_pane_tab() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "plan the week", State::Captured);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::PaneTabNew);
+        m.update(Action::ComposeEscape);
+        assert!(m.compose.is_none() && m.talk_pane(&Subject::Task(task)).is_some_and(|id| m.stacked_behind(id)));
+        let pages = |m: &Model| {
+            m.shown_panes()
+                .into_iter()
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .count()
+        };
+        m.update(
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+        );
+        assert_eq!(pages(&m), 1);
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's

@@ -175,7 +175,9 @@ impl Model {
         self.recent_files.insert(0, path.clone());
         self.recent_files.truncate(crate::goto::MOST_RECENT);
         let at = at.and_then(|at| Lines::new(at.first, at.last));
-        if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, from?)?, at))) {
+        // A viewer of the file in that tab moves to the lines: found from its focused pane if none is named.
+        let anchor = from.or(self.tabs[tab].focused);
+        if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, anchor?)?, at))) {
             return self.mark_lines(id, &path, at, effects);
         }
         let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, effects);

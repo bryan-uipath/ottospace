@@ -196,8 +196,9 @@ pub(crate) use cef_pages::Pages;
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
 
 /// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
-/// address it loads; None: its file is not there), on show, focused.
-pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
+/// address it loads; None: its file is not there), on show, focused, and whether it loads images
+/// beside it (`beside_image`: an agent's `open_file`, not a routine's report).
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool, bool);
 
 /// The most a page of ours reads of its file.
 pub(crate) const MAX_PAGE: u64 = 16 << 20;
@@ -601,8 +602,9 @@ mod cef_pages {
                 response_length: Option<&mut i64>,
                 redirect_url: Option<&mut CefString>,
             ) {
+                // Written through: assigning the wrapper would leave Chromium's string empty.
                 if let (Some(to), Some(redirect)) = (&self.to, redirect_url) {
-                    *redirect = to.as_str().into();
+                    redirect.try_set(to);
                 }
                 if let Some(response) = response {
                     response.set_status(200);
@@ -1264,7 +1266,7 @@ mod cef_pages {
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
 
     wrap_resource_request_handler! {
-        struct Shut { allowed: String, report: bool }
+        struct Shut { allowed: String, report: bool, images: bool }
 
         impl ResourceRequestHandler {
             // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
@@ -1280,7 +1282,7 @@ mod cef_pages {
                 let Some(request) = request else { return ReturnValue::CANCEL };
                 let url = CefString::from(&request.url()).to_string();
                 let allows = if self.report {
-                    let image = request.resource_type() == ResourceType::IMAGE;
+                    let image = self.images && request.resource_type() == ResourceType::IMAGE;
                     super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
                         || image && super::beside_image(&self.allowed, &url).is_some()
                 } else {
@@ -1292,7 +1294,7 @@ mod cef_pages {
     }
 
     wrap_request_handler! {
-        struct Local { allowed: String, report: bool, painter: Painter }
+        struct Local { allowed: String, report: bool, images: bool, painter: Painter }
 
         impl RequestHandler {
             // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
@@ -1344,7 +1346,7 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
-                Some(Shut::new(self.allowed.clone(), self.report))
+                Some(Shut::new(self.allowed.clone(), self.report, self.images))
             }
         }
     }
@@ -1499,11 +1501,11 @@ mod cef_pages {
                     pages.insert(*pane, page);
                 }
             }
-            for (pane, url, shown, _) in &local {
+            for (pane, url, shown, _, images) in &local {
                 if !pages.contains_key(pane)
                     && *shown
                     && let Some(path) = url
-                    && let Some(page) = open_local(path)
+                    && let Some(page) = open_local(path, *images)
                 {
                     pages.insert(*pane, page);
                 }
@@ -1576,7 +1578,7 @@ mod cef_pages {
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
             let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
-            let states = states.chain(local.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, *shown, *focused)));
             for (pane, shown, focused) in
                 states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
             {
@@ -2470,18 +2472,18 @@ mod cef_pages {
     /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
     /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
     /// (not through a symlink), and served from memory (`Served`).
-    fn open_local(path: &std::path::Path) -> Option<Page> {
+    fn open_local(path: &std::path::Path, images: bool) -> Option<Page> {
         let context = local_context()?;
         let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
-        open_in(&url, Some(context), None, Opened::Local(url.clone()))
+        open_in(&url, Some(context), None, Opened::Local(url.clone(), images))
     }
 
     /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
     fn open_ours(url: &str, chat: bool) -> Option<Page> {
         let context = local_context()?;
-        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
+        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string(), false) };
         open_in(url, Some(context), None, opened)
     }
 
@@ -2508,8 +2510,8 @@ mod cef_pages {
     enum Opened {
         /// A web page; `true`: a DevTools pane's, whose links open nothing.
         Web(bool),
-        /// A page of ours, loading its URL alone.
-        Local(String),
+        /// A page of ours, loading its URL alone; `true`: and images beside it (`beside_image`).
+        Local(String, bool),
         /// The conversation's page: a page of ours that speaks to the app.
         Chat(String),
     }
@@ -2531,8 +2533,8 @@ mod cef_pages {
         }
         let (tools, local, chat) = match opened {
             Opened::Web(tools) => (tools, None, false),
-            Opened::Local(url) => (false, Some(url), false),
-            Opened::Chat(url) => (false, Some(url), true),
+            Opened::Local(url, images) => (false, Some((url, images)), false),
+            Opened::Chat(url) => (false, Some((url, false)), true),
         };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
@@ -2573,7 +2575,7 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
-            local.clone().map(|url| Local::new(url, !chat, painter)),
+            local.clone().map(|(url, images)| Local::new(url, !chat, images, painter)),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.
@@ -2604,7 +2606,7 @@ mod cef_pages {
             asked: Vec::new(),
             inspects: None,
             relay: None,
-            local,
+            local: local.map(|(url, _)| url),
         })
     }
 
@@ -2687,8 +2689,8 @@ mod tests {
 
     #[test]
     fn an_image_through_a_symlinked_folder_out_of_the_pages_is_not_beside_it() {
-        let root = std::env::temp_dir().join(format!("ottospace-beside-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch::Scratch::dir(&format!("ottospace-beside-{}", std::process::id()));
+        let root: &std::path::Path = root.as_ref();
         let (page, out) = (root.join("page"), root.join("out"));
         std::fs::create_dir_all(page.join("img")).unwrap();
         std::fs::create_dir_all(&out).unwrap();
@@ -2700,7 +2702,6 @@ mod tests {
         let found = |name: &str| beside_image(&own, &local_url(&page.join(name))).map(|(path, _)| path);
         let real = found("img/a.png").is_some_and(|path| really_beside(&own, &path));
         let linked = found("link/b.png").is_some_and(|path| really_beside(&own, &path));
-        let _ = std::fs::remove_dir_all(&root);
         assert_eq!((real, linked), (true, false));
     }
 

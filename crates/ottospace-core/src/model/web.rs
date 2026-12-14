@@ -387,26 +387,40 @@ impl Model {
             return;
         }
         let page = Page::File { path };
-        if let Some(id) = self.page_pane(&page) {
-            return effects.push(Effect::PageReload { pane: Some(id) });
-        }
+        // An owner's: where its workspace takes it, and a pane there showing it already reads it again.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
+            Some(None) => return,
             Some(Some(super::spaces::Place::Behind(tab, from))) => {
-                let axis = crate::layout::Axis::Right;
-                self.open_in_background(tab, Kind::Page { page }, axis, from, effects);
+                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_page(*id, &page));
+                if let Some(id) = showing {
+                    return effects.push(Effect::PageReload { pane: Some(id) });
+                }
+                self.open_in_background(tab, Kind::Page { page }, crate::layout::Axis::Right, from, effects);
                 return;
             }
-            Some(Some(super::spaces::Place::Shown(from))) => from,
-            Some(None) => return,
-            None => beside,
+            Some(Some(super::spaces::Place::Shown(from))) => {
+                let held = self.with_stacked(self.leaves_of(self.active));
+                let showing = held.into_iter().find(|id| self.shows_page(*id, &page));
+                if let Some(id) = showing {
+                    return effects.push(Effect::PageReload { pane: Some(id) });
+                }
+                from
+            }
+            None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
+            None => match self.page_pane(&page) {
+                Some(id) => return effects.push(Effect::PageReload { pane: Some(id) }),
+                None => beside,
+            },
         };
-        if beside.is_some_and(|id| !self.shown_panes().contains(&id)) {
-            return;
-        }
         let keyboard = self.focused;
         let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
         self.focused = keyboard.or(Some(id));
         effects.push(Effect::Opened(id));
+    }
+
+    /// Pane `id` shows `page`, and is not in a closing workspace.
+    fn shows_page(&self, id: PaneId, page: &Page) -> bool {
+        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Page { page: of } if of == page)) && !self.in_closing(id)
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.

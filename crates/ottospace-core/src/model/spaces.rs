@@ -399,33 +399,37 @@ impl Model {
     /// one (the task is gone, its workbook closing): nothing opens.
     pub(crate) fn owner_place(&mut self, owner: TaskId, beside: Option<PaneId>) -> Option<Place> {
         let of = self.task_space(owner);
-        let closing = matches!(of, Owner::Workbook { id } if self.workbooks.closing(id));
-        if !self.owner_valid(&of) || closing {
+        if !self.owner_valid(&of) || self.closing(&of) {
             return None;
         }
-        let tabs = self.space_tabs(&of);
-        let held = |m: &Self, at: usize| m.with_stacked(m.leaves_of(at));
-        let beside = beside.filter(|id| tabs.iter().any(|at| held(self, *at).contains(id)));
+        // Panes drawn in each of its tabs: one kept behind a pane tab is no place to split from.
+        let tabs: Vec<(usize, Vec<PaneId>)> =
+            self.space_tabs(&of).into_iter().map(|at| (at, self.leaves_of(at))).collect();
+        let holding = |id: PaneId| tabs.iter().find(|(_, leaves)| leaves.contains(&id)).map(|(at, _)| *at);
         let conversation = Kind::Conversation { subject: Subject::Task(owner) };
-        let talk = |m: &Self, at: usize| {
-            held(m, at).into_iter().find(|id| m.pane(*id).map(|p| &p.kind) == Some(&conversation))
+        let talk = |at: usize| {
+            let leaves = tabs.iter().find(|(tab, _)| *tab == at).map(|(_, leaves)| leaves.clone()).unwrap_or_default();
+            leaves.into_iter().find(|id| self.pane(*id).map(|p| &p.kind) == Some(&conversation))
         };
         if *self.space() == of {
-            let shown = beside.filter(|id| held(self, self.active).contains(id));
-            return Some(Place::Shown(shown.or_else(|| talk(self, self.active))));
+            let shown = beside.filter(|id| holding(*id) == Some(self.active));
+            return Some(Place::Shown(shown.or_else(|| talk(self.active))));
         }
-        let at = match beside.and_then(|id| tabs.iter().copied().find(|at| held(self, *at).contains(&id))) {
-            Some(at) => at,
-            None => self.space_tab(&of).unwrap_or_else(|| self.push_tab_behind(of.clone())),
+        let (at, from) = match beside.and_then(|id| Some((holding(id)?, id))) {
+            Some((at, id)) => (at, Some(id)),
+            None => match self.space_tab(&of) {
+                Some(at) => (at, talk(at)),
+                None => (self.push_tab_behind(of.clone()), None),
+            },
         };
-        if !self.opened_behind.contains(&of) {
-            self.opened_behind.push(of);
+        if !self.opened_behind.contains(&(of.clone(), owner)) {
+            self.opened_behind.push((of, owner));
         }
-        Some(Place::Behind(at, beside.or_else(|| talk(self, at))))
+        Some(Place::Behind(at, from))
     }
 
     /// A new empty tab at the end of space `of`'s tabs, behind: the tab on show stays. Its place in `tabs`.
-    fn push_tab_behind(&mut self, of: Owner) -> usize {
+    pub(crate) fn push_tab_behind(&mut self, of: Owner) -> usize {
         self.next_tab += 1;
         let title = self.free_title();
         self.add_space(&of);
@@ -438,17 +442,17 @@ impl Model {
         at
     }
 
-    /// A space something opened in behind marks its tasks' rows until it is on show, or gone.
+    /// A task's mark for what its agent opened behind stays until its workspace is on show, or gone.
     pub(crate) fn settle_opened_behind(&mut self) {
         let opened = std::mem::take(&mut self.opened_behind);
         let space = self.space().clone();
-        self.opened_behind =
-            opened.into_iter().filter(|of| *of != space && self.tabs.iter().any(|t| t.space == *of)).collect();
+        let stays = |(of, _): &(Owner, TaskId)| *of != space && self.tabs.iter().any(|t| t.space == *of);
+        self.opened_behind = opened.into_iter().filter(stays).collect();
     }
 
-    /// Whether something opened in space `of` behind, unseen since (`owner_place`).
-    pub fn opened_behind(&self, of: &Owner) -> bool {
-        self.opened_behind.contains(of)
+    /// Whether task `task`'s agent opened something in its workspace behind, unseen since (`owner_place`).
+    pub fn opened_behind(&self, task: TaskId) -> bool {
+        self.opened_behind.iter().any(|(_, id)| *id == task)
     }
 
     /// The place in `tabs` of the tab a space shows when selected: its last, else its first.
