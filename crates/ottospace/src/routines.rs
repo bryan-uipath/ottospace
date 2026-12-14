@@ -103,7 +103,9 @@ impl Workspace {
         let opened = open && !self.routines.open;
         self.routines.open = open;
         let now = now_ms();
-        let armed = self.on(Feature::Routines) && !self.model.routines.arms.is_empty();
+        // An armed routine, or a routine's viewer open (its notes' header and dot), reads on a cadence.
+        let viewing = self.model.viewers.values().any(|view| view.routine.is_some());
+        let armed = self.on(Feature::Routines) && (!self.model.routines.arms.is_empty() || viewing);
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();

@@ -9838,9 +9838,12 @@ impl Model {
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
             Action::SetRoutineNotes { notes } => {
                 self.routines.notes = notes;
-                // Notes rewritten while their tab shows are seen.
-                let shown: Vec<String> = (self.viewers.values())
-                    .filter_map(|view| view.routine.as_ref().filter(|tabs| tabs.memory).map(|tabs| tabs.name.clone()))
+                // Notes rewritten while their tab shows, in the tab on show, are seen.
+                let on_show = self.tabs.get(self.active).map(|tab| tab.id);
+                let shown: Vec<String> = (self.viewers.iter())
+                    .filter(|(id, _)| self.tab_of(**id) == on_show)
+                    .filter_map(|(_, view)| view.routine.as_ref().filter(|tabs| tabs.memory))
+                    .map(|tabs| tabs.name.clone())
                     .collect();
                 for name in shown {
                     self.notes_seen(&name, effects);
