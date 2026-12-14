@@ -15642,7 +15642,15 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     // The Write's file, outside the checkout, is a link: the user's click opens it beside, read,
     // its row left shut; its sneak label opens it too.
     std::fs::write(outside(&repo), "made-up notes\n").unwrap();
-    let files = drawn(&otto, "chat-file:1:");
+    // A short window (CI's 674) leaves its row above the view: back up until it shows whole.
+    let mut files = drawn(&otto, "chat-file:1:");
+    for _ in 0..40 {
+        if files.last().is_some_and(|(_, frame)| frame[1] > body[1]) {
+            break;
+        }
+        otto.wheel(at(body, 0.5, 0.5), 5., false);
+        files = drawn(&otto, "chat-file:1:");
+    }
     let (link, frame) = files.last().cloned().expect("the Write's path drawn as a link");
     let row = link.replacen("chat-file", "chat-row", 1);
     let expanded = |o: &Otto| {
