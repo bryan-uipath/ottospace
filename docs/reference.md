@@ -1781,7 +1781,7 @@ viewer pane has its path, as any viewer's (design:
 With `routines` on, the left rail has a Routines cell under Tasks. Its list is the routine files
 in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
 `~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
-repository's own `.ottospace/routines`, under a heading each: Global first, then each repository.
+repository's own `.ottospace/routines`, under a heading each that folds as a repository's name does (a click or ↵): Global first, then each repository. Each row's arm glyph leads it, in one column.
 A repository's routine is titled `<repo>/<name>` and runs in the repository; a file in the
 repository's own folder never runs without asking (`bypassPermissions` there is refused). ottobot's skill
 format, unchanged, a Markdown file

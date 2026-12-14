@@ -159,6 +159,8 @@ pub struct Routines {
     pub paused: bool,
     /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
     pub resumed: u64,
+    /// The groups the user folded, by repository (None: global), as Repos' names fold. Not kept.
+    pub folded: Vec<Option<String>>,
 }
 
 /// A row of the section, in its order.
@@ -481,6 +483,38 @@ impl Routines {
             }
         });
         entries
+    }
+
+    /// `ordered`, by group: each repository (None: global) with its entries, folded or not.
+    pub fn grouped(&self) -> Vec<(Option<&str>, Vec<Entry<'_>>)> {
+        let mut groups: Vec<(Option<&str>, Vec<Entry>)> = Vec::new();
+        for entry in self.ordered() {
+            // As `Entry::repo`, but borrowed from the list, not the entry.
+            let of = match entry {
+                Entry::Broken(b) => b.repo.as_deref(),
+                Entry::Routine(r) => r.repo.as_deref(),
+            };
+            match groups.last_mut() {
+                Some((repo, entries)) if *repo == of => entries.push(entry),
+                _ => groups.push((of, vec![entry])),
+            }
+        }
+        groups
+    }
+
+    /// Whether the group of `repo` (None: global) is folded.
+    pub fn is_folded(&self, repo: Option<&str>) -> bool {
+        self.folded.iter().any(|f| f.as_deref() == repo)
+    }
+
+    /// Folds the group of `repo`, or unfolds it.
+    pub fn fold(&mut self, repo: Option<String>) {
+        match self.folded.iter().position(|f| *f == repo) {
+            Some(at) => {
+                self.folded.remove(at);
+            }
+            None => self.folded.push(repo),
+        }
     }
 
     /// Where `routine`'s run works: its repository, else the routines folder.
@@ -827,8 +861,12 @@ mod tests {
         m.update(set(vec![cron("late", Some(9)), cron("soon", Some(1))], broken));
         m.update(open.clone());
         assert_eq!(m.sidebar, Some(Section::Routines));
-        let rows =
-            [ListRow::RoutineFile("x.md".into()), ListRow::Routine("soon".into()), ListRow::Routine("late".into())];
+        let rows = [
+            ListRow::RoutineGroup(None),
+            ListRow::RoutineFile("x.md".into()),
+            ListRow::Routine("soon".into()),
+            ListRow::Routine("late".into()),
+        ];
         assert_eq!(m.list_rows(), rows);
         // ↵ on a routine with no run shows nothing.
         m.update(Action::ListMove { delta: 1 });
@@ -1382,6 +1420,31 @@ mod tests {
         m.update(Action::SetRepos { repos: vec![repo("zed")] }.sent_by(Origin::System));
         assert_eq!(names(&m.routines), ["ci", "/code/zed/ci"]);
         assert_eq!(repo_folder("/Users/me/code/my.app"), "-Users-me-code-my-app");
+    }
+
+    #[test]
+    fn a_routines_group_folds_under_its_heading_as_a_repositorys_name() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Model, Origin, Section};
+        let mut m = Model::default();
+        let app = Routine { repo: Some("/code/app".into()), ..cron("ci", Some(5)) };
+        let set =
+            Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(9)), app], broken: vec![] };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Routines });
+        let (global, app) = (ListRow::RoutineGroup(None), ListRow::RoutineGroup(Some("/code/app".into())));
+        let (ci, app_ci) = (ListRow::Routine("ci".into()), ListRow::Routine("/code/app/ci".into()));
+        assert_eq!(m.list_rows(), [global.clone(), ci.clone(), app.clone(), app_ci.clone()]);
+        // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
+        assert_eq!(m.list, Some(1));
+        m.update(Action::RoutineGroupFold { repo: None });
+        assert_eq!((m.list_rows(), m.list), (vec![global.clone(), app.clone(), app_ci.clone()], Some(0)));
+        // ↵ on a heading unfolds it, and folds it again; a click folds another.
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        assert_eq!(m.list_rows(), [global.clone(), ci, app.clone(), app_ci]);
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
+        assert_eq!(m.list_rows(), [global, app]);
     }
 
     #[test]
