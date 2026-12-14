@@ -1,7 +1,7 @@
 # Dispatcher jobs (`agents` flag): a made-up say that ran a tool, kept as a done task. Tasks lists it in
 # its own Dispatcher group, folded after Done; Agents lists it under the dispatcher.
 {"env":{"OTTOSPACE_FEATURES":"agents"}}
-{"write":"home/tasks/7.json","text":"{\"id\":7,\"title\":\"what landed on main today\",\"state\":\"done\",\"dispatched\":true}\n"}
+{"write":"home/tasks/7.json","text":"{\"id\":7,\"title\":\"what landed on main today\",\"state\":\"done\",\"dispatched\":true}\n","first":true}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Fix the retry loop"}
 {"cmd":"section","section":"tasks"}
