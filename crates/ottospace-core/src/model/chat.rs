@@ -2993,7 +2993,7 @@ pub(in crate::model) mod tests {
         let found = crate::compose::PathFound { typed: "~/notes".into(), resolved: "/Users/me/notes".into() };
         let known = crate::compose::Known { paths: vec![found], ..Default::default() };
         let line = "plan my week ~/notes folder".to_string();
-        m.update(Action::TaskFromLine { line, known, open: false, body: None });
+        m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None });
         let task = m.tasks.list[0].id;
         assert_eq!(m.tasks.list[0].title, "plan my week ~/notes folder");
         let effects = started(&mut m, Action::TaskTalk { id: task });

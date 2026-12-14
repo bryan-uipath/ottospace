@@ -829,6 +829,7 @@ function task(value: unknown, at: string): Task {
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),
+    ...(o.filed_by === undefined ? {} : { filed_by: num(o.filed_by, `${at}.filed_by`) }),
     ...(o.line === undefined ? {} : { line: str(o.line, `${at}.line`) }),
     ...(o.body === undefined ? {} : { body: str(o.body, `${at}.body`) }),
     ...(o.queued === undefined ? {} : { queued: num(o.queued, `${at}.queued`) }),

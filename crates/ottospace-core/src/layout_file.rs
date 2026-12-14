@@ -1203,7 +1203,13 @@ mod tests {
     #[test]
     fn a_space_made_for_its_task_is_kept_so_and_an_older_files_is_one_of_no_workspace() {
         let mut m = Model::default();
-        m.update(Action::TaskFromLine { line: "fix it".into(), known: Default::default(), open: false, body: None });
+        m.update(Action::TaskFromLine {
+            line: "fix it".into(),
+            known: Default::default(),
+            open: false,
+            body: None,
+            by: None,
+        });
         let of = Owner::Task { id: 1 };
         m.update(Action::SpaceOpen { space: of.clone() });
         let mut file = m.layout_file(&[], &[], 0);

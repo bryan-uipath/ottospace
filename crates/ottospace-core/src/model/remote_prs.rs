@@ -190,6 +190,7 @@ mod tests {
             known: Default::default(),
             open: false,
             body: None,
+            by: None,
         });
         let zoom = Pr {
             title: Some("Fix \u{1b}[31mzoom\nnow".into()),
@@ -290,7 +291,13 @@ mod tests {
     fn a_checkouts_task_is_the_one_its_repos_row_shows() {
         let mut m = listed();
         for line in ["zoom >app-zoom", "zoom again >app-zoom"] {
-            m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: false, body: None });
+            m.update(Action::TaskFromLine {
+                line: line.into(),
+                known: Default::default(),
+                open: false,
+                body: None,
+                by: None,
+            });
         }
         let branches = vec![branch("/code/app-zoom", "fix/zoom", None)];
         let set = Action::SetPrs { repo: "/code/app".into(), prs: vec![pr(7, "fix/zoom", "o")], branches };

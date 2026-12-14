@@ -434,6 +434,10 @@ pub struct Task {
     /// Skills to load for it, from `$name` words.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The task whose agent filed it (`task_new` with its pass): its words are that agent's, not
+    /// the user's, and its own agent is told so (`agents::filed_by`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed_by: Option<TaskId>,
     /// The line it was filed from, as typed: the first message shows it, its tags as pills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
@@ -926,6 +930,7 @@ impl Tasks {
             paths,
             resolved,
             skills,
+            filed_by: None,
             line: None,
             body: None,
             queued: Vec::new(),
@@ -1003,6 +1008,13 @@ impl Tasks {
     pub fn set_body(&mut self, id: TaskId, body: Option<String>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.body = body;
+        }
+    }
+
+    /// The task whose agent filed it.
+    pub fn filed_by(&mut self, id: TaskId, by: Option<TaskId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.filed_by = by;
         }
     }
 
@@ -1493,6 +1505,7 @@ mod tests {
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),
+            filed_by: None,
             line: None,
             body: None,
             queued: Vec::new(),

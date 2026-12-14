@@ -591,6 +591,8 @@ export interface Task {
   resolved: string[];
   /** Skills to load for it: its first message asks for them. */
   skills: string[];
+  /** The task whose agent filed it (`task_new` with its pass): its words are that agent's, and its agent is told so. Absent: none. */
+  filed_by?: number;
   /** The line it was filed from, as typed (its tags in place); left out for one filed otherwise. */
   line?: string;
   /** The lines after its title's in the new-task box, as typed: its agent is asked them after the title. Absent: none. */

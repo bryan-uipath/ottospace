@@ -3304,6 +3304,9 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
         (&json!("it retries on 429 #x"), &json!("follow up #api p2\nit retries on 429 #x"))
     );
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["active"], active, "no space opened");
+    assert!(task["filed_by"].is_null(), "no pass: no agent's");
+    let dead = json!({"cmd": "task_new", "line": "x", "pass": "0123456789abcdef0123456789abcdef"});
+    assert_eq!(otto.raw(&dead.to_string())["ok"], false, "a pass no running agent holds");
     let long = json!({"cmd": "task_new", "line": "x", "body": "y".repeat(19_999)});
     assert_eq!(otto.raw(&long.to_string())["ok"], false, "line and body of 20000 characters");
 }

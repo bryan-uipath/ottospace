@@ -419,6 +419,9 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   replies like `task_add`. A line with no title, or longer than 500 characters, is refused.
   `"body"`: its details, as lines typed under the line: its agent is asked them after the title,
   and its first message shows them. No tags are read in it; line and body under 20000 characters.
+  Sent with a task agent's pass (the MCP tool, `ottospace ctl` in its shell), the task keeps
+  `filed_by` (that task's id), and its own agent is told its words are that agent's, not the
+  user's. A pass no running agent holds files nothing.
   `"open":true` starts no agent (only the user does), and a client's new task has no tab to
   show: the reply's `opened` is false.
 - `task_add` takes `agent` and `skills` only if `task_new` would know the names (`claude`,
