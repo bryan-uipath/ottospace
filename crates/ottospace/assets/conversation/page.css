@@ -142,6 +142,7 @@ body.still .caret, body.still .led.run { animation: none; }
 .hdr .av { cursor: pointer; }
 .hdr .ttl > span .pr { cursor: pointer; }
 .hdr .ttl > span .pr.merged { color: #a684ff; } /* theme::MERGED */
+.hdr .ttl > span .pr .ic { width: 11px; height: 11px; vertical-align: -1px; margin-right: 2px; } /* the merge icon, as natively */
 .hdr .win .ib, .compact .ib { flex: none; }
 .hdr .seg2 span.off { opacity: .4; cursor: default; }
 .hdr .act { white-space: nowrap; }
