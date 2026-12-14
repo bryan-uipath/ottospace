@@ -129,7 +129,7 @@ impl Workspace {
                 "Its folder goes for good. The branch stays, and git refuses if it has changes.",
                 Some(div().child(path)),
             )
-        } else if let Some(name) = &confirm.routine {
+        } else if let Some((name, _)) = &confirm.routine {
             // "Delete <routine>?": its file, and that the Trash keeps it.
             let routine = self.model.routines.listed.iter().find(|r| r.name == *name);
             let label = routine.map_or(name.as_str(), |r| r.label());

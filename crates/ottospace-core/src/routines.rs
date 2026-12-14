@@ -1350,7 +1350,10 @@ mod tests {
         assert!(m.row_menu.is_some());
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![]);
         let confirm = m.confirm.clone().unwrap_or_default();
-        assert_eq!((confirm.title().as_str(), confirm.destroys()), ("Delete this routine?", true));
+        assert_eq!(
+            (confirm.title().as_str(), confirm.destroys(), confirm.quits()),
+            ("Delete this routine?", true, false)
+        );
         // Only the user answers.
         assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
         m.update(Action::QuitCancel);
@@ -1359,7 +1362,15 @@ mod tests {
         m.update(open);
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert_eq!(m.update(Action::QuitConfirm), vec![Effect::TrashRoutine { file: "/r/ci.md".into() }]);
-        // The question goes once the routine is not listed.
+        // The question goes once the routine is not listed, or another file took its name.
+        m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let other = Routine { file: "/r/other.md".into(), ..cron("ci", None) };
+        let moved = Action::SetRoutines { dir: Some("/r".into()), listed: vec![other], broken: Vec::new() };
+        m.update(moved.sent_by(Origin::System));
+        assert!(m.confirm.is_none(), "asked about another file");
+        let back = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(back.sent_by(Origin::System));
         m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(1) });
         let gone = Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() };

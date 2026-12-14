@@ -5,7 +5,7 @@
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}
 {"hover":{"rect":"routines_bar.rows.0.row"}}
-{"click":"routine-menu:made-up-ci"}
+{"click":"routine-menu:0"}
 {"until":"row_menu.items","len":2}
 {"settle":300}
 {"shot":"menu"}

@@ -2563,7 +2563,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "routine_file", "delete_routine", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",

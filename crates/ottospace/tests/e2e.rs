@@ -27730,7 +27730,7 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     // Hovered: ⋯ shows; its menu's Open file opens its file in a viewer.
     let hover = || {
         otto.call(json!({"cmd": "mouse", "action": "move", "x": play[0] - 80.0, "y": play[1] + play[3] / 2.0}));
-        otto.user_click(at(steady("routine-menu:made-up-ci"), 0.5, 0.5));
+        otto.user_click(at(steady("routine-menu:0"), 0.5, 0.5));
         let state = otto.drawn();
         let labels: Vec<&str> =
             state["row_menu"]["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();

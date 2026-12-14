@@ -245,10 +245,10 @@ pub struct Confirm {
     pub delete: Option<String>,
     /// Not the quit question: "Delete N done worktrees?" for these linked ones (`done_worktrees`).
     pub delete_all: Vec<String>,
-    /// Not the quit question: "Delete this routine?" for the listed one of this name: yes moves
-    /// its file to the Trash. In the state as `true`: a routine's name is in no reply.
+    /// Not the quit question: "Delete this routine?" for the listed one of this name and file: yes
+    /// moves that file to the Trash. In the state as `true`: a routine's name is in no reply.
     #[serde(serialize_with = "named")]
-    pub routine: Option<String>,
+    pub routine: Option<(String, String)>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -262,7 +262,7 @@ pub struct Confirm {
 }
 
 /// A name held, said only as there or not.
-fn named<S: serde::Serializer>(name: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+fn named<S: serde::Serializer, T>(name: &Option<T>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_bool(name.is_some())
 }
 
@@ -7624,8 +7624,8 @@ impl Model {
             self.confirm.iter().flat_map(|c| &c.delete_all).filter(|p| self.worktree_done(p)).cloned().collect();
         let discard = self.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let discardable = discard.is_some_and(|id| self.discardable(id));
-        let routine = self.confirm.as_ref().and_then(|c| c.routine.as_deref());
-        let routine_listed = routine.is_some_and(|name| self.routines.listed.iter().any(|r| r.name == name));
+        let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
+        let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -7644,7 +7644,7 @@ impl Model {
                 }
                 // "Remove this worktree?" goes once its task is not done, or the worktree went.
                 None if confirm.discard.is_some() => discardable,
-                // "Delete this routine?" goes once it is not listed.
+                // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -9238,10 +9238,10 @@ impl Model {
                 self.worktree_delete(path, effects);
             }
             // Yes to "Delete this routine?": its file to the Trash.
-            Action::QuitConfirm if let Some(name) = self.confirm.as_ref().and_then(|c| c.routine.clone()) => {
+            Action::QuitConfirm if let Some((name, file)) = self.confirm.as_ref().and_then(|c| c.routine.clone()) => {
                 self.confirm = None;
-                if let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) {
-                    effects.push(Effect::TrashRoutine { file: routine.file.clone() });
+                if self.routine_listed(&name, &file) {
+                    effects.push(Effect::TrashRoutine { file });
                 }
             }
             // Yes to "Delete N done worktrees?".
@@ -11805,11 +11805,16 @@ impl Model {
 
     /// Delete routine…: "Delete this routine?" over the workspace, for a listed one.
     pub(crate) fn routine_delete_ask(&mut self, name: String, effects: &mut Vec<Effect>) {
-        if self.routines.listed.iter().any(|r| r.name == name) {
+        if let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) {
             // The question is ottospace's own UI: a live window would cover it.
             self.leave(effects);
-            self.confirm = Some(Confirm { routine: Some(name), ..Confirm::default() });
+            self.confirm = Some(Confirm { routine: Some((name, file)), ..Confirm::default() });
         }
+    }
+
+    /// The routine `name` is listed, read from `file`: what "Delete this routine?" asked about.
+    pub(crate) fn routine_listed(&self, name: &str, file: &str) -> bool {
+        self.routines.listed.iter().any(|r| r.name == name && r.file == file)
     }
 
     /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.

@@ -39,12 +39,18 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
-        MenuOf::Row(ListRow::Routine(name)) => Some(format!("routine-menu:{name}")),
         _ => None,
     }
 }
 
 impl Workspace {
+    /// The control that opens `row`'s menu: a routine's ⋯ by its row's place (`routines.drawn`), no name in an id.
+    fn menu_control(&self, row: &MenuOf) -> Option<String> {
+        let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
+        let at = self.routines.drawn.borrow().iter().position(|drawn| drawn.as_deref() == Some(name.as_str()))?;
+        Some(format!("routine-menu:{at}"))
+    }
+
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         let MenuOf::Space(id) = row else { return None };
@@ -60,7 +66,7 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
-        let at = control(dots_control(row));
+        let at = control(self.menu_control(row));
         let at = if self.row_menu_at.is_some() { control(self.clicked_control(row)).or(at) } else { at };
         let [x, y, w, h] = rect(at?);
         Some(Rect { x, y, w, h })
@@ -182,8 +188,8 @@ impl Workspace {
         let Some((menu, items)) = self.model.row_menu() else { return true };
         // A left press on the row a right click opened the menu of is not the menu's: it closes it.
         let row = match self.row_menu_at {
-            Some(_) => self.clicked_control(&menu.row).or(dots_control(&menu.row)),
-            None => dots_control(&menu.row),
+            Some(_) => self.clicked_control(&menu.row).or(self.menu_control(&menu.row)),
+            None => self.menu_control(&menu.row),
         };
         let row = row.filter(|_| self.row_menu_at.is_none() || event.button == MouseButton::Right);
         let own = (0..items.len()).map(item_control).chain(row);

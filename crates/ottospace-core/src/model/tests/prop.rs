@@ -308,6 +308,11 @@ impl Gen<'_> {
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
+            3 => {
+                let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
+                let name = if names.is_empty() { "made-up".into() } else { self.rng.pick(&names).clone() };
+                ListRow::Routine(name).into()
+            }
             _ => MenuOf::Space(self.workbook()),
         }
     }
@@ -4203,6 +4208,8 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
+            // "Delete this routine?" of the listed one, read from the file it asked about.
+            None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");

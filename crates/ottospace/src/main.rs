@@ -2784,7 +2784,8 @@ impl Workspace {
                     };
                     match done {
                         Ok(()) => self.routines.read_now(),
-                        Err(why) => self.broke(format!("{file}: {why}")),
+                        // No path in the toast: its words reach socket replies.
+                        Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
                     }
                 }
                 Effect::Clone { id, provider, remote, staging, dest, make_dir } => {

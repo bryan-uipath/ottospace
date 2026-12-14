@@ -25,12 +25,14 @@ pub struct Read {
     broken: Vec<Broken>,
     /// The memory folders holding notes (`noted_folders`).
     memories: Vec<String>,
+    /// `Reader::epoch` when asked.
+    epoch: u64,
 }
 
 /// The reader thread, and when the folder was last asked for.
 pub struct Reader {
-    /// The routines folder and the listed repositories' paths.
-    asks: Sender<(PathBuf, Vec<String>)>,
+    /// The routines folder, the listed repositories' paths, and `epoch` when asked.
+    asks: Sender<(PathBuf, Vec<String>, u64)>,
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
@@ -48,11 +50,13 @@ pub struct Reader {
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
     /// The memory folders the last read found notes in (`routines::memory_folder`): their rows offer them.
     memories: Vec<String>,
+    /// Counts files trashed: a read asked before one is dropped, or the routine would be listed again.
+    epoch: u64,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        let (asks, inbox) = channel::<(PathBuf, Vec<String>)>();
+        let (asks, inbox) = channel::<(PathBuf, Vec<String>, u64)>();
         let (done, reads) = channel();
         std::thread::spawn(move || {
             while let Ok(mut ask) = inbox.recv() {
@@ -60,10 +64,10 @@ impl Reader {
                 while let Ok(newer) = inbox.try_recv() {
                     ask = newer;
                 }
-                let (dir, repos) = ask;
+                let (dir, repos, epoch) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
                 let memories = noted_folders();
-                if done.send(Read { dir, repos, listed, broken, memories }).is_err() {
+                if done.send(Read { dir, repos, listed, broken, memories, epoch }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -81,6 +85,7 @@ impl Reader {
             changed,
             drawn: Default::default(),
             memories: Vec::new(),
+            epoch: 0,
         }
     }
 }
@@ -112,7 +117,7 @@ impl Workspace {
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
-            let _ = self.routines.asks.send((dir, repos));
+            let _ = self.routines.asks.send((dir, repos, self.routines.epoch));
             self.routines.changed |= self.routines.written_elsewhere();
         }
         if std::mem::take(&mut self.routines.changed) {
@@ -121,7 +126,8 @@ impl Workspace {
         let reads: Vec<Read> = self.routines.reads.try_iter().collect();
         // A read of a folder no longer named, or of repositories no longer listed, is dropped.
         let repos: Vec<String> = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
-        let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos;
+        let epoch = self.routines.epoch;
+        let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos && read.epoch == epoch;
         let reads: Vec<Read> = reads.into_iter().filter(fresh).collect();
         for read in reads {
             self.routines.memories = read.memories;
@@ -158,6 +164,12 @@ impl Workspace {
         // `at`: an entry's place among all (controls, marks, sneak's `drawn`); `listed`: its row's
         // among the list's rows, headings and unfolded rows.
         let mut listed = 0;
+        // The routine whose menu is open, once: its ⋯ stays shown and its row's tooltip hidden.
+        let menu_row = self.model.row_menu().map(|(menu, _)| menu.row.clone());
+        let menu_of = match &menu_row {
+            Some(MenuOf::Row(ListRow::Routine(name))) => Some(name.as_str()),
+            _ => None,
+        };
         // The arm's column: as wide on every row, so the names line up.
         let slot = || div().flex_none().w(px(16.)).flex().justify_center();
         for (at, entry) in ordered.iter().enumerate() {
@@ -241,8 +253,7 @@ impl Workspace {
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
-                    let row_of = MenuOf::Row(ListRow::Routine(routine.name.clone()));
-                    let menu_open = self.model.row_menu().is_some_and(|(m, _)| m.row == row_of);
+                    let menu_open = menu_of == Some(routine.name.as_str());
                     let dots = div()
                         .id(("routine-menu", at))
                         .relative()
@@ -256,7 +267,7 @@ impl Workspace {
                             b.invisible().group_hover("routine-row", |s| s.visible())
                         })
                         .child("⋯")
-                        .child(self.controls.mark(format!("routine-menu:{}", routine.name)))
+                        .child(self.controls.mark(format!("routine-menu:{at}")))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.open_row_menu(MenuOf::Row(ListRow::Routine(menu.clone())), false, window, cx);
@@ -345,10 +356,7 @@ impl Workspace {
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
-            let menu_open = match (entry, self.model.row_menu()) {
-                (Entry::Routine(r), Some((menu, _))) => menu.row == MenuOf::Row(ListRow::Routine(r.name.clone())),
-                _ => false,
-            };
+            let menu_open = matches!(entry, Entry::Routine(r) if menu_of == Some(r.name.as_str()));
             let row = row.child(mark(&self.marks, Mark::Routine(at))).when(!menu_open, |row| {
                 row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             });
@@ -509,7 +517,7 @@ impl Workspace {
 impl Reader {
     /// The folder read at the next tick, while the section is open: a file just trashed goes from the list.
     pub(crate) fn read_now(&mut self) {
-        self.last = None;
+        (self.last, self.epoch) = (None, self.epoch + 1);
     }
 
     /// `routines.json` is not as ottospace last read or wrote it, noted as it is now: told once,
