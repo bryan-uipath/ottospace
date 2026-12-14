@@ -50,7 +50,10 @@ impl Model {
             (Some(runner), None) => (runner.name().to_string(), false),
             (None, _) => ("no runner".to_string(), true),
         };
-        let (detail, broken) = what(self.agent(self.default_agent()));
+        let default = self.default_agent();
+        let (detail, broken) = what(self.agent(default));
+        // The default a saved agent: its name first (`bob · codex gpt-6-astra`).
+        let detail = if self.is_saved(default) { format!("{default} · {detail}") } else { detail };
         let worker = Persona { name: WORKER.into(), kind: Kind::Worker, detail, broken, tasks: Vec::new() };
         let (detail, broken) = match self.secretary(false) {
             Ok(one) => (format!("{} {}", one.runner.name(), one.model), false),
@@ -88,11 +91,13 @@ impl Model {
         personas
     }
 
-    /// Files `assign` on task `id`, and the saved agent its `@agent` names as its persona.
+    /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
+    /// default if that is one: a resume, or a new default, keeps who it was filed for.
     pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
         self.tasks.assign(id, assign);
         // The tag as kept: one too long to keep names no persona either.
-        if let Some(name) = self.tasks.get(id).and_then(|task| task.agent.clone()) {
+        let tag = self.tasks.get(id).map(|task| task.agent.clone());
+        if let Some(name) = tag.map(|tag| tag.unwrap_or_else(|| self.default_agent().to_string())) {
             self.file_persona(id, name);
         }
     }
@@ -160,6 +165,46 @@ mod tests {
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its
+    /// instructions, and the worker's row says so. One with no file starts nothing, and says why.
+    #[test]
+    fn a_saved_agent_may_be_the_default_and_a_default_with_no_file_says_why_nothing_starts() {
+        use crate::model::Subject;
+        let mut m = Model::default();
+        let saved = vec![Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        let settings = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        };
+        settings(&mut m, r#"{"default_agent": "bob"}"#);
+        add(&mut m, "untagged", None);
+        let one = Subject::Task(1);
+        match m.agent_start(&one).map(|(start, _)| start) {
+            Some(agents::Start::New(launch)) => assert_eq!(
+                (launch.runner.name(), launch.model.as_deref(), launch.instructions.as_deref()),
+                ("codex", Some("gpt-6-astra"), Some("Be Bob."))
+            ),
+            other => panic!("a new session, not {other:?}"),
+        }
+        // Filed for Bob: its resume is told Bob's instructions, and its row is Bob's.
+        assert_eq!(m.task_instructions(1).as_deref(), Some("Be Bob."));
+        let rows: Vec<_> = m.personas().into_iter().map(|p| (p.name, p.detail, p.tasks)).collect();
+        assert_eq!(rows[0], ("worker".into(), "bob · codex gpt-6-astra".into(), vec![]));
+        assert_eq!(rows[2], ("bob".into(), "codex gpt-6-astra".into(), vec![1]));
+        // A bare `@codex` takes the default's model, as a runner's tag does.
+        let codex = agents::launch(Some("codex"), "bob", &m.models, &m.saved_agents, String::new());
+        assert_eq!(codex.and_then(|launch| launch.model).as_deref(), Some("gpt-6-astra"));
+        // A default with no file: a task filed then starts nothing, and the drawer says why; the
+        // task filed for Bob is still Bob's.
+        settings(&mut m, r#"{"default_agent": "ghost"}"#);
+        add(&mut m, "later", None);
+        assert_eq!(m.agent_start(&Subject::Task(2)), None);
+        assert!(matches!(m.agent_start(&one), Some((agents::Start::New(_), _))));
+        m.update(Action::TaskTalk { id: 2 });
+        let note = m.talk_note().unwrap_or_default();
+        assert!(note.starts_with(r#"default_agent "ghost" names no runner"#), "{note}");
     }
 
     /// The agent picker lists personas first: the default, the saved agents, then each runner.

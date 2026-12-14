@@ -9982,8 +9982,9 @@ impl Model {
                     }
                     None => {
                         let default = self.default_agent();
+                        // Its tag, else the saved default it was filed for, though the default changed.
                         let launch = agents::launch(
-                            task.agent.as_deref(),
+                            task.agent.as_deref().or(task.persona.as_deref()),
                             default,
                             &self.models,
                             &self.saved_agents,
@@ -10095,9 +10096,16 @@ impl Model {
             Subject::Session { runner, id } => found(runner, id).is_some_and(|s| self.in_use(s)),
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
-                if let (Some(agent), None) = (&task.agent, &task.session) {
+                // A tag, or the default it falls back on, that starts nothing.
+                let filed = task.agent.as_deref().or(task.persona.as_deref());
+                let name = filed.unwrap_or(self.default_agent());
+                if task.session.is_none() && self.agent(name).runner.is_none() {
+                    let named = match filed {
+                        Some(agent) => format!("@{agent}"),
+                        None => format!("default_agent {name:?}"),
+                    };
                     return Some(format!(
-                        "@{agent} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
                     ));
                 }
                 task.session.as_ref().is_some_and(|link| {
@@ -10304,9 +10312,24 @@ impl Model {
     /// Each live (not dismissed) task's badge letters, by `talk::monograms`, oldest task first
     /// so a new task's letters give way. The same letters on the top row, the rows and the drawer.
     pub fn badges(&self) -> Vec<(Subject, String)> {
-        let live: Vec<&Task> = self.tasks.list.iter().filter(|task| !task.dismissed).collect();
-        let titles: Vec<&str> = live.iter().map(|task| task.title.as_str()).collect();
-        live.iter().map(|task| Subject::Task(task.id)).zip(talk::monograms(&titles)).collect()
+        let (ids, titles): (Vec<TaskId>, Vec<&str>) = self.badged().unzip();
+        ids.into_iter().map(Subject::Task).zip(talk::monograms(&titles)).collect()
+    }
+
+    /// What `badges` reads: each live task's id and title, in order. `badges_of` hashes the same.
+    fn badged(&self) -> impl Iterator<Item = (TaskId, &str)> {
+        self.tasks.list.iter().filter(|task| !task.dismissed).map(|task| (task.id, task.title.as_str()))
+    }
+
+    /// What `badges` reads, hashed: the same number, the same badges. The shell works them out
+    /// again only when it changes (hundreds of tasks' letters each frame held the main thread).
+    pub fn badges_of(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for badged in self.badged() {
+            badged.hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Opens a conversation's space and the drawer on it, with the keyboard if its agent runs.
@@ -14041,6 +14064,21 @@ mod tests {
 
     fn typed(m: &Model) -> Option<&str> {
         m.sneak.as_ref().map(|s| s.typed.as_str())
+    }
+
+    #[test]
+    fn badges_are_worked_out_again_only_when_a_live_tasks_title_or_the_list_changes() {
+        let mut m = Model::default();
+        let a = m.tasks.add("fix the login".into(), 1, State::Running);
+        m.tasks.add("fix the logout".into(), 1, State::Done);
+        let before = m.badges_of();
+        m.tasks.list[0].state = State::Done;
+        assert_eq!(m.badges_of(), before, "a state is no badge's");
+        m.tasks.list[0].title = "tidy up".into();
+        let renamed = m.badges_of();
+        assert_ne!(renamed, before);
+        m.tasks.dismiss(a);
+        assert_ne!(m.badges_of(), renamed);
     }
 
     #[test]
@@ -20159,7 +20197,7 @@ mod tests {
         // The default needs no tag: it leaves the line, and the picker still shows it.
         let c = m.compose_choices().expect("pickers");
         assert_eq!((line(&m), c.agent.as_str(), c.default), ("fix ", "codex", true));
-        // A saved agent: ⌥↵ does nothing, and the line does not offer it.
+        // A name no saved file starts: ⌥↵ does nothing, and the line does not offer it.
         let names = compose::Names { agents: vec!["claude".into(), "codex".into(), "ana".into()], skills: vec![] };
         m.update(Action::SetKnown {
             line: String::new(),
@@ -20178,6 +20216,11 @@ mod tests {
         );
         assert_eq!((m.picker_default(), m.update(Action::ComposeDefault)), (None, vec![]));
         assert!(!m.compose_status().unwrap_or_default().contains("⌥↵"));
+        // Once its file names a runner, it may be the default.
+        let saved = vec![crate::agents::Saved::new("Ana".into(), Some("claude"), None, "")];
+        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        // In small letters, as the settings take it.
+        assert_eq!(m.picker_default().as_deref(), Some("ana"));
     }
 
     #[test]

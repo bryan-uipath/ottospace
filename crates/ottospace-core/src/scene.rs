@@ -775,6 +775,20 @@ pub fn risen_span(lo: f32, hi: f32, base: f32, delay: f32, t: f32) -> [f32; 2] {
     [floor + (lo - base) * grown, floor + (hi - base) * grown]
 }
 
+/// How long a rising box takes to appear, a share of the rise (400 ms: 150 ms): from the
+/// background's colour to its own, so the districts, all starting at once, do not pop in.
+pub const APPEAR: f32 = 0.375;
+
+/// How far a box starting to rise at `delay` has appeared at share `t` of the rise: 0 (the
+/// background's colour) to 1 (its own), smoothstep. `delay` below 0: whole. The shader the same.
+pub fn appeared(t: f32, delay: f32) -> f32 {
+    if delay < 0. {
+        return 1.;
+    }
+    let at = ((t - delay) / APPEAR).clamp(0., 1.);
+    at * at * (3. - 2. * at)
+}
+
 /// The height a box of `kind` standing on `floor` rises from (`risen_span`): a district's is the
 /// ground, so a district on another grows with it.
 pub fn rise_base(kind: Kind, floor: f32) -> f32 {
@@ -1153,6 +1167,17 @@ mod tests {
         }
         assert_eq!((risen(0., 0.), risen(1., STAGGER), risen(STAGGER, STAGGER)), (0., 1., 0.));
         assert!(risen(0.3, 0.) > 0.3, "eased out: fast first");
+    }
+
+    /// A rising box appears from the background over `APPEAR` from its own start; a standing
+    /// one is whole from the start.
+    #[test]
+    fn a_rising_box_appears_over_its_first_share() {
+        assert_eq!((appeared(0., 0.), appeared(APPEAR, 0.), appeared(1., STAGGER)), (0., 1., 1.));
+        assert_eq!(appeared(STAGGER, STAGGER), 0.);
+        assert_eq!(appeared(0., -1.), 1.);
+        let half = appeared(APPEAR / 2., 0.);
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
     }
 
     /// An agent at a box floats at its beam's end; two at one box share it, fanned; one at
