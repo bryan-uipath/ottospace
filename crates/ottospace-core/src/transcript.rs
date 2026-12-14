@@ -1586,6 +1586,8 @@ impl Transcript {
             Event::Error { kind, retrying } => {
                 if !retrying {
                     self.activity.failed(&kind);
+                    // Nothing more comes for the reply: whole as it stands (a held table row shows).
+                    self.settle();
                 }
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }

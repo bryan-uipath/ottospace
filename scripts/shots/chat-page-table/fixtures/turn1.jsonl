@@ -1,0 +1,90 @@
+{"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "message_start", "message": {"id": "m", "usage": {"output_tokens": 1}}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Here i"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "s wher"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "e the "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "made-u"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "p plan"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " stand"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "s:\n\n| "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Step |"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " What "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "| Stat"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "us |\n|"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "---|--"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "-|---|"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n| 1 |"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " The c"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ache k"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "eeps t"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "he ses"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "sion f"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "or a m"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "inute "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "| done"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " |\n| 2"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " | Rea"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ds it "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "again "}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "from t"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "he sto"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "re whe"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "n aske"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "d | do"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ne |\n|"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " 3 | `"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "made_u"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "p.cach"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "e_sett"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ing_wi"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "th_a_l"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ong_na"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "me` an"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "d `ano"}}}
+{"_sleep": 0.03}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ther_"}}}
+{"_sleep": 20}
+{"type": "stream_event", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "long_setting` | to do |\n"}}}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"id": "m", "content": [{"type": "text", "text": "Here is where the made-up plan stands:\n\n| Step | What | Status |\n|---|---|---|\n| 1 | The cache keeps the session for a minute | done |\n| 2 | Reads it again from the store when asked | done |\n| 3 | `made_up.cache_setting_with_a_long_name` and `another_long_setting` | to do |\n"}]}}
+{"type": "result", "subtype": "success", "is_error": false}

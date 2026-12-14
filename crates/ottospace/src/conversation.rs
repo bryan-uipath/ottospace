@@ -792,14 +792,15 @@ impl Workspace {
                 if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, &images_dir) {
                     pasted.extend(images.iter().map(|image| (message_image(dir, image), image.clone())));
                 }
-                let Entry::Assistant { text, .. } = &item.entry else { continue };
+                let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
                 if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
-                let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
+                let text = ottospace_core::chat_page::settled(text.text(), *streaming);
+                let blocks = markdown::parse_reply(text, repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
