@@ -1,0 +1,18 @@
+# Changes: a branch renames a file out of a deep folder; its hover names the old path, cut to fit
+# the window (whole folders from its middle). Window at CI's size, where a long path ran off it.
+{"env":{"OTTOSPACE_FEATURES":"changes","OTTOSPACE_E2E_WINDOW":"1024x674"}}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"write": "repos/notes/packages/notification-delivery-service/src/internal/adapters/outbound/persistence/postgresql/repositories/scheduled-notification-preferences/legacy_scheduled_notification_preferences_repository.ts", "text": "export const repository = 'made up';\n"}
+{"commit": "repos/notes"}
+{"remove": "repos/notes/packages/notification-delivery-service/src/internal/adapters/outbound/persistence/postgresql/repositories/scheduled-notification-preferences/legacy_scheduled_notification_preferences_repository.ts"}
+{"write": "repos/notes/src/preferences.ts", "text": "export const repository = 'made up';\n"}
+{"commit": "repos/notes", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"until": "changes_bar.branch", "is": "read"}
+{"until": "changes_bar.rows", "len": 1}
+{"hover": {"rect": "changes_bar.rows.0.row"}}
+{"settle": 1200}
+{"shot": "hover"}

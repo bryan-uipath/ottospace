@@ -310,9 +310,56 @@ pub fn trees(rows: &[Row]) -> Vec<(Area, Vec<Tree>)> {
     out
 }
 
+/// `path` in at most `max` chars, cut as a person reads one: whole folders out of the middle, the
+/// first and those nearest the file kept (`crates/…/model/old.rs`); then the first too
+/// (`…/old.rs`); a name still too long loses its middle, its end kept (`very_lo…name.rs`).
+pub fn short_path(path: &str, max: usize) -> String {
+    let len = |s: &str| s.chars().count();
+    if len(path) <= max {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let (name, folders) = parts.split_last().unwrap_or((&path, &[]));
+    // The first folder, `…`, then the most folders nearest the file that fit.
+    if let Some((first, middle)) = folders.split_first() {
+        for keep in (0..middle.len()).rev() {
+            let near = &middle[middle.len() - keep..];
+            let cut = [&[*first, "…"][..], near, &[*name]].concat().join("/");
+            if len(&cut) <= max {
+                return cut;
+            }
+        }
+    }
+    let bare = format!("…/{name}");
+    if len(&bare) <= max {
+        return bare;
+    }
+    // The name alone, its middle out: its start and its end (the extension) kept.
+    let chars: Vec<char> = name.chars().collect();
+    let room = max.saturating_sub(1);
+    let tail = room / 2;
+    let head = room - tail;
+    let tail_from = chars.len().saturating_sub(tail);
+    chars[..head.min(chars.len())].iter().chain(['…'].iter()).chain(chars[tail_from..].iter()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_loses_whole_folders_from_its_middle_then_its_names_middle() {
+        let path = "crates/ottospace-core/src/model/changes/old.rs";
+        assert_eq!(short_path(path, 80), path, "one that fits is whole");
+        assert_eq!(short_path(path, 30), "crates/…/model/changes/old.rs");
+        assert_eq!(short_path(path, 23), "crates/…/changes/old.rs");
+        assert_eq!(short_path(path, 15), "crates/…/old.rs");
+        assert_eq!(short_path(path, 10), "…/old.rs");
+        let long = "a/a_very_long_file_name_indeed.rs";
+        assert_eq!(short_path(long, 11), "a_ver…ed.rs");
+        assert!(short_path(long, 11).chars().count() <= 11);
+        assert_eq!(short_path("old.rs", 4), "ol…s", "no folder: the name's middle");
+    }
 
     #[test]
     fn paths_make_a_tree_folders_first_a_lone_folder_chain_on_one_line() {
