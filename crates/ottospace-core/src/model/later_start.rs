@@ -91,8 +91,11 @@ impl Model {
     /// tick for another reason looks again.
     pub(crate) fn later_next(&self) -> Option<u64> {
         let waiting = self.tasks.list.iter().filter(|task| waits(task, u64::MAX));
-        let ahead = waiting.filter_map(|task| task.later.as_ref()?.at()).filter(|at| *at > self.now).min();
-        let now = Some(self.now).filter(|now| self.later_due(*now));
+        let mut ats: Vec<u64> = waiting.filter_map(|task| task.later.as_ref()?.at()).collect();
+        ats.sort_unstable();
+        let ahead = ats.iter().copied().find(|at| *at > self.now);
+        // Due already (a client's tick passed it unfired): since the first time that is due.
+        let now = ats.iter().copied().take_while(|at| *at <= self.now).find(|at| self.later_due(*at));
         now.or(ahead).filter(|_| self.features.on(Feature::Later) && self.later.read)
     }
 
@@ -221,6 +224,18 @@ mod tests {
             assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
         }
         assert!(!m.due(9_000), "missed: nothing more to do");
+    }
+
+    /// A client's tick moves the clock past a time without firing it: the loop wakes for it at
+    /// once, never at the next time something else is due (prop seed 1121).
+    #[test]
+    fn a_time_a_clients_tick_passed_is_due_since_then() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        filed(&mut m, "tidy the e2e helpers", 2_000, false);
+        m.update(Action::Tick { now: 3_000 }.sent_by(Origin::Socket));
+        assert!(m.due(2_000));
+        assert_eq!(m.next_due(), Some(2_000));
     }
 
     #[test]

@@ -310,11 +310,14 @@ pub enum Request {
     TaskList,
     /// Files a task from one line, as the new-task box does: `#project`, `>repo` (a listed
     /// repository), `@agent`, `/path`, `$skill`, `p1`..`p9`; the rest is the title. The reply is
-    /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start").
+    /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start"). `body`:
+    /// lines its agent is asked after the title, as typed under it; no tags read.
     TaskNew {
         line: String,
         #[serde(default)]
         open: bool,
+        #[serde(default)]
+        body: Option<String>,
     },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.

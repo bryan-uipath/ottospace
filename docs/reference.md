@@ -1722,9 +1722,11 @@ then does nothing (a toast says so). A preference is a normal setting.
   briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
   then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
-  The header's + (New agent) and a row's ✎ (on hover: Customize) open the new-task box: what you type
-  files a task in `~/.ottospace/agents` whose agent writes that agent's file (a new one's, or the
-  row's, a built-in's first file whole) and changes nothing else; deleting a built-in's file restores it.
+  The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
+  whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
+  that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
+  the worker's is a saved default's, else the box): comments on its lines (`diff_comments`) and ⌘↵
+  open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 
@@ -2245,7 +2247,9 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), each one socket request on the
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
+`filed_by`, and its own agent is told its words are that agent's, not the user's), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run
