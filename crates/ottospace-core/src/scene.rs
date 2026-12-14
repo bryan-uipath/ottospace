@@ -400,6 +400,15 @@ fn frame(blocks: &[Block], aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> O
     Some(Fit { distance: far, target, lower })
 }
 
+/// How far below the picture's middle the city's is (`lower`), its middle `middle` of the way
+/// down the room between `head` and `foot` (shares of the height kept clear), and that room. Both
+/// together keep at most 0.8, the head first: the city always has somewhere to stand.
+pub fn framed(middle: f32, head: f32, foot: f32) -> (f32, [f32; 2]) {
+    let head = head.clamp(0., 0.8);
+    let foot = foot.clamp(0., 0.8 - head);
+    (head + middle * (1. - head - foot) - 0.5, [head, foot])
+}
+
 /// An area of the ground: x from `x0` to `x1`, z from `z0` to `z1`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Area {
@@ -1254,10 +1263,17 @@ mod tests {
     /// city stands between them, whole: the picture, its grid, still takes all of the floor.
     #[test]
     fn the_fitted_city_keeps_clear_of_its_room() {
-        for (aspect, room) in [(1.4, [0., 0.15]), (0.6, [0.3, 0.]), (0.6, [0.3, 0.1])] {
-            let lower = room[0] + (0.5 + LOWER) * (1. - room[0] - room[1]) - 0.5;
+        // A wide tab over the box; tall panes under their hints (0.55 of the height), with the
+        // box or not; a short tab whose box takes more than half; more room asked than there is.
+        let cases = [(1.4, 0., 0.15), (0.6, 0.55, 0.), (0.6, 0.55, 0.15), (2.6, 0., 0.55), (0.6, 0.7, 0.4)];
+        for (aspect, head, foot) in cases {
+            let middle = 0.5 + if foot > 0. { FOOT_LOWER } else { LOWER };
+            let (lower, room) = framed(middle, head, foot);
+            assert!(room[0] + room[1] <= 0.8 + 1e-6 && room[0] == head.min(0.8), "{room:?}");
             let s = layout_over(&many(), &[], aspect, lower, room).scene(&View::default());
             let camera = s.camera.unwrap();
+            let (_, y) = camera.project(camera.target).unwrap();
+            assert!((y - (room[0] + middle * (1. - room[0] - room[1]))).abs() < 1e-4, "{room:?}: {y}");
             for b in &s.blocks {
                 let [x, y, w, h] = camera.bounds(b).unwrap();
                 assert!(x >= MARGIN - 1e-3 && x + w <= 1. - MARGIN + 1e-3, "{room:?}: {b:?}");

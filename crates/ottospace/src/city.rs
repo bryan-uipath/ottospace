@@ -724,6 +724,8 @@ struct Place {
     /// Of the last paint: where, in window points, in which window, and its names (by place,
     /// where); kept first by the next (`city_labels::place`).
     bounds: Bounds<Pixels>,
+    /// The new-task box's room over its bottom: the picture's, not the pointer's.
+    foot: Pixels,
     window: Option<WindowId>,
     names: Vec<(usize, Tier, Bounds<Pixels>)>,
     /// The box the user's pointer is over (an index into the scene's blocks), where that pointer
@@ -767,6 +769,11 @@ struct Place {
 }
 
 impl Place {
+    /// `at` is on the picture and not over the new-task box's room.
+    fn hit(&self, at: Point<Pixels>) -> bool {
+        self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
+    }
+
     /// Its standing picture made: that one is its newest, no older one. Kept as newest, it is
     /// painted after the camera moved on (a spin's next step asks another before it paints).
     /// One asking for none (too small) shows none.
@@ -1555,7 +1562,7 @@ impl Drawn {
     fn under(&self, floor: Floor, at: Point<Pixels>, hints: Bounds<Pixels>) -> Option<usize> {
         let place = self.places.get(&floor)?;
         let (hints, bounds) = (hints.dilate(px(CLEAR)), place.bounds);
-        if !bounds.contains(&at) || (hints.size.width > px(0.) && hints.contains(&at)) {
+        if !place.hit(at) || (hints.size.width > px(0.) && hints.contains(&at)) {
             return None;
         }
         let made = self.picture(place)?;
@@ -2050,7 +2057,7 @@ impl Workspace {
                 let hints = if behind { Bounds::default() } else { hints.borrow().hints_at(floor) };
                 let (bounds, head) = (floor_bounds, head_room(floor_bounds, hints));
                 let mut held = drawn.borrow_mut();
-                // Too small for a city: the place's whole floor, not the part under the hints.
+                // Too small for a city: the place's whole floor.
                 let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
                 let small = empty::empty(surface, room, true, false).backdrop != Backdrop::City;
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -2069,7 +2076,8 @@ impl Workspace {
                 if place.measured && place.small != small {
                     window.refresh();
                 }
-                (place.bounds, place.small, place.measured, place.scale) = (bounds, small, true, scale);
+                (place.bounds, place.foot, place.small, place.measured, place.scale) =
+                    (bounds, foot, small, true, scale);
                 place.behind = behind;
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
@@ -2130,9 +2138,8 @@ impl Workspace {
                 let middle = frame
                     .filter(|f| (0.3..=0.8).contains(f))
                     .unwrap_or(0.5 + if foot > px(0.) { scene::FOOT_LOWER } else { scene::LOWER });
-                let share = |v: Pixels| (f32::from(v) / h.max(1.)).min(0.35);
-                let room = [share(head), share(foot)];
-                let lower = room[0] + middle * (1. - room[0] - room[1]) - 0.5;
+                let share = |v: Pixels| f32::from(v) / h.max(1.);
+                let (lower, room) = scene::framed(middle, share(head), share(foot));
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2323,8 +2330,9 @@ impl Workspace {
             return;
         }
         // Over its lattice (no picture: no GPU, too small, not read yet) there is no camera.
-        let on = self.city_camera(floor, at).is_some_and(|(_, bounds, _)| bounds.contains(&e.position));
-        if !on {
+        let on = self.city_camera(floor, at).is_some();
+        let hit = self.city_drawn.borrow().places.get(&floor).is_some_and(|place| place.hit(e.position));
+        if !on || !hit {
             return;
         }
         // A double-click opens what is under it: a building's file, a district's folder. On the
@@ -2475,9 +2483,7 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
-            let over = |(_, place): &(&Floor, &Place)| {
-                !place.behind && place.window == Some(id) && place.bounds.contains(&position)
-            };
+            let over = |(_, place): &(&Floor, &Place)| !place.behind && place.window == Some(id) && place.hit(position);
             drawn.places.iter().find(over).map(|(floor, _)| *floor)
         };
         let Some(floor) = found.filter(|floor| self.input == Origin::User && !self.over_hints(*floor, position)) else {
@@ -2502,8 +2508,7 @@ impl Workspace {
         let mut changed = false;
         for floor in floors {
             let Some(place) = drawn.places.get(&floor) else { continue };
-            let pointer =
-                (user && !place.behind && place.window == Some(id) && place.bounds.contains(&at)).then_some(at);
+            let pointer = (user && !place.behind && place.window == Some(id) && place.hit(at)).then_some(at);
             // An icon over the sky is no box: its name comes and goes by the icon under the pointer.
             let icon = |at: Option<Point<Pixels>>| {
                 at.and_then(|at| place.icons.iter().rev().position(|icon| icon.rect.contains(&at)))
