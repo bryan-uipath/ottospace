@@ -16961,6 +16961,30 @@ mod tests {
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off), "kept Off");
     }
 
+    /// A local file the user opens in a web page is theirs: its task neither reads nor acts on it,
+    /// until the page is on the web again.
+    #[test]
+    fn agent_mode_never_reaches_a_file_the_user_opened() {
+        use crate::agent_mode::AppUse;
+        let mut m = Model::default();
+        let task = add_task(&mut m, "check the mockup", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        m.update(Action::WebAt { pane: page, url: "file:///tmp/m/index.html".into() }.sent_by(Origin::System));
+        for what in [AppUse::Read, AppUse::Look, AppUse::Click] {
+            let refused = m.app_access(page, Caller::Task(task), what, 0);
+            assert!(refused.is_err_and(|why| why.contains(web::FILES_USERS)), "{what:?}");
+        }
+        // An address not kept (too long a file's) is none: refused all the same; going elsewhere is not.
+        let long = format!("file:///{}", "a".repeat(9000));
+        m.update(Action::WebAt { pane: page, url: long }.sent_by(Origin::System));
+        assert!(m.app_access(page, Caller::Task(task), AppUse::Read, 0).is_err());
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Go, 0), Ok(task));
+        m.update(Action::WebAt { pane: page, url: "https://example.com/b".into() }.sent_by(Origin::System));
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
+    }
+
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
     /// grant; with no pass, the space of a pane named. A made-up or dead pass gets nothing.
     #[test]

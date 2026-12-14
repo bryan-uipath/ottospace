@@ -486,7 +486,7 @@ Design note: `docs/ai/attention/plan.md`.
   nothing. Not a required check.
 - `.github/workflows/e2e-web.yml`, on a pull request by the label `pr-e2e-web`: builds the web bundle
   (`scripts/web-bundle`) and runs the e2e tests that need it (`OTTOSPACE_E2E_WEB_BIN`: the
-  conversation's page), which `cargo e2e`'s lite build skips. Without the label it skips before a
+  conversation's page, a web pane's file), which `cargo e2e`'s lite build skips. Without the label it skips before a
   runner is taken. Not a required check.
 - Unused code is deleted, or its `cfg`/visibility fixed. A library's `pub` item that no crate uses
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line

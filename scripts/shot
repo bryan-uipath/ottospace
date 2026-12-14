@@ -30,6 +30,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"hold":"workbook:3","by":[0,-40]}   the same, the button still down (mid-drag); {"cmd":"key","keys":"escape","as":"user"} or a click ends it
   {"until":"drawer.native.chats.1.transcript.cards","len":1}   wait on the state ("is", "exists")
   {"sleep_ms":700}            wait (motion while recording)
+  {"keys_typed":"{ROOT}/a b"} the user's key for each character (a path to type in a field)
   {"keep":"compose_worktree.branch","as":"BRANCH"}   that text of the state as `{BRANCH}` in later steps
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file)
@@ -756,6 +757,9 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                         return isinstance(value, (list, dict, str)) and len(value) == step["len"]
                     return value is not None
                 inst.wait(f"{step['until']} ({json.dumps(step)})", met, timeout=step.get("timeout_ms", 20000) / 1000)
+            elif "keys_typed" in step:
+                keys = " ".join("space" if c == " " else c for c in step["keys_typed"])
+                inst.ok({"cmd": "key", "keys": keys, "as": "user"})
             elif "sleep_ms" in step:
                 time.sleep(step["sleep_ms"] / 1000)
             elif "write" in step:

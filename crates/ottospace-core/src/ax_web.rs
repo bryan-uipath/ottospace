@@ -279,7 +279,10 @@ pub fn edits(key: &Key) -> bool {
 /// An address is read as a browser reads it (`local_host`); a name is judged as a name only (a
 /// public name may still resolve to a local address).
 pub fn agent_address(typed: &str) -> Result<String, &'static str> {
-    let url = crate::model::web::address(typed).ok_or("not a web address: http or https only")?;
+    // A file is the user's to open, never a task's (`file:` is no web address).
+    let url = crate::model::web::address(typed)
+        .filter(|url| crate::model::web::web_url(url).is_some())
+        .ok_or("not a web address: http or https only")?;
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
     let host = match host_port.strip_prefix('[') {
@@ -468,6 +471,7 @@ mod tests {
             "http://intranet/",
             "http://api.localhost/",
             "file:///etc/passwd",
+            "/etc/passwd",
             // As a browser reads them: other forms of an IPv4 address, IPv4 in IPv6; a sign-in before `@` (`web_url`).
             "http://0x7f.0.0.1/",
             "http://0177.0.0.1/",

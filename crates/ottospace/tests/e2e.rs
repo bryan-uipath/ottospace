@@ -15975,6 +15975,32 @@ fn web_bin() -> Option<PathBuf> {
     bin
 }
 
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a local file's path typed in a
+/// web page's address loads it in Chromium: its script runs and moves the page to a second file,
+/// which Chromium reports, so the title becomes that file's name. No page stopped.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_typed_file_path_loads_in_chromium_and_runs() {
+    let Some(bin) = web_bin() else { return };
+    let home = user_folder("web-file", "{}");
+    std::fs::write(home.join("a.html"), "<script>location.replace('b.html')</script>").unwrap();
+    std::fs::write(home.join("b.html"), "<h1>made-up page</h1>").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let otto = launch_web(&bin, "web-file", &env);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    // The path, a key each: `T` of `/var/folders/…/T/` with ⇧ as a hand types it.
+    let path = home.canonicalize().unwrap().join("a.html");
+    let keys: Vec<String> = path.to_str().unwrap().chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    let title = |o: &Otto| o.call(json!({"cmd": "state"}))["titles"][page.to_string()].clone();
+    otto.wait_for("the file's script moved the page", |o| (title(o) == "b.html").then_some(()));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A conversation in the web bundle `bin`, `features` on,
 /// its stand-in agent fed `fixtures`: its first reply in. Its root and the agent's record.
 fn web_chat(
@@ -22797,6 +22823,23 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     };
     assert_eq!(opened("cmd-b"), (true, false), "right");
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
+}
+
+/// A local file's path typed in a web page's address opens it, titled by its name; a refused
+/// address leaves the field open and the toast says why.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_typed_file_path_opens_and_a_refused_address_says_why() {
+    let otto = Otto::launch("web-file");
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let refused = otto.user_key("j a v a s c r i p t : x enter");
+    assert!(top_card(&refused)["text"].as_str().is_some_and(|t| t.starts_with("Not an address")), "{refused}");
+    assert_eq!(refused["field"]["of"], "address", "the field stays open: {refused}");
+    otto.user_key("cmd-a");
+    let reply = otto.user_key("/ t m p / a . h t m l enter");
+    let web = reply["state"]["focused"].as_u64().unwrap();
+    assert_eq!(otto.drawn()["titles"][web.to_string()], "a.html");
 }
 
 /// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.

@@ -6464,8 +6464,8 @@ impl Workspace {
             .child(profile.unwrap_or("default").to_string())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.web_profile_menu(id, window, cx)));
-        // ↗: the page in the default browser (the user's logins there), the pane kept.
-        let out = !url.is_empty();
+        // ↗: the page in the default browser (the user's logins there), the pane kept. Not a file's.
+        let out = !url.is_empty() && ottospace_core::model::web::file_name(url).is_none();
         let pop_out = div()
             .id(("web-pop-out", id))
             .flex_none()
@@ -7948,9 +7948,10 @@ impl Workspace {
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
-            Kind::Web { url, .. } => {
+            // A local file: its name, as a viewer's (`index.html`).
+            Kind::Web { url, .. } => ottospace_core::model::web::file_name(url).unwrap_or_else(|| {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
-            }
+            }),
             Kind::WebTools { .. } => "DevTools".into(),
             Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),

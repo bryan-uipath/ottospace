@@ -137,6 +137,33 @@ pub(crate) fn web_url(url: &str) -> Option<String> {
     (web && clean && plain && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
+/// A local file's address as kept and shown: `file:///` and an absolute path, no host, no space or
+/// control character (escaped: `%20`), at most `MAX_ADDRESS` bytes. Only the user's typing opens one.
+fn file_url(url: &str) -> Option<String> {
+    let path = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("file:///")).map(|_| &url[7..])?;
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
+    (clean && path.len() > 1 && url.len() <= MAX_ADDRESS).then(|| url.to_string())
+}
+
+/// A file page's name for its title, as a viewer's: `file:///tmp/a%20b.html?x#y` → `a b.html`.
+/// None: not a file's address.
+pub fn file_name(url: &str) -> Option<String> {
+    let path = file_url(url)?[7..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_string();
+    let last = path.rsplit('/').next().unwrap_or_default();
+    Some(crate::links::decode(last).unwrap_or_else(|| last.to_string()))
+}
+
+/// What a web pane may show: a web page (`web_url`) or a local file (`file_url`).
+pub(crate) fn page_url(url: &str) -> Option<String> {
+    web_url(url).or_else(|| file_url(url))
+}
+
+/// Why a task may not read or act on a web pane: it shows no web page (a local file, or none known).
+pub(crate) const FILES_USERS: &str = "shows no web page (a local file, or none yet): no task reads or acts on it";
+
+/// Why a typed address opens nothing, for the toast.
+pub(crate) const NOT_AN_ADDRESS: &str = "Not an address: try https://… or a file's /path";
+
 /// A profile's name as kept (`Kind::Web::profile`), from what was typed: lower case, letters,
 /// digits, `-` and `_`, at most 32. None: none of them, or `default` (the default profile is none).
 pub fn profile_name(typed: &str) -> Option<String> {
@@ -159,12 +186,21 @@ fn without_user(url: &str) -> String {
 
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
 /// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
-/// `https://` (`example.com/a`). None: another scheme (`file:`, `javascript:`), spaces, or nothing.
+/// `https://` (`example.com/a`); a local file as `file:///path`, or an absolute path, its spaces
+/// escaped (`/tmp/a b#1.html` → `file:///tmp/a%20b%231.html`). None: another scheme (`javascript:`), a
+/// space in an address, or nothing.
 pub fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
     let lower = typed.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return web_url(typed);
+    }
+    if lower.starts_with("file:") {
+        return file_url(typed);
+    }
+    if typed.starts_with('/') {
+        let escaped = typed.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+        return file_url(&format!("file://{escaped}"));
     }
     let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
     if host_port.contains('@') {
@@ -248,10 +284,12 @@ impl Model {
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
 
-    /// ↵ in the address: a web address goes (`Effect::WebLoad`) and is the pane's; anything else
-    /// leaves the field open, as typed.
+    /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
+    /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
-        let Some(url) = address(typed) else { return };
+        let Some(url) = address(typed) else {
+            return effects.push(Effect::Notice { text: NOT_AN_ADDRESS.into() });
+        };
         self.mark_input = None;
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
@@ -263,14 +301,20 @@ impl Model {
 
     /// The page of web pane `pane` went to `url` (a link, its history): kept as its own, its
     /// user and password taken out (the header names the host the page is on). Not a web address
-    /// (`about:blank`, an error page's): none, never the address before, which the page has left.
+    /// or a file (`about:blank`, an error page's): none, never the address before, which the page has left.
     pub(crate) fn web_at(&mut self, pane: PaneId, url: &str) {
-        let url = web_url(&without_user(url)).unwrap_or_default();
+        let url = page_url(&without_user(url)).unwrap_or_default();
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
         {
             *was = url;
         }
+    }
+
+    /// Whether web pane `pane` shows anything but a web page (`web_url`): a local file, or an
+    /// address not kept (none). Never a task's: fails closed. False for any other pane.
+    pub fn shows_no_web_page(&self, pane: PaneId) -> bool {
+        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { url, .. }) if web_url(url).is_none())
     }
 
     /// The focused web pane's profile: a new page's (⌘B, a link opened beside it).
@@ -408,11 +452,23 @@ mod tests {
         assert_eq!(address("https://example.com/Q4%20report"), Some("https://example.com/Q4%20report".into()));
         let long = format!("https://example.com/?q={}", "a".repeat(4000));
         assert_eq!(address(&long), Some(long.clone()));
+        // A local file: its URL, or a path.
+        assert_eq!(address("file:///tmp/m/index.html"), Some("file:///tmp/m/index.html".into()));
+        assert_eq!(address(" /tmp/m/index.html "), Some("file:///tmp/m/index.html".into()));
+        assert_eq!(address("/tmp/a b%.html"), Some("file:///tmp/a%20b%25.html".into()));
+        assert_eq!(address("/tmp/q4#1?.html"), Some("file:///tmp/q4%231%3F.html".into()));
+        // Its title: the file's name, decoded, never a query or fragment.
+        assert_eq!(file_name("file:///tmp/a%20b.html?token=x#s/2"), Some("a b.html".into()));
+        assert_eq!(file_name("file:///tmp/docs/"), Some("docs".into()));
+        assert_eq!(file_name("https://example.com/a.html"), None);
         let refused = [
             "",
             "two words",
             "javascript:alert(1)",
-            "file:///etc/passwd",
+            "file://host/etc/passwd",
+            "file:///",
+            "file:///a b",
+            "/",
             "data:text/html,x",
             "about:blank",
             "mailto:a@b.c",
@@ -426,6 +482,20 @@ mod tests {
         for refused in refused {
             assert_eq!(address(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_typed_file_opens_and_stays_the_pages() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::WebAddressEdit { pane });
+        m.update(Action::FieldEdit { edit: Edit::Insert("/tmp/m/index.html".into()) });
+        let effects = m.update(Action::MarkSubmit);
+        let file = "file:///tmp/m/index.html".to_string();
+        assert!(effects.contains(&Effect::WebLoad { pane, url: file.clone() }), "{effects:?}");
+        // The page says it is there: kept.
+        m.update(Action::WebAt { pane, url: file.clone() });
+        assert_eq!(url(&m, pane), Some(file));
     }
 
     #[test]
@@ -450,10 +520,10 @@ mod tests {
         assert_eq!(m.keyboard_web(), Some(pane));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
         assert!(m.mark_input.is_none());
-        // Not a web address: the field stays, nothing loads.
+        // Not an address: the field stays, nothing loads, the toast says why.
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert("javascript:alert(1)".into()) });
-        assert_eq!(m.update(Action::MarkSubmit), []);
+        assert_eq!(m.update(Action::MarkSubmit), [Effect::Notice { text: NOT_AN_ADDRESS.into() }]);
         assert!(m.field().is_some());
         // A copy from it keeps it open, the words typed so far too.
         m.update(Action::Copied {
