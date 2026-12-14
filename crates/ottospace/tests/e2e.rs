@@ -21540,6 +21540,23 @@ fn with_web_panes_cmd_b_opens_a_web_page_right_and_cmd_shift_b_below() {
     assert_eq!(opened("cmd-shift-b"), (false, true), "below");
 }
 
+/// A local file's path typed in a web page's address opens it, titled by its name; a refused
+/// address leaves the field open and the toast says why.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_a_typed_file_path_opens_and_a_refused_address_says_why() {
+    let otto = Otto::launch("web-file");
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let refused = otto.user_key("j a v a s c r i p t : x enter");
+    assert!(top_card(&refused)["text"].as_str().is_some_and(|t| t.starts_with("Not an address")), "{refused}");
+    assert_eq!(refused["field"]["of"], "address", "the field stays open: {refused}");
+    otto.user_key("cmd-a");
+    let reply = otto.user_key("/ t m p / a . h t m l enter");
+    let web = reply["state"]["focused"].as_u64().unwrap();
+    assert_eq!(otto.drawn()["titles"][web.to_string()], "a.html");
+}
+
 /// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

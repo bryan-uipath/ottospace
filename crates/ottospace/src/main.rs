@@ -7798,6 +7798,10 @@ impl Workspace {
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
             Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
+            // A local file: its name, as a viewer's (`index.html`).
+            Kind::Web { url, .. } if url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///")) => {
+                url.rsplit('/').next().unwrap_or("").into()
+            }
             Kind::Web { url, .. } => {
                 url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").into()
             }
