@@ -7826,7 +7826,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // that is one line or two (the owner: rows were two lines tall, a one-line one bottom-heavy).
     let whole = |reply: &Value| {
         let rows = reply["palette_rows"].as_array().expect("rows");
-        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && rows[0]["stage_rect"].is_array(), "{rows:?} against {one}");
+        // A flask for an Experimental flag only: the first, Routines, is Preview since #958.
+        let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
+        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
         for pair in rows.windows(2).take_while(|pair| pair[1]["rect"].is_array()) {
             let (row, text) = (rect(&pair[0]["rect"]), rect(&pair[0]["text_rect"]));
