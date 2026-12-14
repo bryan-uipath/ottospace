@@ -178,7 +178,7 @@ impl Workspace {
             // What quitting ends, then the drafts it loses: a section only with rows. A draft's
             // row cancels and goes to it.
             let head = |head: &'static str, count: usize| {
-                let head = format!("{} · {count}", head.trim_end_matches(':'));
+                let head = format!("{head} · {count}");
                 div()
                     .pt(px(theme::SPACE_1))
                     .text_size(px(theme::TEXT_2XS))
@@ -197,9 +197,14 @@ impl Workspace {
                             this.dispatch(Action::QuitGo { row: at }, this.input, window, cx);
                         }))
                         .child(crate::mark(&self.marks, crate::Mark::QuitRow(at)))
-                        .child(line)
+                        .child(crate::cut_text(line).flex_1())
                         .into_any_element(),
-                    false => div().text_size(px(theme::TEXT_XS)).child(line).into_any_element(),
+                    // One line each: a long task title is cut, not wrapped.
+                    false => div()
+                        .flex()
+                        .text_size(px(theme::TEXT_XS))
+                        .child(crate::cut_text(line).flex_1())
+                        .into_any_element(),
                 };
                 div()
                     .flex()
@@ -209,8 +214,10 @@ impl Workspace {
                     .children(rows.into_iter().enumerate().map(row))
             });
             // A long list scrolls; the buttons stay in reach under it.
-            let list = div().id("quit-sections").max_h(px(320.)).overflow_y_scroll().children(sections);
-            (confirm.title(), "These end, or are lost, when it quits.", Some(div().child(list)))
+            let list =
+                div().id("quit-sections").flex().flex_col().max_h(px(320.)).overflow_y_scroll().children(sections);
+            // No sentence: the section heads say it.
+            (confirm.title(), "", Some(div().child(list)))
         };
         let answers = confirm.answers().into_iter().enumerate().map(|(at, answer)| {
             let kind = match answer.look {
@@ -233,7 +240,7 @@ impl Workspace {
         let panel = ui::dialog::frame(
             ui::dialog::QUESTION,
             title,
-            Some(SharedString::from(purpose)),
+            (!purpose.is_empty()).then(|| SharedString::from(purpose)),
             close,
             body,
             ui::dialog::actions(None, None, answers.collect()),

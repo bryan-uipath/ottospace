@@ -125,7 +125,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧W | Close the tab and its panes |
 | ⌘⇧\\ | Zoom out to every tab of the workspace or task on show, as tiles on a grid; again, or Esc, back to the tab you came from. Arrows or H J K L select a tile, ↵ or a click goes into it. See [Zoom out](#zoom-out) |
 | ⌘= / ⌘- / ⌘0 | Zoomed out: the canvas nearer, farther, every tile fitted. Elsewhere nothing |
-| ⌘Q | Quit. Asks first while a terminal runs something (a program in front of its shell, or a background or stopped job) or an agent runs ("Quitting ends these:"), or a draft has words ("Not sent yet": an unsent message, the new-task line, a capture, a card's typed answer, a btw question, a message in your editor; never one of only spaces). Click a draft's row to go to it. ↵, Q or ⌘Q again quits; Esc, any other key or any other shortcut cancels and does nothing else |
+| ⌘Q | Quit. Asks first while a terminal runs something (a program in front of its shell, or a background or stopped job) or an agent runs ("Running"), or a draft has words ("Unsent": an unsent message, the new-task line, a capture, a card's typed answer, a btw question, a message in your editor; never one of only spaces). Click a draft's row to go to it. ↵, Q or ⌘Q again quits; Esc, any other key or any other shortcut cancels and does nothing else |
 | Wheel / trackpad | Scroll a terminal back through its history |
 | ⇧PageUp / ⇧PageDown | Scroll a terminal a page |
 | ⇧Home / ⇧End | Top / bottom of a terminal's history |
@@ -264,7 +264,7 @@ a click that would put it aside waits too.
 **The quit question.** ⌘Q, Quit in the menu and the window's red close button all ask the same
 question. A quit ends every terminal and agent, and loses every draft not
 sent. Its dialog, "Quit ottospace?", has a section for each, only when it has rows, headed with its
-count: "Quitting ends these" (`pane 2 · cargo`, `agent · Fix the login`) and "Not sent yet" (`Unsent message · Fix the login`, `New task, not
+count: "Running" (`pane 2 · cargo`, `agent · Fix the login`) and "Unsent" (`Unsent message · Fix the login`, `New task, not
 started`, `Capture draft · Slack`, `Unsent answer · <task>`, `Unsent side question · <task>` (btw), `Message open in your editor · <task>`).
 A draft is named by where it is, never by its words; one of only spaces or line breaks is none. A
 draft in a conversation not on show, or kept for a task put away or done, is listed too. A click on
