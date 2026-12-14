@@ -229,7 +229,8 @@ and resumes it instead). Three runs each, interleaved, same machine, ms p50: pag
 task (`presents_with_transaction` outside the commit, or a plain present) showed no sooner. #853
 is undone: its presents at the commit, beside the display link's own (left running since #947),
 froze the whole window until a resize gave the layer new drawables. One path again: a paint is drawn
-at once and presented at the tick, a refresh later at worst.
+at once and presented at the tick. The stall watcher counts frames presented, not renders:
+a paint renders at once, so a dead link would otherwise pass for drawing.
 
 ### Beyond the drawer: a page per conversation pane
 

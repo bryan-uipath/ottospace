@@ -3435,7 +3435,10 @@ impl Workspace {
         if freeze::due(freeze::now()) {
             freeze::record(self.freeze_sample(window, now));
         }
-        match self.stall.check(now, self.renders, wants, shown) {
+        // Frames handed to Metal, not renders: a page's paint renders at once (`window.draw`), so a
+        // dead display link that presents none would pass for drawing. Renders where GPUI says none.
+        let presents = window.frame_facts().map_or(self.renders, |facts| facts.handed);
+        match self.stall.check(now, presents, wants, shown) {
             stall::Verdict::Nothing => {}
             stall::Verdict::HiddenWait => {
                 if let Some(n) = self.hidden_log.stall(now) {
