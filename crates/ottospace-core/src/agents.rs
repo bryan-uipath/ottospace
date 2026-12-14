@@ -273,6 +273,53 @@ pub enum Start {
     Resume { runner: RunnerId, session: String, model: Option<String> },
 }
 
+/// Why a client's `AgentDraft` is refused.
+pub const DRAFT_USERS_ALONE: &str = "only the user drafts an agent";
+
+/// What a draft's agent is told of writing saved agent `name`'s file (`""`: a new one) in `dir`:
+/// `file` the name of the file it has, if any; else `now` what it runs as built in (the worker, the
+/// secretary). `taken`: the saved agents' names.
+pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&str>, taken: &[&str]) -> String {
+    let format = "Its frontmatter, YAML between --- lines: `runner: claude` or `runner: codex`; `model:` only \
+                  if the user named one (Claude: an alias such as opus, sonnet or haiku, or an id such as \
+                  claude-opus-5-5; Codex: an id such as gpt-6-astra); else leave it out for the runner's \
+                  default. Its body: the instructions the agent follows on every task tagged with its name, \
+                  in the second person. Write nothing else: never settings, routines or another agent's file.";
+    let secretary = "The secretary names and briefs tasks and translates dictation from untrusted text, so it \
+                     runs only on `runner: claude` (with no tools); its body is used only when a task is tagged \
+                     @secretary.";
+    let secretary = if name.eq_ignore_ascii_case(SECRETARY) { secretary } else { "" };
+    match (name, file) {
+        ("", _) => {
+            let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+            format!(
+                "Your task is to write a new ottospace saved agent from the user's request: a Markdown file \
+                 {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
+                 {taken}, nor claude, codex, worker or secretary. Check that no file has that path first: never \
+                 overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
+            )
+        }
+        (_, Some(file)) => format!(
+            "Your task is to change the ottospace saved agent {name} as the user asks. Its file is \
+             {dir}/{file}.md: read it, change only what the user asks and keep the rest. {format} {secretary}"
+        ),
+        (_, None) if name.eq_ignore_ascii_case("worker") => format!(
+            "Your task is to change the ottospace agent worker as the user asks. It runs as {}. The worker is \
+             whoever starts a task with no @agent: the `default_agent` setting names it (a runner, a runner \
+             and a model, or a saved agent's name). To change its runner or model, propose `default_agent` with \
+             the settings_propose tool (the user approves it); to give it instructions, write a saved agent \
+             {dir}/<name>.md as for a new one and propose `default_agent` as its name. {format}",
+            now.unwrap_or("the default")
+        ),
+        (_, None) => format!(
+            "Your task is to change the ottospace agent {name} as the user asks. It runs as {}. It has no file \
+             yet: write {dir}/{name}.md whole, with what the user asks and the rest as it runs now. {format} \
+             {secretary}",
+            now.unwrap_or("nothing yet")
+        ),
+    }
+}
+
 /// Why a client's request to start, stop or talk to an agent is refused.
 pub const USERS_ALONE: &str = "only the user starts or stops a task's agent";
 

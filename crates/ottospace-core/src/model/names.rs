@@ -444,8 +444,9 @@ mod tests {
         m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         assert_eq!(model(&m), Some("sonnet".into()));
         let secretary = |runner: &str, model: &str| Saved::new("secretary".into(), Some(runner), Some(model), "");
-        let set =
-            |m: &mut Model, saved| m.update(Action::SetSavedAgents { saved: vec![saved] }.sent_by(Origin::System));
+        let set = |m: &mut Model, saved| {
+            m.update(Action::SetSavedAgents { saved: vec![saved], dir: None }.sent_by(Origin::System))
+        };
         set(&mut m, secretary("claude", "claude-opus-5-5"));
         assert_eq!(model(&m), Some("claude-opus-5-5".into()));
         // A runner that can read files: no title goes out, and none is marked asked.

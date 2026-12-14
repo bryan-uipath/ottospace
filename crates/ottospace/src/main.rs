@@ -2084,7 +2084,8 @@ impl Workspace {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
         // Before the first tick: a job asked at start must follow `secretary.md`.
-        model.update(Action::SetSavedAgents { saved: tags::saved_agents() }.sent_by(Origin::System));
+        let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+        model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let mut this = Self {
             model,
@@ -3042,7 +3043,8 @@ impl Workspace {
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
         if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
-            self.dispatch(Action::SetSavedAgents { saved }, Origin::System, window, cx);
+            let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+            self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -5170,6 +5172,7 @@ impl Workspace {
             "compose_placed": self.model.compose_placed(),
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
+            "compose_agent": self.model.compose_agent,
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -7596,6 +7599,7 @@ impl Workspace {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
+            Section::Agents => Some(("New agent", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -7663,6 +7667,7 @@ impl Workspace {
                 }
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
+            Section::Agents => self.agent_draft(None, window, cx),
             _ => {}
         }
     }

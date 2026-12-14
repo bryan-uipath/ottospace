@@ -1713,6 +1713,9 @@ then does nothing (a toast says so). A preference is a normal setting.
   the secretary and each saved agent, each with its runner and model (the secretary's refusal in red),
   then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
+  The header's + (New agent) and a row's ✎ (on hover: Customize) open the new-task box: what you type
+  files a task in `~/.ottospace/agents` whose agent writes that agent's file (a new one's, or the
+  row's, a built-in's first file whole) and changes nothing else; deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 

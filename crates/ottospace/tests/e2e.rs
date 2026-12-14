@@ -6264,6 +6264,78 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The Agents section's + and a row's ✎ (on hover) open the box for an agent's draft, the user's
+/// alone: filed, its task's agent will write the agent's file in the agents folder.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
+    // ↵ files a task the agents crate's stand-in `claude` runs in the agents folder, told how to write one.
+    let root = support::temp(&format!("ottospace-e2e-agents-draft-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("agents-draft", &settings.to_string());
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/bob.md"), "---\nrunner: codex\n---\nMade up.\n").unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "agents"),
+    ];
+    let otto = Otto::launch_with("agents-draft", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let at_rest = |id: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for("the control at rest", |o| {
+            let now = o.control_opt(id)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let plus = at_rest("bar:add");
+    // A client's click opens nothing.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": plus[0], "y": plus[1]}));
+    }
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_null());
+    otto.user_click(plus);
+    otto.wait_for("the box, a new agent's", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["compose"] == "" && state["compose_agent"] == "").then_some(())
+    });
+    otto.user_key("a space r e v i e w e r");
+    otto.user_key("cmd-enter");
+    let task = otto.wait_for("the draft filed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let task = state["state"]["tasks"]["list"].as_array()?.first()?.clone();
+        (state["compose_agent"].is_null() && task["agent_draft"] == "").then_some(task)
+    });
+    let agents = home.join("agents").canonicalize().unwrap();
+    let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
+    assert_eq!(folder, Some(agents), "{task}");
+    let argv = otto.wait_for("its agent started", |_| {
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("saved agent"))
+    });
+    assert!(argv.contains("not one of: bob"), "{argv}");
+    // Bob's ✎: the box for a change to Bob.
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    let pen = at_rest("agent-edit:bob");
+    // Hidden until hovered: the pointer comes first, as the user's does.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": pen[0], "y": pen[1], "as": "user"}));
+    otto.user_click(pen);
+    otto.wait_for("the box, Bob's", |o| (o.call(json!({"cmd": "state"}))["compose_agent"] == "bob").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A saved agent's file names its runner and model: `@bob` starts them (here the agents crate's
 /// stand-in `codex`, in a terminal pane), told its instructions, with the skills its line tags that its
 /// runner loads. Its `@` row says what it starts.
