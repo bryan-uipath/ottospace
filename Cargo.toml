@@ -21,7 +21,7 @@ unused = { level = "warn", priority = -1 }
 # stay stopped); and
 # `Window::wants_frame`, for the stall watcher (`stall.rs`); and `Window::frame_facts`, for `resized`.
 [patch.crates-io]
-gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "f172117d4528f519f04c8ae36abbee8751977036" }
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "1a5a0b85d1d36f0bb8c8d5f471dea63f9343f6a6" }
 
 # Smaller build folders: several worktrees build at once. Line numbers in backtraces stay for
 # our crates; dependencies carry no debug info.
