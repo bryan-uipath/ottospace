@@ -24,6 +24,8 @@ pub const CODE_PUNCTUATION: u32 = 0xd4d4d8;
 pub const PRIMARY: u32 = 0x00b8db;
 pub const APP: u32 = 0xff8904;
 pub const PICK: u32 = 0x00d492;
+/// A routine armed to fire by itself: a light green beside running's cyan, apart from done's.
+pub const ARMED: u32 = 0x7bf1a8;
 pub const VISUAL: u32 = 0xa684ff;
 /// A merged pull request's mark: GitHub's violet.
 pub const MERGED: u32 = VISUAL;

@@ -104,7 +104,7 @@ routines folder (absolute), its body ottospace's preamble then the file's body
 | Who | `RoutineRun`, `RoutineRunOpen` and ↵ on a run are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
 | Where it shows | A run is an ordinary task, in Tasks and the inbox. Hiding normal runs comes with verdicts (slice 4) |
 
-The row says `running` or `needs you` while its latest run does, else when it fires next. The
+The row shows its latest run's icon while it runs or needs you (`run_icon`), else when it fires next. The
 state's `routines_bar.rows[].run` gives the latest run's task id and state; a task's `routine` is
 in the state with it.
 
@@ -190,7 +190,7 @@ Known gaps, none blocking:
 | Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, where its turn's end is known (its native agent idle, no card or sub-agent waiting; or no agent of it running), gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link (its folder and `runs` not links either), removes the file (each turn's end reads its own), and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
 | Parse | `routines::Verdict::read`, ottobot's `Verdict::parse`: `level` (or `severity`, `verdict`), nulls as missing, the summary's first sentence for a missing headline (79 characters, then …), `immediate` with no evidence is `critical`. Kept on the task (`Task::verdict`) |
 | What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open, the run on the rail as done until the user moves on). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
-| Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
+| Shown | The row shows its icon in place of `needs you` (immediate ⯃ red, critical ▲ amber, no verdict ? amber; running the conversation's spinner, done ✓ green, as its runs' rows), the word on hover; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
 | Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
 
 **Slice 4b-1: reports opened.**

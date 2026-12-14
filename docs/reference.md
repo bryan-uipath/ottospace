@@ -1797,8 +1797,8 @@ read (a bad cron, frontmatter that is not YAML, two files of one name) comes fir
 reason on hover.
 
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
-its arm says it has some), newest first: each its state's dot in the tasks' colours, how long ago,
-its verdict. A run's click: not done, its conversation; done, its report if it wrote one, else its
+its arm says it has some), newest first: each its state's icon in the tasks' colours and how long ago, its state and verdict
+on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its
 row in Tasks' Done. ≡ on a row's hover opens its file in the viewer (Edit there opens your editor).
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
@@ -1823,7 +1823,7 @@ and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
 the run since it started and nobody edited it (skills, images, its words). ottobot's
 `$OTTO_MEMORY` and `$OTTO_LEDGER` are not set: the agent says what it would have written (the
-verdict and report files are, below). The row says `running` or `needs you` while its latest run does. While
+verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 folds its last runs under it (Runs and file, above). A run can be gone on
@@ -1856,8 +1856,8 @@ files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts)
 ends (in the terminal view: when its agent exits), ottospace reads the verdict once (64 KB at most,
 never through a link) and removes the file, so a later turn says its own: `normal` makes the run
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
-`immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
-the level while the run needs you, and its hover starts with the last verdict's level and headline,
+`immediate` at P1; a missing or invalid verdict needs you, ? on its row. The row shows
+the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
