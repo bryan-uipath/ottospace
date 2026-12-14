@@ -400,7 +400,7 @@ impl Workspace {
                             .id(ElementId::Name(control.clone().into()))
                             .relative()
                             .h(px(ROW))
-                            .pl(px(8. + 14. * row.depth as f32))
+                            .pl(px(indent(row.depth)))
                             .pr_2()
                             .flex()
                             .items_center()
@@ -414,7 +414,7 @@ impl Workspace {
                             // Ignored: the whole row faded, icon and mark too.
                             .when(row.ignored, |d| d.opacity(0.45))
                             .child(div().flex_none().w(px(12.)).flex().items_center().children(chevron))
-                            .child(gpui::svg().path(icon).flex_none().size(px(14.)).text_color(rgb(theme::MUTED)))
+                            .child(icon_svg(icon))
                             .child(crate::cut_text(row.name().to_string()).flex_1())
                             .children(row.cut.then(|| {
                                 div()
@@ -495,7 +495,7 @@ impl Workspace {
 }
 
 /// A row's Codicon by what it is: a folder (open or not), a link, else the kind of file its name says.
-fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
+pub(crate) fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
     match (link, dir, open) {
         (true, ..) => "icons/codicons/file-symlink-file.svg",
         (_, true, true) => "icons/codicons/folder-opened.svg",
@@ -507,6 +507,16 @@ fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
             ottospace_core::viewer::Shows::Text => "icons/codicons/file.svg",
         },
     }
+}
+
+/// A tree row's left padding at `depth`: one step a level. Also the Changes section's.
+pub(crate) fn indent(depth: usize) -> f32 {
+    8. + 14. * depth as f32
+}
+
+/// A row's Codicon drawn, muted. Also the Changes section's.
+pub(crate) fn icon_svg(path: &'static str) -> gpui::Svg {
+    gpui::svg().path(path).flex_none().size(px(14.)).text_color(rgb(theme::MUTED))
 }
 
 /// A folder's chevron, open or closed.

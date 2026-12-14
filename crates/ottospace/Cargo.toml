@@ -84,6 +84,8 @@ cef = { version = "=158.0.0", default-features = false, optional = true }
 # A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`), with `--features web` alone.
 # MIT OR Apache-2.0.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
+# A web page's frames copied on the GPU (`web::Copier`), with `--features web` alone. GPUI's version, in the lock already.
+metal = { version = "0.29", optional = true }
 base64 = "0.23"
 # A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
 url = "2"
@@ -94,7 +96,7 @@ whisper-rs = { version = "=0.16.0", features = ["metal"] }
 sha2 = "0.10"
 
 [features]
-web = ["dep:cef", "dep:tungstenite"]
+web = ["dep:cef", "dep:tungstenite", "dep:metal", "core-video/metal"]
 
 # Chromium's child processes (renderer, GPU, utility): each helper app in the web bundle runs it.
 [[bin]]

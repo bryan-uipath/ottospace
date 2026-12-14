@@ -1905,8 +1905,9 @@ palette), lists the workspace's checkout (the tab's, else its workspace's defaul
 task's, while Repos lists it): **Staged**, **Unstaged** and **Untracked** files, as `git status`
 splits them (a file staged and changed again is in both; a conflict is unstaged), then the
 branch's change from its base: **Pull request #n** onto the pull request's base, else **Branch**
-onto the default branch, from the merge base, in Review's reading order (tests by their code, lock
-files last), with `+n −m`. The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
+onto the default branch, from the merge base, with `+n −m`. Each group is a tree, as GitHub draws a
+pull request's files: folders open, folders first, then files, by name; a folder holding only one
+folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
 menu reads the group from another base, this section only (Review lists and the city keep the pull
 request's): this pull request alone (the default), with each parent in turn, the whole stack, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
@@ -1918,7 +1919,8 @@ while Changes is open). Its ▾ menu lists the stack in order and the checkout's
 requests (its brief names them, open in the same repository), each with its title, the one shown
 checked, a stack's not the task's faded: taking another reads its change instead, from its base to
 its head commit, without checking it out (only if this checkout has that commit: nothing is
-fetched); its rows open their diffs to it. Each row: `A`, `M`, `D`, `R`, or `U` untracked. A click or ↵ opens its
+fetched); its rows open their diffs to it. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
+naming the file it was renamed from, removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows

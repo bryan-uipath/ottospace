@@ -1,0 +1,18 @@
+# A long reply streaming into the conversation pane over its tab's code city (`city_behind`;
+# `pane_tabs`, `web_conversation`; the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`):
+# the city redraws the window between the page's frames, and the page's lines only move up.
+# `--record` shows it. The stand-in `claude` replays chat-page-stream/fixtures.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"task_new","line":"add a cache to the login service >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"sleep_ms":5000}
+{"shot":"streaming"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":800}
+{"shot":"done"}

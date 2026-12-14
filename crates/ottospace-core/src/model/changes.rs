@@ -232,8 +232,8 @@ impl Model {
         self.changes_bar.own = Some(std::sync::Arc::new(change));
     }
 
-    /// The section's files, in order: staged, unstaged, untracked (each by name), then the branch's
-    /// in reading order (`review::order`), its generated files last.
+    /// The section's files, in order: staged, unstaged, untracked, then the branch's, each area as
+    /// its tree (`changes::tree`) lists it.
     pub fn changes_files(&self) -> Vec<(Row, Status)> {
         let locals = match &self.changes_bar.locals {
             Locals::Read(files) if self.changes_bar.root.as_deref() == self.changes_root() => files.as_slice(),
@@ -241,10 +241,33 @@ impl Model {
         };
         let local = locals.iter().map(|f| ((f.area, f.path.clone()), f.status));
         let files = self.changes_branch().map(crate::review::Change::files).unwrap_or_default();
-        let (groups, made) = crate::review::order(files);
-        let order = groups.into_iter().flat_map(|(_, ats)| ats).chain(made);
-        let branch = order.map(|at| ((Area::Branch, files[at].path.clone()), files[at].status));
-        local.chain(branch).collect()
+        let branch = files.iter().map(|f| ((Area::Branch, f.path.clone()), f.status));
+        let all: Vec<(Row, Status)> = local.chain(branch).collect();
+        let rows: Vec<Row> = all.iter().map(|(row, _)| row.clone()).collect();
+        // Each area in its tree's order, as drawn.
+        (crate::changes::trees(&rows).into_iter().flat_map(|(_, lines)| lines))
+            .filter_map(|line| match line {
+                crate::changes::Tree::File { at, .. } => Some(all[at].clone()),
+                crate::changes::Tree::Folder { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The path a renamed row was renamed from: the hover of its row says it. A copy (`C`, added)
+    /// keeps its source for its diff, but was not renamed: none.
+    pub fn changes_from(&self, row: &Row) -> Option<&str> {
+        let (area, path) = row;
+        if *area == Area::Branch {
+            let file = self.changes_branch()?.files().iter().find(|f| f.path == *path)?;
+            return file.from.as_deref().filter(|_| file.status == Status::Renamed);
+        }
+        match &self.changes_bar.locals {
+            Locals::Read(files) => {
+                let file = files.iter().find(|f| (f.area, &f.path) == (*area, path))?;
+                file.from.as_deref().filter(|_| file.status == Status::Renamed)
+            }
+            _ => None,
+        }
     }
 
     /// The section's rows as the state gives them.
@@ -403,7 +426,30 @@ mod tests {
     }
 
     #[test]
-    fn the_section_lists_staged_unstaged_untracked_then_the_branch_in_reading_order() {
+    fn a_renamed_row_says_what_it_was_renamed_from() {
+        let mut m = opened();
+        let moved = Local {
+            path: "src/new.rs".into(),
+            area: Area::Staged,
+            status: Status::Renamed,
+            from: Some("src/old.rs".into()),
+            conflict: false,
+        };
+        let copied = Local {
+            path: "src/copy.rs".into(),
+            area: Area::Staged,
+            status: Status::Added,
+            from: Some("src/old.rs".into()),
+            conflict: false,
+        };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved, copied]) }.sent_by(Origin::System));
+        assert_eq!(m.changes_from(&(Area::Staged, "src/new.rs".into())), Some("src/old.rs"));
+        assert_eq!(m.changes_from(&(Area::Staged, "src/copy.rs".into())), None, "a copy was not renamed");
+        assert_eq!(m.changes_from(&(Area::Branch, "src/lib.rs".into())), None, "a modified file: none");
+    }
+
+    #[test]
+    fn the_section_lists_staged_unstaged_untracked_then_the_branch_each_as_its_tree() {
         let m = opened();
         assert_eq!(m.changes_root(), Some(ROOT));
         let want = [
@@ -413,7 +459,7 @@ mod tests {
             (Area::Branch, "src/lib.rs"),
             (Area::Branch, "Cargo.lock"),
         ];
-        assert_eq!(areas(&m), want.map(|(a, p)| (a, p.to_string())), "the lock file last");
+        assert_eq!(areas(&m), want.map(|(a, p)| (a, p.to_string())), "folders first: src/ before Cargo.lock");
         let state = serde_json::to_string(&m).unwrap_or_default();
         assert!(!state.contains("notes.md") && !state.contains("src/a.rs"), "{state}");
     }
