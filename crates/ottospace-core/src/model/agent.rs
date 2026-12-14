@@ -153,7 +153,8 @@ impl Model {
         if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
             return Err(agent_mode::APPS_SEEN_ONLY.into());
         }
-        if self.shows_file(pane) {
+        // Going elsewhere leaves the page (`web_go`: a web address alone).
+        if what != AppUse::Go && self.shows_no_web_page(pane) {
             return Err(format!("pane {pane} {}", super::web::FILES_USERS));
         }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));

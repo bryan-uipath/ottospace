@@ -16536,6 +16536,11 @@ mod tests {
             let refused = m.app_access(page, Caller::Task(task), what, 0);
             assert!(refused.is_err_and(|why| why.contains(web::FILES_USERS)), "{what:?}");
         }
+        // An address not kept (too long a file's) is none: refused all the same; going elsewhere is not.
+        let long = format!("file:///{}", "a".repeat(9000));
+        m.update(Action::WebAt { pane: page, url: long }.sent_by(Origin::System));
+        assert!(m.app_access(page, Caller::Task(task), AppUse::Read, 0).is_err());
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Go, 0), Ok(task));
         m.update(Action::WebAt { pane: page, url: "https://example.com/b".into() }.sent_by(Origin::System));
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
     }

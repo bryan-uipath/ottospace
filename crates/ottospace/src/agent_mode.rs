@@ -375,8 +375,11 @@ impl Workspace {
 
     /// Still at See or more: an answer read before an Off is dropped.
     fn still_sees(&self, pane: PaneId) -> bool {
-        // A local file the user opened meanwhile: none of it reaches a task.
-        self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See) && !self.model.shows_file(pane)
+        // A local file the user opened meanwhile: none of it reaches a task. An address none (a
+        // page not loaded yet, an error) lets a call in flight end: it began on a web page.
+        let file = self.model.shows_no_web_page(pane)
+            && matches!(self.model.pane(pane).map(|p| &p.kind), Some(ottospace_core::Kind::Web { url, .. }) if !url.is_empty());
+        self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See) && !file
     }
 
     /// At See and act on a web pane, for the task whose pass asks: a click, typing, a key, a scroll

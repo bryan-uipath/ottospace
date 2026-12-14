@@ -156,8 +156,8 @@ pub(crate) fn page_url(url: &str) -> Option<String> {
     web_url(url).or_else(|| file_url(url))
 }
 
-/// Why a task may not read or act on a web pane: it shows a local file.
-pub(crate) const FILES_USERS: &str = "it shows a local file the user opened: no task reads or acts on one";
+/// Why a task may not read or act on a web pane: it shows no web page (a local file, or none known).
+pub(crate) const FILES_USERS: &str = "shows no web page (a local file, or none yet): no task reads or acts on it";
 
 /// Why a typed address opens nothing, for the toast.
 pub(crate) const NOT_AN_ADDRESS: &str = "Not an address: try https://… or a file's /path";
@@ -309,9 +309,10 @@ impl Model {
         }
     }
 
-    /// Whether web pane `pane` shows a local file (`file_url`): the user's alone, never a task's.
-    pub fn shows_file(&self, pane: PaneId) -> bool {
-        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { url, .. }) if file_url(url).is_some())
+    /// Whether web pane `pane` shows anything but a web page (`web_url`): a local file, or an
+    /// address not kept (none). Never a task's: fails closed. False for any other pane.
+    pub fn shows_no_web_page(&self, pane: PaneId) -> bool {
+        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { url, .. }) if web_url(url).is_none())
     }
 
     /// The focused web pane's profile: a new page's (⌘B, a link opened beside it).
