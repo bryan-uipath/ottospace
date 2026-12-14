@@ -149,6 +149,8 @@ impl Workspace {
                     div().flex_none().flex().gap_1().children(add).children(del)
                 });
                 let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
+                // A rename's hover names the file it was renamed from.
+                let from = self.model.changes_from(&(*area, path.clone())).map(|from| format!("Renamed from {from}"));
                 let row = sidebar_row(("change", at), self.model.list == Some(at))
                     .gap_1()
                     .pl(px(indent(depth)))
@@ -163,6 +165,9 @@ impl Workspace {
                     .children(lines)
                     .children(tick)
                     .child(mark(&self.marks, Mark::Change(at)))
+                    .when_some(from, |row, tip| {
+                        row.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
                     }));
@@ -420,10 +425,11 @@ fn folder_row(name: String, depth: usize) -> gpui::Div {
     row.text_color(rgb(theme::MUTED)).child(icon(&name, true)).child(cut_text(name).flex_1())
 }
 
-/// A file's icon colour: its status's, untracked its own.
+/// A file's icon colour: its status's; a rename violet (the city's blue is a modification's), untracked its own.
 fn tint(area: Area, status: Status) -> u32 {
-    match area {
-        Area::Untracked => theme::COMPOSE,
+    match (area, status) {
+        (Area::Untracked, _) => theme::COMPOSE,
+        (_, Status::Renamed) => theme::VISUAL,
         _ => status.colour(),
     }
 }

@@ -1879,8 +1879,8 @@ the button in the accent colour and lasts while its branch is checked out; a par
 takes its pick back to the default, said under the heading. A stacked pull request (on another's
 branch, or another on its) has a strip under the heading, `main › #683 › #684 › #685 › #686`, from
 the open pull requests Repos reads (also while Changes is open): lit from the base to this one, a
-click on the root or a parent reads from it, those stacked on this one dimmed. Each file's icon takes its change's colour (added green, modified or renamed blue, removed red,
-its name struck out; untracked its own). A click or ↵ opens its
+click on the root or a parent reads from it, those stacked on this one dimmed. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
+naming the file it was renamed from, removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows

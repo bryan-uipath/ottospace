@@ -140,6 +140,19 @@ impl Model {
             .collect()
     }
 
+    /// The path a renamed row was renamed from: the hover of its row says it.
+    pub fn changes_from(&self, row: &Row) -> Option<&str> {
+        let (area, path) = row;
+        if *area == Area::Branch {
+            let files = self.changes_branch()?.files();
+            return files.iter().find(|f| f.path == *path)?.from.as_deref();
+        }
+        match &self.changes_bar.locals {
+            Locals::Read(files) => files.iter().find(|f| (f.area, &f.path) == (*area, path))?.from.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The section's rows as the state gives them.
     pub fn changes_rows(&self) -> Vec<StateRow> {
         let read = |row: &Row| self.changes_bar.read.contains(row);
@@ -288,6 +301,21 @@ mod tests {
 
     fn areas(m: &Model) -> Vec<(Area, String)> {
         m.changes_files().into_iter().map(|(row, _)| row).collect()
+    }
+
+    #[test]
+    fn a_renamed_row_says_what_it_was_renamed_from() {
+        let mut m = opened();
+        let moved = Local {
+            path: "src/new.rs".into(),
+            area: Area::Staged,
+            status: Status::Renamed,
+            from: Some("src/old.rs".into()),
+            conflict: false,
+        };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved]) }.sent_by(Origin::System));
+        assert_eq!(m.changes_from(&(Area::Staged, "src/new.rs".into())), Some("src/old.rs"));
+        assert_eq!(m.changes_from(&(Area::Branch, "src/lib.rs".into())), None, "a modified file: none");
     }
 
     #[test]

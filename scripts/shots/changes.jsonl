@@ -6,7 +6,10 @@
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
+{"write": "repos/notes/docs/old-notes.md", "text": "# Notes\n\nWhat a store keeps, and for how long.\n"}
 {"commit": "repos/notes"}
+{"remove": "repos/notes/docs/old-notes.md"}
+{"write": "repos/notes/docs/notes.md", "text": "# Notes\n\nWhat a store keeps, and for how long.\n"}
 {"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn a_store_starts_at_one() {\n    assert_eq!(Store::new().next, 1);\n}\n"}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n#[cfg(test)]\nmod store_test;\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 4\n"}
@@ -21,7 +24,7 @@
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
 {"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
 {"until": "changes_bar.branch", "is": "read"}
-{"until": "changes_bar.rows", "len": 7}
+{"until": "changes_bar.rows", "len": 8}
 {"settle": 400}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "list"}
@@ -37,3 +40,6 @@
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "unstaged"}
+{"hover": {"rect": "changes_bar.rows.4.row"}}
+{"settle": 1200}
+{"shot": "rename"}
