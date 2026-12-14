@@ -755,10 +755,12 @@ review the export PR >canvas-app @codex $code-review /src/export
   `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file), its
-  body the agent's instructions. One named `secretary` runs ottospace's own short jobs (task
-  names, needs lines, briefs, dictation's commands) in place of `summarize.model` and
-  `dictation.translate_model`; only `runner: claude` (it runs with no tools); another runner's runs
-  none of them (dictation's card says why); its body is not used there. `@bob` starts that runner and model, told those instructions:
+  body the agent's instructions. One named `secretary` runs ottospace's unattended jobs (task
+  names, needs lines, briefs) in place of `summarize.model`; one named `assistant` what you ask of
+  ottospace itself (a remote device's say, dictation's commands) in place of `summarize.model` and
+  `dictation.translate_model` (no `assistant.md`: the secretary's). Each only on `runner: claude` (it
+  runs with no tools); another runner's runs none of its jobs, never the other's in its place
+  (dictation's card says why); their bodies are not used there. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
   skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read

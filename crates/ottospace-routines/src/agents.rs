@@ -33,13 +33,10 @@ pub fn read(dir: &Path) -> Vec<Saved> {
         .collect();
     files.sort();
     // Past the cap, the built-ins still read: without them their jobs would run on another model.
-    for (slot, builtin) in BUILTIN.iter().enumerate() {
-        let past = files.iter().position(|(name, _)| name.eq_ignore_ascii_case(builtin)).filter(|at| *at >= MAX_AGENTS);
-        if let Some(at) = past {
-            files.swap(at, MAX_AGENTS - 1 - slot);
-        }
-    }
-    files.truncate(MAX_AGENTS);
+    let (builtins, mut files): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|(name, _)| BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b)));
+    files.truncate(MAX_AGENTS.saturating_sub(builtins.len()));
+    files.extend(builtins);
     files.sort();
     files.into_iter().map(|(name, path)| saved(name, &crate::plain(&path).unwrap_or_default())).collect()
 }
