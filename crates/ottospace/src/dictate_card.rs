@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, rgb};
+use ottospace_core::agents::OneShot;
 use ottospace_core::dictation::{Card, Proposal, Risk, Stage};
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Origin, theme};
@@ -68,14 +69,14 @@ pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String
 
 /// `words` said in `folder` at `shell`'s prompt, to the translator: its raw answer. Waits: off the
 /// main thread.
-fn translate(words: &str, folder: &str, shell: &str) -> Result<String, String> {
+fn translate(words: &str, folder: &str, shell: &str, by: Result<OneShot, String>) -> Result<String, String> {
+    let by = by?;
     let input = ottospace_agents::translate::input(words, folder, shell);
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
-        return answer(Command::new(stand_in), &input);
+        return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
-    let settings = config::live().dictation.clone().unwrap_or_default();
-    let argv = ottospace_agents::translate::claude(settings.model()).ok_or("dictation.translate_model is no model")?;
+    let argv = ottospace_agents::translate::claude(&by.model).ok_or("the secretary's model is no model")?;
     // The pane's folder goes as a fact in the input.
     no_tools_answer(argv, &input, "ottospace-translate")
 }
@@ -135,8 +136,9 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
+        let by = self.model.secretary(true);
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell) }).await;
+            let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();
@@ -199,7 +201,7 @@ impl Workspace {
                 .child(muted(format!(
                     "Your words, this folder's path and your shell go to Claude Code ({}), with no tools \
                      and your own Claude Code settings. Nothing runs until you press ↵ at the prompt.",
-                    config::live().dictation.clone().unwrap_or_default().model()
+                    self.model.secretary(true).map_or_else(|why| why, |by| by.model)
                 )))
                 .child(keys("↵ yes · esc type as said")),
             Stage::Translating => div().flex().flex_col().gap_1().child(heard).child(keys("Translating… · esc")),

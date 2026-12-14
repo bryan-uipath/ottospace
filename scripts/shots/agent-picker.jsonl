@@ -1,0 +1,11 @@
+# The new-task box's agent picker: the default, then the saved agents (made-up `bob` and `ana`),
+# then each runner and its models.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
+{"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: sonnet\n---\n\nYou are Ana.\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"review the export"}
+{"until":"compose_rects","exists":true}
+{"click":{"rect":"compose_rects.picker:@"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":800}
+{"shot":"list"}

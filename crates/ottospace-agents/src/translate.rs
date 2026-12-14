@@ -21,7 +21,7 @@ pub fn claude(model: &str) -> Option<Argv> {
 }
 
 /// `claude -p` as `claude` runs it, told `system`: also the summarizer's (`summarize`).
-pub(crate) fn no_tools(model: &str, system: &str) -> Option<Argv> {
+pub fn no_tools(model: &str, system: &str) -> Option<Argv> {
     ottospace_core::agents::is_name(model).then(|| Argv {
         program: "claude",
         args: [

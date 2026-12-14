@@ -25,6 +25,8 @@ pub const PRIMARY: u32 = 0x00b8db;
 pub const APP: u32 = 0xff8904;
 pub const PICK: u32 = 0x00d492;
 pub const VISUAL: u32 = 0xa684ff;
+/// A merged pull request's mark: GitHub's violet.
+pub const MERGED: u32 = VISUAL;
 /// The new-task box is open.
 pub const COMPOSE: u32 = 0x9ae600;
 /// List mode: the secondary bar has the keyboard.
