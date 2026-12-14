@@ -39,6 +39,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
+        MenuOf::Row(ListRow::Routine(name)) => Some(format!("routine-menu:{name}")),
         _ => None,
     }
 }

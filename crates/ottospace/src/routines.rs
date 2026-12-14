@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
+use ottospace_core::list::ListRow;
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routine, Trigger, Verdict};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
@@ -133,7 +135,7 @@ impl Workspace {
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
     /// work; a file that did not read first, in red, its reason on hover. Its hover says its file.
-    /// A click folds its last runs under it (`RUNS_SHOWN`), ≡ on hover opens its file; ▶ runs it now.
+    /// A click folds its last runs under it (`RUNS_SHOWN`), ⋯ on hover opens its menu (`row_menu`); ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
@@ -237,10 +239,12 @@ impl Workspace {
                     let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
                     let label = cut_text(routine.label().to_string()).flex_1();
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
-                    let (open, run, file) = (routine.name.clone(), routine.name.clone(), routine.file.clone());
-                    // ≡ on hover (always while sneak labels): its file in the viewer, as a skill's.
-                    let read = div()
-                        .id(("routine-file", at))
+                    let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
+                    // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
+                    let row_of = MenuOf::Row(ListRow::Routine(routine.name.clone()));
+                    let menu_open = self.model.row_menu().is_some_and(|(m, _)| m.row == row_of);
+                    let dots = div()
+                        .id(("routine-menu", at))
                         .relative()
                         .flex_none()
                         .px_1()
@@ -248,12 +252,14 @@ impl Workspace {
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
                         .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                        .when(self.model.sneak.is_none(), |b| b.invisible().group_hover("routine-row", |s| s.visible()))
-                        .child("≡")
-                        .child(self.controls.mark(format!("routine-file:{at}")))
+                        .when(self.model.sneak.is_none() && !menu_open, |b| {
+                            b.invisible().group_hover("routine-row", |s| s.visible())
+                        })
+                        .child("⋯")
+                        .child(self.controls.mark(format!("routine-menu:{}", routine.name)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.dispatch(open_file(file.clone()), this.input, window, cx);
+                            this.open_row_menu(MenuOf::Row(ListRow::Routine(menu.clone())), false, window, cx);
                         }));
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
@@ -329,7 +335,7 @@ impl Workspace {
                                     );
                                 }))
                         });
-                    let row = row.child(meta).children(notes).child(read).children(report).child(play).on_click(
+                    let row = row.child(meta).children(notes).child(dots).children(report).child(play).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                         }),
@@ -496,6 +502,11 @@ impl Workspace {
 }
 
 impl Reader {
+    /// The folder read at the next tick, while the section is open: a file just trashed goes from the list.
+    pub(crate) fn read_now(&mut self) {
+        self.last = None;
+    }
+
     /// `routines.json` is not as ottospace last read or wrote it, noted as it is now: told once,
     /// written back once.
     fn written_elsewhere(&mut self) -> bool {

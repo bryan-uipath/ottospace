@@ -1322,6 +1322,52 @@ mod tests {
     }
 
     #[test]
+    fn a_routines_menu_opens_its_file_or_asks_then_trashes_it() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Effect, Model, Origin, Section};
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Routines });
+        let row = MenuOf::Row(ListRow::Routine("ci".into()));
+        let open = Action::RowMenu { row: row.clone(), dots: None, keys: false };
+        // A client opens none: it holds a delete.
+        assert!(m.refusal(&open, Origin::Socket).is_some());
+        m.update(open.clone());
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::RoutineFile, Item::DeleteRoutine]));
+        // Open file: its file in the viewer.
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(m.row_menu.is_none());
+        let file =
+            |p: &crate::model::Pane| matches!(&p.kind, crate::model::Kind::File { path, .. } if path == "/r/ci.md");
+        assert!(m.panes.iter().any(file), "its file in a viewer");
+        // Delete routine…: asked first, nothing trashed; Keep it keeps it.
+        if m.sidebar != Some(Section::Routines) {
+            m.update(Action::ToggleSection { section: Section::Routines });
+        }
+        m.update(open.clone());
+        assert!(m.row_menu.is_some());
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![]);
+        let confirm = m.confirm.clone().unwrap_or_default();
+        assert_eq!((confirm.title().as_str(), confirm.destroys()), ("Delete this routine?", true));
+        // Only the user answers.
+        assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
+        m.update(Action::QuitCancel);
+        assert!(m.confirm.is_none());
+        // Yes: its file to the Trash.
+        m.update(open);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!(m.update(Action::QuitConfirm), vec![Effect::TrashRoutine { file: "/r/ci.md".into() }]);
+        // The question goes once the routine is not listed.
+        m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let gone = Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() };
+        m.update(gone.sent_by(Origin::System));
+        assert!(m.confirm.is_none());
+    }
+
+    #[test]
     fn a_routines_runs_fold_under_its_row_and_a_run_opens_its_conversation_report_or_done_row() {
         use crate::list::ListRow;
         use crate::model::{Action, Effect, Model, Origin, Section};

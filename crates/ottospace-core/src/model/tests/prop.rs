@@ -7333,6 +7333,10 @@ impl Run {
                         "{origin:?}'s {action:?} picks a folder"
                     )
                 }
+                // A routine's file to the Trash: only the user's yes to "Delete this routine?".
+                Effect::TrashRoutine { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
                     let dir = m.repo_dirs.clone.as_deref().unwrap_or("");

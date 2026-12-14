@@ -1796,6 +1796,8 @@ export interface Confirm {
   delete: string | null;
   /** Not the quit question: "Delete N done worktrees?" for these linked ones (Delete Done Worktrees…). ⌘↵ deletes each; Esc keeps them. Only the user answers it. */
   delete_all: string[];
+  /** Not the quit question: "Delete this routine?" (its ⋯'s Delete routine…), never its name. ⌘↵ moves its file to the Trash; Esc keeps it. Only the user answers it. */
+  routine: boolean;
   /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
   discard: Discard | null;
   /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */

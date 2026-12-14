@@ -1804,7 +1804,7 @@ reason on hover.
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
 its arm says it has some), newest first: each its state's icon in the tasks' colours and how long ago, its state and verdict
 on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its
-row in Tasks' Done. ≡ on a row's hover opens its file in the viewer (Edit there opens your editor).
+row in Tasks' Done. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), or Delete routine…, which asks, then moves the file to the Trash.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
