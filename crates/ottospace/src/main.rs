@@ -10950,11 +10950,6 @@ impl Workspace {
                 this.dispatch(Action::WebTools { axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
-                // ⌘O in the new-task box attaches files (`compose_key`): the key goes on to it. Not
-                // the box placed in an empty tab: its ⌘O row opens the explorer there.
-                if this.model.compose_keys() && !this.model.compose_placed() {
-                    return cx.propagate();
-                }
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {

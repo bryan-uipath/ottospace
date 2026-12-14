@@ -175,7 +175,7 @@ While the quit question is over a field, nothing edits it.
 **The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
 ([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
 its question as the placeholder; inside its field what it will point at (a folder taken from a
-path's dropdown, the quick note's pills) and its bottom edge: + (attach files, ⌘O), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
+path's dropdown, the quick note's pills) and its bottom edge: + (attach files), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
 picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, by name, no mark: `web`, `app · main` (where
 the agent starts: a repository, the workspace's folder, or "no repository"), `claude` (the
 `default_agent` from the start, so ↵ needs no choice). A click on one, or Tab with no tag to
@@ -211,7 +211,7 @@ a click that would put it aside waits too.
 | Tab | Takes the highlighted row, or the first |
 | ↑ / ↓ or ⌃P / ⌃N | Move over the dropdown's rows. With no dropdown: a row of the text up or down, from the first or last to its start or end (⌃P / ⌃N only the dropdown's) |
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
-| ⌘O, or `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
+| `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
 | Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
@@ -240,7 +240,7 @@ a click that would put it aside waits too.
   path typed out and never taken is only a word of the task.
 - **Tags that are understood** are drawn in their colour on a faint chip, in the line itself;
   a word that names nothing stays plain.
-- **Files.** Files and folders dragged from Finder onto the box, picked with ⌘O, or copied in
+- **Files.** Files and folders dragged from Finder onto the box, picked with +, or copied in
   Finder and pasted (⌘V), each go in as a `/path` word, after the word the cursor is in: one
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default

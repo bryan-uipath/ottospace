@@ -1895,11 +1895,11 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     assert_eq!(copied["copied"], app.join("src").to_string_lossy().as_ref());
 }
 
-/// ⌘O in the centred new-task box is its own (attach files): no explorer. In the box placed at an
-/// empty tab's foot (`place_box`) it is the tab's File explorer row: the explorer fills the tab.
+/// ⌘O in the new-task box placed at an empty tab's foot (`place_box`) is the tab's File explorer
+/// row: the explorer fills the tab, the box gives way.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn cmd_o_attaches_in_the_new_task_box_and_opens_the_explorer_from_a_placed_one() {
+fn cmd_o_in_a_placed_new_task_box_opens_the_explorer() {
     let root = support::temp(&format!("ottospace-e2e-explorer-box-{}", std::process::id()));
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
@@ -1924,11 +1924,6 @@ fn cmd_o_attaches_in_the_new_task_box_and_opens_the_explorer_from_a_placed_one()
     otto.call(json!({"cmd": "open_repo", "path": app_path}));
     let explorers =
         |s: &Value| s["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "explorer").count();
-    let centred = otto.user_key("cmd-n");
-    assert_eq!((&centred["mode"], &centred["compose_placed"]), (&json!("compose"), &json!(false)));
-    let boxed = otto.user_key("cmd-o");
-    assert_eq!((boxed["mode"].as_str(), explorers(&boxed)), (Some("compose"), 0), "{}", boxed["state"]["panes"]);
-    assert_ne!(otto.user_key("escape")["mode"], "compose");
     otto.user_key("cmd-t");
     otto.wait_for("the box at the empty tab's foot", |o| (o.drawn()["compose_placed"] == json!(true)).then_some(()));
     let filled = otto.user_key("cmd-o");
