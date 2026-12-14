@@ -1584,20 +1584,22 @@ impl Workspace {
             }
             // What the native Copy copies: the message as written or plain, a code block, a call's part as drawn.
             Ask::Copy { id, of, rev } => {
-                use ottospace_core::transcript::Entry;
+                use ottospace_core::{chat_page::settled, transcript::Entry};
                 // The entry as the page drew it: one changed since (a reply streamed on) copies nothing.
                 let entry = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
                 let Some(entry) = entry.filter(|item| item.rev <= rev) else { return };
                 // Parsed from its own text: a kept page's rows are its file's, not the chat's parse cache.
                 let text = match (of, &entry.entry) {
                     (CopyOf::Plain | CopyOf::Markdown, Entry::User { text, .. }) => Some(text.text().to_string()),
-                    (CopyOf::Markdown, Entry::Assistant { text, .. }) => Some(text.text().to_string()),
-                    (CopyOf::Plain, Entry::Assistant { text, .. }) => {
-                        Some(crate::markdown::plain(&crate::markdown::parse(text.text(), None)))
+                    (CopyOf::Markdown, Entry::Assistant { text, streaming }) => {
+                        Some(settled(text.text(), *streaming).to_string())
                     }
-                    (CopyOf::Code(n), Entry::Assistant { text, .. }) => {
+                    (CopyOf::Plain, Entry::Assistant { text, streaming }) => {
+                        Some(crate::markdown::plain(&crate::markdown::parse(settled(text.text(), *streaming), None)))
+                    }
+                    (CopyOf::Code(n), Entry::Assistant { text, streaming }) => {
                         let mut all = Vec::new();
-                        let blocks = crate::markdown::parse(text.text(), None);
+                        let blocks = crate::markdown::parse(settled(text.text(), *streaming), None);
                         crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
                         all.into_iter().nth(n)
                     }

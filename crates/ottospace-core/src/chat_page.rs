@@ -308,7 +308,7 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
 /// A streaming reply's text less a table row still being written: each half-typed cell
 /// re-balanced the table's columns, so lines above it jumped. E.g. `| a | b |\n| c` shows `| a | b |\n`.
 pub fn settled(text: &str, streaming: bool) -> &str {
-    let cut = text.rfind('\n').map_or(0, |n| n + 1);
+    let cut = text.rfind(['\n', '\r']).map_or(0, |n| n + 1);
     if streaming && text[cut..].trim_start().starts_with('|') { &text[..cut] } else { text }
 }
 
@@ -2461,6 +2461,13 @@ mod tests {
         t.fold(Event::TextDelta { text: Text::new("se.\n| x") }, 1);
         t.fold(Event::Text { text: Text::new("Steps:\n| a | b |\n| `long_name` | c |\nThen prose.\n| x") }, 1);
         assert!(said(&t).ends_with("| x"), "a finished reply shows whole");
+        // A turn that fails mid-row: the reply is whole as it stands.
+        let mut t = Transcript::default();
+        t.fold(Event::TextDelta { text: Text::new("| a | b |\n| c") }, 1);
+        t.fold(Event::Error { kind: "overloaded".into(), retrying: false }, 1);
+        let shown = view(&t, &look(&|_| false, &|_| false));
+        assert!(matches!(&shown.rows[0], Row::Say { text, streaming: false, .. } if text.ends_with("| c")));
+        assert_eq!(settled("| a |\r| b", true), "| a |\r", "a bare CR ends a line too");
     }
 
     #[test]
