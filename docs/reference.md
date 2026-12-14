@@ -1796,6 +1796,11 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
+**Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
+its arm says it has some), newest first: each its state's dot in the tasks' colours, how long ago,
+its verdict. A run's click: not done, its conversation; done, its report if it wrote one, else its
+row in Tasks' Done. ≡ on a row's hover opens its file in the viewer (Edit there opens your editor).
+
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
@@ -1821,7 +1826,7 @@ the run since it started and nobody edited it (skills, images, its words). ottob
 verdict and report files are, below). The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
-shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
+folds its last runs under it (Runs and file, above). A run can be gone on
 with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
 client's click, ↵ or label runs nothing.
 

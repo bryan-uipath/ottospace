@@ -27493,6 +27493,70 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_row_folds_its_last_five_runs_and_its_hover_opens_its_file() {
+    // Seven done runs of a made-up routine, kept from a run before: a click on its row lists the
+    // newest five under it; a run's click shows its row in Tasks' Done; ≡ opens its file.
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("routine-runs", &settings.to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    for id in 1..=7 {
+        let task = json!({"id": id, "title": "made-up-ci", "state": "done", "routine": "made-up-ci"});
+        std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
+    }
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let otto = Otto::launch_with("routine-runs", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let play = steady("routine-run:0");
+    assert!(otto.control_opt("routine-runrow:7").is_none(), "runs folded at first");
+    // The row's middle, left of ▶: its runs unfold, newest first.
+    otto.user_click([play[0] - 80.0, play[1] + play[3] / 2.0]);
+    let rows = otto.wait_for("five runs", |o| {
+        (1..=7)
+            .map(|id| o.control_opt(&format!("routine-runrow:{id}")))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .take(5)
+            .collect::<Option<Vec<_>>>()
+    });
+    assert!(otto.control_opt("routine-runrow:2").is_none(), "only the last five");
+    assert!(rows.windows(2).all(|w| w[0][1] < w[1][1]), "newest first: {rows:?}");
+    // Hovered: ≡ shows; a click opens its file in a viewer.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": play[0] - 80.0, "y": play[1] + play[3] / 2.0}));
+    let read = steady("routine-file:0");
+    otto.user_click(at(read, 0.5, 0.5));
+    let viewed = otto.wait_for("its file in a viewer", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        let file =
+            panes.as_array()?.iter().find_map(|p| (p["kind"]["type"] == "file").then(|| p["kind"]["path"].clone()));
+        file.and_then(|path| path.as_str().map(PathBuf::from))
+    });
+    assert!(viewed.ends_with("made-up-ci.md"), "{viewed:?}");
+    // A done run with no report: its row in Tasks, selected.
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    let run = steady("routine-runrow:7");
+    otto.user_click(at(run, 0.5, 0.5));
+    otto.wait_for("Tasks shown", |o| (o.call(json!({"cmd": "state"}))["state"]["sidebar"] == "tasks").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.

@@ -98,16 +98,17 @@ routines folder (absolute), its body ottospace's preamble then the file's body
 | Permissions | Every run asks, `bypassPermissions` or not: a prompt makes its task need you. Honoured from slice 3 |
 | ottobot's files | `$OTTO_REPORT`, `$OTTO_REPORT_MD`, `$OTTO_VERDICT`, `$OTTO_MEMORY`, `$OTTO_LEDGER` are not set; the preamble asks the agent to say what it would have written |
 | One at a time | While any of the routine's tasks has an agent at work or starting, ▶ shows that run. The latest run, if its agent never started (its start failed), is started again rather than filed twice. A run whose agent finished (it needs you) does not hold ▶: ▶ means run now |
-| Opening | A click or ↵ on the row (`Action::RoutineOpen`) shows the latest run while it is not done. A done one is in Tasks' Done list: opening it here would revive it |
+| Runs | A click or ↵ on the row (`Action::RoutineRuns`) folds its last `RUNS_SHOWN` (5) runs under it, newest first, each a list row (`ListRow::RoutineRun`). A run's click (`Action::RoutineRunOpen`, the user's alone): not done, its conversation; done, its report (as ▤), else its row in Tasks' Done, selected: opening it would revive it. Which are open is not kept |
+| File | ≡ on the row's hover (sneak label `routine-file:<row>`) opens its file in the viewer, as a skill's row |
 | Resume | A routine's run may go on (Resume) in the routines folder, though it is in no listed repository (`resumes_in`); anything else still needs a listed checkout |
-| Who | `RoutineRun`, `RoutineOpen` and ↵ on a row are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
+| Who | `RoutineRun`, `RoutineRunOpen` and ↵ on a run are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
 | Where it shows | A run is an ordinary task, in Tasks and the inbox. Hiding normal runs comes with verdicts (slice 4) |
 
 The row says `running` or `needs you` while its latest run does, else when it fires next. The
 state's `routines_bar.rows[].run` gives the latest run's task id and state; a task's `routine` is
 in the state with it.
 
-Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `RoutineOpen`);
+Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `RoutineRuns`, `RoutineRunOpen`);
 `ottospace-routines`' own (parsing, cron compatibility, the folder walk); e2e
 `the_routines_section_lists_made_up_routines_broken_first_then_soonest` and
 `the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none` (the agents

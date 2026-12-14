@@ -2538,7 +2538,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
-    |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineRunOpen { task: g.task() },
+    |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
@@ -2967,7 +2968,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::SessionAdopt { .. }
