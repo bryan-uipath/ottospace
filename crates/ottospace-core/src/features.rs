@@ -44,10 +44,11 @@ pub enum Feature {
     Whisper,
     Remote,
     Agents,
+    Later,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
+pub const ALL: [Feature; 16] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -63,6 +64,7 @@ pub const ALL: [Feature; 15] = [
     Feature::Whisper,
     Feature::Remote,
     Feature::Agents,
+    Feature::Later,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -117,12 +119,15 @@ impl Feature {
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
+            Feature::Later => "later",
         }
     }
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::SideQuestions | Feature::Whisper | Feature::Remote | Feature::Agents => Stage::Experimental,
+            Feature::SideQuestions | Feature::Whisper | Feature::Remote | Feature::Agents | Feature::Later => {
+                Stage::Experimental
+            }
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -160,6 +165,7 @@ impl Feature {
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
+            Feature::Later => "Later, with a When",
         }
     }
 
@@ -216,6 +222,9 @@ impl Feature {
             Feature::Remote => {
                 "A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
             }
+            Feature::Later => {
+                "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
+            }
         }
     }
 
@@ -241,6 +250,7 @@ impl Feature {
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
+            Feature::Later => "feature off: later",
         }
     }
 }
@@ -355,7 +365,7 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        let experimental = [Feature::SideQuestions, Feature::Whisper, Feature::Remote, Feature::Agents];
+        let experimental = [Feature::SideQuestions, Feature::Whisper, Feature::Remote, Feature::Agents, Feature::Later];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
 
@@ -401,7 +411,8 @@ mod tests {
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Remote,
-                Feature::Agents
+                Feature::Agents,
+                Feature::Later
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -420,10 +431,11 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::Agents, true),
+                .with(Feature::Agents, true)
+                .with(Feature::Later, true),
             Features::all()
         );
-        let list = " agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -475,7 +487,8 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("agents", false)
+                    ("agents", false),
+                    ("later", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -500,7 +513,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

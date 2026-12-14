@@ -833,6 +833,8 @@ mod tests {
     fn a_snoozed_task_is_listed_under_snoozed_with_when_it_is_back() {
         use crate::tasks::Heading;
         let mut m = idle();
+        let off = m.features.clone().with(crate::features::Feature::Later, false);
+        m.update(Action::SetFeatures { features: off });
         let assign = crate::tasks::Assign::default();
         m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
         let shown = |m: &Model, now| {
@@ -853,6 +855,61 @@ mod tests {
         assert_eq!(shown(&m, 0), [needs(1), (Heading::Snoozed, vec![(2, Some("in 1h".to_string()))])]);
         m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
         assert_eq!(shown(&m, 3_600_000), [(Heading::NeedsYou, vec![(1, None), (2, None)])]);
+    }
+
+    /// `later` on: snoozed and captured tasks share Later, by When, each row saying it.
+    #[test]
+    fn with_later_on_what_waits_is_one_later_heading_by_when() {
+        use crate::tasks::Heading;
+        let mut m = idle();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "ask".into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "idea".into(), priority: 3, state: State::Captured, tab: None, assign });
+        let shown = |m: &Model, now| {
+            let sections = m.task_sections(now);
+            let rows =
+                |s: &crate::tasks::TaskSection| s.rows.iter().map(|r| (r.id, r.fact.clone())).collect::<Vec<_>>();
+            sections.iter().map(|s| (s.heading, rows(s))).collect::<Vec<_>>()
+        };
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
+        let fact = |s: &str| Some(s.to_string());
+        let later = vec![(2, fact("back in 1h")), (1, fact("when it needs you")), (3, None)];
+        assert_eq!(shown(&m, 0), [(Heading::Later, later)]);
+        let card = |m: &Model, id| m.card(id, 0).map(|c| c.state);
+        assert_eq!((card(&m, 1), card(&m, 2), card(&m, 3)), (Some("Later"), Some("Later"), Some("Later")));
+        // Off, as before: Snoozed, and Later for the captured one.
+        let off = m.features.clone().with(crate::features::Feature::Later, false);
+        m.update(Action::SetFeatures { features: off });
+        let snoozed = vec![(1, fact("on reply")), (2, fact("in 1h"))];
+        assert_eq!(shown(&m, 0)[0], (Heading::Snoozed, snoozed));
+        assert_eq!(card(&m, 2), Some("Snoozed"));
+    }
+
+    /// `later` on: snoozed mid-turn, it waits under Later while it works; done, its card says Done.
+    /// Off: a header snooze kept over a hold changes nothing of Later's order or words.
+    #[test]
+    fn with_later_a_task_snoozed_while_it_works_waits_under_later() {
+        use crate::tasks::{Group, Heading};
+        let mut m = idle();
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskAwait { id: 1 });
+        let place =
+            |m: &Model| m.task_places().into_iter().map(|p| (p.heading, p.group, p.task.id)).collect::<Vec<_>>();
+        assert_eq!(place(&m), [(Heading::Later, Group::Running, 1)]);
+        let fact = |m: &Model| m.task_sections(0)[0].rows[0].fact.clone();
+        assert_eq!(fact(&m).as_deref(), Some("when it needs you"));
+        m.update(Action::TaskSetState { id: 1, state: State::Done });
+        assert_eq!(m.card(1, 0).map(|c| c.state), Some("Done"));
+        // Off: held with its snooze kept, it reads as held.
+        let mut m = idle();
+        let off = m.features.clone().with(crate::features::Feature::Later, false);
+        m.update(Action::SetFeatures { features: off });
+        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::RowHold { id: 1 });
+        assert!(m.snoozed(1), "the snooze is kept over the hold");
+        assert_ne!(fact(&m).as_deref(), Some("when it needs you"));
     }
 
     #[test]

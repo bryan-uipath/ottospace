@@ -1703,6 +1703,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 | `agents` | Experimental | off | Agents: Your agents on the left rail: the worker (the default agent), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
+| `later` | Experimental | off | Later, with a When: One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -2145,6 +2146,10 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; ottospace does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and drew nothing; ottospace has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
+| `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
+| `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
+| `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
+| `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
 | `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
