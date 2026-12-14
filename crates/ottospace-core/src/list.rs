@@ -31,6 +31,8 @@ pub enum ListRow {
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.
     RoutineFile(String),
+    /// A group's heading in the Routines section, by its repository (None: global): ↵ folds it.
+    RoutineGroup(Option<String>),
     /// A skill of the Skills section, by its folder as listed (`Skill::at`).
     Skill(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.

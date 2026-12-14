@@ -497,6 +497,10 @@ impl Workspace {
                 None
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
+            // A Routines group's heading, by its repository (none: global).
+            ("routine-group", _) => {
+                Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
+            }
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);

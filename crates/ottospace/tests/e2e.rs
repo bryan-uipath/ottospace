@@ -26600,6 +26600,26 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     assert!(rows[3]["next_fire"].is_null());
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    // Under Global's heading, which folds as a repository's name; each arm in one column.
+    let global = otto.control("routine-group:");
+    assert!(global[1] < tops[0], "{global:?} {tops:?}");
+    // The arm leads its row (its column is there on rows with none: names line up).
+    let arm = otto.control("routine-arm:1");
+    assert!(arm[0] - global[0] < 24.0, "the arm leads, under the heading's chevron: {arm:?} {global:?}");
+    assert_eq!(arm[0], otto.control("routine-arm:2")[0], "arms aligned");
+    let click = |o: &Otto| {
+        let p = at(o.control("routine-group:"), 0.5, 0.5);
+        for action in ["down", "up"] {
+            o.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1]}));
+        }
+    };
+    click(&otto);
+    otto.wait_for("Global folded", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.clone();
+        (o.control_opt("routine-run:1").is_none() && rows.iter().all(|r| r["row"].is_null())).then_some(())
+    });
+    click(&otto);
+    otto.wait_for("Global unfolded", |o| o.control_opt("routine-run:1"));
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("made-up-ci") && !state.contains("watcher"), "no name in the state");
     drop(otto);
