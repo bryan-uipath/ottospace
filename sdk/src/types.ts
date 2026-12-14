@@ -1294,9 +1294,11 @@ export interface AgentRow {
   broken: boolean;
   /** Its tasks not done. */
   tasks: number[];
+  /** Its tasks are folded under its heading: no row drawn for them. */
+  folded: boolean;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
-  /** Where each task's row was drawn, in `tasks`' order. */
+  /** Where each task's row was drawn, in `tasks`' order; none while folded. */
   task_rows: (Rect | null)[];
 }
 

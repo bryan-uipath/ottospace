@@ -2693,6 +2693,11 @@ pub enum Action {
     AgentDraft {
         name: Option<String>,
     },
+    /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
+    AgentFold {
+        name: String,
+        fold: Option<bool>,
+    },
     /// The Routines section's +: the new-task box, its line a new routine's (`compose_routine`).
     /// Filed, an agent writes the routine's file. Only the user's.
     RoutineNew,
@@ -3483,6 +3488,7 @@ impl Action {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
+            | Action::AgentFold { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
@@ -3920,7 +3926,9 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } => Some(Feature::Agents),
+            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } | Action::AgentFold { .. } => {
+                Some(Feature::Agents)
+            }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
@@ -5326,6 +5334,10 @@ pub struct Model {
     /// each is drawn: `repo_folded`.
     #[serde(skip)]
     pub repos_folded: Vec<String>,
+    /// The Agents section's agents folded under their heading, by name in lowercase. Kept in
+    /// `layout.json`; each row says it (`Persona::folded`).
+    #[serde(skip)]
+    pub agents_folded: Vec<String>,
     /// Of those, the ones folded while a task there ran or needed the user: shown folded all
     /// the same, until that ends.
     #[serde(skip)]
@@ -5908,6 +5920,7 @@ impl Default for Model {
             repos: Vec::new(),
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
+            agents_folded: Vec::new(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
             prs: Vec::new(),
@@ -7797,6 +7810,7 @@ impl Model {
             }
             Action::RepoRemove { path } => self.repo_remove(&path, effects),
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
+            Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
@@ -8776,7 +8790,8 @@ impl Model {
                         self.changes_open(row, effects);
                     }
                 }
-                Some(ListRow::RoutineFile(_) | ListRow::Agent(_)) | None => {}
+                Some(ListRow::Agent(name)) => self.agent_fold(&name, None),
+                Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -14828,6 +14843,7 @@ mod tests {
         Action::RepoClick { .. },
         Action::RepoNewTask { .. },
         Action::RepoFold { .. },
+        Action::AgentFold { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
         Action::WorktreeFailed { .. },
@@ -15349,6 +15365,7 @@ mod tests {
             Action::RepoClick { path: text(), axis: Right },
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
+            Action::AgentFold { name: text(), fold: None },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },

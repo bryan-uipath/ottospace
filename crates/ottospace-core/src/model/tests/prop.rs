@@ -2544,6 +2544,10 @@ const MAKERS: &[Make] = &[
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
+    |g| Action::AgentFold {
+        name: g.rng.pick(&["worker", "Briefer", "bob", ""]).into(),
+        fold: g.rng.pick(&[None, Some(true), Some(false)]),
+    },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },

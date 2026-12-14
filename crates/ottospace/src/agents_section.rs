@@ -1,22 +1,23 @@
 //! The Agents section (`agents` flag): each persona, what it runs, and the tasks it works
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
-use gpui::{AnyElement, AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
 use ottospace_core::model::Action;
-use ottospace_core::model::personas::{Kind, Persona};
+use ottospace_core::model::personas::Persona;
 use ottospace_core::theme;
 
-use crate::{Mark, Tooltip, Workspace, cut_text, mark, open_task, rect, row_meta, sidebar_row, task_title_cells};
+use crate::{Mark, Workspace, mark, open_task, rect, row_meta, sidebar_row, task_title_cells, ui, words};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut children: Vec<AnyElement> = Vec::new();
         let mut at = 0;
         for persona in self.model.personas() {
-            children.push(self.persona_row(&persona, at, cx).into_any_element());
+            children.push(self.persona_heading(&persona, at, cx).into_any_element());
             at += 1;
-            for id in persona.tasks {
+            let tasks = if persona.folded { Vec::new() } else { persona.tasks };
+            for id in tasks {
                 let Some(task) = self.model.tasks.get(id) else { continue };
                 let dot = div().flex_none().size(px(6.)).rounded_full();
                 let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
@@ -30,51 +31,43 @@ impl Workspace {
                 at += 1;
             }
         }
-        let list = div().id("agents").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = div().id("agents").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(children);
         self.bars.tracked("agents", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// A persona's row: its icon, name and what it runs (in red when it runs nothing).
-    fn persona_row(&self, persona: &Persona, at: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let icon = match persona.kind {
-            Kind::Briefer => "icons/pen.svg",
-            Kind::Dispatcher => "icons/mic.svg",
-            Kind::Worker | Kind::Saved => "icons/agents.svg",
-        };
-        let icon = gpui::svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED));
+    /// A persona's heading, as a repository's in Repos: a chevron that folds its tasks (a click
+    /// anywhere on the line does), its name, how many, and what it runs (red when it runs nothing);
+    /// ✎ under the pointer.
+    fn persona_heading(&self, persona: &Persona, at: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.model.list == Some(at);
         let detail = row_meta(persona.detail.clone())
             .when(persona.broken, |meta| meta.text_color(rgb(theme::ERROR)))
             .min_w_0()
+            .flex_shrink()
             .truncate();
-        let count = (!persona.tasks.is_empty()).then(|| row_meta(persona.tasks.len().to_string()));
-        // ✎ on hover (always while sneak labels): an agent drafts the change the user asks for.
-        let group = format!("agent-row-{at}");
-        let name = persona.name.clone();
-        let edit = div()
-            .id(("agent-edit", at))
-            .relative()
-            .flex_none()
-            .px_1()
-            .rounded_sm()
-            .hover(|s| s.bg(rgb(theme::BACKGROUND)))
-            .when(self.model.sneak.is_none(), |b| b.invisible().group_hover(group.clone(), |s| s.visible()))
-            .child(gpui::svg().path("icons/pen.svg").size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark(format!("agent-edit:{}", persona.name)))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Customize".into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
+        // ✎: an agent drafts the change the user asks for. A name no tag could name gets none:
+        // the core refuses its draft.
+        let edit = ottospace_core::agents::is_name(&persona.name).then(|| {
+            let name = persona.name.clone();
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 this.agent_draft(Some(name.clone()), window, cx);
-            }));
-        sidebar_row(("agent", at), self.model.list == Some(at))
-            .group(group)
-            .child(icon)
-            .child(cut_text(persona.name.clone()).flex_none())
-            .child(detail.flex_1())
-            .children(count)
-            // A name no tag could name gets no ✎: the core refuses its draft.
-            .children(ottospace_core::agents::is_name(&persona.name).then_some(edit))
+            };
+            self.icon_word(format!("agent-edit:{}", persona.name), ("icons/pen.svg", "Customize"), click, cx)
+        });
+        let name = persona.name.clone();
+        let open = !persona.folded;
+        let state = ui::State::focus(selected);
+        ui::section_heading(("agent-head", at), open, persona.name.clone(), persona.tasks.len(), Some(detail), state)
+            .group("agent-name")
+            .when(at > 0, |d| d.mt_1())
+            .mb_1()
+            .child(words::words("agent-name", selected).top_0().bottom_0().items_center().children(edit))
             .child(mark(&self.marks, Mark::AgentRow(at)))
+            .child(self.controls.mark(format!("agent-fold:{}", persona.name)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::AgentFold { name: name.clone(), fold: None }, this.input, window, cx);
+            }))
     }
 
     /// The section's + (`name` none) or a row's ✎: the box, its line what the user wants of that
@@ -101,8 +94,9 @@ impl Workspace {
         for persona in personas {
             let mut row = serde_json::json!(persona);
             row["row"] = drawn(at);
-            row["task_rows"] = (at + 1..=at + persona.tasks.len()).map(drawn).collect();
-            at += 1 + persona.tasks.len();
+            let shown = if persona.folded { 0 } else { persona.tasks.len() };
+            row["task_rows"] = (at + 1..=at + shown).map(drawn).collect();
+            at += 1 + shown;
             rows.push(row);
         }
         serde_json::json!({ "on": on, "rows": rows })

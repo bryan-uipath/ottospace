@@ -6316,6 +6316,13 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     );
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
+    // A click on bob's heading folds its task under it, as a repository's; again unfolds.
+    let bob = |o: &Otto| o.call(json!({"cmd": "state"}))["agents_bar"]["rows"][3].clone();
+    otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
+    let folded = otto.wait_for("bob folded", |o| Some(bob(o)).filter(|b| b["folded"] == true));
+    assert_eq!(folded["task_rows"], json!([]));
+    otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
+    otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
     // Bob's task: its conversation, as a click in Tasks.
     let reply = otto.user_click(at(rect(&rows[3]["task_rows"][0]), 0.5, 0.5));
     assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);
