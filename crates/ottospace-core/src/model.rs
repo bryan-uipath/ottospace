@@ -7792,6 +7792,7 @@ impl Model {
                 self.left.1.get_or_insert(now);
                 self.resume_agents(effects);
                 self.tasks.tick(now);
+                self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
                 self.retry_moves(effects);
@@ -11763,6 +11764,21 @@ impl Model {
         change(&mut self.tasks);
         if before.is_some() && self.tasks.get(id) != before.as_ref() {
             self.undo_offer = Some(Notice { moved, until: self.now.saturating_add(NOTICE_MS) });
+        }
+    }
+
+    /// A task done `DONE_KEPT_MS` ago clears by itself, as its Clear would: hundreds of done rows
+    /// are no list. Not one with a tab open or in the drawer: nothing the user has in front goes.
+    /// The undo stays the user's last move's.
+    fn clear_done(&mut self, now: u64) {
+        let shown: Vec<TaskId> = (self.tabs.iter().filter_map(|tab| tab.space.task()))
+            .chain(self.talk.as_ref().and_then(|talk| talk.task.task()))
+            .collect();
+        let old = |task: &Task| task.finished_at.is_some_and(|at| now.saturating_sub(at) >= tasks::DONE_KEPT_MS);
+        for task in self.tasks.list.iter_mut().filter(|task| task.state == State::Done && !task.dismissed) {
+            if old(task) && !shown.contains(&task.id) {
+                task.dismissed = true;
+            }
         }
     }
 
@@ -22818,6 +22834,30 @@ mod tests {
         assert_eq!((listed(&m), m.undo_offer.map(|n| n.moved)), (vec![1], Some(Moved::Cleared)));
         m.update(Action::TaskUndo);
         assert_eq!(listed(&m), [1, 2]);
+    }
+
+    #[test]
+    fn a_task_done_a_week_ago_clears_by_itself_unless_it_is_in_front() {
+        let mut m = Model::default();
+        for title in ["old", "recent", "open", "running"] {
+            let state = if title == "running" { State::Running } else { State::Done };
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state, tab: None, assign: Assign::default() });
+        }
+        let day = 24 * 60 * 60 * 1000;
+        let now = 30 * day;
+        for (task, finished) in
+            m.tasks.list.iter_mut().zip([now - 8 * day, now - 6 * day, now - 8 * day, now - 8 * day])
+        {
+            task.finished_at = Some(finished);
+        }
+        m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
+        m.update(Action::RowDismiss { id: 2 }.sent_by(Origin::Socket));
+        let undo = m.tasks.can_undo();
+        m.update(Action::Tick { now }.sent_by(Origin::System));
+        let dismissed: Vec<bool> = m.tasks.list.iter().map(|task| task.dismissed).collect();
+        // Only the week-old one: not one done 6 days ago, nor one whose space is open, nor one not done.
+        assert_eq!(dismissed, [true, false, false, false]);
+        assert_eq!(m.tasks.can_undo(), undo, "the undo stays the user's");
     }
 
     #[test]

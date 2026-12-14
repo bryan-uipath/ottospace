@@ -1,0 +1,11 @@
+# The Tasks section's Done group: three tasks done in January (they clear by themselves after a
+# week) beside one done now and one that runs.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Ship the release notes"}
+{"cmd":"task_new","line":"Socket guide for agents"}
+{"cmd":"task_set_state","id":4,"state":"done"}
+{"cmd":"task_set_state","id":5,"state":"running"}
+{"cmd":"section","section":"tasks"}
+{"cmd":"task_group","heading":"done"}
+{"sleep_ms":1500}
+{"shot":"done"}

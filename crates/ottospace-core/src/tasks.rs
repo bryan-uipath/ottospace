@@ -82,6 +82,9 @@ pub enum RowAction {
     Clear,
 }
 
+/// How long a done task stays in the list before it clears by itself (`Model::clear_done`).
+pub const DONE_KEPT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
 /// Why a client's Clear is refused.
 pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 
