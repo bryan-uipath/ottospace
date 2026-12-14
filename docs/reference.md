@@ -2147,7 +2147,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
-| `stall_sampled` | A ping waited 250 ms, so `/usr/bin/sample` read the app's stacks for 1 s (function names only; at most one each 10 s): `ok`, it wrote; `kept`, the wait became a stall, kept as `<home>/stall-<secs>.txt` (the newest 5) |
+| `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |

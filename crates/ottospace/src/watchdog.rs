@@ -8,7 +8,7 @@
 
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -19,8 +19,12 @@ use crate::{config, event_log};
 const EVERY: Duration = Duration::from_millis(50);
 /// A ping waiting this long starts a sample: a stall (most last 0.8 to 1.5 s) is still on.
 const SAMPLE_AT: Duration = Duration::from_millis(250);
-/// The least time between two samples' starts: `sample` reads the process each millisecond.
-const SAMPLE_GAP: Duration = Duration::from_secs(10);
+/// The least time between two samples' starts (`sample` reads the process each millisecond), and
+/// after a kept one: a hitch's sample, dropped, never keeps the stall after it from its own.
+const SAMPLE_GAP: Duration = Duration::from_secs(2);
+const KEPT_GAP: Duration = Duration::from_secs(10);
+/// How long a finished sample waits for its ping's end before it is kept anyway (a long hold).
+const OUTCOME_WAIT: Duration = Duration::from_secs(10);
 /// Stall samples kept, the newest.
 const KEEP: usize = 5;
 /// The waits `main_waits` counts past, in ms: a few frames, a felt hitch, a stall.
@@ -30,9 +34,9 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// A ping waiting this long: the main thread is held. Under `stall::STALL`'s 750 ms too: a frame
 /// that waits for a drawable (`-[CAMetalLayer nextDrawable]`) gives up after 1 s, then the next waits.
 const STALLED: Duration = Duration::from_millis(750);
-/// The watchdog's own look this late: the whole process was held (App Nap, load), not the main
-/// thread alone, so that time is not counted.
-const LATE: Duration = Duration::from_secs(1);
+/// The watchdog's own look this much later than `EVERY`: the whole process was held (App Nap,
+/// load), not the main thread alone, so that time is not counted. Looks 1.25 s apart, whatever `EVERY`.
+const LATE: Duration = Duration::from_millis(1200);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
@@ -56,6 +60,8 @@ pub(crate) struct Watch {
     warm: bool,
     /// The waiting ping's `Sample` was said.
     sampled: bool,
+    /// Pings sent: the waiting one's number, the one a `Sample` or `Stalled` is of.
+    pub(crate) ping: u64,
     /// Each ping's wait since `main_waits` was last written.
     pub(crate) waits: Waits,
 }
@@ -121,7 +127,7 @@ impl Watch {
             (self.said, self.warm, self.sampled) = (false, true, false);
         }
         let Some(sent) = self.sent else {
-            self.sent = Some(now);
+            (self.sent, self.ping) = (Some(now), self.ping + 1);
             said.push(Verdict::Ping);
             return said;
         };
@@ -147,7 +153,8 @@ pub(crate) fn arm() {
     let base = *BASE.get_or_init(Instant::now);
     let spawned = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
         let (mut watch, mut streak) = (Watch::default(), event_log::Streak::default());
-        let mut sampled: Option<Instant> = None;
+        // The sampled ping, when its sample started, when the last kept one did.
+        let (mut sampled, mut started, mut kept): (Option<u64>, Option<Instant>, Option<Instant>) = (None, None, None);
         loop {
             std::thread::sleep(EVERY);
             let now = Instant::now();
@@ -155,17 +162,24 @@ pub(crate) fn arm() {
                 0 => None,
                 ns => Some(base + Duration::from_nanos(ns - 1)),
             };
+            // The ping this look's `Sample`, `Stalled` or answer is of.
+            let of = watch.ping;
+            let free = !SAMPLING.load(Ordering::SeqCst)
+                && started.is_none_or(|at| now - at >= SAMPLE_GAP)
+                && kept.is_none_or(|at| now - at >= KEPT_GAP);
             for verdict in watch.step(now, answered) {
                 match verdict {
                     Verdict::Ping => ottospace_mac::thread::on_main(answer),
-                    Verdict::Sample => {
-                        if !SAMPLING.load(Ordering::SeqCst) && sampled.is_none_or(|at| now - at >= SAMPLE_GAP) {
-                            sampled = Some(now);
-                            sample();
-                        }
-                    }
+                    Verdict::Sample if free && sample(Outcome::Pending) => (sampled, started) = (Some(of), Some(now)),
+                    Verdict::Sample => {}
                     Verdict::Stalled(waited) => {
-                        STALL_SEEN.store(true, Ordering::SeqCst);
+                        // Its sample is kept; none yet (a hitch's ran): one now, late.
+                        if sampled == Some(of) {
+                            OUTCOME.store(Outcome::Stall as u8, Ordering::SeqCst);
+                            kept = Some(now);
+                        } else if free && sample(Outcome::Stall) {
+                            (sampled, started, kept) = (Some(of), Some(now), Some(now));
+                        }
                         let Some(n) = streak.stall(now) else { continue };
                         event_log::event("main_stalled", json!({ "ms": waited.as_millis() as u64, "n": n }));
                     }
@@ -175,6 +189,11 @@ pub(crate) fn arm() {
                         }
                     }
                 }
+            }
+            // The sampled ping ran before it stalled: a hitch, its sample dropped.
+            if answered.is_some() && sampled == Some(of) {
+                let (pending, passed) = (Outcome::Pending as u8, Outcome::Passed as u8);
+                let _ = OUTCOME.compare_exchange(pending, passed, Ordering::SeqCst, Ordering::SeqCst);
             }
             if let Some(fields) = watch.waits.hour(now) {
                 event_log::event("main_waits", fields);
@@ -192,68 +211,89 @@ fn answer() {
     ANSWERED.store(ns + 1, Ordering::SeqCst);
 }
 
-/// A sample runs; a stall was said since it started.
+/// What became of the sampled ping.
+#[derive(Clone, Copy)]
+enum Outcome {
+    Pending,
+    Stall,
+    Passed,
+}
+
+/// A sample runs; its ping's `Outcome`.
 static SAMPLING: AtomicBool = AtomicBool::new(false);
-static STALL_SEEN: AtomicBool = AtomicBool::new(false);
+static OUTCOME: AtomicU8 = AtomicU8::new(Outcome::Pending as u8);
 
 /// `/usr/bin/sample` on this process for 1 s, on a thread of its own so the watchdog sees the
-/// stall end. Kept as `<home>/stall-<secs>.txt` if a stall was said meanwhile (else removed: a
-/// hitch that passed), the newest `KEEP`; `stall_sampled` says whether it wrote and kept. Not in a
-/// test run, nor with no home.
-fn sample() {
+/// stall end. Once its ping's outcome is known (`OUTCOME_WAIT` at most), kept if it stalled as
+/// `<home>/stall-<secs>-<pid>.txt` (the newest `KEEP`), else removed: a hitch that passed.
+/// `stall_sampled` says each kept or failed. False when none started: a test run, no home.
+fn sample(outcome: Outcome) -> bool {
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        return;
+        return false;
     }
-    let Some(home) = config::get().home.clone() else { return };
-    let pid = std::process::id().to_string();
+    let Some(home) = config::get().home.clone() else { return false };
+    let pid = std::process::id();
     SAMPLING.store(true, Ordering::SeqCst);
-    STALL_SEEN.store(false, Ordering::SeqCst);
+    OUTCOME.store(outcome as u8, Ordering::SeqCst);
     let run = move || {
-        let file = home.join("stall-sampling.txt");
+        // Its own name: another instance with this home samples too.
+        let file = home.join(format!("stall-sampling-{pid}.txt"));
         let ok = std::process::Command::new("/usr/bin/sample")
-            .args([pid.as_str(), "1", "-file"])
+            .args([pid.to_string().as_str(), "1", "-file"])
             .arg(&file)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|status| status.success());
-        let kept = ok && STALL_SEEN.load(Ordering::SeqCst) && keep(&home, &file);
+        let waited = Instant::now();
+        while OUTCOME.load(Ordering::SeqCst) == Outcome::Pending as u8 && waited.elapsed() < OUTCOME_WAIT {
+            std::thread::sleep(EVERY);
+        }
+        let stalled = OUTCOME.load(Ordering::SeqCst) != Outcome::Passed as u8;
+        let kept = ok && stalled && keep(&home, &file, pid);
         if !kept {
             let _ = std::fs::remove_file(&file);
         }
-        event_log::event("stall_sampled", json!({ "ok": ok, "kept": kept }));
+        if kept || !ok {
+            event_log::event("stall_sampled", json!({ "ok": ok, "kept": kept }));
+        }
         SAMPLING.store(false, Ordering::SeqCst);
     };
     if std::thread::Builder::new().name("stall-sample".into()).spawn(run).is_err() {
         SAMPLING.store(false, Ordering::SeqCst);
+        return false;
     }
+    true
 }
 
-/// `file` renamed `stall-<secs>.txt` in `home`, and all but the newest `KEEP` of those removed.
-fn keep(home: &Path, file: &Path) -> bool {
+/// `file` renamed `stall-<secs>-<pid>.txt` in `home`; of the others, all but the newest `KEEP` - 1
+/// removed (the one just kept stays, a clock set back or not).
+fn keep(home: &Path, file: &Path, pid: u32) -> bool {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |at| at.as_secs());
-    if std::fs::rename(file, home.join(format!("stall-{secs}.txt"))).is_err() {
+    let name = format!("stall-{secs}-{pid}.txt");
+    if std::fs::rename(file, home.join(&name)).is_err() {
         return false;
     }
     let names =
         std::fs::read_dir(home).into_iter().flatten().filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    for old in old_samples(names.collect()) {
+    for old in old_samples(names.collect(), &name) {
         let _ = std::fs::remove_file(home.join(old));
     }
     true
 }
 
-/// Of the files `names`, the stall samples past the newest `KEEP` (their names sort by time).
-fn old_samples(names: Vec<String>) -> Vec<String> {
+/// Of the files `names`, the stall samples but `new` past the newest `KEEP` - 1 (names sort by time).
+fn old_samples(names: Vec<String>, new: &str) -> Vec<String> {
     let mut samples: Vec<String> = names
         .into_iter()
+        .filter(|name| name != new)
         .filter(|name| {
-            let secs = name.strip_prefix("stall-").and_then(|rest| rest.strip_suffix(".txt"));
-            secs.is_some_and(|secs| !secs.is_empty() && secs.bytes().all(|b| b.is_ascii_digit()))
+            let stamp = name.strip_prefix("stall-").and_then(|rest| rest.strip_suffix(".txt"));
+            stamp.is_some_and(|stamp| stamp.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
         })
         .collect();
     samples.sort_by(|a, b| b.cmp(a));
-    samples.split_off(KEEP.min(samples.len()))
+    samples.split_off((KEEP - 1).min(samples.len()))
 }
 
 #[cfg(test)]
@@ -372,12 +412,30 @@ mod tests {
         assert_eq!(watch.waits.hour(start + HOUR + ms(10)), None, "a new hour begins");
     }
 
-    /// The newest `KEEP` samples stay; one in flight, the old `stall.txt` and other files are not samples.
+    /// The new sample and the newest others, `KEEP` in all, stay; one in flight, the old
+    /// `stall.txt` and other files are not samples.
     #[test]
     fn only_the_newest_samples_are_kept() {
         let mut names: Vec<String> =
-            (1_000_000_000..1_000_000_007u64).map(|secs| format!("stall-{secs}.txt")).collect();
-        names.extend(["stall-sampling.txt", "stall.txt", "log"].map(str::to_string));
-        assert_eq!(old_samples(names), ["stall-1000000001.txt", "stall-1000000000.txt"]);
+            (1_000_000_000..1_000_000_006u64).map(|secs| format!("stall-{secs}-7.txt")).collect();
+        names.extend(["stall-sampling-7.txt", "stall.txt", "log"].map(str::to_string));
+        // Kept after the clock went back: older by its name, still kept.
+        names.push("stall-900000000-7.txt".into());
+        let old = old_samples(names, "stall-900000000-7.txt");
+        assert_eq!(old, ["stall-1000000001-7.txt", "stall-1000000000-7.txt"]);
+    }
+
+    /// A watchdog a second late (a loaded Mac) is not the process held: the ping's 900 ms wait is a stall.
+    #[test]
+    fn a_late_look_still_sees_a_stall() {
+        let start = Instant::now();
+        let mut watch = warm(start);
+        let sent = start + ms(250);
+        assert_eq!(watch.ping, 2);
+        // The last look at 100 ms, the next 1.1 s later: the ping ran at 900 ms.
+        assert_eq!(watch.step(sent + ms(100), None), []);
+        let said = watch.step(sent + ms(1200), Some(sent + ms(900)));
+        assert_eq!(said, [Verdict::Stalled(ms(900)), Verdict::Resumed(ms(900)), Verdict::Ping]);
+        assert_eq!(watch.ping, 3);
     }
 }
