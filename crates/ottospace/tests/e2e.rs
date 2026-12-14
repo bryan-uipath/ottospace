@@ -7826,7 +7826,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // that is one line or two (the owner: rows were two lines tall, a one-line one bottom-heavy).
     let whole = |reply: &Value| {
         let rows = reply["palette_rows"].as_array().expect("rows");
-        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && rows[0]["stage_rect"].is_array(), "{rows:?} against {one}");
+        // A flask for an Experimental flag only: the first, Routines, is Preview since #958.
+        let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
+        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
         for pair in rows.windows(2).take_while(|pair| pair[1]["rect"].is_array()) {
             let (row, text) = (rect(&pair[0]["rect"]), rect(&pair[0]["text_rect"]));
@@ -7848,6 +7850,9 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
     // Its id's letters or its name finds it, first (the core test types `routines` itself).
+    // An Experimental flag, found first, has its flask.
+    let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
+    assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
     for query in ["a x m o d e", "a c c e s s"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
