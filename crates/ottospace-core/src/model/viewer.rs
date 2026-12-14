@@ -294,6 +294,10 @@ impl Model {
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
+            // A diff's rows become the file's lines (no line changed now), or back: from the top.
+            if matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. }) {
+                view.top = 0;
+            }
             view.read = read;
         }
     }
@@ -678,6 +682,15 @@ mod tests {
         // `]` then another key: the `]` is dropped, the key moves as itself.
         keys(&mut m, &["]", "j"]);
         assert_eq!((top(&m), m.viewer_pending()), (Some(21), None));
+        // Staged meanwhile: no line changed, its file from the top; changed again, its diff from the top.
+        let read_as = |m: &mut Model, read: Read| {
+            m.update(Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System))
+        };
+        read_as(&mut m, Read::NoChange);
+        assert_eq!(top(&m), Some(0));
+        m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
+        read_as(&mut m, Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false });
+        assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.
         let effects = open(&mut m, SRC, Some(from), true);
         assert_eq!((effects, m.viewer(id).map(|v| v.diff)), (vec![Effect::ViewFile { pane: id }], Some(false)));

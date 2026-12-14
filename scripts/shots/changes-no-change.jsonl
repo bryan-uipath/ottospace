@@ -11,6 +11,7 @@
 {"until": "changes_bar.rows", "len": 1}
 {"click": {"rect": "changes_bar.rows.0.row"}}
 {"until": "changes_bar.rows.0.read", "is": true}
+{"until": "viewers.2.body", "is": "lines"}
 {"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}

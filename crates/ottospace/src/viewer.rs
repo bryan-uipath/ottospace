@@ -141,14 +141,6 @@ impl FileView {
                     Some(base) => read_base_diff(&path, base, &roots),
                     None => read_diff(&path, &roots),
                 };
-                // No line changed: the file itself, as code (a removed one: the message alone).
-                let loaded = match (&read, loaded) {
-                    (Read::NoChange, None) => match read_file(Path::new(&path), shows) {
-                        (_, Some(Loaded::Text(text))) => Some(lines_of(&path, shows, text)),
-                        _ => None,
-                    },
-                    (_, loaded) => loaded,
-                };
                 let _ = send.send((read, loaded, at));
                 ottospace_mac::wake::post();
             });
@@ -268,7 +260,35 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    git_diff(&top, &["HEAD"], &[&rel], path)
+    match git_diff(&top, &["HEAD"], &[&rel], path) {
+        (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
+        read => read,
+    }
+}
+
+/// No line changed: the file as it is in the working tree, as code. None: gone, empty or not text.
+fn worktree_lines(path: &str) -> Option<Loaded> {
+    match read_file(Path::new(path), Shows::Code) {
+        (_, Some(Loaded::Text(text))) if !text.is_empty() => Some(lines_of(path, Shows::Code, text)),
+        _ => None,
+    }
+}
+
+/// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
+/// commit), as code. None: no file there, empty or not text.
+fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
+    let rev = match base.base.as_str() {
+        review::UNSTAGED | review::CONFLICTED => return worktree_lines(path),
+        review::STAGED => String::new(),
+        _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
+    };
+    // A fixed argv: `<rev>:<rel>` (`:<rel>` the index), local objects only.
+    let mut show = crate::child::git_read(Path::new(top));
+    show.env("GIT_NO_LAZY_FETCH", "1").args(["show", "--no-color", "--no-textconv", &format!("{rev}:{rel}")]);
+    let said = crate::child::run(show, DIFF_TIME, MAX_BYTES).ok()?;
+    let text = Some(said.out).filter(|text| said.ok && (text.len() as u64) < MAX_BYTES);
+    let text = text.filter(|text| !text.is_empty() && !text.contains(['\0', char::REPLACEMENT_CHARACTER]))?;
+    Some(lines_of(path, Shows::Code, text))
 }
 
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
@@ -304,7 +324,10 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            git_diff(&top, revs, &rels, path)
+            match git_diff(&top, revs, &rels, path) {
+                (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
+                read => read,
+            }
         }
         _ => (Read::Unreadable, None),
     }
@@ -1623,6 +1646,19 @@ mod tests {
         fs::write(top.join("c.rs"), "b\nstaged\n").expect("an edit");
         assert_eq!(counts(read("c.rs", staged(None))), Some((1, 0)), "the index's line alone");
         assert_eq!(counts(read("c.rs", unstaged(None))), Some((1, 1)), "the working tree's alone");
+        // No line changed (its mode alone staged): the file as the index has it, not the working tree.
+        fs::write(top.join("d.rs"), "d\n").expect("a file");
+        git(&["add", "d.rs"]);
+        git(&["commit", "-q", "-m", "four", "d.rs"]);
+        fs::set_permissions(top.join("d.rs"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a mode");
+        git(&["add", "d.rs"]);
+        fs::write(top.join("d.rs"), "unstaged\n").expect("an edit");
+        let shown = |base: review::Base| match read_base_diff(&format!("{root}/d.rs"), &base, &roots) {
+            (Read::NoChange, Some(Loaded::Lines(lines, ..))) => Some(lines),
+            _ => None,
+        };
+        assert_eq!(shown(staged(None)), Some(vec!["d".to_string()]));
+        assert_eq!(shown(unstaged(None)), None, "a line changed");
         // `git add` moves an open diff's stamp, the file unchanged: it is read again.
         let before = diff_stamp(&format!("{root}/c.rs"));
         git(&["add", "c.rs"]);
