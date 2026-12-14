@@ -2029,7 +2029,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   point it looks at. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
   zooms about the pointer (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
   moved camera shows Reset view at the place's corner, which brings back the fitted view (from
-  above a corner, 38° down, the city's middle 0.66 of the way down the place, the room over it for
+  above a corner, 38° down, the city's middle 0.66 of the way down the place (0.72 of the room above the new-task box), the room over it for
   beams, names and agents), eased (at once under Reduce Motion). Pitch stays between 12° and 80°, zoom between a building filling the tab and
   the whole city, the point looked at over the city. Each place that shows a city (a tab, an empty pane) has its own camera: turning one turns no other. A new place starts
   from the checkout's camera last used, and that one is kept across closing the tab and a restart

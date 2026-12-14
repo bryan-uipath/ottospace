@@ -129,6 +129,8 @@ const CLEAR: f32 = 12.;
 /// The hints' backing fades out over this many points, in this many layers: no edge to see.
 const FEATHER: f32 = 40.;
 const LAYERS: usize = 16;
+/// The hints' black panel reaches this far round them, in points.
+const HINTS_PAD: f32 = 10.;
 
 /// What a folder's read was asked with: the folders git may run in, `Rules` as written
 /// (its keys resolved on the read's thread), and the files lit then, each with whether its call
@@ -554,6 +556,9 @@ struct Key {
     view: [u32; 6],
     /// How far below the picture's middle the fitted city's is, as bits (`scene::LOWER`).
     lower: u32,
+    /// The shares of its height kept clear over its top (under a tall tab's hints) and bottom
+    /// (the new-task box), as bits.
+    room: [u32; 2],
     /// `city_folder_colors`: folder name to colour name.
     folders: Vec<(String, String)>,
     /// The user's drag (or a reset's ease) moves its camera: rendered at half size, unnamed.
@@ -719,6 +724,8 @@ struct Place {
     /// Of the last paint: where, in window points, in which window, and its names (by place,
     /// where); kept first by the next (`city_labels::place`).
     bounds: Bounds<Pixels>,
+    /// The new-task box's room over its bottom: the picture's, not the pointer's.
+    foot: Pixels,
     window: Option<WindowId>,
     names: Vec<(usize, Tier, Bounds<Pixels>)>,
     /// The box the user's pointer is over (an index into the scene's blocks), where that pointer
@@ -762,6 +769,11 @@ struct Place {
 }
 
 impl Place {
+    /// `at` is on the picture and not over the new-task box's room.
+    fn hit(&self, at: Point<Pixels>) -> bool {
+        self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
+    }
+
     /// Its standing picture made: that one is its newest, no older one. Kept as newest, it is
     /// painted after the camera moved on (a spin's next step asks another before it paints).
     /// One asking for none (too small) shows none.
@@ -1330,7 +1342,13 @@ fn make(
         Some((_, layout, tints, changed, boxes, tree)) => (layout, tints, changed, Some(boxes), Some(tree)),
         None => {
             let lit: Vec<(&str, u32)> = key.lit.iter().map(|(id, colour)| (id.as_str(), *colour)).collect();
-            let layout = scene::layout(plan, &lit, w as f32 / h as f32, f32::from_bits(key.lower));
+            let layout = scene::layout_over(
+                plan,
+                &lit,
+                w as f32 / h as f32,
+                f32::from_bits(key.lower),
+                key.room.map(f32::from_bits),
+            );
             // Each building in its folder's colour (`city_colours`).
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
@@ -1546,7 +1564,7 @@ impl Drawn {
     fn under(&self, floor: Floor, at: Point<Pixels>, hints: Bounds<Pixels>) -> Option<usize> {
         let place = self.places.get(&floor)?;
         let (hints, bounds) = (hints.dilate(px(CLEAR)), place.bounds);
-        if !bounds.contains(&at) || (hints.size.width > px(0.) && hints.contains(&at)) {
+        if !place.hit(at) || (hints.size.width > px(0.) && hints.contains(&at)) {
             return None;
         }
         let made = self.picture(place)?;
@@ -2002,7 +2020,7 @@ impl Workspace {
         let main = self.main_window;
         let targets = self.city_painter.live.clone();
         let (home, hints) = (self.home.clone(), self.home.clone());
-        // The new-task box at the place's foot: the city fits above it.
+        // The new-task box at the place's foot: the city fits above it, its grid runs under it.
         let foot = if self.has_foot(floor) { px(crate::home::FOOT_ROOM) } else { px(0.) };
         // Its picture made, or (the folder changed: a workspace switched) the one it will ask for
         // kept: no lattice for a frame before it.
@@ -2039,11 +2057,9 @@ impl Workspace {
                     window.request_animation_frame();
                 }
                 let hints = if behind { Bounds::default() } else { hints.borrow().hints_at(floor) };
-                let bounds = area(floor_bounds, hints);
-                let bounds =
-                    Bounds { size: gpui::size(bounds.size.width, (bounds.size.height - foot).max(px(0.))), ..bounds };
+                let (bounds, head) = (floor_bounds, head_room(floor_bounds, hints));
                 let mut held = drawn.borrow_mut();
-                // Too small for a city: the place's whole floor, not the part under the hints.
+                // Too small for a city: the place's whole floor.
                 let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
                 let small = empty::empty(surface, room, true, false).backdrop != Backdrop::City;
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -2062,7 +2078,8 @@ impl Workspace {
                 if place.measured && place.small != small {
                     window.refresh();
                 }
-                (place.bounds, place.small, place.measured, place.scale) = (bounds, small, true, scale);
+                (place.bounds, place.foot, place.small, place.measured, place.scale) =
+                    (bounds, foot, small, true, scale);
                 place.behind = behind;
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
@@ -2117,9 +2134,14 @@ impl Workspace {
                 let place = held.places.entry(floor).or_default();
                 place.since.get_or_insert_with(Instant::now);
                 let view = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
-                // `developer.city_frame`: where the fitted city's middle sits, a share of the height.
+                // `developer.city_frame`: where the fitted city's middle sits, a share of the room
+                // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
-                let lower = frame.filter(|f| (0.3..=0.8).contains(f)).map_or(scene::LOWER, |f| f - 0.5);
+                let middle = frame
+                    .filter(|f| (0.3..=0.8).contains(f))
+                    .unwrap_or(0.5 + if foot > px(0.) { scene::FOOT_LOWER } else { scene::LOWER });
+                let share = |v: Pixels| f32::from(v) / h.max(1.);
+                let (lower, room) = scene::framed(middle, share(head), share(foot));
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2128,6 +2150,7 @@ impl Workspace {
                     rise: 1000,
                     view,
                     lower: lower.to_bits(),
+                    room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
                     moving,
@@ -2309,8 +2332,9 @@ impl Workspace {
             return;
         }
         // Over its lattice (no picture: no GPU, too small, not read yet) there is no camera.
-        let on = self.city_camera(floor, at).is_some_and(|(_, bounds, _)| bounds.contains(&e.position));
-        if !on {
+        let on = self.city_camera(floor, at).is_some();
+        let hit = self.city_drawn.borrow().places.get(&floor).is_some_and(|place| place.hit(e.position));
+        if !on || !hit {
             return;
         }
         // A double-click opens what is under it: a building's file, a district's folder. On the
@@ -2461,9 +2485,7 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
-            let over = |(_, place): &(&Floor, &Place)| {
-                !place.behind && place.window == Some(id) && place.bounds.contains(&position)
-            };
+            let over = |(_, place): &(&Floor, &Place)| !place.behind && place.window == Some(id) && place.hit(position);
             drawn.places.iter().find(over).map(|(floor, _)| *floor)
         };
         let Some(floor) = found.filter(|floor| self.input == Origin::User && !self.over_hints(*floor, position)) else {
@@ -2488,8 +2510,7 @@ impl Workspace {
         let mut changed = false;
         for floor in floors {
             let Some(place) = drawn.places.get(&floor) else { continue };
-            let pointer =
-                (user && !place.behind && place.window == Some(id) && place.bounds.contains(&at)).then_some(at);
+            let pointer = (user && !place.behind && place.window == Some(id) && place.hit(at)).then_some(at);
             // An icon over the sky is no box: its name comes and goes by the icon under the pointer.
             let icon = |at: Option<Point<Pixels>>| {
                 at.and_then(|at| place.icons.iter().rev().position(|icon| icon.rect.contains(&at)))
@@ -2983,13 +3004,13 @@ fn on(floor: Floor) -> serde_json::Value {
     }
 }
 
-/// The part of the floor the picture takes: below the hints when that band is no wider than the
-/// plan's shape (a tall tab: the city is as large there, and no building is behind them); else
-/// all of it.
-fn area(floor: Bounds<Pixels>, hints: Bounds<Pixels>) -> Bounds<Pixels> {
+/// The room the city keeps clear over the floor's top: down to below the hints when that band is
+/// no wider than the plan's shape (a tall tab: the city is as large there, and no building is
+/// behind them); else none. The picture, its grid, takes all of the floor.
+fn head_room(floor: Bounds<Pixels>, hints: Bounds<Pixels>) -> Pixels {
     let below = Bounds::from_corners(point(floor.left(), hints.bottom() + px(CLEAR)), floor.bottom_right());
     let tall = below.size.height > px(0.) && below.size.width <= below.size.height * 1.6;
-    if hints.size.width > px(0.) && tall { below } else { floor }
+    if hints.size.width > px(0.) && tall { below.top() - floor.top() } else { px(0.) }
 }
 
 /// A live picture is on its layer as soon as made, before GPUI's next frame: `paint` draws over
@@ -3116,6 +3137,10 @@ fn paint(
                 fill(hints.dilate(px(d)), Hsla::from(rgb(theme::BACKGROUND)).opacity(0.04)).corner_radii(pill),
             );
         }
+        // And a black panel round the caps, so they read against any building.
+        window.paint_quad(
+            fill(hints.dilate(px(HINTS_PAD)), gpui::black().opacity(0.25)).corner_radii(px(theme::RADIUS_MD)),
+        );
     }
     // The grid alone: nothing over it (no names, beams or agents). Its city waited for its read,
     // and rises from it.
@@ -4168,6 +4193,7 @@ mod tests {
             rise: 1000,
             view: [yaw, 0, 0, 0, 0, 0],
             lower: 0,
+            room: [0; 2],
             folders: Vec::new(),
             moving: false,
             detail_at: 0,
@@ -4275,6 +4301,7 @@ mod tests {
             rise: 1000,
             view: [0; 6],
             lower: scene::LOWER.to_bits(),
+            room: [0; 2],
             folders: Vec::new(),
             moving: false,
             detail_at: 0,
@@ -4465,6 +4492,7 @@ mod tests {
                 [v.yaw, v.pitch, v.zoom, v.pan[0], v.pan[1], v.lift].map(f32::to_bits)
             },
             lower: scene::LOWER.to_bits(),
+            room: [0; 2],
             folders: Vec::new(),
             moving: false,
             detail_at: 0,
@@ -4503,6 +4531,7 @@ mod tests {
             rise: 1000,
             view: [0; 6],
             lower: scene::LOWER.to_bits(),
+            room: [0; 2],
             folders: Vec::new(),
             moving: false,
             detail_at: 0,
