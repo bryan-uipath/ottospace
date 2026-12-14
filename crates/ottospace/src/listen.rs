@@ -386,7 +386,10 @@ impl Workspace {
                 Ok(Plan::App(pid)) => {
                     let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
                     let ear = match ear {
-                        Ok(Ok(ear)) => ear,
+                        Ok(Ok(ear)) => {
+                            let _ = this.update(cx, |this, _| this.listen_starting = Some((id.clone(), ear)));
+                            ear
+                        }
                         Ok(Err(why)) => {
                             let _ = this.update_in(cx, |this, window, cx| this.listen_begin(&id, Err(why), window, cx));
                             return;
@@ -480,6 +483,9 @@ impl Workspace {
     ) -> bool {
         if self.listen_downloading.as_deref() == Some(id) {
             self.listen_downloading = None;
+        }
+        if self.listen_starting.as_ref().is_some_and(|(starting, _)| starting == id) {
+            self.listen_starting = None;
         }
         if self.model.listen.on.as_ref().is_none_or(|on| on.id != id) {
             stop_off_main(began.ok().and_then(|(_, live, _)| live), cx);
@@ -939,9 +945,11 @@ impl Workspace {
                 Ear::Apple => ("Apple".to_string(), "apple".to_string()),
                 Ear::Whisper(model) => (format!("Whisper {}", model.name), format!("whisper:{}", model.name)),
             };
+            // Marked only in a test run: a mark is a sneak target, and the chip does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
             ui::chip(label, Some(theme::MUTED))
                 .pr(px(theme::SPACE_2))
-                .child(self.controls.mark(format!("listen-ear:{id}")))
+                .when(test_run, |d| d.child(self.controls.mark(format!("listen-ear:{id}"))))
         });
         let file = (file.is_some() || ear.is_some()).then(|| {
             div()
@@ -1270,11 +1278,12 @@ impl Workspace {
     /// `listen-menu`, `listen-file`, `listen-view`,
     /// `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`).
     /// Null outside a test run.
-    /// The recogniser hearing transcript `id`: the one it started with, else (still starting, or a
-    /// test run's fixture) the one the settings choose now. Shown as the header's chip.
+    /// The recogniser hearing transcript `id`: the one its start chose, else (a test run's fixture)
+    /// the one the settings choose now. Shown as the file row's chip.
     fn listen_ear(&self, id: &str) -> Option<Ear> {
         let started = self.listen_feed.as_ref().filter(|feed| feed.id == id).and_then(|feed| feed.ear);
-        started.or_else(|| Ear::chosen(&self.model.features).ok())
+        let starting = self.listen_starting.as_ref().filter(|(starting, _)| starting == id).map(|(_, ear)| *ear);
+        started.or(starting).or_else(|| Ear::chosen(&self.model.features).ok())
     }
 
     pub(crate) fn listen_rects(&self) -> Option<BTreeMap<String, [f32; 4]>> {

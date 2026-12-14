@@ -21476,7 +21476,7 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
 /// rail does; it does not jump to the tab of the pane being heard, in another workspace.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_transcripts_header_names_the_recogniser_hearing_it() {
+fn the_transcript_names_the_recogniser_hearing_it() {
     // Apple's by default; Whisper and its model when the flag and the settings choose it.
     let whisper = r#"{"repos": [], "restore_layout": false, "features": {"whisper": true},
         "speech": {"engine": "whisper", "whisper_model": "base.en"}}"#;

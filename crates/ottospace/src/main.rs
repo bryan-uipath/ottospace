@@ -1576,6 +1576,8 @@ struct Workspace {
     listen_meter: Option<listen_meter::Meter>,
     /// The transcript whose speech model the system is downloading, for its label.
     listen_downloading: Option<String>,
+    /// The transcript starting and the recogniser it chose, for its chip until its streams run.
+    listen_starting: Option<(String, ear::Ear)>,
     /// Today's files of `transcripts_dir` as last handed to the core, and the one open read-only.
     listen_past: listen::Past,
     focus: FocusHandle,
@@ -2337,6 +2339,7 @@ impl Workspace {
             listen_ending: Vec::new(),
             listen_meter: None,
             listen_downloading: None,
+            listen_starting: None,
             listen_past: listen::Past::default(),
             focus,
             _subscriptions: subscriptions,
