@@ -219,14 +219,17 @@ fn link(url: &str, kind: Kind, seen: &[String], hosts: &[String]) -> bool {
 /// A bare `#N` pull request's or issue's link in the task's repository `slug` (`prs::slug`), built
 /// here, never the model's: `#1010` in `o/r` → `https://github.com/o/r/issues/1010`.
 pub(crate) fn repo_link(artifact: &Artifact, slug: &str) -> Option<String> {
-    let number = artifact.label.strip_prefix('#').filter(|n| (1..=9).contains(&n.len()))?;
-    let number: u32 = number.parse().ok().filter(|n| *n > 0 && number.bytes().all(|b| b.is_ascii_digit()))?;
+    // Digits, no leading zero: the chip's label is the URL's number.
+    let number = artifact.label.strip_prefix('#').filter(|n| !n.starts_with('0'))?;
+    let number: u32 = number.parse().ok().filter(|_| number.bytes().all(|b| b.is_ascii_digit()))?;
     let path = match artifact.kind {
         Kind::Pr => "pull",
         Kind::Issue => "issues",
         Kind::Ticket | Kind::Url => return None,
     };
-    Some(format!("https://github.com/{slug}/{path}/{number}"))
+    let url = format!("https://github.com/{slug}/{path}/{number}");
+    let web = matches!(links::target(&url, None), Some(Target::Web(_)));
+    (web && (artifact.kind != Kind::Pr || crate::prs::openable(&url))).then_some(url)
 }
 
 /// Whether `url`'s host is GitHub or one in `hosts`: checked again on each use, with the settings
@@ -344,9 +347,12 @@ mod tests {
         for (kind, label) in [(Kind::Ticket, "#7"), (Kind::Url, "#7"), (Kind::Pr, "7"), (Kind::Pr, "#0")] {
             assert_eq!(link(kind, label), None, "{kind:?} {label}");
         }
-        for label in ["#", "#+7", "#7/x", "#1234567890", "#７"] {
+        for label in ["#", "#+7", "#7/x", "#007", "#99999999999", "#７"] {
             assert_eq!(link(Kind::Pr, label), None, "{label}");
         }
+        // A link too long to open is none.
+        let long = format!("o/{}", "a".repeat(crate::links::MAX_LINK));
+        assert_eq!(repo_link(&Artifact { kind: Kind::Issue, label: "#7".into(), url: None }, &long), None);
     }
 
     /// A link is kept only if it was read, `https`, on GitHub or a listed host, a PR's a PR's;
