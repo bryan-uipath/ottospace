@@ -1018,8 +1018,14 @@ impl Workspace {
                             Links::File { pane, .. } => (Some(*pane), true),
                             Links::Chat(_) => (None, false),
                         };
-                        let open =
-                            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside, reuse, at: None };
+                        let open = Action::OpenFile {
+                            path,
+                            axis: ottospace_core::Axis::Right,
+                            beside,
+                            reuse,
+                            at: None,
+                            owner: None,
+                        };
                         self.dispatch(open, Origin::User, window, cx);
                     }
                     Some((real, _)) => {
@@ -1054,7 +1060,14 @@ impl Workspace {
             return cx.notify();
         }
         self.drawer.opened.push("viewer");
-        let open = Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None };
+        let open = Action::OpenFile {
+            path,
+            axis: ottospace_core::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+        };
         self.dispatch(open, Origin::User, window, cx);
         cx.notify();
     }
@@ -3912,7 +3925,14 @@ impl Workspace {
         }
         let action = if cmd {
             let path = checked[place].1.clone();
-            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+            Action::OpenFile {
+                path,
+                axis: ottospace_core::Axis::Right,
+                beside: None,
+                reuse: false,
+                at: None,
+                owner: None,
+            }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();
             Action::QuickLookOpen { pictures, at: place, pane: true }

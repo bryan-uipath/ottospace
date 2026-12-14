@@ -19280,6 +19280,98 @@ fn a_live_pass_is_hidden_from_every_client() {
     }
 }
 
+/// A task's agent's `open_file` opens in its own workspace: off screen, there behind, the workspace
+/// on show untouched and the task's row marked `opened` until the user goes there; on show, in the
+/// tab on show. No pass: beside the focused pane. A `beside` of another workspace is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_open_file_opens_in_its_own_workspace_never_switching() {
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, env) = native_setup("open-owned", &[], &extra);
+    let otto = launch_env("open-owned", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let second = pass_of(&otto, 2);
+    let first = pass_of(&otto, 1);
+    let docs = root.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let doc = |name: &str| {
+        let path = docs.join(name);
+        std::fs::write(&path, "# made up\n").unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let open = |path: &str, pass: Option<&str>, beside: Option<u64>| {
+        let mut line = json!({"cmd": "open_file", "path": path});
+        if let Some(pass) = pass {
+            line["pass"] = json!(pass);
+        }
+        if let Some(pane) = beside {
+            line["beside"] = json!(pane);
+        }
+        otto.raw(&line.to_string())
+    };
+    // The task whose space holds the viewer of `path`, and whether that tab is on show.
+    let placed = |s: &Value, path: &str| -> (Value, bool) {
+        let panes = s["state"]["panes"].as_array().unwrap();
+        let id = panes.iter().find(|p| p["kind"]["path"] == path).map(|p| p["id"].clone()).expect(path);
+        let at =
+            s["tab_panes"].as_array().unwrap().iter().position(|tab| tab.as_array().unwrap().contains(&id)).unwrap();
+        (s["state"]["tabs"][at]["space"]["id"].clone(), s["state"]["active"] == at)
+    };
+    let marked = |s: &Value, task: u64| {
+        let sections = s["tasks_bar"]["sections"].as_array().unwrap();
+        sections
+            .iter()
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .any(|r| r["id"] == task && r["opened"] == true)
+    };
+    let shown = |s: &Value| s["state"]["tabs"][s["state"]["active"].as_u64().unwrap() as usize]["space"].clone();
+    // Task 1's workspace is on show. Task 2's agent's file opens in its own, behind.
+    let before = otto.call(json!({"cmd": "state"}));
+    assert_eq!(shown(&before), json!({"kind": "task", "id": 1}));
+    let theirs = doc("second.md");
+    assert_eq!(open(&theirs, Some(&second), None)["ok"], true);
+    let s = otto.call(json!({"cmd": "state"}));
+    assert_eq!(
+        (shown(&s), &s["state"]["focused"]),
+        (shown(&before), &before["state"]["focused"]),
+        "nothing here moved"
+    );
+    assert_eq!(placed(&s, &theirs), (json!(2), false));
+    assert_eq!((marked(&s, 2), marked(&s, 1)), (true, false), "task 2's row marked");
+    // Task 1's agent's: in the tab on show.
+    let mine = doc("first.md");
+    assert_eq!(open(&mine, Some(&first), None)["ok"], true);
+    assert_eq!(placed(&otto.call(json!({"cmd": "state"})), &mine), (json!(1), true));
+    // No pass: beside the focused pane, here.
+    let anyone = doc("anyone.md");
+    assert_eq!(open(&anyone, None, None)["ok"], true);
+    assert_eq!(placed(&otto.call(json!({"cmd": "state"})), &anyone).1, true);
+    // Beside a pane of task 2's workspace, task 1's agent is refused.
+    let s = otto.call(json!({"cmd": "state"}));
+    let other =
+        s["state"]["panes"].as_array().unwrap().iter().find(|p| p["kind"]["path"] == theirs).unwrap()["id"].as_u64();
+    let refused = open(&doc("refused.md"), Some(&first), other);
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task")), "{refused}");
+    // The user goes there: the mark goes.
+    let spaces = otto.call(json!({"cmd": "state"}))["spaces"].clone();
+    let item = spaces.as_array().unwrap().iter().position(|s| s["of"]["id"] == 2).unwrap();
+    otto.user_click(at(otto.control(&format!("space:{item}")), 0.5, 0.5));
+    let s = otto.call(json!({"cmd": "state"}));
+    assert_eq!((shown(&s), marked(&s, 2)), (json!({"kind": "task", "id": 2}), false));
+    drop(otto);
+}
+
 /// Agent mode: every app pane is at the default (Act) for every task, whoever
 /// opened it and in whatever workspace. `app_read`, `app_look` and `ax_tree` answer any task's
 /// agent (its pass) at See or more, each one a row in its conversation; refused with no pass, a

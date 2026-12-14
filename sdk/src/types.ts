@@ -1467,6 +1467,8 @@ export interface TaskRow {
   more: number;
   /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
   needs: boolean;
+  /** Its agent opened a file or page in its workspace while another was on show: marked until that workspace is. */
+  opened: boolean;
   /** The fold row under it: its routine's open runs past five (`and 3 more`); `open`, unfolded. Absent on any other row. */
   fold?: RunFold;
 }

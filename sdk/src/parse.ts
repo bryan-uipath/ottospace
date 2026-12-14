@@ -513,6 +513,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
     needs: bool(o.needs, `${at}.needs`),
+    opened: bool(o.opened, `${at}.opened`),
     ...(o.fold === undefined ? {} : { fold: runFold(o.fold, `${at}.fold`) }),
   };
 }

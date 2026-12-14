@@ -1,0 +1,21 @@
+# A task's agent opens a file while another task's workspace is on show: it opens in the agent's
+# own workspace, behind, and its row says so; the workspace on show stays as it was. Its
+# pass: the stand-in `claude`'s (`FAKE_SAY_PASS`).
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# app\n"}
+{"commit":"repos/app"}
+{"write":"docs/brief.md","text":"# The brief\n\nMade-up notes for the launch.\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"write the brief >app"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"cmd":"open_file","path":"{ROOT}/docs/brief.md","pass":"{PASS}"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"section":"tasks"}
+{"hover":"top:fill"}
+{"shot":"opened"}

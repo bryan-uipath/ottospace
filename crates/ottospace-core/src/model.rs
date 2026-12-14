@@ -1899,12 +1899,14 @@ pub enum Action {
     /// is empty, else split from it along `axis`. `reuse`: the viewer `beside` opened before, in
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
     /// `at`: those lines marked and in view; a viewer of the file in that tab goes there instead.
+    /// `owner`: the task whose agent asked (its pass); it opens in that task's workspace (`owner_place`).
     OpenFile {
         path: String,
         axis: Axis,
         beside: Option<PaneId>,
         reuse: bool,
         at: Option<crate::viewer::Lines>,
+        owner: Option<TaskId>,
     },
     /// The change to the file at `path` (absolute) since the last commit, in a viewer beside
     /// `beside` (default: the focused pane): the one `beside` opened before, reused, as `OpenFile`'s
@@ -1916,9 +1918,11 @@ pub enum Action {
     /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    /// `owner`: as `OpenFile`'s.
     OpenPage {
         path: String,
         beside: Option<PaneId>,
+        owner: Option<TaskId>,
     },
     /// A key while the focused viewer has the keyboard, named as `vim::Keys::press` takes it.
     ViewerKey {
@@ -5547,6 +5551,10 @@ pub struct Model {
     /// first. Paths: never in the state.
     #[serde(skip)]
     pub(crate) recent_files: Vec<String>,
+    /// Each task whose agent opened a file or page in its workspace while off screen, and that
+    /// workspace: its row marked until on show (`owner_place`).
+    #[serde(skip)]
+    pub(crate) opened_behind: Vec<(Owner, TaskId)>,
     /// The accessibility inspector, while it is open.
     pub inspector: Option<Inspector>,
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
@@ -5992,6 +6000,7 @@ impl Default for Model {
             edited: Vec::new(),
             palette: None,
             recent_files: Vec::new(),
+            opened_behind: Vec::new(),
             inspector: None,
             palette_over_talk: false,
             keys_over_talk: None,
@@ -7249,6 +7258,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_web_address();
+        self.settle_opened_behind();
         self.settle_diff_comments();
         self.settle_reorder();
         self.settle_bug(&mut effects);
@@ -8797,7 +8807,10 @@ impl Model {
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
-                        self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None }, effects)
+                        self.act(
+                            Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None },
+                            effects,
+                        )
                     }
                 }
                 // ↵ on a changed file opens it as a click does.
@@ -9420,11 +9433,14 @@ impl Model {
                 effects.push(Effect::ForgetLayout);
             }
             Action::EditSettings => self.edit_settings(effects),
-            Action::OpenFile { path, axis, beside, reuse, at } => {
+            Action::OpenFile { path, axis, beside, at, owner: Some(owner), .. } => {
+                self.open_file_owned(path, axis, beside, at, owner, effects)
+            }
+            Action::OpenFile { path, axis, beside, reuse, at, owner: None } => {
                 self.open_file(path, axis, beside, reuse, at, effects)
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
-            Action::OpenPage { path, beside } => self.page_file_open(path, beside, effects),
+            Action::OpenPage { path, beside, owner } => self.page_file_open(path, beside, owner, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
@@ -12713,6 +12729,7 @@ impl Model {
             pending,
             more,
             needs,
+            opened: self.opened_behind(task.id),
             fold: None,
         }
     }
@@ -13613,13 +13630,7 @@ impl Model {
     /// A new tab on show, at the end of space `of`'s tabs: the space comes onto the row if it
     /// was not there, or was hidden.
     pub(crate) fn push_tab_of(&mut self, of: Owner) {
-        self.next_tab += 1;
-        let title = self.free_title();
-        self.add_space(&of);
-        let at = self.space_end(&of);
-        let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
-        self.tabs.insert(at, tab);
-        self.active = at;
+        self.active = self.push_tab_behind(of);
     }
 
     /// Where a tab joining space `of` goes: after its last tab, else before the tabs of the
@@ -15565,9 +15576,16 @@ mod tests {
             },
             Action::StartFresh,
             Action::EditSettings,
-            Action::OpenFile { path: "/w/a.md".into(), axis: Axis::Right, beside: None, reuse: false, at: None },
+            Action::OpenFile {
+                path: "/w/a.md".into(),
+                axis: Axis::Right,
+                beside: None,
+                reuse: false,
+                at: None,
+                owner: None,
+            },
             Action::OpenDiff { path: "/w/a.md".into(), beside: None },
-            Action::OpenPage { path: "/w/a.html".into(), beside: None },
+            Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -17430,6 +17448,152 @@ mod tests {
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Read, 0), Ok(task));
     }
 
+    /// The kinds of each leaf of the tab on show, in order.
+    fn shown_kinds(m: &Model) -> Vec<Kind> {
+        m.shown_panes().into_iter().filter_map(|id| m.pane(id).map(|p| p.kind.clone())).collect()
+    }
+
+    fn file(path: &str, owner: Option<TaskId>) -> Action {
+        Action::OpenFile { path: path.into(), axis: Right, beside: None, reuse: false, at: None, owner }
+    }
+
+    /// Whether task `task`'s row is marked: something opened in its workspace behind.
+    fn opened(m: &Model, task: TaskId) -> bool {
+        m.task_sections(0).into_iter().flat_map(|section| section.rows).any(|row| row.id == task && row.opened)
+    }
+
+    /// A task's agent's file opens beside its conversation while its workspace is on show, not
+    /// beside the pane the user focused there.
+    #[test]
+    fn a_tasks_file_opens_beside_its_conversation_while_its_workspace_is_on_show() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "plan the week", State::Captured);
+        m.update(Action::TaskTalk { id: task });
+        let talk = Kind::Conversation { subject: Subject::Task(task) };
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let shell = m.focused;
+        m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
+        let doc = Kind::File { path: "/w/a.md".into() };
+        assert_eq!(shown_kinds(&m), [talk, doc, Kind::Terminal]);
+        assert_eq!((m.space(), m.focused == shell), (&task_space(task), false), "it takes the keyboard, as before");
+        assert!(!opened(&m, task), "on show: nothing to mark");
+    }
+
+    /// Off screen, a task's agent's file or page opens in its workspace behind: the workspace on
+    /// show, its panes and the keyboard stay; its rows are marked until it is on show.
+    #[test]
+    fn a_tasks_file_off_screen_opens_in_its_workspace_behind_and_marks_its_row() {
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "plan the week".into() });
+        m.update(Action::ComposeEnter);
+        let task = m.tasks.list[0].id;
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (here, mine, panes) = (m.space().clone(), m.focused, m.shown_panes());
+        m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
+        m.update(
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+        );
+        assert_eq!((m.space(), m.focused, m.shown_panes()), (&here, mine, panes), "nothing here moved");
+        let theirs: Vec<Kind> = m
+            .space_tabs(&task_space(task))
+            .into_iter()
+            .flat_map(|at| m.leaves_of(at))
+            .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
+            .collect();
+        assert!(theirs.contains(&Kind::File { path: "/w/a.md".into() }), "{theirs:?}");
+        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Page { .. })), "{theirs:?}");
+        assert!(opened(&m, task));
+        // A file with no owner opens here, beside the focused pane, as before.
+        m.update(file("/w/c.md", None).sent_by(Origin::Socket));
+        assert_eq!((m.space(), shown_kinds(&m).last()), (&here, Some(&Kind::File { path: "/w/c.md".into() })));
+        // Going there takes the mark off.
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        assert!(!opened(&m, task));
+    }
+
+    /// A task with no workspace open gets one, behind, holding the file; a gone task's opens nothing.
+    #[test]
+    fn a_tasks_file_with_no_workspace_makes_one_behind_and_a_gone_tasks_opens_nothing() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "check the mockup", State::Running);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (here, tabs) = (m.space().clone(), m.tabs.len());
+        assert!(m.space_tabs(&task_space(task)).is_empty());
+        m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.tabs.len()), (&here, tabs + 1));
+        let at = m.space_tabs(&task_space(task));
+        let kinds: Vec<Kind> =
+            at.iter().flat_map(|at| m.leaves_of(*at)).filter_map(|id| m.pane(id).map(|p| p.kind.clone())).collect();
+        assert_eq!(kinds, [Kind::File { path: "/w/a.md".into() }]);
+        assert!(opened(&m, task));
+        let panes = m.panes.len();
+        m.update(file("/w/b.md", Some(99)).sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.panes.len()), (&here, panes), "no live task 99: nothing opens");
+    }
+
+    /// Off screen: a page shown elsewhere is not the owner's (it opens in its workspace); a file at
+    /// lines moves the viewer of it there; a task sharing the workspace is not marked.
+    #[test]
+    fn a_tasks_open_behind_keeps_to_its_workspace_and_its_own_row() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "write the brief", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        // A second task filed from its workspace joins it.
+        m.update(Action::OpenCompose { text: "plan the week".into() });
+        m.update(Action::ComposeEnter);
+        let joined = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
+        assert_eq!(m.task_space(joined), task_space(task));
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner };
+        m.update(page(None).sent_by(Origin::Socket));
+        let here = m.space().clone();
+        m.update(page(Some(task)).sent_by(Origin::Socket));
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
+        assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
+        let at = |first| Some(crate::viewer::Lines { first, last: first });
+        let lines = |at| Action::OpenFile {
+            path: "/w/a.md".into(),
+            axis: Right,
+            beside: None,
+            reuse: false,
+            at,
+            owner: Some(task),
+        };
+        m.update(lines(at(5)).sent_by(Origin::Socket));
+        let viewers = m.viewers.len();
+        m.update(lines(at(40)).sent_by(Origin::Socket));
+        assert_eq!(m.viewers.len(), viewers, "the viewer of it moves, no second one");
+    }
+
+    /// Its workspace on show, its conversation kept behind a pane tab: the page opens beside the pane drawn.
+    #[test]
+    fn a_tasks_page_opens_while_its_conversation_is_behind_a_pane_tab() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "plan the week", State::Captured);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::PaneTabNew);
+        m.update(Action::ComposeEscape);
+        assert!(m.compose.is_none() && m.talk_pane(&Subject::Task(task)).is_some_and(|id| m.stacked_behind(id)));
+        let pages = |m: &Model| {
+            m.shown_panes()
+                .into_iter()
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .count()
+        };
+        m.update(
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+        );
+        assert_eq!(pages(&m), 1);
+    }
+
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
     /// grant; with no pass, the space of a pane named. A made-up or dead pass gets nothing.
     #[test]
@@ -17469,6 +17633,11 @@ mod tests {
         assert!(theirs.is_err_and(|why| why.contains("not in task")), "a pane of another workspace");
         assert_eq!(m.pane_access(elsewhere, Caller::Anyone), Ok(()));
         assert_eq!(m.pane_access(shell, Caller::Unknown), Err(STALE_PASS.into()));
+        // `open_file`: a task's agent's goes to its workspace, beside its own panes alone.
+        assert_eq!(m.file_owner(Caller::Task(task), Some(shell)), Ok(Some(task)));
+        assert!(m.file_owner(Caller::Task(task), Some(elsewhere)).is_err());
+        assert_eq!(m.file_owner(Caller::Anyone, Some(elsewhere)), Ok(None));
+        assert_eq!(m.file_owner(Caller::Unknown, None), Err(STALE_PASS.into()));
     }
 
     /// The owner's line `$xreview this pr pls @opus`: the skill tag leaves the title, and the agent

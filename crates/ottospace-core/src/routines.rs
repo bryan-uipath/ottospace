@@ -1523,6 +1523,7 @@ mod tests {
             beside: None,
             reuse: false,
             at: None,
+            owner: None,
         });
         assert!(!m.viewer_takes("tab"));
     }
@@ -1617,7 +1618,14 @@ mod tests {
         assert_eq!(m.update(ask.clone()), [Effect::OpenReport { task: id, report: Report::Markdown }]);
         let folder = m.tasks.get(id).map(run_folder).unwrap_or_default();
         let path = format!("/home/runs/{folder}/report.md");
-        m.update(Action::OpenFile { path, axis: crate::layout::Axis::Right, beside: None, reuse: true, at: None });
+        m.update(Action::OpenFile {
+            path,
+            axis: crate::layout::Axis::Right,
+            beside: None,
+            reuse: true,
+            at: None,
+            owner: None,
+        });
         let viewer = m.focused;
         m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
         assert_ne!(m.focused, viewer);
