@@ -23770,7 +23770,7 @@ mod tests {
         for task in &mut m.tasks.list {
             task.finished_at = Some(if task.title == "recent" { now - 6 * day } else { now - 8 * day });
         }
-        m.tasks.list[4].snoozed_until = Some(now + day);
+        m.tasks.list[4].later = Some(crate::later::Later::back_at(now + day));
         m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
         // The first tick: none clears in the minute after it, a restored layout's tabs not back yet.
         m.update(Action::Tick { now: now - tasks::CLEAR_AFTER_START_MS }.sent_by(Origin::System));
