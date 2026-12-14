@@ -3275,6 +3275,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }

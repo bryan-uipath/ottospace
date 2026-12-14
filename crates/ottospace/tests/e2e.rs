@@ -6399,7 +6399,7 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
     assert!(argv.contains("not one of: bob"), "{argv}");
     // Bob's ✎: his file in a viewer, its source; a comment on it, ⌘↵: the box for a change to Bob.
     otto.call(json!({"cmd": "section", "section": "agents"}));
-    let pen = at_rest("agent-edit:bob");
+    let pen = at_rest("agent-edit:@bob");
     // Hidden until hovered: the pointer comes first, as the user's does.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": pen[0], "y": pen[1], "as": "user"}));
     otto.user_click(pen);

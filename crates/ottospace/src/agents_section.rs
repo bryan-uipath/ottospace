@@ -49,11 +49,12 @@ impl Workspace {
         // ✎: its file in a viewer, to comment on or edit (`AgentOpen`). A name no tag could name
         // gets none: the core refuses it.
         let edit = ottospace_core::agents::is_name(&persona.name).then(|| {
-            let name = persona.name.clone();
+            let key = persona.key();
+            let control = format!("agent-edit:{key}");
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                this.agent_draft(Action::AgentOpen { name: name.clone() }, window, cx);
+                this.agent_draft(Action::AgentOpen { name: key.clone() }, window, cx);
             };
-            self.icon_word(format!("agent-edit:{}", persona.name), ("icons/pen.svg", "Customize"), click, cx)
+            self.icon_word(control, ("icons/pen.svg", "Customize"), click, cx)
         });
         let key = persona.key();
         let open = !persona.folded;

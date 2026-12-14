@@ -147,18 +147,20 @@ impl Model {
         }
     }
 
-    /// The agent `name`'s file: a saved agent's own, the worker's a saved default's; else a
-    /// built-in's as it would be written (`builtin_file`, `seed`). `None`: it has none.
-    fn agent_file(&self, name: &str) -> Option<(String, Option<String>)> {
-        let default = self.default_agent();
-        let name = match name {
-            WORKER if self.is_saved(default) => default,
-            _ => name,
+    /// The file of the agent whose row is `key` (`Persona::key`): a saved agent's own (`@bob`), the
+    /// worker's a saved default's, a built-in's its saved file; else a built-in's to be written, with
+    /// its text. `None`: it has none (the worker with no saved default).
+    fn agent_file(&self, key: &str) -> Option<(String, Option<String>)> {
+        let find = |name: &str| self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        let saved = match key.strip_prefix('@') {
+            Some(name) => find(name),
+            None if key == WORKER => Some(self.default_agent()).filter(|d| self.is_saved(d)).and_then(find),
+            None if [BRIEFER, DISPATCHER].contains(&key) => find(key),
+            None => return None,
         };
-        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
         match saved {
-            Some(saved) if name != WORKER => Some((saved.name.clone(), None)),
-            _ => self.builtin_file(name).map(|text| (name.to_string(), Some(text))),
+            Some(saved) => Some((saved.file.clone(), None)),
+            None => self.builtin_file(key).map(|text| (format!("{key}.md"), Some(text))),
         }
     }
 
@@ -173,48 +175,55 @@ impl Model {
         }
     }
 
-    /// `AgentOpen`: the agent `name`'s file in a viewer, as its source; a built-in with no file has
-    /// one written first.
-    pub(super) fn agent_open(&mut self, name: &str, effects: &mut Vec<Effect>) {
+    /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
+    /// in the tab already, focused); a built-in with no file has one written first.
+    pub(super) fn agent_open(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(dir) = self.agents_dir.clone() else { return };
-        let Some((file, seed)) = self.agent_file(name) else { return };
+        let Some((file, seed)) = self.agent_file(key) else { return };
+        let path = format!("{dir}/{file}");
         if let Some(text) = seed {
-            effects.push(Effect::AgentSeed { path: format!("{dir}/{file}.md"), text });
+            effects.push(Effect::AgentSeed { path: path.clone(), text });
         }
-        if !agents::is_name(&file.to_lowercase()) {
-            return;
-        }
-        let path = format!("{dir}/{file}.md");
-        let axis = crate::layout::Axis::Right;
-        self.act(
-            Action::OpenFile { path: path.clone(), axis, beside: None, reuse: false, at: None, owner: None },
-            effects,
-        );
-        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
-        let shown = self.panes.iter().filter(|pane| pane.kind == crate::Kind::File { path: path.clone() });
-        let ids: Vec<_> = shown.map(|pane| pane.id).collect();
-        for id in ids {
-            if let Some(view) = self.viewers.get_mut(&id) {
-                view.shows = crate::viewer::Shows::Code;
+        let kind = crate::Kind::File { path: path.clone() };
+        let tab = self.tabs[self.active].id;
+        let shown = self.panes.iter().find(|pane| pane.kind == kind && self.tab_of(pane.id) == Some(tab));
+        let id = match shown.map(|pane| pane.id) {
+            Some(id) => {
+                self.focus(id, effects);
+                id
             }
+            None => {
+                let axis = crate::layout::Axis::Right;
+                self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects);
+                let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
+                    return;
+                };
+                id
+            }
+        };
+        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
+        if let Some(view) = self.viewers.get_mut(&id)
+            && view.shows != crate::viewer::Shows::Code
+        {
+            view.shows = crate::viewer::Shows::Code;
+            effects.push(Effect::ViewFile { pane: id });
         }
     }
 
-    /// A built-in's file as it runs now, for `AgentOpen` to write: the dispatcher's and the briefer's.
+    /// A built-in's file as it runs now, for `AgentOpen` to write. A model from a setting is left
+    /// out, so the job follows the setting still; the dispatcher's from a `briefer.md`, its own.
     fn builtin_file(&self, name: &str) -> Option<String> {
         let one = match name {
             BRIEFER => self.briefer().ok()?,
-            DISPATCHER => {
-                let (say, dictation) = (self.dispatcher(false).ok()?, self.dispatcher(true).ok()?);
-                // Two jobs on two models: no `model:`, so each keeps its own.
-                if say.model != dictation.model {
-                    return Some(format!("---\nrunner: {}\n---\n", say.runner.name()));
-                }
-                say
-            }
+            DISPATCHER => self.dispatcher(false).ok().zip(self.dispatcher(true).ok())?.0,
             _ => return None,
         };
-        Some(format!("---\nrunner: {}\nmodel: {}\n---\n", one.runner.name(), one.model))
+        let briefer_model = (name == DISPATCHER)
+            .then(|| self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(BRIEFER)))
+            .flatten()
+            .and_then(|saved| saved.model.clone());
+        let model = briefer_model.map(|model| format!("model: {model}\n")).unwrap_or_default();
+        Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
@@ -505,10 +514,10 @@ mod tests {
         let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
         m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
         // A client's ✎ opens nothing: it may write a file.
-        m.update(Action::AgentOpen { name: "bob".into() }.sent_by(Origin::Socket));
+        m.update(Action::AgentOpen { name: "@bob".into() }.sent_by(Origin::Socket));
         assert!(m.viewers.is_empty());
         // Bob's file, its source: the frontmatter shows, and lines take comments.
-        m.update(Action::AgentOpen { name: "bob".into() });
+        m.update(Action::AgentOpen { name: "@bob".into() });
         let pane = m.focused.unwrap_or_default();
         assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(crate::Kind::File { path: "/h/agents/bob.md".into() }));
         assert_eq!(m.viewers[&pane].shows, Shows::Code);
@@ -530,11 +539,36 @@ mod tests {
         let effects = m.update(Action::AgentOpen { name: "briefer".into() });
         let seed = Effect::AgentSeed {
             path: "/h/agents/briefer.md".into(),
-            text: "---\nrunner: claude\nmodel: haiku\n---\n".into(),
+            // Its model the setting's: left out, so the setting still says it.
+            text: "---\nrunner: claude\n---\n".into(),
         };
         assert!(effects.contains(&seed), "{effects:?}");
         // The worker with no saved default has no file: the box for its draft.
         m.update(Action::AgentOpen { name: "worker".into() });
         assert_eq!(m.compose_agent.as_deref(), Some("worker"));
+    }
+
+    #[test]
+    fn the_pen_opens_its_rows_own_file_as_found_and_once_a_tab() {
+        let mut m = Model::default();
+        let mut cy = Saved::new("Cy".into(), Some("claude"), None, "");
+        cy.file = "Cy.MD".into();
+        let saved = vec![Saved::new("worker".into(), Some("codex"), None, ""), cy];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        let shown = |m: &Model| m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
+        let file = |path: &str| Some(crate::Kind::File { path: path.into() });
+        // `worker.md`'s row is its own file; the built-in worker's (no saved default), the box.
+        m.update(Action::AgentOpen { name: "@worker".into() });
+        assert_eq!(shown(&m), file("/h/agents/worker.md"));
+        m.update(Action::AgentOpen { name: "worker".into() });
+        assert_eq!(m.compose_agent.as_deref(), Some("worker"));
+        m.update(Action::CloseCompose);
+        // A file's name as found; a second ✎ focuses its viewer, no second one.
+        m.update(Action::AgentOpen { name: "@cy".into() });
+        assert_eq!(shown(&m), file("/h/agents/Cy.MD"));
+        let panes = m.panes.len();
+        m.update(Action::AgentOpen { name: "@worker".into() });
+        m.update(Action::AgentOpen { name: "@cy".into() });
+        assert_eq!((shown(&m), m.panes.len()), (file("/h/agents/Cy.MD"), panes));
     }
 }

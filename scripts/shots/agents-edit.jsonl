@@ -7,10 +7,10 @@
 {"cmd":"section","section":"agents"}
 {"until":"agents_bar.rows.2","exists":true}
 {"settle":500}
-{"hover":"agent-edit:bob"}
+{"hover":"agent-edit:@bob"}
 {"settle":300}
 {"shot":"hover"}
-{"click":"agent-edit:bob"}
+{"click":"agent-edit:@bob"}
 {"settle":800}
 {"shot":"file"}
 {"cmd":"key","keys":"shift-v c m a k e space h i m space t e r s e r enter","as":"user"}

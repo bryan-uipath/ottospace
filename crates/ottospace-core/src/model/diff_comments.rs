@@ -379,7 +379,7 @@ impl Model {
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.
     pub fn comments_reach_agent(&self) -> bool {
-        self.comments_agent().is_some()
+        self.comments_agent().is_some() && self.comments_agent_file(&self.space_comments()).is_none()
     }
 
     /// ⌘↵ or the tray's Send: the workspace's comments in one message to its agent, queued while
@@ -419,12 +419,12 @@ impl Model {
         self.diff_comments.retain(|c| c.space != space);
     }
 
-    /// The agent whose file in the agents folder every comment is on: its name, as its file's.
+    /// The saved agent whose file every comment is on (the Agents flag on): its name, for its draft.
     fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
-        let dir = self.agents_dir.as_deref()?;
+        let dir = self.agents_dir.as_deref().filter(|_| self.features.on(Feature::Agents))?;
         let name = |c: &DiffComment| {
-            let stem = c.path.strip_prefix(dir)?.strip_prefix('/')?.strip_suffix(".md")?;
-            (!c.diff && crate::agents::is_name(&stem.to_lowercase())).then(|| stem.to_string())
+            let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
+            self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())
         };
         let first = name(comments.first()?)?;
         comments.iter().all(|c| name(c).as_deref() == Some(first.as_str())).then_some(first)

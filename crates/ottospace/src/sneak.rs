@@ -467,7 +467,7 @@ impl Workspace {
                 }
                 None
             }
-            // An agent's ✎, by its name: its file in a viewer, the user's own act.
+            // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
             ("agent-edit", _) => {
                 self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
                 None
