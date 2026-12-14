@@ -464,6 +464,11 @@ impl Workspace {
                 }
                 None
             }
+            // An agent's ✎, by its name: the box for the change, the user's own act.
+            ("agent-edit", _) => {
+                self.agent_draft(Some(name.to_string()), window, cx);
+                None
+            }
             // A routine's ▶, by its row's place: Run now, the user's own act.
             ("routine-run", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());

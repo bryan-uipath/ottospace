@@ -229,7 +229,7 @@ mod tests {
         let mut m = Model::default();
         // A saved agent's runner is its file's.
         let bob = crate::agents::Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob.");
-        m.update(Action::SetSavedAgents { saved: vec![bob] }.sent_by(crate::model::Origin::System));
+        m.update(Action::SetSavedAgents { saved: vec![bob], dir: None }.sent_by(crate::model::Origin::System));
         let file = |m: &mut Model, line: &str| {
             m.update(Action::TaskFromLine { line: line.into(), known: known.clone(), open: false });
             let task = m.tasks.list.last().expect("filed");

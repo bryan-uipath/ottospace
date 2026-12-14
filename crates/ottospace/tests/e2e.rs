@@ -1780,7 +1780,7 @@ fn a_tab_is_renamed_in_place_from_its_right_click_or_a_double_click() {
     assert_eq!(tab(&otto), (id, auto));
 }
 
-/// An empty tab of a checkout offers its explorer: a File explorer row (⌘⇧X) between Terminal
+/// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal
 /// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -1819,7 +1819,7 @@ fn an_empty_tab_of_a_checkout_offers_its_explorer() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The File Explorer (⌘⇧X) on the checkout on show: folders first, an ignored file shown (faded)
+/// The File Explorer (⌘O) on the checkout on show: folders first, an ignored file shown (faded)
 /// until Hide ignored, a link listed and never followed, git's marks; arrows and → open a folder, ↵ a
 /// file in a viewer beside; a row's right click copies its path. The state has its shape only.
 #[test]
@@ -1851,7 +1851,7 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
         (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
     });
     otto.call(json!({"cmd": "open_repo", "path": app_path}));
-    otto.user_key("cmd-shift-x");
+    otto.user_key("cmd-o");
     let shape = |o: &Otto| {
         let s = o.call(json!({"cmd": "state"}));
         let id = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "explorer")?["id"].as_u64()?;
@@ -1896,6 +1896,41 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     assert_eq!(copied["copied"], app.join("src").to_string_lossy().as_ref());
 }
 
+/// ⌘O in the new-task box placed at an empty tab's foot (`place_box`) is the tab's File explorer
+/// row: the explorer fills the tab, the box gives way.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn cmd_o_in_a_placed_new_task_box_opens_the_explorer() {
+    let root = support::temp(&format!("ottospace-e2e-explorer-box-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("README.md"), "# Made up\n").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("explorer-box", &settings);
+    let otto = Otto::launch_with(
+        "explorer-box",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", "place_box"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    let explorers =
+        |s: &Value| s["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "explorer").count();
+    otto.user_key("cmd-t");
+    otto.wait_for("the box at the empty tab's foot", |o| (o.drawn()["compose_placed"] == json!(true)).then_some(()));
+    let filled = otto.user_key("cmd-o");
+    assert_eq!((explorers(&filled), &filled["compose_placed"]), (1, &json!(false)), "{}", filled["state"]["panes"]);
+}
+
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
 /// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
 /// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
@@ -1932,7 +1967,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
         (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
     });
     otto.call(json!({"cmd": "open_repo", "path": app_path}));
-    otto.user_key("cmd-shift-x");
+    otto.user_key("cmd-o");
     let explorer = |o: &Otto| {
         let s = o.call(json!({"cmd": "state"}));
         let id = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "explorer")?["id"].as_u64()?;
@@ -6262,6 +6297,78 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["agents_bar"], json!({"on": false, "rows": []}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The Agents section's + and a row's ✎ (on hover) open the box for an agent's draft, the user's
+/// alone: filed, its task's agent will write the agent's file in the agents folder.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
+    // ↵ files a task the agents crate's stand-in `claude` runs in the agents folder, told how to write one.
+    let root = support::temp(&format!("ottospace-e2e-agents-draft-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("agents-draft", &settings.to_string());
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/bob.md"), "---\nrunner: codex\n---\nMade up.\n").unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "agents"),
+    ];
+    let otto = Otto::launch_with("agents-draft", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let at_rest = |id: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for("the control at rest", |o| {
+            let now = o.control_opt(id)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let plus = at_rest("bar:add");
+    // A client's click opens nothing.
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": plus[0], "y": plus[1]}));
+    }
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_null());
+    otto.user_click(plus);
+    otto.wait_for("the box, a new agent's", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["compose"] == "" && state["compose_agent"] == "").then_some(())
+    });
+    otto.user_key("a space r e v i e w e r");
+    otto.user_key("cmd-enter");
+    let task = otto.wait_for("the draft filed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let task = state["state"]["tasks"]["list"].as_array()?.first()?.clone();
+        (state["compose_agent"].is_null() && task["agent_draft"] == "").then_some(task)
+    });
+    let agents = home.join("agents").canonicalize().unwrap();
+    let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
+    assert_eq!(folder, Some(agents), "{task}");
+    let argv = otto.wait_for("its agent started", |_| {
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("saved agent"))
+    });
+    assert!(argv.contains("not one of: bob"), "{argv}");
+    // Bob's ✎: the box for a change to Bob.
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    let pen = at_rest("agent-edit:bob");
+    // Hidden until hovered: the pointer comes first, as the user's does.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": pen[0], "y": pen[1], "as": "user"}));
+    otto.user_click(pen);
+    otto.wait_for("the box, Bob's", |o| (o.call(json!({"cmd": "state"}))["compose_agent"] == "bob").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A saved agent's file names its runner and model: `@bob` starts them (here the agents crate's
@@ -15302,6 +15409,11 @@ fn launch_env(name: &str, env: &[(String, String)]) -> Otto {
     Otto::launch_with(name, &env)
 }
 
+/// The file `row_fixtures`' Write names: outside the checkout, as `/tmp` is.
+fn outside(repo: &Path) -> String {
+    repo.parent().unwrap_or(repo).join("notes.md").to_string_lossy().into_owned()
+}
+
 /// Made-up stream-json for the rows: a call of each tool kind (its result after it), a
 /// sub-agent with its start, a call of its own and its end, a permission check, a denial by a
 /// settings rule, a notification, a model fallback and a background shell that fails; last a command
@@ -15330,7 +15442,7 @@ fn row_fixtures(repo: &Path) -> Vec<(&'static str, String)> {
     let calls = [
         ("r", "Read", json!({"file_path": file("src/auth.rs")})),
         ("e", "Edit", json!({"file_path": file("src/auth.rs"), "old_string": "a", "new_string": "b"})),
-        ("w", "Write", json!({"file_path": "/elsewhere/notes.md", "content": "x"})),
+        ("w", "Write", json!({"file_path": outside(repo), "content": "x"})),
         ("g", "Grep", json!({"pattern": "redirect", "path": file("src")})),
         ("l", "Glob", json!({"pattern": "**/*.rs"})),
         ("f", "WebFetch", json!({"url": "https://docs.example.com/a?k=v", "prompt": "x"})),
@@ -15527,6 +15639,34 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     };
     sneak_to(&otto, &id(otto.controls()));
     assert_eq!(bash(&otto)["expanded"], true);
+    // The Write's file, outside the checkout, is a link: the user's click opens it beside, read,
+    // its row left shut; its sneak label opens it too.
+    std::fs::write(outside(&repo), "made-up notes\n").unwrap();
+    let files = drawn(&otto, "chat-file:1:");
+    let (link, frame) = files.last().cloned().expect("the Write's path drawn as a link");
+    let row = link.replacen("chat-file", "chat-row", 1);
+    let expanded = |o: &Otto| {
+        let id: usize = row.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap();
+        chat(o)["transcript"]["entries"][id]["expanded"].clone()
+    };
+    let shut = expanded(&otto);
+    let shown = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.into_iter().filter(|(_, v)| v["read"]["status"] == "shown").map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    assert!(shown(&otto).is_empty());
+    otto.user_click(at(frame, 0.5, 0.5));
+    let opened = otto.wait_for("the file read in a viewer beside", |o| shown(o).pop());
+    assert_eq!(expanded(&otto), shut, "the row stays as it was");
+    otto.call(json!({"cmd": "close", "pane": opened.parse::<u64>().unwrap()}));
+    otto.wait_for("its viewer closed", |o| shown(o).is_empty().then_some(()));
+    // A client's label opens none; the user's does.
+    sneak_to(&otto, &link);
+    assert!(shown(&otto).is_empty(), "a client's label opened the file");
+    let (_, labels) = sneak(&otto);
+    otto.call(json!({"cmd": "key", "keys": letters(&labels[&link]), "as": "user"}));
+    otto.wait_for("its label opens it", |o| shown(o).pop());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -23634,7 +23774,7 @@ fn a_tabs_city_shows_behind_its_terminal_and_explorer_and_streams_render_nothing
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(city(&otto)["renders"].as_u64(), renders, "a terminal's output renders no picture");
     // An explorer beside it lets it show too, at the same opacity.
-    otto.user_key("cmd-shift-x");
+    otto.user_key("cmd-o");
     let both = otto.wait_for("an explorer over it", |o| Some(city(o)).filter(|c| opacities(c).len() == 2));
     assert_eq!(opacities(&both), [(Some(1), 85.), (Some(2), 85.)]);
     // Opaque: none behind.

@@ -829,6 +829,13 @@ impl Gen<'_> {
         Link { runner: self.runner(), id: self.name(SESSIONS), state: self.rng.coin().then(|| self.state()) }
     }
 
+    /// A time to start at, in a new worktree of a repository or not, missed or not.
+    fn later(&mut self) -> crate::later::Later {
+        let worktree =
+            self.rng.coin().then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.rng.below(4) as u64 });
+        crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
+    }
+
     fn kept_task(&mut self) -> Task {
         let id = self.task();
         Task {
@@ -837,6 +844,7 @@ impl Gen<'_> {
             state: self.state(),
             priority: self.rng.pick(&[0, 1, 3, 9, 200]),
             snoozed_until: self.rng.coin().then(|| self.time()),
+            later: self.rng.one_in(3).then(|| self.later()),
             dismissed: self.rng.one_in(4),
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
@@ -872,6 +880,7 @@ impl Gen<'_> {
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
+            agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
                     use crate::routines::Level as L;
@@ -2525,8 +2534,9 @@ const MAKERS: &[Make] = &[
                 crate::agents::Saved::new(name, runner, model, &g.text())
             })
             .collect();
-        Action::SetSavedAgents { saved }
+        Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
+    |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
@@ -2547,6 +2557,14 @@ const MAKERS: &[Make] = &[
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
         Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
+    },
+    |g| {
+        // Arms of tasks as made up, some for a task as the model may hold it.
+        let arm = |g: &mut Gen| {
+            let task = g.kept_task();
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
+        };
+        Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
@@ -5114,6 +5132,7 @@ impl Run {
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
+        let later_before = m.later.arms.clone();
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
@@ -5865,6 +5884,7 @@ impl Run {
                 | Action::TalkSend
                 | Action::TalkSendNow
                 | Action::QueueSendAll
+                | Action::RemoteSendNow { .. }
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -7077,8 +7097,16 @@ impl Run {
                         (Action::RemoteTask { .. }, Origin::Remote(g)) => g.start && !resumes && !gone(subject),
                         _ => false,
                     };
+                    // And ottospace's clock starting a task at its time, armed by the user as it was.
+                    let timed = origin == Origin::System
+                        && matches!(action, Action::Tick { .. })
+                        && !resumes
+                        && subject.task().is_some_and(|id| {
+                            later_before.iter().any(|arm| arm.task == id)
+                                && m.later.started.iter().any(|(of, _)| *of == id)
+                        });
                     ensure!(
-                        user || made || fired || device || ((asked || switched) && resumes),
+                        user || made || fired || timed || device || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");
@@ -7249,6 +7277,15 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
+                // The arms are spent by ottospace's clock, or by the user's own start.
+                Effect::SaveLaterArms { arms } => {
+                    let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
+                    // Or any start of an armed task, which spends its arm.
+                    let spent = arms.len() < later_before.len();
+                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
+                    ensure!(arms.len() <= later_before.len(), "{origin:?}'s {action:?} armed a task");
+                }
                 Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User
                         && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
@@ -8233,10 +8270,17 @@ fn code(sent: &Envelope) -> String {
         "Saved",
         "ScreenWindow",
         "Arm",
+        "Runs",
+        "Later",
+        "Fresh",
+        "Made",
+        "Ref",
         "PageStop",
         "Anchored",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("when", "crate::later::When"),
+        ("then", "crate::later::Then"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
@@ -9392,6 +9436,29 @@ fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
         Action::ComposeEnter.sent_by(Origin::User),
         Action::TaskAwait { id: 1 }.sent_by(Origin::User),
         Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 225: a device's send now of a queue a failed send left is a message sent, as the user's
+/// Send all: its dial moves.
+#[test]
+fn seed_225_a_devices_send_now_moves_the_dial_as_a_message_sent() {
+    let add = |title: &str, priority| {
+        let assign = Assign::default();
+        Action::TaskAdd { title: title.into(), priority, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User)
+    };
+    let device = crate::model::remote::Grants { read: true, answer: true, start: true, control: false };
+    replay(&[
+        add("a", 2),
+        add("b", 1),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentSendFailed { task: Subject::Task(2), text: "and the docs".into(), images: vec![] }
+            .sent_by(Origin::System),
+        Action::RemoteSendNow { task: 2 }.sent_by(Origin::Remote(device)),
     ])
     .unwrap();
 }

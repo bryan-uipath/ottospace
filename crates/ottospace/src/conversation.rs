@@ -1031,6 +1031,30 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
+    /// Row `id`'s, by its click or sneak label.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some("only the user's click opens a file".into());
+            return cx.notify();
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        let Some(path) = path else { return };
+        if let Some(why) = crate::viewer::open_refusal(&path) {
+            self.error = Some(why.into());
+            return cx.notify();
+        }
+        self.drawer.opened.push("viewer");
+        let open = Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None };
+        self.dispatch(open, Origin::User, window, cx);
+        cx.notify();
+    }
+
     /// The wheel over the transcript: scrolled up, it stays; back at the bottom, it follows again.
     /// The user scrolled the transcript: `up`, back from the latest, leaves it however little
     /// (a trackpad's first points are fewer than `LATEST`, and the next frame would pin it back),
@@ -1680,6 +1704,28 @@ impl Workspace {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
                             _ => div().truncate().child(line),
                         };
+                        // A read or written file's path: a click opens it beside, the row stays as it was.
+                        let words = match gist.file(repo.as_deref()) {
+                            Some(_) => {
+                                let (who, control) = (subject.clone(), format!("chat-file:{key}:{id}"));
+                                div()
+                                    .id(ElementId::Name(control.clone().into()))
+                                    .relative()
+                                    .min_w_0()
+                                    .child(self.controls.mark(control))
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
+                                    .child(words)
+                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        if !crate::chat_select::dragged(e) {
+                                            this.open_call_file(&who, id, window, cx)
+                                        }
+                                    }))
+                                    .into_any_element()
+                            }
+                            None => words.into_any_element(),
+                        };
                         let head = div()
                             .flex()
                             .flex_col()
@@ -1690,7 +1736,7 @@ impl Workspace {
                                     .gap_1p5()
                                     .min_w_0()
                                     .child(div().flex_none().child(gist.lead(tool)))
-                                    .child(words.min_w_0()),
+                                    .child(div().min_w_0().child(words)),
                             )
                             .children(gist.note().map(|note| div().truncate().opacity(0.75).child(note)));
                         // Open: the command whole and what it printed; another call, its detail.
@@ -1880,7 +1926,7 @@ impl Workspace {
     }
 
     /// A call whose gist shows: its words as the core gave them, its body below while open. A
-    /// click (or its sneak label) opens and closes it; nothing in it is a link.
+    /// click (or its sneak label) opens and closes it; only a read or written file's path is a link.
     #[allow(clippy::too_many_arguments)]
     fn gist_row(
         &self,

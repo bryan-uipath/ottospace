@@ -212,6 +212,7 @@ import type {
   ReorderItem,
   Tab,
   Task,
+  Later,
   TaskPopReply,
   TaskNewReply,
   TaskReply,
@@ -815,6 +816,7 @@ function task(value: unknown, at: string): Task {
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
     snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
+    ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
     repo: orNull(str)(o.repo, `${at}.repo`),
@@ -844,6 +846,7 @@ function task(value: unknown, at: string): Task {
     ...(o.colour === undefined ? {} : { colour: num(o.colour, `${at}.colour`) }),
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
+    ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -2422,6 +2425,19 @@ function unsent(value: unknown, at: string): Unsent {
   return { kind: oneOf(kinds, "a draft's kind")(o.kind, `${at}.kind`), place: str(o.place, `${at}.place`) };
 }
 
+function later(value: unknown, at: string): Later {
+  const o = fields(value, at);
+  const when = fields(o.when, `${at}.when`);
+  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
+  return {
+    when: { at: num(when.at, `${at}.when.at`) },
+    then: "start",
+    ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
+    ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
+  };
+}
+
 function made(value: unknown, at: string): { repo: string; branch: string; path: string; asked: string; root: string; removed: boolean } {
   const o = fields(value, at);
   return {
@@ -3366,6 +3382,7 @@ export function snapshot(value: unknown): Snapshot {
     compose_centred: bool(o.compose_centred, "compose_centred"),
     compose_placed: bool(o.compose_placed, "compose_placed"),
     compose_routine: bool(o.compose_routine, "compose_routine"),
+    compose_agent: orNull(str)(o.compose_agent, "compose_agent"),
     quick_pills: orNull(list(pillKind))(o.quick_pills, "quick_pills"),
     compose_plan: orNull(composePlan)(o.compose_plan, "compose_plan"),
     compose_status: orNull(str)(o.compose_status, "compose_status"),

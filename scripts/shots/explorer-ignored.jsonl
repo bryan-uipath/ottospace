@@ -6,7 +6,7 @@
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
+{"cmd": "key", "keys": "cmd-o", "as": "user"}
 {"until": "explorers.2.rows", "exists": true}
 {"settle": 500}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}

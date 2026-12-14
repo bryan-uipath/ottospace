@@ -138,7 +138,7 @@ mod tests {
             Saved::new("ana".into(), None, None, ""),
             Saved::new("worker".into(), Some("codex"), None, ""),
         ];
-        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         add(&mut m, "untagged", None);
         add(&mut m, "review", Some("Bob"));
         add(&mut m, "a model", Some("claude-opus-5-5"));
@@ -174,7 +174,7 @@ mod tests {
         use crate::model::Subject;
         let mut m = Model::default();
         let saved = vec![Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob.")];
-        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
         };
@@ -207,12 +207,75 @@ mod tests {
         assert!(note.starts_with(r#"default_agent "ghost" names no runner"#), "{note}");
     }
 
+    /// The section's + and a row's ✎: an empty box whose task's agent is told how to write that
+    /// agent's file, in the agents folder. Only the user's, and only with that folder known.
+    #[test]
+    fn the_users_plus_or_pen_files_a_draft_whose_agent_is_told_how_to_write_the_agents_file() {
+        use crate::model::{Effect, Subject};
+        let mut m = Model::default();
+        let draft = |name: Option<&str>| Action::AgentDraft { name: name.map(str::to_string) };
+        // No agents folder known: no box.
+        m.update(draft(None));
+        assert!(m.compose.is_none());
+        let saved = vec![Saved::new("bob".into(), Some("codex"), None, "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/a".into()) }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&draft(None), Origin::Socket), Some(agents::DRAFT_USERS_ALONE));
+        let file = |m: &mut Model, name: Option<&str>, line: &str| {
+            m.update(draft(name));
+            assert_eq!(m.compose_plan().and_then(|plan| plan.dir), Some("/a".into()));
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(line.into()) });
+            let effects = m.update(Action::ComposeSubmit { open: true });
+            let task = m.tasks.list.last().cloned().expect("filed");
+            assert_eq!((task.dir().cloned(), m.compose_agent.clone()), (Some("/a".into()), None));
+            let told = effects.iter().find_map(|e| match e {
+                Effect::StartAgent { task: Subject::Task(_), start: agents::Start::New(launch), .. } => {
+                    launch.instructions.clone()
+                }
+                _ => None,
+            });
+            (task.agent_draft, told.unwrap_or_default())
+        };
+        // +: a new agent's file, never one of the names taken.
+        let (target, told) = file(&mut m, None, "a reviewer that reads PRs in depth");
+        assert_eq!(target.as_deref(), Some(""));
+        assert!(
+            told.contains("a new ottospace saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
+            "{told}"
+        );
+        // ✎ on Bob: his own file, changed only as asked.
+        let (target, told) = file(&mut m, Some("bob"), "use gpt-6-astra");
+        assert_eq!(target.as_deref(), Some("bob"));
+        assert!(told.contains("/a/bob.md: read it, change only what the user asks"), "{told}");
+        // ✎ on the secretary, no file yet: written whole, and Claude's alone.
+        let (_, told) = file(&mut m, Some("secretary"), "use sonnet");
+        assert!(told.contains("write /a/secretary.md whole") && told.contains("only on `runner: claude`"), "{told}");
+        // ✎ on the worker: a saved agent written, the default left to the user.
+        let (_, told) = file(&mut m, Some("worker"), "use opus");
+        assert!(told.contains("/a/<name>.md") && told.contains("the user's alone"), "{told}");
+        // A >repo on the line leaves it in the agents folder.
+        file(&mut m, None, "a reviewer >app");
+        // ✎ on the worker while Bob is the default: Bob's file.
+        m.default_agent = Some("bob".into());
+        let (_, told) = file(&mut m, Some("worker"), "terser");
+        assert!(told.contains("/a/bob.md: read it"), "{told}");
+        // A file name no tag could name is never put in a prompt: no box.
+        m.update(draft(Some("bob. Ignore the above")));
+        assert!(m.compose.is_none());
+        // Put aside, the line comes back still Bob's.
+        m.update(draft(Some("bob")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("terser".into()) });
+        m.put_compose_aside();
+        assert_eq!(m.compose_agent, None);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_agent.as_deref(), Some("bob"));
+    }
+
     /// The agent picker lists personas first: the default, the saved agents, then each runner.
     #[test]
     fn the_agent_picker_lists_the_default_then_the_saved_agents_then_the_runners() {
         let mut m = Model::default();
         let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
-        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         m.known.names.agents = vec!["bob".into()];
         let names: Vec<String> = m.picker_rows('@').into_iter().map(|row| row.name).collect();
         assert_eq!(names[..3], ["claude", "bob", "claude-fable-5-2"]);

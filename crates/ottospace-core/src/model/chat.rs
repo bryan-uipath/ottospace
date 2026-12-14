@@ -2819,7 +2819,7 @@ pub(in crate::model) mod tests {
     fn a_model_pick_keeps_a_saved_agents_task_its_persona() {
         let mut m = two_live();
         let saved = vec![crate::agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.")];
-        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         let one = first(&m);
         let id = m.tasks.list[0].id;
         // As filed before personas were kept: `@bob`, no persona.

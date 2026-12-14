@@ -553,6 +553,14 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
+/** A task's time to start (`later` flag): `when.at` in milliseconds since 1970; a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+export interface Later {
+  when: { at: number };
+  then: "start";
+  worktree?: { repo: string; seed: number };
+  missed?: boolean;
+}
+
 export interface Task {
   id: TaskId;
   title: string;
@@ -561,6 +569,8 @@ export interface Task {
   priority: number;
   /** Milliseconds since 1970, or null. */
   snoozed_until: number | null;
+  /** It starts by itself at a time (`later` flag). Absent: none. */
+  later?: Later;
   dismissed: boolean;
   project: string | null;
   /** A repository path. */
@@ -614,6 +624,8 @@ export interface Task {
   routine?: string;
   /** Filed from a new routine's line (the Routines section's +): its agent writes the file. Absent: false. */
   routine_draft?: boolean;
+  /** Filed from an agent's line (the Agents section's + or a row's ✎): its agent writes that agent's file, `""` a new one's. Absent: none. */
+  agent_draft?: string;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -2830,6 +2842,8 @@ export interface Snapshot {
   compose_placed: boolean;
   /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
   compose_routine: boolean;
+  /** The box's line is what the user wants of an agent (the Agents section's + or a row's ✎): `""` a new one, else its name. Null: not an agent's. */
+  compose_agent: string | null;
   /** The quick note box's pills (⌘⇧N), by kind; null while it is closed. A meeting's title is never here. */
   quick_pills: Array<"meeting" | "transcript" | "front"> | null;
   /** What ↵ in the box would do: start `agent` (unless a saved agent: `starts` false) in the repository `dir`, or the folder taken from the dropdown as typed (null: the home folder), on `branch`. Null while the box is closed. */

@@ -78,7 +78,7 @@ impl Workspace {
         let tools = || {
             let tool = |id, tip| Tool { id, tip };
             vec![
-                tool("compose-attach", "Attach files · ⌘O"),
+                tool("compose-attach", "Attach files"),
                 tool("compose-pen", "Mark up a pane for it · ⌘⇧M"),
                 tool("compose-editor", "Write it in your editor · ⌃G"),
                 tool("compose-sheet", "Tags you can type · ⌘/"),
@@ -106,7 +106,7 @@ impl Workspace {
             id: "compose-folder-clear".into(),
             text: format!("runs in {}", ottospace_core::transcript::clean(folder)),
         });
-        let lines = m.compose_routine.then(|| crate::new_task::ROUTINE_SAYS.to_string());
+        let lines = self.box_says();
         // Where, who, and a project once some task has one: each what ↵ uses, as the native pickers.
         let picks = m.compose_choices().map_or_else(Vec::new, |c| {
             let project = m.compose_offers_project().then(|| c.project.unwrap_or_else(|| "no project".into()));

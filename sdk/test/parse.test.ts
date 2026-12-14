@@ -131,6 +131,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     compose_centred: false,
     compose_placed: false,
     compose_routine: false,
+    compose_agent: null,
     quick_pills: null,
     compose_plan: null,
     compose_status: null,

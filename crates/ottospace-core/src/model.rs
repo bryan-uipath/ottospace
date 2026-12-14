@@ -386,6 +386,8 @@ struct KeptDraft {
     picked: Picked,
     /// It was a new routine's line (`compose_routine`).
     routine: bool,
+    /// It was an agent's line (`compose_agent`).
+    agent: Option<String>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -1938,7 +1940,7 @@ pub enum Action {
         pane: Option<PaneId>,
         play: bool,
     },
-    /// ⌘⇧X, the palette or a Repos row's menu: an explorer of `root` (default: the checkout on
+    /// ⌘O, the palette or a Repos row's menu: an explorer of `root` (default: the checkout on
     /// show), beside the focused pane. Only a checkout the Repos section lists.
     ExplorerOpen {
         root: Option<String>,
@@ -2618,6 +2620,8 @@ pub enum Action {
     /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
     SetSavedAgents {
         saved: Vec<agents::Saved>,
+        /// The folder they are read from, where an agent's draft writes one (`AgentDraft`).
+        dir: Option<String>,
     },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
@@ -2646,6 +2650,11 @@ pub enum Action {
     PageOpen {
         page: web::Page,
     },
+    /// The Agents section's + (`name` none) or a row's ✎ (`name`): the new-task box, its line what
+    /// the user wants of that agent (`compose_agent`). Filed, an agent writes its file. Only the user's.
+    AgentDraft {
+        name: Option<String>,
+    },
     /// The Routines section's +: the new-task box, its line a new routine's (`compose_routine`).
     /// Filed, an agent writes the routine's file. Only the user's.
     RoutineNew,
@@ -2663,6 +2672,10 @@ pub enum Action {
     /// `routines.json` read at start: the routines armed, and whether all are paused. The shell's alone.
     SetRoutineArms {
         kept: crate::routines::Kept,
+    },
+    /// `later.json` read at start: the person's consent to start tasks at their time (`later`). The shell's alone.
+    SetLaterArms {
+        arms: Vec<crate::later::Arm>,
     },
     /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
     /// time, not the last tick's): times passed while paused are not made up. Only the user's.
@@ -3304,6 +3317,7 @@ impl Action {
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
+            | Action::AgentDraft { .. }
             | Action::QuickOpen { .. }
             | Action::ToggleKeys
             | Action::QuickLookOpen { .. }
@@ -3615,6 +3629,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
+            | Action::SetLaterArms { .. }
             | Action::RoutineArmsChanged
             | Action::RoutineVerdict { .. }
             | Action::RestoreProjects { .. }
@@ -3852,7 +3867,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Agents } => Some(Feature::Agents),
+            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ChangesBase { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
@@ -4342,7 +4357,8 @@ impl Action {
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
-            | Action::BugRepo { .. } => None,
+            | Action::BugRepo { .. }
+            | Action::SetLaterArms { .. } => None,
         }
     }
 }
@@ -4658,6 +4674,10 @@ pub enum Effect {
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
         kept: crate::routines::Kept,
+    },
+    /// Write the tasks armed to start at their time to `later.json` (0600), replacing it.
+    SaveLaterArms {
+        arms: Vec<crate::later::Arm>,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -5129,6 +5149,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod later_start;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -5308,6 +5329,10 @@ pub struct Model {
     /// The box's line is a new routine's (`RoutineNew`): its task's agent writes the file.
     #[serde(skip)]
     pub compose_routine: bool,
+    /// The box's line is what the user wants of an agent (`AgentDraft`): `""` a new one, else its
+    /// name. Its task's agent writes the agent's file.
+    #[serde(skip)]
+    pub compose_agent: Option<String>,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
@@ -5582,6 +5607,9 @@ pub struct Model {
     /// state: its instructions are the user's.
     #[serde(skip)]
     pub(crate) saved_agents: Vec<agents::Saved>,
+    /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
+    #[serde(skip)]
+    pub(crate) agents_dir: Option<String>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -5655,6 +5683,10 @@ pub struct Model {
     /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
     #[serde(skip)]
     pub routines: crate::routines::Routines,
+    /// Tasks armed to start at their time, and those started so (`later`). Not in the state:
+    /// what a task runs is the user's.
+    #[serde(skip)]
+    pub later: crate::later::Arms,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -5832,6 +5864,7 @@ impl Default for Model {
             compose_seed: 0,
             compose_sheet: false,
             compose_routine: false,
+            compose_agent: None,
             compose_picker: None,
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -5932,6 +5965,7 @@ impl Default for Model {
             glance: None,
             models: agents::Models::default(),
             saved_agents: Vec::new(),
+            agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
             default_agent: None,
@@ -5969,6 +6003,7 @@ impl Default for Model {
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
+            later: crate::later::Arms::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6367,11 +6402,13 @@ impl Model {
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
+            Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
             Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
                 if origin == Origin::Socket =>
             {
                 Some(crate::routines::SHELLS_ALONE)
             }
+            Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -6800,6 +6837,7 @@ impl Model {
             Action::FieldEdit { .. } => self.field().is_some_and(|(of, _)| matches!(of, "compose" | "note")),
             Action::OpenCompose { .. }
             | Action::RoutineNew
+            | Action::AgentDraft { .. }
             | Action::CloseCompose
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
@@ -6888,7 +6926,11 @@ impl Model {
         // The draft's title or a picture taking the keyboard is the box opening, in the bar.
         let opens = matches!(
             action,
-            Action::OpenCompose { .. } | Action::RoutineNew | Action::CaptureTitle | Action::CaptureEdit { .. }
+            Action::OpenCompose { .. }
+                | Action::RoutineNew
+                | Action::AgentDraft { .. }
+                | Action::CaptureTitle
+                | Action::CaptureEdit { .. }
         );
         // ⌘⇧N opens the box as ⌘N does; over an open one it makes an empty one the note
         // (`quick_open`), but not under the palette or the picker.
@@ -7324,6 +7366,7 @@ impl Model {
                     | Action::PaletteFeatures
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
+                    | Action::AgentDraft { .. }
                     | Action::QuickOpen { .. }
                     | Action::ToggleKeys
                     | Action::ToggleVisual
@@ -7477,9 +7520,10 @@ impl Model {
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ => self.act(action, &mut effects),
         }
-        // Only ottospace's own clock fires a routine.
+        // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
+            self.later_fires(&mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -8258,11 +8302,15 @@ impl Model {
                 // A new worktree only by the user's own ↵ that starts it.
                 let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
                 let routine = self.compose_routine;
+                let agent = self.compose_agent.clone();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 if let Some(id) = self.file_titled(&line, None, named, false) {
                     if routine {
                         self.routine_draft(id);
+                    }
+                    if let Some(name) = agent {
+                        self.agent_draft(id, name);
                     }
                     self.compose = None;
                     self.compose_reset();
@@ -9741,7 +9789,7 @@ impl Model {
                     self.section_gone(Section::Skills);
                 }
             }
-            Action::SetSavedAgents { saved } => self.saved_agents = saved,
+            Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
@@ -9751,6 +9799,9 @@ impl Model {
                 }
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
+            // The shell's read of `later.json`; a user's is no read, and arms nothing.
+            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -9784,6 +9835,14 @@ impl Model {
             Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
+            // Written where the saved agents are read: none known, no box.
+            Action::AgentDraft { .. } if self.agents_dir.is_none() => {}
+            // A file's name goes into its agent's prompt: only one a tag could name.
+            Action::AgentDraft { name: Some(name) } if !agents::is_name(&name) => {}
+            Action::AgentDraft { name } => {
+                self.open_box(String::new(), false, effects);
+                self.compose_agent = Some(name.unwrap_or_default());
+            }
             Action::RoutineNew if self.routines.dir.is_none() => {}
             Action::RoutineNew => {
                 self.open_box(String::new(), false, effects);
@@ -10028,9 +10087,9 @@ impl Model {
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
-                        let authoring = self.routine_authoring(task);
+                        let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
-                        if task.routine_draft && authoring.is_none() {
+                        if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
                             return None;
                         }
                         let skills = if authoring.is_some() { Vec::new() } else { skills };
@@ -10291,6 +10350,11 @@ impl Model {
     }
 
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
+    /// Where the saved agents are read, if known: the Agents section's + writes there.
+    pub fn agents_dir(&self) -> Option<&str> {
+        self.agents_dir.as_deref()
+    }
+
     pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
     }
@@ -10304,7 +10368,8 @@ impl Model {
     pub fn task_instructions(&self, id: TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
         let saved = task.who().and_then(|agent| agents::instructions(agent, &self.models, &self.saved_agents));
-        joined(self.routine_authoring(task), saved.map(str::to_string))
+        let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
+        joined(authoring, saved.map(str::to_string))
     }
 
     /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
@@ -10486,11 +10551,16 @@ impl Model {
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
                 let task = subject.task().and_then(|id| self.tasks.get(id));
-                let authoring = task.and_then(|task| self.routine_authoring(task)).is_some();
+                let authoring =
+                    task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
             }
             _ => None,
         };
+        // Any start of a task takes its time back: it never starts twice.
+        if let Some(id) = subject.task() {
+            self.later_drop(id, effects);
+        }
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
@@ -10575,8 +10645,8 @@ impl Model {
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
-            let (theirs, routine) = (self.compose_theirs, self.compose_routine);
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine });
+            let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
+            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent });
         }
         self.compose_reset();
     }
@@ -10697,7 +10767,7 @@ impl Model {
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
-            (self.compose_picked, self.compose_routine) = (kept.picked, kept.routine);
+            (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -10733,6 +10803,7 @@ impl Model {
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.compose_routine = false;
+        self.compose_agent = None;
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -10999,6 +11070,10 @@ impl Model {
         // A routine's line names no repository: it is written in the routines folder (`routine_draft`).
         if self.compose_routine && path.is_none() {
             return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
+        }
+        // An agent's line too: it is written in the agents folder (`agent_draft`).
+        if self.compose_agent.is_some() {
+            return Some(Plan { agent, starts, dir: self.agents_dir.clone(), branch: None });
         }
         // None on the line: the folder of the workspace it would join.
         let (repo, folder) = if path.is_none() { self.box_shared_place() } else { (None, None) };
@@ -11546,6 +11621,45 @@ impl Model {
         }
     }
 
+    /// A task filed from the box's agent line: its agent writes the agent `name`'s file (`""` a new
+    /// one's), working in the agents folder unless the line names a folder.
+    fn agent_draft(&mut self, id: TaskId, name: String) {
+        // Written in the agents folder, whatever the line's >repo or folder said.
+        self.tasks.set_agent_draft(id, name);
+        self.tasks.set_folder(id, self.agents_dir.clone());
+    }
+
+    /// What an agent's draft's agent is told of writing one (`agents::authoring`): `None` for
+    /// another task, or with no agents folder known.
+    fn agent_authoring(&self, task: &Task) -> Option<String> {
+        let dir = self.agents_dir.as_deref()?;
+        let name = task.agent_draft.as_deref().filter(|name| name.is_empty() || agents::is_name(name))?;
+        // The worker's row stands for the default: a saved default's file, else the setting.
+        let default = self.default_agent();
+        let name = match name {
+            crate::model::personas::WORKER if self.is_saved(default) => default,
+            _ => name,
+        };
+        // Names as tags read them: a file's name is the only text of it put in the prompt.
+        let names = self.saved_agents.iter().map(|saved| saved.name.as_str());
+        let taken: Vec<&str> = names.filter(|name| agents::is_name(name)).collect();
+        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        let saved = saved.filter(|_| name != crate::model::personas::WORKER);
+        let now = match name {
+            "" => None,
+            _ if saved.is_some() => None,
+            crate::model::personas::WORKER => {
+                Some(format!("the default agent, `default_agent` {:?}", self.default_agent()))
+            }
+            agents::SECRETARY => Some(match self.secretary(false) {
+                Ok(one) => format!("runner {}, model {}", one.runner.name(), one.model),
+                Err(why) => why,
+            }),
+            _ => None,
+        };
+        Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))
+    }
+
     /// A run of `routine` filed as a task, not started: `by` says who started it.
     fn routine_file(&mut self, routine: &crate::routines::Routine, dir: String, by: &str) -> TaskId {
         let id = self.file(routine.title(), 3, State::Captured);
@@ -11770,6 +11884,7 @@ impl Model {
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
     }
@@ -11794,6 +11909,7 @@ impl Model {
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let later = self.later_next();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [
@@ -11807,6 +11923,7 @@ impl Model {
             filed,
             hold,
             routine,
+            later,
             names,
         ]
         .into_iter()
@@ -11975,6 +12092,7 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 self.join_space(id, shares);
             }
@@ -14763,6 +14881,7 @@ mod tests {
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
         Action::RoutineNew,
+        Action::AgentDraft { .. },
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
@@ -14772,6 +14891,7 @@ mod tests {
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
+        Action::SetLaterArms { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15284,11 +15404,12 @@ mod tests {
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
-            Action::SetSavedAgents { saved: Vec::new() },
+            Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineNew,
+            Action::AgentDraft { name: None },
             Action::RoutineReport { name: "ci".into() },
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
@@ -15297,6 +15418,7 @@ mod tests {
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
+            Action::SetLaterArms { arms: Vec::new() },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -16062,6 +16184,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -16124,6 +16247,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -20376,7 +20500,7 @@ mod tests {
         assert!(!m.compose_status().unwrap_or_default().contains("⌥↵"));
         // Once its file names a runner, it may be the default.
         let saved = vec![crate::agents::Saved::new("Ana".into(), Some("claude"), None, "")];
-        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         // In small letters, as the settings take it.
         assert_eq!(m.picker_default().as_deref(), Some("ana"));
     }
@@ -23213,7 +23337,7 @@ mod tests {
         assert!(m.talk_note().is_some_and(|note| note.starts_with("@ana names no runner")));
         // Its file read: its runner and model start, told its instructions.
         let ana = agents::Saved::new("ana".into(), Some("codex"), Some("gpt-6-astra"), "Be Ana.");
-        system(&mut m, Action::SetSavedAgents { saved: vec![ana] });
+        system(&mut m, Action::SetSavedAgents { saved: vec![ana], dir: None });
         let told = agents::Start::New(agents::Launch {
             runner: RunnerId::Codex,
             model: Some("gpt-6-astra".into()),
@@ -25263,6 +25387,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
+                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -25325,6 +25450,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

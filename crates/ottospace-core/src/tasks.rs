@@ -393,6 +393,9 @@ pub struct Task {
     /// Hidden from the inbox until this time (milliseconds since 1970).
     #[serde(default)]
     pub snoozed_until: Option<u64>,
+    /// When it starts by itself (`later` flag), if the person said so: see `later`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<crate::later::Later>,
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
@@ -500,6 +503,10 @@ pub struct Task {
     /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine_draft: bool,
+    /// Filed from the box's agent line (`AgentDraft`): its agent writes this agent's file (`""` a
+    /// new one's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_draft: Option<String>,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -908,6 +915,7 @@ impl Tasks {
             state,
             priority,
             snoozed_until,
+            later: None,
             dismissed,
             project,
             repo,
@@ -937,6 +945,7 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             routine_draft: false,
+            agent_draft: None,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -948,6 +957,13 @@ impl Tasks {
     pub fn set_routine_draft(&mut self, id: TaskId) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine_draft = true;
+        }
+    }
+
+    /// Filed from the box's agent line: its agent writes the agent `name`'s file.
+    pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.agent_draft = Some(name);
         }
     }
 
@@ -1466,6 +1482,7 @@ mod tests {
             state: State::NeedsYou,
             priority: 2,
             snoozed_until: None,
+            later: None,
             dismissed: false,
             project: None,
             repo: None,
@@ -1495,6 +1512,7 @@ mod tests {
             colour: None,
             routine: None,
             routine_draft: false,
+            agent_draft: None,
             verdict: None,
             report: None,
             extra: Default::default(),
