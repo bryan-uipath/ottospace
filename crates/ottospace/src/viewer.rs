@@ -274,7 +274,20 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
         name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
-    match (rel.filter(plain), revs) {
+    // Another pull request's commit in place of `HEAD`, its last commit's parent in place of `HEAD~1`.
+    let moved: Option<Vec<String>> = match (&base.head, revs) {
+        (None, _) => None,
+        (Some(head), Some([_, "--merge-base", name, _])) if review::commit_id(head) => Some(
+            ["-M", "--merge-base"]
+                .map(String::from)
+                .into_iter()
+                .chain([review::moved_base(name, head), head.clone()])
+                .collect(),
+        ),
+        (Some(_), _) => return (Read::Unreadable, None),
+    };
+    let moved: Option<Vec<&str>> = moved.as_ref().map(|revs| revs.iter().map(String::as_str).collect());
+    match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
             git_diff(&top, revs, &rels, path)
@@ -1491,7 +1504,7 @@ mod tests {
         assert!(!git(&["merge", "-q", "other"]).status.success(), "a conflict");
         let root = top.to_string_lossy().into_owned();
         let roots = vec![root.clone()];
-        let base = |name: &str| review::Base { root: root.clone(), base: name.into(), from: None };
+        let base = |name: &str| review::Base { root: root.clone(), base: name.into(), ..Default::default() };
         let path = format!("{root}/c.rs");
         assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots).0, Read::NoChange, "combined: no rows");
         let read = read_base_diff(&path, &base(review::CONFLICTED), &roots).0;
@@ -1529,8 +1542,12 @@ mod tests {
         git(&["commit", "-qam", "two"]);
         let root = top.to_string_lossy().into_owned();
         let roots = vec![root.clone()];
-        let base =
-            |from: Option<&str>| review::Base { root: root.clone(), base: "main".into(), from: from.map(String::from) };
+        let base = |from: Option<&str>| review::Base {
+            root: root.clone(),
+            base: "main".into(),
+            from: from.map(String::from),
+            head: None,
+        };
         let counts = |read: Read| match read {
             Read::Diff { added, removed, .. } => Some((added, removed)),
             _ => None,
@@ -1540,6 +1557,15 @@ mod tests {
         let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
         assert_eq!(counts(gone), Some((0, 2)));
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
+        // Another pull request's commit, not checked out: its file's change all the same.
+        let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&top).output();
+        let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        git(&["checkout", "-q", "main"]);
+        let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
+        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots).0), Some((1, 1)));
+        let named = review::Base { head: Some("feature".into()), ..base(None) };
+        assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &named, &roots).0, Read::Unreadable, "an id only");
+        git(&["checkout", "-q", "feature"]);
         // Staged and unstaged apart: a file removed since, a rename staged as it was, a file staged
         // and changed again.
         fs::remove_file(top.join("new.rs")).expect("a removal");

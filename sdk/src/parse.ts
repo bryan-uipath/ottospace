@@ -190,6 +190,7 @@ import type {
   SkillsBar,
   SkillRow,
   ChangesBar,
+  ChangesPr,
   ChangesBase,
   ChangeRow,
   StackChip,
@@ -2067,7 +2068,13 @@ function changesBar(value: unknown, at: string): ChangesBar {
     rows: list(changeRow)(o.rows, `${at}.rows`),
     base: changesBase(o.base, `${at}.base`),
     stack: list(stackChip)(o.stack, `${at}.stack`),
+    prs: list(changesPr)(o.prs, `${at}.prs`),
   };
+}
+
+function changesPr(value: unknown, at: string): ChangesPr {
+  const o = fields(value, at);
+  return { shown: bool(o.shown, `${at}.shown`), rect: orNull(rect)(o.rect, `${at}.rect`) };
 }
 
 function changesBase(value: unknown, at: string): ChangesBase {

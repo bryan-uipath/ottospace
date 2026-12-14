@@ -115,7 +115,7 @@ impl Workspace {
             return self.changes_list(vec![muted(hint.into()).into_any_element()]);
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
-        let pr = self.model.checkout_pr(&root).map(|pr| pr.number);
+        let pr = self.model.changes_pr().map(|pr| pr.number);
         children.push(muted(name.unwrap_or_default()).into_any_element());
         let files = self.model.changes_files();
         let branch = self.model.changes_branch();
@@ -227,6 +227,7 @@ impl Workspace {
             }));
         let mut all =
             vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
+        all.extend(self.prs_strip(pr, cx));
         all.extend(self.stack_strip(cx));
         if self.model.changes_bar.gone.is_some() {
             let note = "The base picked is gone: back to the default";
@@ -286,6 +287,42 @@ impl Workspace {
         Some(strip.into_any_element())
     }
 
+    /// The task's pull requests (`Model::changes_prs`), `#985 #991`, the one shown (`pr`) lit; a
+    /// click on another reads its change instead, not checked out.
+    fn prs_strip(&self, pr: Option<u32>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let prs = self.model.changes_prs();
+        if prs.is_empty() {
+            return None;
+        }
+        let mut strip = div().flex().flex_wrap().items_center().gap_1().px_2().text_xs();
+        strip = strip.child(div().text_color(rgb(theme::MUTED)).child("Task PRs"));
+        for (at, number) in prs.iter().map(|p| p.number).enumerate() {
+            let on = Some(number) == pr;
+            let face = div()
+                .id(("changes-pr", at))
+                .px_1()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(if on { theme::PRIMARY } else { theme::BORDER_STRONG }))
+                .when(on, |c| c.bg(rgb(theme::SELECTION)))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                .cursor_pointer()
+                .child(format!("#{number}"))
+                .child(self.controls.mark(format!("changes-pr:{at}")))
+                .on_click(cx.listener(move |this, _, window, cx| this.click_changes_pr(at, window, cx)));
+            strip = strip.child(face);
+        }
+        Some(strip.into_any_element())
+    }
+
+    /// A click on the task's pull request `at` (`changes_prs`; sneak's label, or the socket's press).
+    pub(crate) fn click_changes_pr(&mut self, at: usize, window: &gpui::Window, cx: &mut Context<Self>) {
+        let number = self.model.changes_prs().get(at).map(|pr| pr.number);
+        if number.is_some() {
+            self.dispatch(Action::ChangesPr { number }, self.input, window, cx);
+        }
+    }
+
     /// A click on the strip's chip `at` (sneak's label, or the socket's press): as its click.
     pub(crate) fn click_changes_chip(&mut self, at: usize, window: &gpui::Window, cx: &mut Context<Self>) {
         use ottospace_core::changes::Place;
@@ -309,8 +346,9 @@ impl Workspace {
             .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
             .count();
         // The branch heading's strip and note come before its rows too.
-        let under =
-            usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone.is_some());
+        let under = usize::from(!self.model.changes_prs().is_empty())
+            + usize::from(stacked(&self.model.changes_stack()))
+            + usize::from(self.model.changes_bar.gone.is_some());
         let branch = files.get(at).is_some_and(|(row, _)| row.0 == Area::Branch);
         at + headings + 1 + if branch { under } else { 0 }
     }
@@ -336,7 +374,16 @@ impl Workspace {
             Listing::NoBase => "no_base",
             Listing::Unread => "unread",
         });
-        let pr = root.is_some_and(|root| self.model.checkout_pr(root).is_some());
+        let pr = root.is_some() && self.model.changes_pr().is_some();
+        // The task's pull requests' chips: which is shown, and where; never a number.
+        let shown = self.model.changes_pr().map(|pr| pr.number);
+        let prs: Vec<serde_json::Value> = (self.model.changes_prs().into_iter().enumerate())
+            .filter(|_| root.is_some())
+            .map(|(at, pr)| {
+                let drawn = self.controls.bounds(&format!("changes-pr:{at}")).map(rect);
+                serde_json::json!({ "shown": Some(pr.number) == shown, "rect": drawn })
+            })
+            .collect();
         // The base: picked or the default, how many choices, the button; the strip's chips, by place.
         let chips = self.model.changes_stack();
         let drawn = root.is_some() && stacked(&chips);
@@ -355,6 +402,7 @@ impl Workspace {
         });
         serde_json::json!({
             "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows, "base": base, "stack": stack,
+            "prs": prs,
         })
     }
 }

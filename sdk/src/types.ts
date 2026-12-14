@@ -1275,6 +1275,15 @@ export interface ChangesBar {
   base: ChangesBase;
   /** A stacked pull request's strip, root first; empty unless its pull request has one. Never a name. */
   stack: StackChip[];
+  /** The task's pull requests' chips (its own first, then those its brief names); empty unless two. Never a number. */
+  prs: ChangesPr[];
+}
+
+export interface ChangesPr {
+  /** Its change is the branch group's. */
+  shown: boolean;
+  /** Where it was drawn, while the section shows it. */
+  rect: Rect | null;
 }
 
 export interface ChangesBase {

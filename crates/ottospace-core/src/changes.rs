@@ -117,6 +117,9 @@ pub struct Changes {
     pub own: Option<std::sync::Arc<crate::review::Change>>,
     /// The pick that went (its parent merged): the default again, said while its branch is out.
     pub gone: Option<Picked>,
+    /// Another of the task's pull requests the branch group shows (`Model::changes_prs`), by number:
+    /// its change read from its commit, not checked out.
+    pub pr: Option<u32>,
 }
 
 /// A picked base: its ref (`HEAD~1`: `review::LAST_COMMIT`), and the branch it was picked on.

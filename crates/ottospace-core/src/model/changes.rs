@@ -21,12 +21,69 @@ impl Model {
         own.or_else(|| self.changes.get(root).map(|change| &**change))
     }
 
-    /// The stack of the section's checkout's pull request (`changes::stack`); none without one.
+    /// The stack of the pull request the section shows (`changes_pr`, `changes::stack`); none without one.
     pub fn changes_stack(&self) -> Vec<Chip> {
         let Some(root) = self.changes_root() else { return Vec::new() };
-        let Some(me) = self.checkout_pr(root) else { return Vec::new() };
+        let Some(me) = self.changes_pr() else { return Vec::new() };
         let prs = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root));
         crate::changes::stack(prs.map_or(&[][..], |(_, prs, _)| prs.as_slice()), me)
+    }
+
+    /// The open pull requests of the section's checkout's tasks: the checkout's own first, then
+    /// each its tasks' briefs name in the same repository (`#985 · #991`). None unless two or more.
+    pub fn changes_prs(&self) -> Vec<&crate::prs::Pr> {
+        let Some(root) = self.changes_root() else { return Vec::new() };
+        let Some((_, open, _)) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root))
+        else {
+            return Vec::new();
+        };
+        let mut all: Vec<&crate::prs::Pr> = self.checkout_pr(root).into_iter().collect();
+        let tasks = self.tasks.list.iter().filter(|t| !t.dismissed && self.task_checkout(t) == Some(root));
+        let artifacts = tasks.filter_map(|t| self.brief(t.id)).flat_map(|brief| &brief.artifacts);
+        for artifact in artifacts.filter(|a| a.kind == crate::summary::Kind::Pr) {
+            let number = artifact.label.strip_prefix('#').and_then(|n| n.parse::<u32>().ok());
+            // The repository's own: its number, and its link where both have one.
+            let same = |pr: &&crate::prs::Pr| {
+                Some(pr.number) == number && (artifact.url.is_none() || pr.url.is_none() || artifact.url == pr.url)
+            };
+            if let Some(pr) = open.iter().find(same).filter(|pr| !all.iter().any(|had| had.number == pr.number)) {
+                all.push(pr);
+            }
+        }
+        if all.len() < 2 {
+            all.clear();
+        }
+        all
+    }
+
+    /// The pull request the section shows: the one picked of `changes_prs` while there, with a
+    /// commit to read; else the checkout's own.
+    pub fn changes_pr(&self) -> Option<&crate::prs::Pr> {
+        self.changes_picked_pr().or_else(|| self.checkout_pr(self.changes_root()?))
+    }
+
+    /// The other pull request picked, while it is one of `changes_prs` with a commit to read.
+    fn changes_picked_pr(&self) -> Option<&crate::prs::Pr> {
+        let number = self.changes_bar.pr?;
+        let pr = self.changes_prs().into_iter().find(|pr| pr.number == number)?;
+        pr.head_ref_oid.as_deref().is_some_and(crate::review::commit_id).then_some(pr)
+    }
+
+    /// The commit the branch group ends at: the other pull request's picked; none: `HEAD`.
+    fn changes_head(&self) -> Option<String> {
+        self.changes_picked_pr()?.head_ref_oid.clone()
+    }
+
+    /// The user picked one of the task's pull requests (`changes_prs`; none or the checkout's own:
+    /// back to it). A base picked goes with the one it was of.
+    pub(crate) fn changes_pick_pr(&mut self, number: Option<u32>) {
+        let own = self.changes_root().and_then(|root| self.checkout_pr(root)).map(|pr| pr.number);
+        let listed = |n: &u32| self.changes_prs().iter().any(|pr| pr.number == *n);
+        let number = number.filter(|n| Some(*n) != own && listed(n));
+        if number != self.changes_bar.pr {
+            self.changes_bar.pr = number;
+            (self.changes_bar.pick, self.changes_bar.gone) = (None, None);
+        }
     }
 
     /// The bases the branch group may be read from, the default first (`changes::choices`).
@@ -40,7 +97,7 @@ impl Model {
         if let Some(pick) = &self.changes_bar.pick {
             return Some(pick.base.clone());
         }
-        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone())?;
+        let pr = self.changes_pr()?.base_ref_name.clone()?;
         let fell = match self.changes_branch().map(|c| &c.listing) {
             Some(crate::review::Listing::Read { base, .. }) => !crate::changes::pick_bases(&pr).contains(base),
             _ => false,
@@ -69,7 +126,7 @@ impl Model {
     /// The user picked a base: one of the choices, kept while its branch is checked out; the
     /// default (none, or the pull request's own base) drops the pick.
     pub(crate) fn changes_base(&mut self, base: Option<String>) {
-        let pr = self.changes_root().and_then(|root| self.checkout_pr(root)?.base_ref_name.clone());
+        let pr = self.changes_pr().and_then(|pr| pr.base_ref_name.clone());
         let base = base.filter(|base| Some(base) != pr.as_ref());
         let chosen = |choice: &Choice| choice.base == base;
         // Before the section's first read of its checkout, a pick would go with that read's reset.
@@ -104,18 +161,26 @@ impl Model {
                 self.changes_bar.gone = self.changes_bar.pick.take().filter(|pick| pick.branch == branch);
             }
         }
+        // Another pull request no longer the task's (merged, or off its brief): back to the checkout's.
+        if self.changes_bar.pr.is_some() && self.changes_picked_pr().is_none() && read {
+            (self.changes_bar.pr, self.changes_bar.pick) = (None, None);
+        }
         let on = self.features.on(crate::features::Feature::Changes) && root == self.changes_bar.root;
-        let asked = self.changes_bar.pick.as_ref().filter(|_| on).map(|pick| crate::changes::pick_bases(&pick.base));
-        let Some(asked) = asked else {
+        let head = self.changes_head();
+        // Another pull request's from its own base, unless one is picked.
+        let other = head.as_ref().and(self.changes_pr()).map(|pr| crate::review::bases(pr.base_ref_name.as_deref()));
+        let picked = self.changes_bar.pick.as_ref().map(|pick| crate::changes::pick_bases(&pick.base));
+        let from_pr = picked.is_none();
+        let Some(asked) = picked.or(other).filter(|_| on) else {
             self.changes_bar.own = None;
             return;
         };
-        if self.changes_bar.own.as_ref().is_some_and(|own| own.asked == asked) {
+        if self.changes_bar.own.as_ref().is_some_and(|own| own.asked == asked && own.head == head) {
             return;
         }
         self.change_asks += 1;
         let listing = crate::review::Listing::Reading;
-        let change = crate::review::Change { listing, asked, pr: false, asking: self.change_asks };
+        let change = crate::review::Change { listing, asked, pr: from_pr, head, asking: self.change_asks };
         self.changes_bar.own = Some(std::sync::Arc::new(change));
     }
 
@@ -221,13 +286,14 @@ impl Model {
                     _ if local.is_some_and(|f| f.conflict) => crate::review::CONFLICTED,
                     _ => crate::review::UNSTAGED,
                 };
-                let base = Base { root, base: base.into(), from };
+                let base = Base { root, base: base.into(), from, head: None };
                 self.open_diff(full, anchor, Some(base), effects);
             }
             Area::Branch => {
-                let Some(Listing::Read { base, files, .. }) = self.changes_branch().map(|c| &c.listing) else { return };
+                let Some(change) = self.changes_branch() else { return };
+                let Listing::Read { base, files, .. } = &change.listing else { return };
                 let from = files.iter().find(|f| f.path == path).and_then(|f| f.from.clone());
-                let base = Base { root, base: base.clone(), from };
+                let base = Base { root, base: base.clone(), from, head: change.head.clone() };
                 self.open_diff(full, anchor, Some(base), effects);
             }
         }
@@ -246,7 +312,10 @@ mod tests {
 
     /// A listed checkout on show (a terminal in it), the section open, its locals and branch read.
     fn opened() -> Model {
-        let mut m = Model::default();
+        open_on(Model::default())
+    }
+
+    fn open_on(mut m: Model) -> Model {
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
@@ -275,6 +344,7 @@ mod tests {
             base: Some("main".into()),
             files: Some(vec![file("Cargo.lock"), file("src/lib.rs")]),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         m
@@ -311,16 +381,16 @@ mod tests {
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None };
+        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, head: None };
         assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
         m.update(Action::ChangesOpen { row: 1 });
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let unstaged = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None };
+        let unstaged = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, head: None };
         assert_eq!(view.base, Some(unstaged), "the working tree's change from the index");
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None }));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
         m.update(Action::ChangesOpen { row: 2 });
         assert_eq!(m.focused, Some(viewer), "the untracked file in the same viewer, focused");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
@@ -420,6 +490,11 @@ mod tests {
 
     /// Open pull requests of `o/app`, by number, branch and base.
     fn prs(m: &mut Model, branch: &str, prs: &[(u32, &str, &str)]) {
+        prs_at(m, branch, &prs.iter().map(|(n, head, base)| (*n, *head, *base, None)).collect::<Vec<_>>());
+    }
+
+    /// `prs` with each one's head commit.
+    fn prs_at(m: &mut Model, branch: &str, prs: &[(u32, &str, &str, Option<&str>)]) {
         let branch = crate::prs::Branch {
             path: ROOT.into(),
             name: branch.into(),
@@ -428,10 +503,11 @@ mod tests {
             oid: None,
             prs: None,
         };
-        let pr = |(number, head, base): &(u32, &str, &str)| crate::prs::Pr {
+        let pr = |(number, head, base, oid): &(u32, &str, &str, Option<&str>)| crate::prs::Pr {
             number: *number,
             head_ref_name: Some(head.to_string()),
             base_ref_name: Some(base.to_string()),
+            head_ref_oid: oid.map(String::from),
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "app".into() }),
             ..Default::default()
@@ -476,6 +552,7 @@ mod tests {
             base: Some("store-new".into()),
             files: Some(vec![]),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         assert_eq!(m.changes_base_label(), "vs #684");
@@ -524,6 +601,7 @@ mod tests {
             base: Some("origin/main".into()),
             files: Some(vec![file("a"), file("b"), file("c")]),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         assert_eq!(m.changes_rows().iter().filter(|r| r.area == Area::Branch).count(), 3);
@@ -588,6 +666,7 @@ mod tests {
             base: Some("origin/main".into()),
             files: Some(vec![]),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         assert_eq!((m.changes_base_ref(), m.changes_base_label()), (None, "vs origin/main".to_string()));
@@ -627,5 +706,57 @@ mod tests {
         m.update(Action::RowMenuMove { delta: 1 });
         m.update(Action::RowMenuChoose { index: None });
         assert_eq!(m.changes_bar.pick.map(|p| p.base), Some("main".to_string()));
+    }
+
+    const OID: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A task in the checkout whose brief names two more of the repository's pull requests: the
+    /// section offers the checkout's own and those, and a pick reads the other's change to its
+    /// commit, from its base, its rows' diffs too; one off the open list, or none at all, goes back.
+    #[test]
+    fn the_tasks_other_pull_request_is_read_from_its_commit() {
+        let mut m = open_on(crate::model::chat::tests::two_live());
+        let id = m.tasks.list[0].id;
+        m.tasks.list[0].worktree = Some(ROOT.into());
+        assert!(m.changes_prs().is_empty(), "none without a brief");
+        let listed = [(685, "feature", "main", None), (686, "docs", "store", Some(OID)), (9, "x", "main", Some(OID))];
+        prs_at(&mut m, "feature", &listed);
+        crate::model::names::tests::briefed(
+            &mut m,
+            id,
+            r##"{"status":"Two fixes","next":"Merge","artifacts":[{"kind":"pr","ref":"#686"},{"kind":"pr","ref":"#7"},{"kind":"issue","ref":"#9"}]}"##,
+        );
+        let numbers = |m: &Model| m.changes_prs().iter().map(|pr| pr.number).collect::<Vec<_>>();
+        assert_eq!(numbers(&m), [685, 686], "its own first; #7 is not open here, #9 is an issue");
+        m.update(Action::ChangesPr { number: Some(9) });
+        assert_eq!(m.changes_bar.pr, None, "not the task's");
+        m.update(Action::ChangesPr { number: Some(686) });
+        assert_eq!(m.changes_pr().map(|pr| pr.number), Some(686));
+        let own = m.changes_bar.own.clone().unwrap_or_default();
+        assert_eq!((own.head.as_deref(), own.asked.first().map(String::as_str)), (Some(OID), Some("origin/store")));
+        assert_eq!(m.changes_base_label(), "vs store");
+        let file = File { path: "d.md".into(), from: None, status: Status::Added, added: 1, removed: 0, binary: false };
+        let read = |head: Option<&str>| Action::ReviewListed {
+            root: ROOT.into(),
+            asked: own.asked.clone(),
+            base: Some("store".into()),
+            files: Some(vec![file.clone()]),
+            cut: false,
+            head: head.map(String::from),
+        };
+        m.update(read(None).sent_by(Origin::System));
+        assert_eq!(m.changes_branch().map(|c| c.files().len()), Some(0), "an answer to HEAD is not its");
+        m.update(read(Some(OID)).sent_by(Origin::System));
+        let rows = m.changes_rows();
+        let at = rows.iter().position(|r| r.area == Area::Branch).unwrap_or_default();
+        m.update(Action::ChangesOpen { row: at });
+        let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
+        assert_eq!(view.base.and_then(|b| b.head), Some(OID.to_string()), "its diff to the commit");
+        // Its own chip goes back; so does #686 leaving the open list.
+        m.update(Action::ChangesPr { number: Some(685) });
+        assert_eq!((m.changes_bar.pr, m.changes_bar.own.is_none()), (None, true));
+        m.update(Action::ChangesPr { number: Some(686) });
+        prs_at(&mut m, "feature", &listed[..1]);
+        assert_eq!((m.changes_bar.pr, m.changes_pr().map(|pr| pr.number)), (None, Some(685)));
     }
 }

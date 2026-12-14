@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
-use ottospace_core::review::{Entry, File, LAST_COMMIT, Listing, Status, parse_change, ref_name};
+use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Status, commit_id, parse_change, ref_name};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -21,12 +21,14 @@ const ROW: f32 = 22.;
 pub struct Job {
     root: String,
     bases: Vec<String>,
+    head: Option<String>,
     roots: Vec<String>,
 }
 
 pub struct Read {
     root: String,
     asked: Vec<String>,
+    head: Option<String>,
     base: Option<String>,
     files: Option<Vec<File>>,
     cut: bool,
@@ -46,8 +48,9 @@ impl Reader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for job in inbox {
-                let (base, files, cut) = read(&job.root, &job.bases, &job.roots);
-                if done.send(Read { root: job.root, asked: job.bases, base, files, cut }).is_err() {
+                let (base, files, cut) = read(&job.root, &job.bases, job.head.as_deref(), &job.roots);
+                let read = Read { root: job.root, asked: job.bases, head: job.head, base, files, cut };
+                if done.send(read).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -57,25 +60,37 @@ impl Reader {
     }
 }
 
-/// The change of the checkout at `root`, from the first of `bases` git has: that base, the files
-/// (none: git failed or said too much), and whether they were cut. Only where Repos lists it.
-fn read(root: &str, bases: &[String], roots: &[String]) -> (Option<String>, Option<Vec<File>>, bool) {
+/// The change of the checkout at `root` to `head` (none: `HEAD`), from the first of `bases` git has:
+/// that base, the files (none: git failed, said too much, or has no `head`), and whether they were
+/// cut. Only where Repos lists it.
+fn read(
+    root: &str,
+    bases: &[String],
+    head: Option<&str>,
+    roots: &[String],
+) -> (Option<String>, Option<Vec<File>>, bool) {
     let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
-    let has = |base: &&String| {
+    let has = |base: &str| {
         let mut ask = crate::child::git_read(&top);
         // Local objects only: a partial clone never fetches what it lacks.
         ask.env("GIT_NO_LAZY_FETCH", "1");
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(has) else {
+    let Some(base) = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(|b| has(b)) else {
         return (None, None, false);
+    };
+    // Another pull request's commit, only if this checkout has it: never fetched.
+    let (head, from) = match head {
+        None => ("HEAD".to_string(), base.clone()),
+        Some(id) if commit_id(id) && has(id) => (id.to_string(), review::moved_base(base, id)),
+        Some(_) => return (Some(base.clone()), None, false),
     };
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
     // `--`: a base that is also a folder's name is still the base.
-    diff.args(["--merge-base", base, "HEAD", "--"]);
+    diff.args(["--merge-base", &from, &head, "--"]);
     let files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.ok && (said.out.len() as u64) < DIFF_BYTES => Some(parse_change(&said.out)),
         _ => None,
@@ -88,22 +103,21 @@ impl Workspace {
     /// Each tick: each change the core asks for and was not sent yet read, and what the reader read
     /// since, to the core.
     pub(crate) fn take_review_reads(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let asked = self.model.changes_asked();
+        let asked = self.model.changes_asks();
         let reader = &mut self.review_reader;
-        reader.sent.retain(|sent| asked.iter().any(|(_, _, at)| at == sent));
-        let fresh: Vec<(&str, &[String], u64)> =
-            asked.into_iter().filter(|(_, _, at)| !reader.sent.contains(at)).collect();
+        reader.sent.retain(|sent| asked.iter().any(|(_, change)| change.asking == *sent));
+        let fresh: Vec<_> = asked.into_iter().filter(|(_, change)| !reader.sent.contains(&change.asking)).collect();
         if !fresh.is_empty() {
             let roots = self.model.checkout_roots();
-            for (root, bases, at) in fresh {
-                reader.sent.insert(at);
-                let job = Job { root: root.into(), bases: bases.to_vec(), roots: roots.clone() };
-                let _ = reader.jobs.send(job);
+            for (root, change) in fresh {
+                reader.sent.insert(change.asking);
+                let (bases, head) = (change.asked.clone(), change.head.clone());
+                let _ = reader.jobs.send(Job { root: root.into(), bases, head, roots: roots.clone() });
             }
         }
         let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
-        for Read { root, asked, base, files, cut } in came {
-            self.dispatch(Action::ReviewListed { root, asked, base, files, cut }, Origin::System, window, cx);
+        for Read { root, asked, head, base, files, cut } in came {
+            self.dispatch(Action::ReviewListed { root, asked, base, files, cut, head }, Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -385,13 +399,25 @@ mod tests {
         let roots = vec![top.to_string_lossy().into_owned()];
         let root = &roots[0];
         let bases: Vec<String> = ["origin/develop", "develop", "main"].map(String::from).to_vec();
-        let (base, files, cut) = read(root, &bases, &roots);
-        let said: Vec<(String, Status, u32)> =
-            files.unwrap_or_default().into_iter().map(|f| (f.path, f.status, f.added)).collect();
+        let (base, files, cut) = read(root, &bases, None, &roots);
+        let said = |files: Option<Vec<File>>| -> Vec<(String, Status, u32)> {
+            files.unwrap_or_default().into_iter().map(|f| (f.path, f.status, f.added)).collect()
+        };
+        let want: [(String, Status, u32); 2] =
+            [("a.rs".into(), Status::Modified, 1), ("b.rs".into(), Status::Added, 1)];
         assert_eq!(base.as_deref(), Some("develop"));
-        assert_eq!(said, [("a.rs".into(), Status::Modified, 1), ("b.rs".into(), Status::Added, 1)]);
+        assert_eq!(said(files), want);
         assert!(!cut);
-        assert_eq!(read(root, &bases, &[]), (None, None, false), "not listed");
-        assert_eq!(read(root, &["nope".into()], &roots), (None, None, false), "no base");
+        assert_eq!(read(root, &bases, None, &[]), (None, None, false), "not listed");
+        assert_eq!(read(root, &["nope".into()], None, &roots), (None, None, false), "no base");
+        // Another pull request's commit, not checked out: its change all the same; one git lacks, none.
+        let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&top).output();
+        let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        git(&["checkout", "-q", "develop"]);
+        let (base, files, _) = read(root, &bases, Some(&feature), &roots);
+        assert_eq!((base.as_deref(), said(files)), (Some("develop"), want.to_vec()));
+        let lacking = "0".repeat(40);
+        assert_eq!(read(root, &bases, Some(&lacking), &roots), (Some("develop".into()), None, false));
+        assert_eq!(read(root, &bases, Some("feature"), &roots), (Some("develop".into()), None, false), "an id only");
     }
 }

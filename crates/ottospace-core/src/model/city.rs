@@ -827,7 +827,7 @@ impl Model {
             At::Tab(_) => None,
         };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
-        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from }), effects);
+        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from, head: None }), effects);
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
@@ -2044,6 +2044,7 @@ src/main.rs:9:loop
             base: Some("main".into()),
             files: Some(files),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         m

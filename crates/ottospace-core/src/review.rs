@@ -390,12 +390,24 @@ pub const LAST_COMMIT: &str = "HEAD~1";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
 /// `STAGED`, `UNSTAGED`, `CONFLICTED`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Base {
     pub root: String,
     pub base: String,
     /// A rename's old path: its diff is read across both, as a rename.
     pub from: Option<String>,
+    /// Another pull request's commit (`commit_id`) the change ends at, not checked out; none: `HEAD`.
+    pub head: Option<String>,
+}
+
+/// The base a change to another commit `head` is read from: the last commit's is `head`'s parent.
+pub fn moved_base(base: &str, head: &str) -> String {
+    if base == LAST_COMMIT { format!("{head}~1") } else { base.to_string() }
+}
+
+/// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
+pub fn commit_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A review list's change: being read, read (from `base`), no base git has, not read, or
@@ -435,6 +447,8 @@ pub struct Change {
     /// request's base.
     pub asked: Vec<String>,
     pub pr: bool,
+    /// The commit it ends at (`Base::head`); none: `HEAD`.
+    pub head: Option<String>,
     /// Counts its asks: the shell reads it again for each (`changes` is what it reads, by pull,
     /// as the city's files are).
     pub asking: u64,
@@ -442,7 +456,7 @@ pub struct Change {
 
 impl Default for Change {
     fn default() -> Self {
-        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, asking: 0 }
+        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, head: None, asking: 0 }
     }
 }
 

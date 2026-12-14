@@ -62,12 +62,13 @@ impl Model {
         base: Option<String>,
         files: Option<Vec<File>>,
         cut: bool,
+        head: Option<String>,
     ) {
         let base = base.filter(|base| asked.contains(base));
-        // The Changes section's own read, from the base the user picked.
-        let own = self.changes_bar.own.as_mut().filter(|own| own.asked == asked);
+        // The Changes section's own read, from the base the user picked or of another pull request.
+        let own = self.changes_bar.own.as_mut().filter(|own| own.asked == asked && own.head == head);
         let own = own.filter(|_| self.changes_bar.root.as_deref() == Some(root.as_str()));
-        let shared = self.changes.get_mut(&root).filter(|change| change.asked == asked);
+        let shared = self.changes.get_mut(&root).filter(|change| change.asked == asked && head.is_none());
         let Some(change) = own.or(shared) else { return };
         let listing = match (base, files) {
             (None, _) => Listing::NoBase,
@@ -152,7 +153,7 @@ impl Model {
         };
         let Listing::Read { base, files, .. } = &review.change.listing else { return };
         let from = files.iter().find(|file| file.path == path).and_then(|file| file.from.clone());
-        let base = Base { root: root.clone(), base: base.clone(), from };
+        let base = Base { root: root.clone(), base: base.clone(), from, head: None };
         review.read.insert(path.clone());
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
@@ -161,9 +162,13 @@ impl Model {
     /// Each change asked, by its checkout, with its bases and its ask's number: the shell reads one
     /// again when the number moves.
     pub fn changes_asked(&self) -> Vec<(&str, &[String], u64)> {
+        self.changes_asks().into_iter().map(|(root, change)| (root, change.asked.as_slice(), change.asking)).collect()
+    }
+
+    /// Each change asked, by its checkout: `changes_asked` with the commit each ends at.
+    pub fn changes_asks(&self) -> Vec<(&str, &crate::review::Change)> {
         let own = self.changes_bar.root.as_deref().zip(self.changes_bar.own.as_deref());
-        let all = self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(own);
-        all.map(|(root, change)| (root, change.asked.as_slice(), change.asking)).collect()
+        self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(own).collect()
     }
 
     /// The checkouts whose change is wanted: each review list's, with the code city each city's on
@@ -282,6 +287,7 @@ mod tests {
             base: Some("main".into()),
             files: Some(files),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         (m, id)
@@ -314,7 +320,7 @@ mod tests {
         assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None }));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
         assert!(m.review(id).is_some_and(|r| r.read.contains("src/store.rs")));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
@@ -363,6 +369,7 @@ mod tests {
             base: Some("develop".into()),
             files: Some(vec![]),
             cut: false,
+            head: None,
         };
         m.update(stale.sent_by(Origin::System));
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
@@ -386,7 +393,7 @@ mod tests {
         let asked = bases(Some("develop"));
         assert_eq!(m.changes_asked(), [(ROOT, asked.as_slice(), 2)], "asked again from the pull request's base");
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4), "the rows stay while it reads");
-        let none = Action::ReviewListed { root: ROOT.into(), asked, base: None, files: None, cut: false };
+        let none = Action::ReviewListed { root: ROOT.into(), asked, base: None, files: None, cut: false, head: None };
         m.update(none.sent_by(Origin::System));
         assert_eq!(m.review(id).map(|r| r.change.listing.clone()), Some(Listing::NoBase));
     }
@@ -415,6 +422,7 @@ mod tests {
             base: Some("main".into()),
             files: Some(files),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         assert_eq!(ticks(&m), Some(1), "README's alone");
@@ -429,6 +437,7 @@ mod tests {
             base: Some("main".into()),
             files: Some(vec![]),
             cut: false,
+            head: None,
         };
         m.update(evil.sent_by(Origin::Socket));
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
