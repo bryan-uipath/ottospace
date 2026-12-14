@@ -14809,6 +14809,32 @@ fn web_bin() -> Option<PathBuf> {
     bin
 }
 
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a local file's path typed in a
+/// web page's address loads it in Chromium: its script runs and moves the page to a second file,
+/// which Chromium reports, so the title becomes that file's name. No page stopped.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_typed_file_path_loads_in_chromium_and_runs() {
+    let Some(bin) = web_bin() else { return };
+    let home = user_folder("web-file", "{}");
+    std::fs::write(home.join("a.html"), "<script>location.replace('b.html')</script>").unwrap();
+    std::fs::write(home.join("b.html"), "<h1>made-up page</h1>").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let otto = launch_web(&bin, "web-file", &env);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    // The path, a key each: `T` of `/var/folders/…/T/` with ⇧ as a hand types it.
+    let path = home.canonicalize().unwrap().join("a.html");
+    let keys: Vec<String> = path.to_str().unwrap().chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    let title = |o: &Otto| o.call(json!({"cmd": "state"}))["titles"][page.to_string()].clone();
+    otto.wait_for("the file's script moved the page", |o| (title(o) == "b.html").then_some(()));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A conversation in the web bundle `bin`, `features` on (`web_conversation` among them, or not),
 /// its stand-in agent fed `fixtures`: its first reply in. Its root and the agent's record.
 fn web_chat(
