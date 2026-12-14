@@ -51,7 +51,8 @@ use ottospace_core::scrollbar::{Extent, key_step};
 use ottospace_core::settings::Installed;
 use ottospace_core::sneak::{SneakKey, sneak_key};
 use ottospace_core::tasks::{
-    Assign, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task, TaskId, TaskRow,
+    Assign, Caller, Group, Heading, MAX_PROMPT, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task,
+    TaskId, TaskRow,
 };
 use ottospace_core::terminal::{
     Button, CellPoint, Pointer, VisualKey, cell_at, clears_selection, edge_scroll, press, press_is_the_programs,
@@ -1120,8 +1121,9 @@ fn keymap() -> Vec<KeyBinding> {
 
 /// What a socket call files once its tags are read.
 enum Filing {
-    /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs.
-    Line { open: bool },
+    /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs. `by`:
+    /// the task whose agent sent it.
+    Line { open: bool, body: Option<String>, by: Option<TaskId> },
     /// `task_add`: its `agent` and `skills` are checked against the names read.
     Task { title: String, priority: u8, state: State, tab: Option<u32>, assign: Assign },
 }
@@ -3104,8 +3106,8 @@ impl Workspace {
             // has none: only the user links a tab to a task.
             let mut opened = None;
             let refused = match filing {
-                Filing::Line { open } => {
-                    self.dispatch(Action::TaskFromLine { line, known, open }, Origin::Socket, window, cx);
+                Filing::Line { open, body, by } => {
+                    self.dispatch(Action::TaskFromLine { line, known, open, body, by }, Origin::Socket, window, cx);
                     opened = open.then(|| {
                         self.model.tasks.list.get(before).is_some_and(|t| self.model.tab_task() == Some(t.id))
                     });
@@ -3837,9 +3839,24 @@ impl Workspace {
                     failure = Some(format!("the line is longer than {MAX_TITLE} characters"));
                     None
                 }
-                Request::TaskNew { line, open } => {
+                Request::TaskNew { line, body: Some(body), .. }
+                    if line.chars().count() + body.chars().count() >= MAX_PROMPT =>
+                {
+                    failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
+                    None
+                }
+                Request::TaskNew { line, open, body } => {
+                    // An agent's pass marks the task its agent's words; a dead one files nothing.
+                    let by = match self.caller(pass.as_ref()) {
+                        Caller::Anyone => None,
+                        Caller::Task(id) => Some(id),
+                        Caller::Unknown => {
+                            let _ = reply.send(control::error("this pass is no running agent's: no task filed"));
+                            continue;
+                        }
+                    };
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-                    self.file_when_read(Filing::Line { open }, line, reply);
+                    self.file_when_read(Filing::Line { open, body, by }, line, reply);
                     continue;
                 }
                 Request::TaskAdd { title, .. } if title.chars().count() > MAX_TITLE => {

@@ -2245,7 +2245,9 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), each one socket request on the
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
+`filed_by`, and its own agent is told its words are that agent's, not the user's), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run
