@@ -1279,13 +1279,13 @@ export interface SkillRow {
 export interface AgentsBar {
   /** The `agents` flag is on. */
   on: boolean;
-  /** The worker, the secretary, then each saved agent. */
+  /** The worker, the briefer, then each saved agent. */
   rows: AgentRow[];
 }
 
 export interface AgentRow {
   name: string;
-  kind: "worker" | "assistant" | "secretary" | "saved";
+  kind: "worker" | "dispatcher" | "briefer" | "saved";
   /** What it runs (`claude haiku`), or why it runs nothing. */
   detail: string;
   /** It runs nothing: `detail` says why. */

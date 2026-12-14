@@ -100,7 +100,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
-/src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent|secretary
+/src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent|briefer
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd
 # Never in a test run (OTTOSPACE_E2E): unit tests only.

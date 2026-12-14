@@ -125,14 +125,18 @@ impl Saved {
 }
 
 /// The persona that runs ottospace's own unattended jobs (names, needs lines, briefs).
-pub const SECRETARY: &str = "secretary";
+pub const BRIEFER: &str = "briefer";
 
 /// The persona that runs what the user asks of ottospace itself (a remote device's say, dictation's
-/// commands): `assistant.md`, else the secretary as it would run the job.
-pub const ASSISTANT: &str = "assistant";
+/// commands): `dispatcher.md`, else the briefer as it would run the job.
+pub const DISPATCHER: &str = "dispatcher";
+
+/// The briefer's name before it was the briefer: a `secretary.md` still is its file, where no
+/// `briefer.md` is.
+pub const BRIEFER_WAS: &str = "secretary";
 
 /// The built-ins a file of the same name replaces: read past the cap, kept off the saved agents' rows.
-pub const BUILTIN: [&str; 2] = [ASSISTANT, SECRETARY];
+pub const BUILTIN: [&str; 3] = [DISPATCHER, BRIEFER, BRIEFER_WAS];
 
 /// A one-shot job's agent: its runner and model, as the CLI takes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,23 +145,23 @@ pub struct OneShot {
     pub model: String,
 }
 
-/// Who runs a short job: `secretary.md` if there is one, else `legacy` (the job's own setting,
+/// Who runs a short job: `briefer.md` if there is one, else `legacy` (the job's own setting,
 /// `summarize.model`, `dictation.translate_model`). Only a runner that runs with no tools takes
 /// untrusted text: Claude (`--tools ""`). A file with no model: `legacy`'s.
-pub(crate) fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
-    let Some(file) = find(SECRETARY, saved) else {
+pub(crate) fn briefer(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+    let Some(file) = find(BRIEFER, saved).or_else(|| find(BRIEFER_WAS, saved)) else {
         return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
     };
     one_shot(file, legacy)
 }
 
-/// Who runs a job the user asked for: `assistant.md` if there is one, else the secretary
-/// (`secretary(saved, legacy)`): as a task's agent, under the user's permission rules
+/// Who runs a job the user asked for: `dispatcher.md` if there is one, else the briefer
+/// (`briefer(saved, legacy)`): as a task's agent, under the user's permission rules
 /// (`translate::as_a_task`). Claude alone until Codex's rules can be held (step 3d).
-pub(crate) fn assistant(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
-    match find(ASSISTANT, saved) {
+pub(crate) fn dispatcher(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+    match find(DISPATCHER, saved) {
         Some(file) => one_shot(file, legacy),
-        None => secretary(saved, legacy),
+        None => briefer(saved, legacy),
     }
 }
 
@@ -302,21 +306,21 @@ pub const DRAFT_USERS_ALONE: &str = "only the user drafts an agent";
 
 /// What a draft's agent is told of writing saved agent `name`'s file (`""`: a new one) in `dir`:
 /// `file` the name of the file it has, if any; else `now` what it runs as built in (the worker, the
-/// secretary). `taken`: the saved agents' names.
+/// briefer). `taken`: the saved agents' names.
 pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&str>, taken: &[&str]) -> String {
     let format = "Its frontmatter, YAML between --- lines: `runner: claude` or `runner: codex`; `model:` only \
                   if the user named one (Claude: an alias such as opus, sonnet or haiku, or an id such as \
                   claude-opus-5-5; Codex: an id such as gpt-6-astra); else leave it out for the runner's \
                   default. Its body: the instructions the agent follows on every task tagged with its name, \
                   in the second person. Write nothing else: never settings, routines or another agent's file.";
-    let secretary = "The secretary names and briefs tasks from untrusted text, so it runs only on `runner: \
-                     claude` (with no tools); its body is used only when a task is tagged @secretary.";
-    let assistant = "The assistant routes what the user says from a remote device and turns dictation into \
+    let briefer = "The briefer names and briefs tasks from untrusted text, so it runs only on `runner: \
+                     claude` (with no tools); its body is used only when a task is tagged @briefer.";
+    let dispatcher = "The dispatcher routes what the user says from a remote device and turns dictation into \
                      commands, under the user's Claude Code permission rules; for now it runs only on `runner: \
-                     claude`; its body is used only when a task is tagged @assistant.";
-    let secretary = match name {
-        _ if name.eq_ignore_ascii_case(SECRETARY) => secretary,
-        _ if name.eq_ignore_ascii_case(ASSISTANT) => assistant,
+                     claude`; its body is used only when a task is tagged @dispatcher.";
+    let briefer = match name {
+        _ if name.eq_ignore_ascii_case(BRIEFER) => briefer,
+        _ if name.eq_ignore_ascii_case(DISPATCHER) => dispatcher,
         _ => "",
     };
     match (name, file) {
@@ -325,14 +329,14 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
             format!(
                 "Your task is to write a new ottospace saved agent from the user's request: a Markdown file \
                  {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
-                 {taken}, nor claude, codex, worker, assistant or secretary, nor starting claude- or codex- (a tag reads those as a \
+                 {taken}, nor claude, codex, worker, dispatcher or briefer, nor starting claude- or codex- (a tag reads those as a \
                  model). Check that no file has that path first: never \
                  overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
             )
         }
         (_, Some(file)) => format!(
             "Your task is to change the ottospace saved agent {name} as the user asks. Its file is \
-             {dir}/{file}.md: read it, change only what the user asks and keep the rest. {format} {secretary}"
+             {dir}/{file}.md: read it, change only what the user asks and keep the rest. {format} {briefer}"
         ),
         (_, None) if name.eq_ignore_ascii_case("worker") => format!(
             "Your task is to change the ottospace agent worker as the user asks. It runs as {}. The worker is \
@@ -345,7 +349,7 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
         (_, None) => format!(
             "Your task is to change the ottospace agent {name} as the user asks. It runs as {}. It has no file \
              yet: write {dir}/{name}.md whole, with what the user asks and the rest as it runs now. {format} \
-             {secretary}",
+             {briefer}",
             now.unwrap_or("nothing yet")
         ),
     }
@@ -1152,31 +1156,35 @@ mod tests {
     }
 
     #[test]
-    fn the_secretary_is_its_file_else_the_jobs_setting_and_only_a_runner_with_no_tools() {
+    fn the_briefer_is_its_file_else_the_jobs_setting_and_only_a_runner_with_no_tools() {
         let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
-        assert_eq!(secretary(&[], "haiku"), one("haiku"));
-        let file = |runner, model| [Saved::new("Secretary".into(), runner, model, "")];
-        assert_eq!(secretary(&file(Some("claude"), Some("sonnet")), "haiku"), one("sonnet"));
-        assert_eq!(secretary(&file(None, Some("claude-sonnet-5-5")), "haiku"), one("claude-sonnet-5-5"));
+        assert_eq!(briefer(&[], "haiku"), one("haiku"));
+        let file = |runner, model| [Saved::new("Briefer".into(), runner, model, "")];
+        assert_eq!(briefer(&file(Some("claude"), Some("sonnet")), "haiku"), one("sonnet"));
+        assert_eq!(briefer(&file(None, Some("claude-sonnet-5-5")), "haiku"), one("claude-sonnet-5-5"));
         // No model: the job's own.
-        assert_eq!(secretary(&file(Some("claude"), None), "haiku"), one("haiku"));
+        assert_eq!(briefer(&file(Some("claude"), None), "haiku"), one("haiku"));
         // Codex can read files: refused, never a quiet fallback.
-        let codex = secretary(&file(Some("codex"), Some("gpt-6-luna")), "haiku");
+        let codex = briefer(&file(Some("codex"), Some("gpt-6-luna")), "haiku");
         assert!(codex.is_err_and(|why| why.contains("codex")));
-        assert!(secretary(&file(None, None), "haiku").is_err());
+        assert!(briefer(&file(None, None), "haiku").is_err());
+        // Its old name's file still is its, until a `briefer.md` is.
+        let was = Saved::new("secretary".into(), Some("claude"), Some("opus"), "");
+        assert_eq!(briefer(std::slice::from_ref(&was), "haiku"), one("opus"));
+        assert_eq!(briefer(&[was, file(Some("claude"), Some("sonnet"))[0].clone()], "haiku"), one("sonnet"));
     }
 
     #[test]
-    fn the_assistant_is_its_file_else_the_secretary_and_claude_alone() {
+    fn the_dispatcher_is_its_file_else_the_briefer_and_claude_alone() {
         let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
-        let secretary = Saved::new("secretary".into(), Some("claude"), Some("sonnet"), "");
-        assert_eq!(assistant(&[], "haiku"), one("haiku"));
-        assert_eq!(assistant(std::slice::from_ref(&secretary), "haiku"), one("sonnet"));
-        let mine = Saved::new("Assistant".into(), Some("claude"), Some("opus"), "");
-        assert_eq!(assistant(&[secretary.clone(), mine], "haiku"), one("opus"));
-        // Its own refusal, never the secretary in its place.
-        let codex = Saved::new("assistant".into(), Some("codex"), None, "");
-        assert!(assistant(&[secretary, codex], "haiku").is_err_and(|why| why.starts_with("assistant.md: codex")));
+        let briefer = Saved::new("briefer".into(), Some("claude"), Some("sonnet"), "");
+        assert_eq!(dispatcher(&[], "haiku"), one("haiku"));
+        assert_eq!(dispatcher(std::slice::from_ref(&briefer), "haiku"), one("sonnet"));
+        let mine = Saved::new("Dispatcher".into(), Some("claude"), Some("opus"), "");
+        assert_eq!(dispatcher(&[briefer.clone(), mine], "haiku"), one("opus"));
+        // Its own refusal, never the briefer in its place.
+        let codex = Saved::new("dispatcher".into(), Some("codex"), None, "");
+        assert!(dispatcher(&[briefer, codex], "haiku").is_err_and(|why| why.starts_with("dispatcher.md: codex")));
     }
 
     #[test]

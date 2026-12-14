@@ -681,7 +681,7 @@ pub enum Section {
     Calendar,
     /// The projects folder's projects. Only while `projects_dir` is set.
     Projects,
-    /// The agents: the worker, the assistant, the secretary and the saved ones, each with its tasks.
+    /// The agents: the worker, the dispatcher, the briefer and the saved ones, each with its tasks.
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
@@ -5414,13 +5414,13 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
-    /// The secretary's and assistant's model where their file names none: `summarize.model`, then
+    /// The briefer's and dispatcher's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
     legacy_models: (String, String),
-    /// `assistant.permission_mode` as the settings say now.
+    /// `dispatcher.permission_mode` as the settings say now.
     #[serde(skip)]
-    assistant_mode: crate::settings::PermissionMode,
+    dispatcher_mode: crate::settings::PermissionMode,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5898,7 +5898,7 @@ impl Default for Model {
             briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
-            assistant_mode: Default::default(),
+            dispatcher_mode: Default::default(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -10376,22 +10376,22 @@ impl Model {
         joined(authoring, saved.map(str::to_string))
     }
 
-    /// Who runs an unattended job (`agents::secretary`): names, needs lines, briefs. Asked as each
+    /// Who runs an unattended job (`agents::briefer`): names, needs lines, briefs. Asked as each
     /// job starts, so a queued one follows an edit.
-    pub fn secretary(&self) -> Result<agents::OneShot, String> {
-        agents::secretary(&self.saved_agents, &self.legacy_models.0)
+    pub fn briefer(&self) -> Result<agents::OneShot, String> {
+        agents::briefer(&self.saved_agents, &self.legacy_models.0)
     }
 
-    /// `assistant.permission_mode`: the assistant's `--permission-mode` (`PermissionMode::flag`).
-    pub fn assistant_mode(&self) -> crate::settings::PermissionMode {
-        self.assistant_mode
+    /// `dispatcher.permission_mode`: the dispatcher's `--permission-mode` (`PermissionMode::flag`).
+    pub fn dispatcher_mode(&self) -> crate::settings::PermissionMode {
+        self.dispatcher_mode
     }
 
-    /// Who runs a job the user asked for (`agents::assistant`): `translate` dictation's (its model
+    /// Who runs a job the user asked for (`agents::dispatcher`): `translate` dictation's (its model
     /// `dictation.translate_model` by default), else a remote device's say (`summarize.model`).
-    pub fn assistant(&self, translate: bool) -> Result<agents::OneShot, String> {
+    pub fn dispatcher(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
-        agents::assistant(&self.saved_agents, if translate { dictation } else { summarize })
+        agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -11666,9 +11666,9 @@ impl Model {
             crate::model::personas::WORKER => {
                 Some(format!("the default agent, `default_agent` {:?}", self.default_agent()))
             }
-            agents::SECRETARY => Some(self.secretary().map_or_else(|why| why, |one| one_shot(&one))),
+            agents::BRIEFER => Some(self.briefer().map_or_else(|why| why, |one| one_shot(&one))),
             // Two jobs, maybe two models: both said, so a file written whole keeps each.
-            agents::ASSISTANT => Some(match (self.assistant(false), self.assistant(true)) {
+            agents::DISPATCHER => Some(match (self.dispatcher(false), self.dispatcher(true)) {
                 (Ok(say), Ok(dictation)) if say.model != dictation.model => format!(
                     "{} for a remote device's say, model {} for dictation (leave `model:` out to keep both)",
                     one_shot(&say),
@@ -13628,7 +13628,7 @@ impl Model {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
-            self.assistant_mode = assistant_mode(started);
+            self.dispatcher_mode = dispatcher_mode(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13639,7 +13639,7 @@ impl Model {
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
         self.legacy_models = legacy_models(&settings);
-        self.assistant_mode = assistant_mode(&settings);
+        self.dispatcher_mode = dispatcher_mode(&settings);
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
@@ -14260,8 +14260,8 @@ fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
     (summarize, settings.dictation.clone().unwrap_or_default().model().to_string())
 }
 
-fn assistant_mode(settings: &crate::settings::Settings) -> crate::settings::PermissionMode {
-    settings.assistant.as_ref().and_then(|a| a.permission_mode).unwrap_or_default()
+fn dispatcher_mode(settings: &crate::settings::Settings) -> crate::settings::PermissionMode {
+    settings.dispatcher.as_ref().and_then(|a| a.permission_mode).unwrap_or_default()
 }
 
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {

@@ -44,8 +44,8 @@ impl Model {
             self.naming.retain(|id| tasks.get(*id).is_some_and(|task| task.name.is_some()));
             return;
         }
-        // A refused secretary: nothing asked, so a fixed file asks at the next tick.
-        if !ticked || self.secretary().is_err() {
+        // A refused briefer: nothing asked, so a fixed file asks at the next tick.
+        if !ticked || self.briefer().is_err() {
             return;
         }
         for (id, title) in self.names_wanted().collect::<Vec<_>>() {
@@ -132,7 +132,7 @@ impl Model {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
             return;
         }
-        if !ticked || self.secretary().is_err() {
+        if !ticked || self.briefer().is_err() {
             return;
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
@@ -437,23 +437,23 @@ mod tests {
     }
 
     #[test]
-    fn the_secretarys_file_picks_its_model_over_the_setting_and_a_refused_one_asks_nothing() {
-        let model = |m: &Model| m.secretary().ok().map(|one| one.model);
+    fn the_briefers_file_picks_its_model_over_the_setting_and_a_refused_one_asks_nothing() {
+        let model = |m: &Model| m.briefer().ok().map(|one| one.model);
         let mut m = Model::default();
         let text = r#"{"summarize": {"model": "sonnet"}}"#.into();
         m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         assert_eq!(model(&m), Some("sonnet".into()));
-        let secretary = |runner: &str, model: &str| Saved::new("secretary".into(), Some(runner), Some(model), "");
+        let briefer = |runner: &str, model: &str| Saved::new("briefer".into(), Some(runner), Some(model), "");
         let set = |m: &mut Model, saved| {
             m.update(Action::SetSavedAgents { saved: vec![saved], dir: None }.sent_by(Origin::System))
         };
-        set(&mut m, secretary("claude", "claude-opus-5-5"));
+        set(&mut m, briefer("claude", "claude-opus-5-5"));
         assert_eq!(model(&m), Some("claude-opus-5-5".into()));
         // A runner that can read files: no title goes out, and none is marked asked.
-        set(&mut m, secretary("codex", "gpt-6-luna"));
+        set(&mut m, briefer("codex", "gpt-6-luna"));
         add(&mut m, LONG, State::NeedsYou);
         assert!(tick(&mut m).is_empty());
-        set(&mut m, secretary("claude", "haiku"));
+        set(&mut m, briefer("claude", "haiku"));
         assert_eq!(tick(&mut m), [1]);
     }
 

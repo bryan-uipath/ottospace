@@ -38,8 +38,8 @@ impl Workspace {
     /// A persona's row: its icon, name and what it runs (in red when it runs nothing).
     fn persona_row(&self, persona: &Persona, at: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let icon = match persona.kind {
-            Kind::Secretary => "icons/pen.svg",
-            Kind::Assistant => "icons/mic.svg",
+            Kind::Briefer => "icons/pen.svg",
+            Kind::Dispatcher => "icons/mic.svg",
             Kind::Worker | Kind::Saved => "icons/agents.svg",
         };
         let icon = gpui::svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED));

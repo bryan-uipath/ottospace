@@ -1,12 +1,12 @@
 //! The Agents section (`agents` flag): each persona, what it runs and the tasks it works
-//! (`docs/ai/agents.md`, step 4). The worker is the default agent; the assistant runs what the user
-//! asks of ottospace (`Model::assistant`); the secretary its unattended jobs (`Model::secretary`);
+//! (`docs/ai/agents.md`, step 4). The worker is the default agent; the dispatcher runs what the user
+//! asks of ottospace (`Model::dispatcher`); the briefer its unattended jobs (`Model::briefer`);
 //! then each saved agent, by name.
 
 use serde::Serialize;
 
 use super::Model;
-use crate::agents::{self, ASSISTANT, SECRETARY};
+use crate::agents::{self, BRIEFER, DISPATCHER};
 use crate::list::ListRow;
 use crate::tasks::TaskId;
 
@@ -18,8 +18,8 @@ pub const WORKER: &str = "worker";
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Worker,
-    Assistant,
-    Secretary,
+    Dispatcher,
+    Briefer,
     Saved,
 }
 
@@ -44,7 +44,7 @@ impl Persona {
 }
 
 impl Model {
-    /// The Agents section's personas: the worker, the assistant, the secretary, then each saved agent by name.
+    /// The Agents section's personas: the worker, the dispatcher, the briefer, then each saved agent by name.
     /// A task belongs to the saved agent its `@agent` names, else to the worker.
     pub fn personas(&self) -> Vec<Persona> {
         let what = |agent: agents::Agent| match (agent.runner, agent.model) {
@@ -64,22 +64,22 @@ impl Model {
             };
             Persona { name: name.into(), kind, detail, broken, tasks: Vec::new() }
         };
-        let mut assistant = one_shot(ASSISTANT, Kind::Assistant, self.assistant(false));
+        let mut dispatcher = one_shot(DISPATCHER, Kind::Dispatcher, self.dispatcher(false));
         // Dictation's model, where its own setting makes it another: `claude sonnet · dictation haiku`.
-        if let (Ok(say), Ok(dictation)) = (self.assistant(false), self.assistant(true))
+        if let (Ok(say), Ok(dictation)) = (self.dispatcher(false), self.dispatcher(true))
             && say.model != dictation.model
         {
-            assistant.detail = format!("{} · dictation {}", assistant.detail, dictation.model);
+            dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
         // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
         use crate::settings::PermissionMode;
-        match self.assistant_mode {
+        match self.dispatcher_mode {
             PermissionMode::Default => {}
-            PermissionMode::AcceptEdits => assistant.detail.push_str(" · acceptEdits"),
-            PermissionMode::Inherit => assistant.detail.push_str(" · your Claude mode"),
+            PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
+            PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
         }
-        let secretary = one_shot(SECRETARY, Kind::Secretary, self.secretary());
-        // `assistant.md` and `secretary.md` are theirs; a `worker.md` is a saved agent of its own.
+        let briefer = one_shot(BRIEFER, Kind::Briefer, self.briefer());
+        // `dispatcher.md` and `briefer.md` are theirs; a `worker.md` is a saved agent of its own.
         let builtin = |name: &str| agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
         let saved = self.saved_agents.iter().filter(|saved| !builtin(&saved.name)).map(|saved| {
             // As it starts: no model of its own takes the default's, if the default's runner is its.
@@ -96,9 +96,9 @@ impl Model {
             });
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new() }
         });
-        let mut personas: Vec<Persona> = [worker, assistant, secretary].into_iter().chain(saved).collect();
+        let mut personas: Vec<Persona> = [worker, dispatcher, briefer].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
-            // A saved agent's tag (`@secretary` too) is that file's row; any other task the worker's.
+            // A saved agent's tag (`@briefer` too) is that file's row; any other task the worker's.
             let owner = task.who().filter(|name| self.is_saved(name));
             let mine = |p: &&mut Persona| match owner {
                 Some(name) => p.kind != Kind::Worker && p.name.eq_ignore_ascii_case(name),
@@ -154,7 +154,7 @@ mod tests {
         let mut m = Model::default();
         let saved = vec![
             Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "Be Bob."),
-            Saved::new("Secretary".into(), Some("claude"), Some("sonnet"), ""),
+            Saved::new("Briefer".into(), Some("claude"), Some("sonnet"), ""),
             Saved::new("ana".into(), None, None, ""),
             Saved::new("worker".into(), Some("codex"), None, ""),
         ];
@@ -162,16 +162,16 @@ mod tests {
         add(&mut m, "untagged", None);
         add(&mut m, "review", Some("Bob"));
         add(&mut m, "a model", Some("claude-opus-5-5"));
-        add(&mut m, "tidy", Some("secretary"));
+        add(&mut m, "tidy", Some("briefer"));
         add(&mut m, "a saved worker's", Some("worker"));
         let rows: Vec<_> = m.personas().into_iter().map(|p| (p.name, p.kind, p.detail, p.broken, p.tasks)).collect();
         assert_eq!(
             rows,
             [
                 ("worker".into(), Kind::Worker, "claude".into(), false, vec![1, 3]),
-                // No `assistant.md`: the secretary, as it would run a say.
-                ("assistant".into(), Kind::Assistant, "claude sonnet".into(), false, vec![]),
-                ("secretary".into(), Kind::Secretary, "claude sonnet".into(), false, vec![4]),
+                // No `dispatcher.md`: the briefer, as it would run a say.
+                ("dispatcher".into(), Kind::Dispatcher, "claude sonnet".into(), false, vec![]),
+                ("briefer".into(), Kind::Briefer, "claude sonnet".into(), false, vec![4]),
                 ("bob".into(), Kind::Saved, "codex gpt-6-astra".into(), false, vec![2]),
                 ("ana".into(), Kind::Saved, "no runner".into(), true, vec![]),
                 // `worker.md` runs what it names: its tasks are its own, not the default's.
@@ -182,25 +182,25 @@ mod tests {
         let persona = |m: &Model, id| m.tasks.get(id).and_then(|task| task.persona.clone());
         assert_eq!(
             (persona(&m, 2), persona(&m, 3), persona(&m, 4)),
-            (Some("Bob".into()), None, Some("secretary".into()))
+            (Some("Bob".into()), None, Some("briefer".into()))
         );
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
     }
 
-    /// The assistant runs two jobs: its row says dictation's model where its setting makes it another.
+    /// The dispatcher runs two jobs: its row says dictation's model where its setting makes it another.
     #[test]
-    fn the_assistants_row_says_dictations_model_when_it_differs() {
+    fn the_dispatchers_row_says_dictations_model_when_it_differs() {
         let mut m = Model::default();
         m.legacy_models = ("sonnet".into(), "haiku".into());
-        let detail = |m: &Model| m.personas().into_iter().find(|p| p.kind == Kind::Assistant).map(|p| p.detail);
+        let detail = |m: &Model| m.personas().into_iter().find(|p| p.kind == Kind::Dispatcher).map(|p| p.detail);
         assert_eq!(detail(&m).as_deref(), Some("claude sonnet · dictation haiku"));
-        let file = vec![Saved::new("assistant".into(), Some("claude"), Some("opus"), "")];
+        let file = vec![Saved::new("dispatcher".into(), Some("claude"), Some("opus"), "")];
         m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
         assert_eq!(detail(&m).as_deref(), Some("claude opus"));
         // A looser permission mode is said.
-        m.assistant_mode = crate::settings::PermissionMode::Inherit;
+        m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
     }
 
@@ -283,9 +283,9 @@ mod tests {
         let (target, told) = file(&mut m, Some("bob"), "use gpt-6-astra");
         assert_eq!(target.as_deref(), Some("bob"));
         assert!(told.contains("/a/bob.md: read it, change only what the user asks"), "{told}");
-        // ✎ on the secretary, no file yet: written whole, and Claude's alone.
-        let (_, told) = file(&mut m, Some("secretary"), "use sonnet");
-        assert!(told.contains("write /a/secretary.md whole") && told.contains("only on `runner: claude`"), "{told}");
+        // ✎ on the briefer, no file yet: written whole, and Claude's alone.
+        let (_, told) = file(&mut m, Some("briefer"), "use sonnet");
+        assert!(told.contains("write /a/briefer.md whole") && told.contains("only on `runner: claude`"), "{told}");
         // ✎ on the worker: a saved agent written, the default left to the user.
         let (_, told) = file(&mut m, Some("worker"), "use opus");
         assert!(told.contains("/a/<name>.md") && told.contains("the user's alone"), "{told}");
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(m.sidebar, Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("assistant"), agent("secretary")]);
+        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });

@@ -100,8 +100,8 @@ impl Model {
                 if self.dictate_open(&Target::Terminal(pane)) {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
-                    // A secretary that cannot translate: why, never a question or a call.
-                    let stage = match self.assistant(true) {
+                    // A briefer that cannot translate: why, never a question or a call.
+                    let stage = match self.dispatcher(true) {
                         Err(why) => Stage::Failed(why),
                         Ok(_) if !ask => {
                             effects.push(Effect::Translate { pane, card: id, words: words.clone() });
@@ -194,7 +194,7 @@ impl Model {
         let Some(card) = self.dictate_card.take() else { return };
         let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
-            (Stage::Ask, true) if let Err(why) = self.assistant(true) => {
+            (Stage::Ask, true) if let Err(why) = self.dispatcher(true) => {
                 self.dictate_card = Some(Card { id, pane, words, stage: Stage::Failed(why) })
             }
             (Stage::Ask, true) => {
@@ -395,11 +395,11 @@ mod tests {
     }
 
     #[test]
-    fn a_secretary_that_cannot_translate_says_why_and_asks_nothing() {
+    fn a_briefer_that_cannot_translate_says_why_and_asks_nothing() {
         let mut m = Model::default();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
-        let secretary = crate::agents::Saved::new("secretary".into(), Some("codex"), Some("gpt-6-luna"), "");
-        system(&mut m, Action::SetSavedAgents { saved: vec![secretary], dir: None });
+        let briefer = crate::agents::Saved::new("briefer".into(), Some("codex"), Some("gpt-6-luna"), "");
+        system(&mut m, Action::SetSavedAgents { saved: vec![briefer], dir: None });
         for ask in [true, false] {
             // No question (its yes would be kept), no call: the card says why; ↵ types as said.
             assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), ask }), []);
