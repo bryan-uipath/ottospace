@@ -281,7 +281,7 @@ pub fn edits(key: &Key) -> bool {
 pub fn agent_address(typed: &str) -> Result<String, &'static str> {
     // A file is the user's to open, never a task's (`file:` is no web address).
     let url = crate::model::web::address(typed)
-        .filter(|url| url.get(..4).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http")))
+        .filter(|url| crate::model::web::web_url(url).is_some())
         .ok_or("not a web address: http or https only")?;
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();

@@ -7460,10 +7460,10 @@ impl Run {
                     ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
-                // A web pane goes where the user typed, a web page; steps by the user's ‹ › ↻ alone.
+                // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
                     ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
-                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
                 Effect::WebGo { pane, .. } => {

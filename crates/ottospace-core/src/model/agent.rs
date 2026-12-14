@@ -153,6 +153,9 @@ impl Model {
         if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
             return Err(agent_mode::APPS_SEEN_ONLY.into());
         }
+        if self.shows_file(pane) {
+            return Err(format!("pane {pane} {}", super::web::FILES_USERS));
+        }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
         if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
             let when = if what.acts() { "a moment" } else { "less than a second" };

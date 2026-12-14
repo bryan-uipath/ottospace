@@ -375,7 +375,8 @@ impl Workspace {
 
     /// Still at See or more: an answer read before an Off is dropped.
     fn still_sees(&self, pane: PaneId) -> bool {
-        self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See)
+        // A local file the user opened meanwhile: none of it reaches a task.
+        self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::See) && !self.model.shows_file(pane)
     }
 
     /// At See and act on a web pane, for the task whose pass asks: a click, typing, a key, a scroll

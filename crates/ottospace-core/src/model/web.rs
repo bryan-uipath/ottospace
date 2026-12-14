@@ -143,10 +143,21 @@ fn file_url(url: &str) -> Option<String> {
     (clean && path.len() > 1 && url.len() <= MAX_ADDRESS).then(|| url.to_string())
 }
 
+/// A file page's name for its title, as a viewer's: `file:///tmp/a%20b.html?x#y` → `a b.html`.
+/// None: not a file's address.
+pub fn file_name(url: &str) -> Option<String> {
+    let path = file_url(url)?[7..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_string();
+    let last = path.rsplit('/').next().unwrap_or_default();
+    Some(crate::links::decode(last).unwrap_or_else(|| last.to_string()))
+}
+
 /// What a web pane may show: a web page (`web_url`) or a local file (`file_url`).
 pub(crate) fn page_url(url: &str) -> Option<String> {
     web_url(url).or_else(|| file_url(url))
 }
+
+/// Why a task may not read or act on a web pane: it shows a local file.
+pub(crate) const FILES_USERS: &str = "it shows a local file the user opened: no task reads or acts on one";
 
 /// Why a typed address opens nothing, for the toast.
 pub(crate) const NOT_AN_ADDRESS: &str = "Not an address: try https://… or a file's /path";
@@ -174,7 +185,7 @@ fn without_user(url: &str) -> String {
 /// What a typed address opens: as typed with `http` or `https`; a host with a port, or a local
 /// one, with `http://` (`localhost:3000`, `127.0.0.1:8080/x`, `[::1]:3000`); any other host with
 /// `https://` (`example.com/a`); a local file as `file:///path`, or an absolute path, its spaces
-/// escaped (`/tmp/a b.html` → `file:///tmp/a%20b.html`). None: another scheme (`javascript:`), a
+/// escaped (`/tmp/a b#1.html` → `file:///tmp/a%20b%231.html`). None: another scheme (`javascript:`), a
 /// space in an address, or nothing.
 pub fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
@@ -186,7 +197,8 @@ pub fn address(typed: &str) -> Option<String> {
         return file_url(typed);
     }
     if typed.starts_with('/') {
-        return file_url(&format!("file://{}", typed.replace('%', "%25").replace(' ', "%20")));
+        let escaped = typed.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+        return file_url(&format!("file://{escaped}"));
     }
     let host_port = typed.split(['/', '?', '#']).next().unwrap_or_default();
     if host_port.contains('@') {
@@ -295,6 +307,11 @@ impl Model {
         {
             *was = url;
         }
+    }
+
+    /// Whether web pane `pane` shows a local file (`file_url`): the user's alone, never a task's.
+    pub fn shows_file(&self, pane: PaneId) -> bool {
+        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { url, .. }) if file_url(url).is_some())
     }
 
     /// The focused web pane's profile: a new page's (⌘B, a link opened beside it).
@@ -415,6 +432,11 @@ mod tests {
         assert_eq!(address("file:///tmp/m/index.html"), Some("file:///tmp/m/index.html".into()));
         assert_eq!(address(" /tmp/m/index.html "), Some("file:///tmp/m/index.html".into()));
         assert_eq!(address("/tmp/a b%.html"), Some("file:///tmp/a%20b%25.html".into()));
+        assert_eq!(address("/tmp/q4#1?.html"), Some("file:///tmp/q4%231%3F.html".into()));
+        // Its title: the file's name, decoded, never a query or fragment.
+        assert_eq!(file_name("file:///tmp/a%20b.html?token=x#s/2"), Some("a b.html".into()));
+        assert_eq!(file_name("file:///tmp/docs/"), Some("docs".into()));
+        assert_eq!(file_name("https://example.com/a.html"), None);
         let refused = [
             "",
             "two words",
