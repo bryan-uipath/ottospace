@@ -29,14 +29,15 @@ impl Drop for Routing {
     }
 }
 
-/// The router's raw answer to `input`, from the assistant `by`. Waits: off the main thread.
-fn route(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
+/// The router's raw answer to `input`, from the assistant `by` in `mode` (`--permission-mode`).
+/// Waits: off the main thread.
+fn route(input: &str, by: Result<OneShot, String>, mode: Option<&str>) -> Result<String, String> {
     let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), input);
     }
-    let argv = ottospace_agents::translate::as_a_task(&by.model, ottospace_agents::say::SYSTEM)
+    let argv = ottospace_agents::translate::as_a_task(&by.model, ottospace_agents::say::SYSTEM, mode)
         .ok_or("the assistant's model is no model")?;
     one_shot_answer(argv, input, "ottospace-say")
 }
@@ -73,7 +74,7 @@ impl Workspace {
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
-        let by = self.model.assistant(false);
+        let (by, mode) = (self.model.assistant(false), self.model.assistant_mode().flag());
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
                 .background_executor()
@@ -82,7 +83,7 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    route(&input, by)
+                    route(&input, by, mode)
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, _| {

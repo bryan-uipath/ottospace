@@ -69,14 +69,20 @@ pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String
 
 /// `words` said in `folder` at `shell`'s prompt, to the translator: its raw answer. Waits: off the
 /// main thread.
-fn translate(words: &str, folder: &str, shell: &str, by: Result<OneShot, String>) -> Result<String, String> {
+fn translate(
+    words: &str,
+    folder: &str,
+    shell: &str,
+    by: Result<OneShot, String>,
+    mode: Option<&str>,
+) -> Result<String, String> {
     let by = by?;
     let input = ottospace_agents::translate::input(words, folder, shell);
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
-    let argv = ottospace_agents::translate::claude(&by.model).ok_or("the assistant's model is no model")?;
+    let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the assistant's model is no model")?;
     // The pane's folder goes as a fact in the input.
     one_shot_answer(argv, &input, "ottospace-translate")
 }
@@ -136,9 +142,10 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
-        let by = self.model.assistant(true);
+        let (by, mode) = (self.model.assistant(true), self.model.assistant_mode().flag());
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by) }).await;
+            let answer =
+                cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by, mode) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();

@@ -148,6 +148,10 @@ pub struct Settings {
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
+    /// The assistant (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
+    /// never in `assistant.md`, which an agent may write.
+    #[serde(default)]
+    pub assistant: Option<Assistant>,
     /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
@@ -763,6 +767,40 @@ pub struct Dictation {
     pub translate_model: Option<String>,
 }
 
+/// The assistant's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assistant {
+    /// Its permission mode: `default` (your allow and deny lists, anything else refused),
+    /// `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent). Default: `default`.
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+}
+
+/// `assistant.permission_mode`. No `bypassPermissions` of its own: `inherit` reaches it only where
+/// your Claude settings already chose it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum PermissionMode {
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "acceptEdits")]
+    AcceptEdits,
+    #[serde(rename = "inherit")]
+    Inherit,
+}
+
+impl PermissionMode {
+    /// Its `--permission-mode`: none for `inherit` (the user's `defaultMode` decides).
+    pub fn flag(self) -> Option<&'static str> {
+        match self {
+            PermissionMode::Default => Some("default"),
+            PermissionMode::AcceptEdits => Some("acceptEdits"),
+            PermissionMode::Inherit => None,
+        }
+    }
+}
+
 /// Remote devices' dev transport (`remote` flag; `docs/ai/remote-devices/plan.md`, "Dev transport").
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -850,6 +888,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         speech: _,
         // Read each time a task is named.
         summarize: _,
+        // Told to the core again on each good read.
+        assistant: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
@@ -1541,6 +1581,17 @@ mod tests {
         assert!(with_items("{ not json", "repos", &items(&["~/a"])).unwrap_err().starts_with("not valid JSON"));
         assert!(with_items("[1]", "repos", &items(&["~/a"])).unwrap_err().contains("JSON object"));
         assert!(with_items("{\"repos\": [\"A\"],}", "repos", &[]).is_err());
+    }
+
+    #[test]
+    fn the_assistants_permission_mode_is_default_unless_set_and_never_bypass() {
+        let read = |text: &str| Settings::read(text).0.assistant.and_then(|a| a.permission_mode);
+        assert_eq!(read("{}"), None);
+        assert_eq!(read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
+        assert_eq!(read(r#"{"assistant": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
+        assert_eq!(PermissionMode::default().flag(), Some("default"));
+        let (_, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "bypassPermissions"}}"#);
+        assert!(!wrong.is_empty());
     }
 
     #[test]

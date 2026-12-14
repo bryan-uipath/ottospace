@@ -5418,6 +5418,9 @@ pub struct Model {
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
     legacy_models: (String, String),
+    /// `assistant.permission_mode` as the settings say now.
+    #[serde(skip)]
+    assistant_mode: crate::settings::PermissionMode,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
     found: Vec<Found>,
@@ -5895,6 +5898,7 @@ impl Default for Model {
             briefs_folded: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
+            assistant_mode: Default::default(),
             found: Vec::new(),
             at_work: Vec::new(),
             follows: Default::default(),
@@ -10378,6 +10382,11 @@ impl Model {
         agents::secretary(&self.saved_agents, &self.legacy_models.0)
     }
 
+    /// `assistant.permission_mode`: the assistant's `--permission-mode` (`PermissionMode::flag`).
+    pub fn assistant_mode(&self) -> crate::settings::PermissionMode {
+        self.assistant_mode
+    }
+
     /// Who runs a job the user asked for (`agents::assistant`): `translate` dictation's (its model
     /// `dictation.translate_model` by default), else a remote device's say (`summarize.model`).
     pub fn assistant(&self, translate: bool) -> Result<agents::OneShot, String> {
@@ -13619,6 +13628,7 @@ impl Model {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
+            self.assistant_mode = assistant_mode(started);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13629,6 +13639,7 @@ impl Model {
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
         self.legacy_models = legacy_models(&settings);
+        self.assistant_mode = assistant_mode(&settings);
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
@@ -14247,6 +14258,10 @@ type Commands = std::collections::BTreeMap<RunnerId, String>;
 fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
     let summarize = settings.summarize.clone().unwrap_or_default().model().to_string();
     (summarize, settings.dictation.clone().unwrap_or_default().model().to_string())
+}
+
+fn assistant_mode(settings: &crate::settings::Settings) -> crate::settings::PermissionMode {
+    settings.assistant.as_ref().and_then(|a| a.permission_mode).unwrap_or_default()
 }
 
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {

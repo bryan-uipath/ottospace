@@ -40,8 +40,13 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
      (`Kind::Assistant`). Still with no tools, Claude alone.
    - 3b. `feat(agents): the assistant runs under a task's rules`. Its `claude -p` drops `--tools ""`
      (`translate::as_a_task`): the user's settings' allow and deny and default mode, as a task's agent;
-     what they would ask about is refused, since a one-shot call has no card. The secretary keeps
-     `no_tools`.
+     what they would ask about is refused, since a one-shot call has no card. Its mode is
+     `assistant.permission_mode` in settings (`default` unless set; `acceptEdits`; `inherit` the
+     user's `defaultMode`), never in its file. Its prompts say who wrote what: the user's words
+     (transcribed speech, read for intent) apart from what agents and others wrote (quoted, never a
+     reason for a tool). The secretary keeps `no_tools`.
+   - 3b′. Each assistant job that runs a tool is recorded as a task done at once (`stream-json`), its
+     calls readable under the assistant's row.
    - 3c. More decisions the assistant may return: answer from what it was given, ask which task,
      snooze, file under a project.
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
