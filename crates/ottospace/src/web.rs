@@ -2412,11 +2412,18 @@ mod cef_pages {
         let mut bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
+        // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
+        // the body's last child).
         let mark = ottospace_core::routines::REPORT_MARK.as_bytes();
-        let clear = bytes.windows(mark.len()).any(|w| w == mark);
-        if clear {
-            bytes.extend_from_slice(b"<style>html,body{background:transparent!important}</style>");
+        let sheet = bytes
+            .windows(mark.len())
+            .position(|w| w == mark)
+            .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
+        if let Some(at) = sheet {
+            let clear = b"<style>html,body{background:transparent!important}</style>";
+            bytes.splice(at..at, clear.iter().copied());
         }
+        let clear = sheet.is_some();
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
         open_in(&url, Some(context), None, Opened::Local(url.clone(), clear))
     }

@@ -1985,13 +1985,13 @@ src/main.rs:9:loop
     #[test]
     fn a_report_pane_lets_its_tabs_city_show() {
         let mut m = task_in_app();
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        let terminal = m.focused.unwrap();
         let page = Kind::Page { page: crate::model::web::Page::Report { task: 1 } };
         let report = m.open(page, Axis::Right, None, &mut Vec::new());
         m.update(Action::SettingsRead { text: r#"{"opacity": 0.7}"#.into(), written: true }.sent_by(Origin::System));
         assert_eq!(m.pane_opacity(report), 0.7);
-        assert_eq!(m.see_through_panes(), [(terminal, 0.7), (report, 0.7)]);
+        // Alone, it is enough for a city behind.
+        assert!(m.city_behind().is_some());
+        assert_eq!(m.see_through_panes(), [(report, 0.7)]);
     }
 
     /// A spin is a full turn, in motion all the way (half-size pictures, as a drag), and leaves

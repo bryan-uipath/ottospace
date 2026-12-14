@@ -1,5 +1,6 @@
 # A routine's HTML report written in its instructions' stylesheet (`routines::REPORT_CSS`, future-dark), in a
-# page pane (the web bundle, `routines` flag): drawn clear as the conversation, over its tab's city (`opacity` 0.85).
+# page pane (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`, `routines` flag): drawn clear as the
+# conversation, over its tab's city (`opacity` 0.85).
 {"env":{"OTTOSPACE_FEATURES":"routines","OTTOSPACE_E2E_WEB":"1","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT":"{ROOT}/fixtures/report.html"}}
 {"tree":"home/routines","files":1500}
 {"cmd":"repo_add","path":"{ROOT}/home/routines"}

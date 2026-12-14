@@ -701,8 +701,9 @@ impl<'a> Entry<'a> {
     }
 }
 
-/// What marks a page in `REPORT_CSS`: ottospace draws it clear, over its pane's ground.
-pub const REPORT_MARK: &str = "--ottospace:report";
+/// How `REPORT_CSS` starts: a page with it is drawn clear, over its pane's ground. Not the mark's
+/// word alone: a report quoting this file stays as it is.
+pub const REPORT_MARK: &str = ":root{--ottospace:report";
 
 /// A routine report's stylesheet: apollo-ui's future-dark tokens, as ottospace's own UI (`theme`).
 /// A run is asked to put it first in its HTML report and to colour by its variables and classes.
@@ -859,7 +860,16 @@ mod tests {
         let told = cron("ci", None).instructions("the user");
         // The stylesheet whole, its dark canvas first: a report that keeps it is never light.
         assert!(told.contains(REPORT_CSS) && REPORT_CSS.contains("--bg:#09090b"), "{told}");
-        assert!(REPORT_CSS.contains(REPORT_MARK), "a report in it is drawn clear");
+        assert!(REPORT_CSS.starts_with(REPORT_MARK), "a report in it is drawn clear");
+        // Its colours are the UI's (`theme`): a change there changes reports too.
+        use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, PICK, SNEAK, TEXT, notice};
+        let (info_bg, info) = notice(crate::notice::Level::Info);
+        for (var, colour) in [("bg", BACKGROUND), ("line", BORDER), ("fg", TEXT), ("muted", MUTED), ("err", ERROR)]
+            .into_iter()
+            .chain([("ok", PICK), ("warn", SNEAK), ("info", info), ("info-bg", info_bg), ("link", info)])
+        {
+            assert!(REPORT_CSS.contains(&format!("--{var}:#{colour:06x}")), "--{var}");
+        }
         assert!(told.ends_with("Made up."), "the routine's body still comes last");
     }
 
