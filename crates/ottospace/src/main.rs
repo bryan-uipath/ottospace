@@ -2343,19 +2343,16 @@ impl Workspace {
                         (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
                     });
                     let Ok((seq, draw)) = told else { return };
-                    // The drawer page's new frame drawn and presented at this pass's commit (GPUI's
-                    // `displayLayer:`): at the next display-link tick, a mid-refresh paint shows a
-                    // refresh late. Without that hook, drawn now and presented at the tick.
+                    // The drawer page's new frame drawn now, presented at the display-link tick: one
+                    // path to Metal. Presented at the commit too (`displayLayer:`, #853), the two
+                    // mixed froze the window until a resize.
                     if draw && seq != chat_seen {
-                        let Ok(view) = cx.update(|window, _| ns_view(window)) else { return };
-                        // SAFETY: GPUI's own view, on the main thread.
-                        let soon = view.is_some_and(|view| unsafe { ottospace_mac::window::display_soon(view) });
                         let t = Instant::now();
-                        if !soon && cx.update(|window, cx| window.draw(cx).clear()).is_err() {
+                        if cx.update(|window, cx| window.draw(cx).clear()).is_err() {
                             return;
                         }
                         let ms = t.elapsed().as_secs_f64() * 1e3;
-                        chat_trace::mark("forced_draw", || serde_json::json!({ "ms": ms, "soon": soon }));
+                        chat_trace::mark("forced_draw", || serde_json::json!({ "ms": ms }));
                     }
                     chat_seen = seq;
                 }
