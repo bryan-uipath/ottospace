@@ -110,7 +110,7 @@ pub unsafe fn redraw(ns_view: *mut c_void) -> bool {
 ///
 /// # Safety
 /// `ns_view` must point to a live GPUI `NSView`, on the main thread.
-pub unsafe fn display_soon(ns_view: *mut c_void) -> bool {
+unsafe fn display_soon(ns_view: *mut c_void) -> bool {
     let view = unsafe { &*(ns_view as *const NSView) };
     let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
     let draws = !layer.is_null() && unsafe { msg_send![view, respondsToSelector: sel!(displayLayer:)] };

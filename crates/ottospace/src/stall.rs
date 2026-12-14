@@ -68,7 +68,7 @@ impl Stall {
         self.planned = AFTER_CHANGE.iter().map(|after| now + *after).collect();
     }
 
-    /// Each tick. `renders`: frames drawn so far; `wants`: something asked for a frame not yet
+    /// Each tick. `renders`: frames presented so far (handed to Metal); `wants`: something asked for a frame not yet
     /// drawn (an action, a held reply, GPUI's own); `shown`: some of the window is on a screen.
     pub(crate) fn check(&mut self, now: Instant, renders: u64, wants: bool, shown: bool) -> Verdict {
         if renders != self.renders || shown || !wants {
