@@ -1804,7 +1804,7 @@ reason on hover.
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
 its arm says it has some), newest first: each its state's icon in the tasks' colours and how long ago, its state and verdict
 on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its
-row in Tasks' Done. ≡ on a row's hover opens its file in the viewer (Edit there opens your editor).
+row in Tasks' Done. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), or Delete routine…, which asks, then moves the file to the Trash.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
@@ -1828,7 +1828,7 @@ and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
-(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (≡ on its row's hover) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
+(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
 ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
 verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose

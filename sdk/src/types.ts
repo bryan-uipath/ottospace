@@ -1798,6 +1798,8 @@ export interface Confirm {
   delete: string | null;
   /** Not the quit question: "Delete N done worktrees?" for these linked ones (Delete Done Worktrees…). ⌘↵ deletes each; Esc keeps them. Only the user answers it. */
   delete_all: string[];
+  /** Not the quit question: "Delete this routine?" (its ⋯'s Delete routine…), never its name. ⌘↵ moves its file to the Trash; Esc keeps it. Only the user answers it. */
+  routine: boolean;
   /** Not the quit question: "Remove this worktree?" for this done task's own, which git kept for its `changes`. ⌘↵ removes it with them; Esc keeps it. Only the user answers it. */
   discard: Discard | null;
   /** Not the quit question: "Done, and close its workspace?" for this task, whose workspace's terminals in `running` end with it. Only the user answers it. */
@@ -1869,7 +1871,7 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "pause" | "resume" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript";

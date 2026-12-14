@@ -2781,6 +2781,18 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::TrashRoutine { file } => {
+                    let done = match std::env::var_os("OTTOSPACE_E2E") {
+                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
+                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
+                    };
+                    match done {
+                        Ok(()) => self.routines.read_now(),
+                        // No path in the toast: its words reach socket replies.
+                        Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
+                    }
+                }
                 Effect::Clone { id, provider, remote, staging, dest, make_dir } => {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
