@@ -522,11 +522,12 @@ impl Reader {
 fn notes_of(listed: &[Routine]) -> Vec<Notes> {
     let plain = |path: &std::path::Path| std::fs::symlink_metadata(path).ok().filter(|meta| !meta.is_symlink());
     let read = |routine: &Routine| {
-        let file = config::memory_file(&routine.name)?;
+        let name = routines::qualified(routine);
+        let file = config::memory_file(&name)?;
         plain(file.parent()?).filter(std::fs::Metadata::is_dir)?;
         let meta = plain(&file).filter(std::fs::Metadata::is_file)?;
         let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-        Some(Notes { name: routine.name.clone(), modified, bytes: meta.len() })
+        Some(Notes { name, modified, bytes: meta.len() })
     };
     listed.iter().filter_map(read).collect()
 }
@@ -738,7 +739,10 @@ impl Workspace {
     /// Over a routine's notes: when they changed, by which run (a click opens it), their size.
     fn notes_head(&self, name: &str, notes: &Notes, cx: &mut Context<Self>) -> gpui::AnyElement {
         let age = ottospace_core::tasks::age(notes.modified, now_ms());
-        let writer = self.model.routine_notes_writer(name).map(|task| {
+        let writer = self.model.routine_notes_writer(name);
+        // A run a click opens is a link; one dismissed with nothing to open, its words alone.
+        let plain = writer.filter(|task| !self.model.routine_run_opens(*task)).map(|task| format!("run #{task}"));
+        let writer = writer.filter(|task| self.model.routine_run_opens(*task)).map(|task| {
             div()
                 .id(("notes-writer", task))
                 .relative()
@@ -751,7 +755,7 @@ impl Workspace {
                     this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
                 }))
         });
-        let by = writer.is_some().then_some("by");
+        let by = (writer.is_some() || plain.is_some()).then_some("by");
         let size = format!("{:.1} KB of {} KB", notes.bytes as f64 / 1024., routines::NOTES_MOST >> 10);
         div()
             .flex_none()
@@ -767,6 +771,7 @@ impl Workspace {
             .child(format!("Updated {age}"))
             .children(by)
             .children(writer)
+            .children(plain)
             .child(div().ml_2().px_1().rounded_md().border_1().border_color(rgb(theme::BORDER)).child(size))
             .child(div().flex_1())
             .child("read-only · written by its runs")

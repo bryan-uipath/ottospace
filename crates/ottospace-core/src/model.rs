@@ -9845,9 +9845,7 @@ impl Model {
                     .filter_map(|(_, view)| view.routine.as_ref().filter(|tabs| tabs.memory))
                     .map(|tabs| tabs.name.clone())
                     .collect();
-                for name in shown {
-                    self.notes_seen(&name, effects);
-                }
+                self.notes_seen(&shown, effects);
             }
             Action::ViewerTab { pane, memory } => self.viewer_tab(pane, memory, effects),
             Action::RoutineArm { name, on } => {
@@ -11831,11 +11829,16 @@ impl Model {
     /// The routine `name`'s last runs, newest first: at most `routines::RUNS_SHOWN`. Only runs a click
     /// opens something of (`routine_run_open`): one dismissed or cleaned with no report is none.
     pub fn routine_runs(&self, name: &str) -> Vec<&Task> {
-        let opens = |t: &&Task| t.undone() || t.report.is_some() || t.group().is_some();
+        let opens = |t: &&Task| run_opens(t);
         let mut runs: Vec<&Task> = self.tasks.list.iter().filter(|task| routine_of(task, name)).filter(opens).collect();
         runs.sort_by_key(|task| std::cmp::Reverse(task.id));
         runs.truncate(crate::routines::RUNS_SHOWN);
         runs
+    }
+
+    /// Whether a click on routine run `task` opens something (`routine_run_open`).
+    pub fn routine_run_opens(&self, task: TaskId) -> bool {
+        self.tasks.get(task).is_some_and(run_opens)
     }
 
     /// The routine `name`'s notes file as last read.
@@ -11852,7 +11855,7 @@ impl Model {
     /// The run that last wrote the routine `name`'s notes: its latest run started by then.
     pub fn routine_notes_writer(&self, name: &str) -> Option<TaskId> {
         let modified = self.routine_notes(name)?.modified;
-        let started = |t: &&Task| t.started_at.or(t.created).is_some_and(|at| at <= modified);
+        let started = |t: &&Task| t.started_at.is_some_and(|at| at <= modified);
         self.tasks.list.iter().filter(|t| routine_of(t, name)).filter(started).map(|t| t.id).max()
     }
 
@@ -14358,6 +14361,11 @@ fn joined(guide: Option<String>, saved: Option<String>) -> Option<String> {
         (Some(guide), Some(saved)) => Some(format!("{guide}\n\n{saved}")),
         (guide, saved) => guide.or(saved),
     }
+}
+
+/// A routine run a click opens: not done, with a report, or a row in Tasks.
+fn run_opens(t: &Task) -> bool {
+    t.undone() || t.report.is_some() || t.group().is_some()
 }
 
 fn routine_of(task: &Task, name: &str) -> bool {

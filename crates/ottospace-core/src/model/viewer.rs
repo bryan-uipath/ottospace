@@ -79,7 +79,9 @@ impl Model {
     fn mark_lines(&mut self, id: PaneId, path: &str, at: Lines, effects: &mut Vec<Effect>) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         if view.shows == Shows::Markdown {
+            let routine = view.routine.take();
             *view = Viewer::at(path, Some(at), view.opener);
+            view.routine = routine;
             effects.push(Effect::ViewFile { pane: id });
         } else {
             view.mark(Some(at));
@@ -154,57 +156,75 @@ impl Model {
     }
 
     /// `RoutineView`: the routine `name`'s viewer in the focused pane's tab, on the tab asked; else
-    /// one opened beside, as a file's. A routine not listed: nothing.
+    /// one opened beside, as a file's. A routine not listed, or a path not sound: nothing.
     pub(super) fn routine_view(&mut self, name: &str, notes: String, memory: bool, effects: &mut Vec<Effect>) {
         let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) else { return };
+        if !(viewer::sound(&file) && viewer::sound(&notes)) {
+            return;
+        }
+        let tabs = RoutineTabs { name: name.to_string(), file, notes, memory };
         let tab = self.focused.and_then(|id| self.tab_of(id));
         let mine = |id: &PaneId| {
             self.tab_of(*id) == tab && self.viewers[id].routine.as_ref().is_some_and(|tabs| tabs.name == name)
         };
         if let Some(id) = self.viewers.keys().copied().find(mine) {
-            self.viewer_tab(Some(id), Some(memory), effects);
+            self.routine_show(id, tabs, effects);
             return self.focus(id, effects);
         }
-        let tabs = RoutineTabs { name: name.to_string(), file, notes, memory };
         let path = tabs.path().to_string();
         self.open_file(path.clone(), Axis::Right, None, false, None, effects);
         let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
         if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
             view.routine = Some(tabs);
             if memory {
-                self.notes_seen(name, effects);
+                self.notes_seen(&[name.to_string()], effects);
             }
         }
     }
 
     /// `ViewerTab`: a routine's viewer `pane` (default: the focused one) on its notes (`memory`) or
-    /// its file; `None`, the other. Its notes shown are seen.
+    /// its file; `None`, the other.
     pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused) else { return };
-        let Some(view) = self.viewers.get(&id) else { return };
-        let Some(mut tabs) = view.routine.clone() else { return };
-        let memory = memory.unwrap_or(!tabs.memory);
-        if memory != tabs.memory {
-            tabs.memory = memory;
-            let path = tabs.path().to_string();
+        let Some(mut tabs) = self.viewers.get(&id).and_then(|view| view.routine.clone()) else { return };
+        tabs.memory = memory.unwrap_or(!tabs.memory);
+        self.routine_show(id, tabs, effects);
+    }
+
+    /// Routine viewer `id` shows `tabs`: read anew when its path changed. Its notes shown are seen.
+    fn routine_show(&mut self, id: PaneId, tabs: RoutineTabs, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let path = tabs.path().to_string();
+        let (name, memory) = (tabs.name.clone(), tabs.memory);
+        if self.panes.iter().any(|pane| pane.id == id && pane.kind == Kind::File { path: path.clone() }) {
+            view.routine = Some(tabs);
+        } else {
+            let mut next = Viewer::at(&path, None, view.opener);
+            next.routine = Some(tabs);
+            *view = next;
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
-                pane.kind = Kind::File { path: path.clone() };
+                pane.kind = Kind::File { path };
             }
             self.marks.forget_pane(id);
-            let mut next = Viewer::at(&path, None, view.opener);
-            next.routine = Some(tabs.clone());
-            self.viewers.insert(id, next);
             effects.push(Effect::ViewFile { pane: id });
         }
         if memory {
-            self.notes_seen(&tabs.name, effects);
+            self.notes_seen(&[name], effects);
         }
     }
 
-    /// The routine `name`'s notes as last read are seen (kept in `routines.json`).
-    pub(super) fn notes_seen(&mut self, name: &str, effects: &mut Vec<Effect>) {
-        let Some(modified) = self.routine_notes(name).map(|notes| notes.modified) else { return };
-        if self.routines.seen.insert(name.to_string(), modified) != Some(modified) {
+    /// The routines `names`' notes as last read are seen, kept in `routines.json` (one write), with
+    /// those of routines no longer listed dropped.
+    pub(super) fn notes_seen(&mut self, names: &[String], effects: &mut Vec<Effect>) {
+        let mut changed = false;
+        for name in names {
+            if let Some(modified) = self.routine_notes(name).map(|notes| notes.modified) {
+                changed |= self.routines.seen.insert(name.clone(), modified) != Some(modified);
+            }
+        }
+        if changed {
+            let listed: Vec<String> = self.routines.listed.iter().map(|r| r.name.clone()).collect();
+            self.routines.seen.retain(|name, _| listed.contains(name));
             effects.push(self.save_routines());
         }
     }
