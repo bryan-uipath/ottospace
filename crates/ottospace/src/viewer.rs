@@ -627,7 +627,7 @@ impl Workspace {
                 if new_tab {
                     this.dispatch(Action::NewEmptyTab, Origin::User, window, cx);
                 }
-                let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None };
+                let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
                 this.dispatch(open, Origin::User, window, cx);
                 cx.notify();
             });
@@ -657,7 +657,8 @@ impl Workspace {
         if !viewer::opens_on_click(&real) {
             return false;
         }
-        let open = Action::OpenFile { path: real, axis: Axis::Right, beside: Some(id), reuse: true, at: lines };
+        let open =
+            Action::OpenFile { path: real, axis: Axis::Right, beside: Some(id), reuse: true, at: lines, owner: None };
         self.dispatch(open, self.input, window, cx);
         cx.notify();
         true
@@ -961,6 +962,42 @@ impl Workspace {
             ),
             _ => None,
         }
+    }
+
+    /// Viewer `id`'s scrolled list and the rows or markdown blocks on show in it, in window points,
+    /// each with its text: what comment mode picks over ottospace's own window.
+    pub(crate) fn viewer_parts(&self, id: PaneId) -> Vec<(&'static str, Bounds<Pixels>, String)> {
+        let Some(view) = self.viewers.get(&id) else { return Vec::new() };
+        let handle = view.handle();
+        let (shown, offset) = (handle.bounds(), handle.offset());
+        let on_show = |b: Bounds<Pixels>| Some(b.intersect(&shown)).filter(|b| b.size.height > px(1.));
+        let mut parts = vec![("AXList", shown, String::new())];
+        match &view.body {
+            // A block's bounds are laid out unscrolled.
+            Body::Markdown(blocks) => parts.extend(blocks.iter().enumerate().filter_map(|(n, block)| {
+                let b = handle.bounds_for_item(n)?;
+                let at = on_show(Bounds::new(b.origin + point(px(0.), offset.y), b.size))?;
+                Some(("AXGroup", at, markdown::plain(std::slice::from_ref(block))))
+            })),
+            Body::Lines(..) | Body::Diff(..) => {
+                let count = match &view.body {
+                    Body::Lines(lines, ..) => lines.len(),
+                    Body::Diff(patch, _) => patch.rows.len(),
+                    _ => 0,
+                };
+                let first = ((-f32::from(offset.y) / LINE).floor().max(0.) as usize).min(count);
+                let last = (first + (f32::from(shown.size.height) / LINE).ceil() as usize + 1).min(count);
+                // Only the rows on show are read: a long file's others are never copied.
+                let texts = (first < last).then(|| self.row_texts(id, Some([first as u32, last as u32 - 1]))).flatten();
+                parts.extend(texts.unwrap_or_default().into_iter().zip(first..).filter_map(|(text, row)| {
+                    let y = shown.origin.y + offset.y + px(row as f32 * LINE);
+                    let at = on_show(Bounds::new(point(shown.origin.x, y), gpui::size(shown.size.width, px(LINE))))?;
+                    Some(("AXRow", at, text))
+                }));
+            }
+            _ => return Vec::new(),
+        }
+        parts
     }
 
     /// The file's line viewer `id`'s `row` is, from 1: a diff's by its numbers (the new side's,

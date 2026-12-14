@@ -432,6 +432,7 @@ impl Workspace {
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
+            ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None

@@ -213,7 +213,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not; its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| Comment button (status bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
@@ -1240,8 +1240,12 @@ in the terminal.
 
 An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
 it as a page right of the focused pane instead, as a routine's report is drawn: its own file,
-`data:`, and `https:` images, fonts, stylesheets and media from public hosts, nothing else. The
-keyboard stays where it was; opened again, it reads its file again.
+`data:`, images in its folder or under it, and `https:` images, fonts, stylesheets and media from
+public hosts, nothing else. The keyboard stays where it was; opened again, it reads its file again.
+
+A task's agent's `open_file` opens in that task's workspace: beside its conversation while it is on
+show; else there, behind, the workspace on show untouched, and the task's row says `opened` until
+you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.

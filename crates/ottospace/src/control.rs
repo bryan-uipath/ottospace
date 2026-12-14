@@ -244,7 +244,8 @@ pub enum Request {
     /// markdown drawn, code and text with line numbers, a picture shown. `path` is absolute and
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
-    /// in that tab goes there instead of a new one.
+    /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
+    /// switched to (`Model::owner_place`); `beside` then a pane of it.
     OpenFile {
         path: String,
         #[serde(default)]

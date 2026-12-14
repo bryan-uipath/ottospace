@@ -198,7 +198,7 @@
     },
     {
       "name": "open_file",
-      "description": "Shows the user a file beside them: HTML as a page, keyboard left theirs; else a viewer, which takes it.",
+      "description": "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
       "inputSchema": {
         "type": "object",
         "properties": {

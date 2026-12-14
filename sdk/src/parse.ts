@@ -513,6 +513,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
     needs: bool(o.needs, `${at}.needs`),
+    opened: bool(o.opened, `${at}.opened`),
     ...(o.fold === undefined ? {} : { fold: runFold(o.fold, `${at}.fold`) }),
   };
 }
@@ -2088,6 +2089,7 @@ function agentRow(value: unknown, at: string): AgentRow {
     detail: str(o.detail, `${at}.detail`),
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),
+    folded: bool(o.folded, `${at}.folded`),
     row: orNull(rect)(o.row, `${at}.row`),
     task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };

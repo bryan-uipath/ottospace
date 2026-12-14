@@ -161,6 +161,8 @@ pub struct TaskRow {
     /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
     /// while it needs you and no card waits. Its words are drawn only.
     pub needs: bool,
+    /// Its agent opened a file or page in its workspace while off screen: marked until on show.
+    pub opened: bool,
     /// The fold row drawn under it: its routine's open runs past `routines::OPEN_CAP`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fold: Option<RunFold>,

@@ -1296,9 +1296,11 @@ export interface AgentRow {
   broken: boolean;
   /** Its tasks not done. */
   tasks: number[];
+  /** Its tasks are folded under its heading: no row drawn for them. */
+  folded: boolean;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
-  /** Where each task's row was drawn, in `tasks`' order. */
+  /** Where each task's row was drawn, in `tasks`' order; none while folded. */
   task_rows: (Rect | null)[];
 }
 
@@ -1467,6 +1469,8 @@ export interface TaskRow {
   more: number;
   /** A line under it says what its agent's last reply needs (`task_names`), with no card waiting. Never its words. */
   needs: boolean;
+  /** Its agent opened a file or page in its workspace while another was on show: marked until that workspace is. */
+  opened: boolean;
   /** The fold row under it: its routine's open runs past five (`and 3 more`); `open`, unfolded. Absent on any other row. */
   fold?: RunFold;
 }
