@@ -2145,7 +2145,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; ottospace does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and drew nothing; ottospace has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
-| `main_stalled` | The main thread has not answered a ping (sent every 50 ms) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
+| `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
 | `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |

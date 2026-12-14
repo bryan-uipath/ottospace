@@ -3339,6 +3339,7 @@ impl Workspace {
             self.window_seen = Some((shown, key));
             let (visible, key) = (u8::from(shown), u8::from(key));
             event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
+            watchdog::shown(shown);
         }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}

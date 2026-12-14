@@ -4,7 +4,9 @@
 //! `main_resumed` when it runs. A ping waiting `SAMPLE_AT` starts `/usr/bin/sample` (function
 //! names only), so it sees the stall itself, not its end; kept as `<home>/stall-<secs>.txt` (the
 //! newest `KEEP`) only if that wait became a stall, then `stall_sampled`. Each hour, `main_waits`
-//! counts the pings that waited past each of `WAITS`: the hitches under a stall.
+//! counts the pings that waited past each of `WAITS`: the hitches under a stall. It looks every
+//! `FAST` while the window shows (`shown`), every `SLOW` while it does not: an idle, hidden app
+//! wakes its main thread 4 times a second, not 20.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -15,8 +17,10 @@ use serde_json::json;
 
 use crate::{config, event_log};
 
-/// How often the watchdog looks: a ping's wait is known to this, and a sample starts this soon.
-const EVERY: Duration = Duration::from_millis(50);
+/// How often the watchdog looks while the window shows: a ping's wait is known to this, and a
+/// sample starts this soon. `SLOW` while it does not.
+const FAST: Duration = Duration::from_millis(50);
+const SLOW: Duration = Duration::from_millis(250);
 /// A ping waiting this long starts a sample: a stall (most last 0.8 to 1.5 s) is still on.
 const SAMPLE_AT: Duration = Duration::from_millis(250);
 /// The least time between two samples' starts (`sample` reads the process each millisecond), and
@@ -34,9 +38,17 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// A ping waiting this long: the main thread is held. Under `stall::STALL`'s 750 ms too: a frame
 /// that waits for a drawable (`-[CAMetalLayer nextDrawable]`) gives up after 1 s, then the next waits.
 const STALLED: Duration = Duration::from_millis(750);
-/// The watchdog's own look this much later than `EVERY`: the whole process was held (App Nap,
-/// load), not the main thread alone, so that time is not counted. Looks 1.25 s apart, whatever `EVERY`.
-const LATE: Duration = Duration::from_millis(1200);
+/// Two looks this far apart: the whole process was held (App Nap, load), not the main thread
+/// alone, so that time (past the look's own wait) is not counted.
+const LATE: Duration = Duration::from_millis(1250);
+
+/// The window shows (`window_state`'s `visible`): the watchdog looks `FAST`.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// The window shows, or no longer does.
+pub(crate) fn shown(on: bool) {
+    SHOWN.store(on, Ordering::SeqCst);
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
@@ -102,14 +114,15 @@ impl Waits {
 }
 
 impl Watch {
-    /// Each look, at `now`; `answered`: when the waiting ping ran, if it has since the last look.
-    pub(crate) fn step(&mut self, now: Instant, answered: Option<Instant>) -> Vec<Verdict> {
-        let held = self.last.map_or(Duration::ZERO, |last| now - last).saturating_sub(EVERY);
+    /// Each look, at `now`, `every` after the last was due; `answered`: when the waiting ping ran,
+    /// if it has since the last look.
+    pub(crate) fn step(&mut self, now: Instant, answered: Option<Instant>, every: Duration) -> Vec<Verdict> {
+        let gap = self.last.map_or(Duration::ZERO, |last| now - last);
         self.last = Some(now);
-        if held >= LATE
+        if gap >= LATE
             && let Some(sent) = self.sent.as_mut()
         {
-            *sent += held;
+            *sent += gap.saturating_sub(every);
         }
         let mut said = Vec::new();
         if let Some(at) = answered {
@@ -156,7 +169,8 @@ pub(crate) fn arm() {
         // The sampled ping, when its sample started, when the last kept one did.
         let (mut sampled, mut started, mut kept): (Option<u64>, Option<Instant>, Option<Instant>) = (None, None, None);
         loop {
-            std::thread::sleep(EVERY);
+            let every = if SHOWN.load(Ordering::SeqCst) { FAST } else { SLOW };
+            std::thread::sleep(every);
             let now = Instant::now();
             let answered = match ANSWERED.swap(0, Ordering::SeqCst) {
                 0 => None,
@@ -167,7 +181,7 @@ pub(crate) fn arm() {
             let free = !SAMPLING.load(Ordering::SeqCst)
                 && started.is_none_or(|at| now - at >= SAMPLE_GAP)
                 && kept.is_none_or(|at| now - at >= KEPT_GAP);
-            for verdict in watch.step(now, answered) {
+            for verdict in watch.step(now, answered, every) {
                 match verdict {
                     Verdict::Ping => ottospace_mac::thread::on_main(answer),
                     Verdict::Sample if free && sample(Outcome::Pending) => (sampled, started) = (Some(of), Some(now)),
@@ -247,7 +261,7 @@ fn sample(outcome: Outcome) -> bool {
             .is_ok_and(|status| status.success());
         let waited = Instant::now();
         while OUTCOME.load(Ordering::SeqCst) == Outcome::Pending as u8 && waited.elapsed() < OUTCOME_WAIT {
-            std::thread::sleep(EVERY);
+            std::thread::sleep(FAST);
         }
         let stalled = OUTCOME.load(Ordering::SeqCst) != Outcome::Passed as u8;
         let kept = ok && stalled && keep(&home, &file, pid);
@@ -307,8 +321,8 @@ mod tests {
     /// A watch whose first ping, sent at `start`, has run.
     fn warm(start: Instant) -> Watch {
         let mut watch = Watch::default();
-        assert_eq!(watch.step(start, None), [Verdict::Ping]);
-        assert_eq!(watch.step(start + ms(250), Some(start)), [Verdict::Ping]);
+        assert_eq!(watch.step(start, None, FAST), [Verdict::Ping]);
+        assert_eq!(watch.step(start + ms(250), Some(start), FAST), [Verdict::Ping]);
         watch
     }
 
@@ -318,7 +332,7 @@ mod tests {
         let mut watch = warm(start);
         for n in 2..100u64 {
             let now = start + ms(250 * n);
-            assert_eq!(watch.step(now, Some(now - ms(240))), [Verdict::Ping]);
+            assert_eq!(watch.step(now, Some(now - ms(240)), FAST), [Verdict::Ping]);
         }
     }
 
@@ -329,11 +343,11 @@ mod tests {
         let sent = start + ms(250);
         let mut said = Vec::new();
         for n in 1..=20u64 {
-            said.extend(watch.step(sent + ms(250 * n), None).into_iter().map(|verdict| (n, verdict)));
+            said.extend(watch.step(sent + ms(250 * n), None, FAST).into_iter().map(|verdict| (n, verdict)));
         }
         assert_eq!(said, [(1, Verdict::Sample), (3, Verdict::Stalled(ms(750)))]);
         let now = sent + ms(5250);
-        assert_eq!(watch.step(now, Some(now - ms(10))), [Verdict::Resumed(ms(5240)), Verdict::Ping]);
+        assert_eq!(watch.step(now, Some(now - ms(10)), FAST), [Verdict::Resumed(ms(5240)), Verdict::Ping]);
     }
 
     #[test]
@@ -341,10 +355,10 @@ mod tests {
         let start = Instant::now();
         let mut watch = warm(start);
         let sent = start + ms(250);
-        assert_eq!(watch.step(sent + ms(250), None), [Verdict::Sample]);
-        assert_eq!(watch.step(sent + ms(500), None), []);
+        assert_eq!(watch.step(sent + ms(250), None, FAST), [Verdict::Sample]);
+        assert_eq!(watch.step(sent + ms(500), None, FAST), []);
         // Ran at 755 ms; the look at 750 ms came a little early.
-        let said = watch.step(sent + ms(760), Some(sent + ms(755)));
+        let said = watch.step(sent + ms(760), Some(sent + ms(755)), FAST);
         let stalled = Verdict::Stalled(ms(755));
         assert_eq!(said, [stalled, Verdict::Resumed(ms(755)), Verdict::Ping]);
     }
@@ -352,11 +366,11 @@ mod tests {
     #[test]
     fn the_first_ping_waits_for_the_start() {
         let (mut watch, start) = (Watch::default(), Instant::now());
-        assert_eq!(watch.step(start, None), [Verdict::Ping]);
+        assert_eq!(watch.step(start, None, FAST), [Verdict::Ping]);
         for n in 1..=8u64 {
-            assert_eq!(watch.step(start + ms(250 * n), None), []);
+            assert_eq!(watch.step(start + ms(250 * n), None, FAST), []);
         }
-        assert_eq!(watch.step(start + ms(2250), Some(start + ms(2200))), [Verdict::Ping]);
+        assert_eq!(watch.step(start + ms(2250), Some(start + ms(2200)), FAST), [Verdict::Ping]);
     }
 
     #[test]
@@ -364,9 +378,9 @@ mod tests {
         // The process was held 30 s with a ping waiting: the main thread was not the one held.
         let start = Instant::now();
         let mut watch = warm(start);
-        assert_eq!(watch.step(start + ms(500), None), [Verdict::Sample]);
-        assert_eq!(watch.step(start + ms(30_500), None), []);
-        assert_eq!(watch.step(start + ms(30_750), Some(start + ms(30_700))), [Verdict::Ping]);
+        assert_eq!(watch.step(start + ms(500), None, FAST), [Verdict::Sample]);
+        assert_eq!(watch.step(start + ms(30_500), None, FAST), []);
+        assert_eq!(watch.step(start + ms(30_750), Some(start + ms(30_700)), FAST), [Verdict::Ping]);
     }
 
     #[test]
@@ -374,11 +388,11 @@ mod tests {
         let start = Instant::now();
         let mut watch = warm(start);
         let sent = start + ms(250);
-        let said: Vec<_> = (1..=3u64).flat_map(|n| watch.step(sent + ms(250 * n), None)).collect();
+        let said: Vec<_> = (1..=3u64).flat_map(|n| watch.step(sent + ms(250 * n), None, FAST)).collect();
         assert_eq!(said, [Verdict::Sample, Verdict::Stalled(ms(750))]);
-        // Held 30 s, then the ping runs at the next look: 750 ms before the hold, `EVERY` after.
-        let now = sent + ms(750 + 30_000) + EVERY;
-        assert_eq!(watch.step(now, Some(now)), [Verdict::Resumed(ms(750) + EVERY), Verdict::Ping]);
+        // Held 30 s, then the ping runs at the next look: 750 ms before the hold, `FAST` after.
+        let now = sent + ms(750 + 30_000) + FAST;
+        assert_eq!(watch.step(now, Some(now), FAST), [Verdict::Resumed(ms(750) + FAST), Verdict::Ping]);
     }
 
     /// A hitch short of a stall starts a sample too (the stall it may become is still on), once a ping.
@@ -387,10 +401,10 @@ mod tests {
         let start = Instant::now();
         let mut watch = warm(start);
         let sent = start + ms(250);
-        let said: Vec<_> = (1..=6u64).flat_map(|n| watch.step(sent + ms(50 * n), None)).collect();
+        let said: Vec<_> = (1..=6u64).flat_map(|n| watch.step(sent + ms(50 * n), None, FAST)).collect();
         assert_eq!(said, [Verdict::Sample]);
         let now = sent + ms(350);
-        assert_eq!(watch.step(now, Some(now - ms(10))), [Verdict::Ping]);
+        assert_eq!(watch.step(now, Some(now - ms(10)), FAST), [Verdict::Ping]);
     }
 
     /// Each answered ping's wait is counted past each of `WAITS`; the counts are taken each hour.
@@ -402,7 +416,7 @@ mod tests {
         let mut sent = start + ms(250);
         for wait in [10, 60, 120, 300, 900] {
             let ran = sent + ms(wait);
-            watch.step(ran + ms(5), Some(ran));
+            watch.step(ran + ms(5), Some(ran), FAST);
             sent = ran + ms(5);
         }
         assert_eq!(watch.waits.hour(start + ms(1000)), None);
@@ -433,8 +447,8 @@ mod tests {
         let sent = start + ms(250);
         assert_eq!(watch.ping, 2);
         // The last look at 100 ms, the next 1.1 s later: the ping ran at 900 ms.
-        assert_eq!(watch.step(sent + ms(100), None), []);
-        let said = watch.step(sent + ms(1200), Some(sent + ms(900)));
+        assert_eq!(watch.step(sent + ms(100), None, FAST), []);
+        let said = watch.step(sent + ms(1200), Some(sent + ms(900)), FAST);
         assert_eq!(said, [Verdict::Stalled(ms(900)), Verdict::Resumed(ms(900)), Verdict::Ping]);
         assert_eq!(watch.ping, 3);
     }
