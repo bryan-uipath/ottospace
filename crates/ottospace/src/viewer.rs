@@ -40,6 +40,9 @@ pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
 const LOOK: Duration = Duration::from_millis(500);
 const SETTLE: Duration = Duration::from_millis(200);
+/// A read shows nothing this long, then its spinner fades in over `SPIN_FADE`.
+const SPIN_DELAY: Duration = Duration::from_millis(300);
+const SPIN_FADE: Duration = Duration::from_millis(200);
 
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
@@ -95,6 +98,8 @@ pub struct FileView {
     began: Instant,
     frame: Cell<usize>,
     dragged: Cell<Option<Point<Pixels>>>,
+    /// When its last read began: its spinner fades in after `SPIN_DELAY`.
+    asked: Instant,
 }
 
 impl FileView {
@@ -118,12 +123,14 @@ impl FileView {
             began: Instant::now(),
             frame: Cell::new(0),
             dragged: Cell::new(None),
+            asked: Instant::now(),
         };
         view.read(shows);
         view
     }
 
     fn read(&mut self, shows: Shows) {
+        self.asked = Instant::now();
         let (send, read) = channel();
         let path = self.path.clone();
         if self.diff {
@@ -148,23 +155,7 @@ impl FileView {
                     let dir = name_and_dir(&path).1;
                     (read, Some(Loaded::Markdown(markdown::parse_with(&text, Some(&dir), markdown::FILE))))
                 }
-                // A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its
-                // extension would be (`jsonl`): the lexer, also for a parse too large or slow.
-                (read, Some(Loaded::Text(text))) => {
-                    let lines = text.lines().map(str::to_string).collect();
-                    let lang = ottospace_core::viewer::lang_of(&path).filter(|_| shows == Shows::Code);
-                    let tree = lang
-                        .and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
-                    match tree {
-                        Some((lang, tree)) => {
-                            (read, Some(Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text)))))
-                        }
-                        None => {
-                            let marks = highlight::by_line(&text, &highlight::marks(extension(&path), &text));
-                            (read, Some(Loaded::Lines(lines, marks, None)))
-                        }
-                    }
-                }
+                (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text))),
                 read => read,
             };
             let _ = send.send((read, loaded, at));
@@ -186,6 +177,21 @@ impl FileView {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
             _ => self.scroll.clone(),
+        }
+    }
+}
+
+/// A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its extension would
+/// be (`jsonl`): the lexer, also for a parse too large or slow.
+fn lines_of(path: &str, shows: Shows, text: String) -> Loaded {
+    let lines = text.lines().map(str::to_string).collect();
+    let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
+    let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
+    match tree {
+        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text))),
+        None => {
+            let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
+            Loaded::Lines(lines, marks, None)
         }
     }
 }
@@ -254,7 +260,35 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    git_diff(&top, &["HEAD"], &[&rel], path)
+    match git_diff(&top, &["HEAD"], &[&rel], path) {
+        (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
+        read => read,
+    }
+}
+
+/// No line changed: the file as it is in the working tree, as code. None: gone, empty or not text.
+fn worktree_lines(path: &str) -> Option<Loaded> {
+    match read_file(Path::new(path), Shows::Code) {
+        (_, Some(Loaded::Text(text))) if !text.is_empty() => Some(lines_of(path, Shows::Code, text)),
+        _ => None,
+    }
+}
+
+/// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
+/// commit), as code. None: no file there, empty or not text.
+fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
+    let rev = match base.base.as_str() {
+        review::UNSTAGED | review::CONFLICTED => return worktree_lines(path),
+        review::STAGED => String::new(),
+        _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
+    };
+    // A fixed argv: `<rev>:<rel>` (`:<rel>` the index), local objects only.
+    let mut show = crate::child::git_read(Path::new(top));
+    show.env("GIT_NO_LAZY_FETCH", "1").args(["show", "--no-color", "--no-textconv", &format!("{rev}:{rel}")]);
+    let said = crate::child::run(show, DIFF_TIME, MAX_BYTES).ok()?;
+    let text = Some(said.out).filter(|text| said.ok && (text.len() as u64) < MAX_BYTES);
+    let text = text.filter(|text| !text.is_empty() && !text.contains(['\0', char::REPLACEMENT_CHARACTER]))?;
+    Some(lines_of(path, Shows::Code, text))
 }
 
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
@@ -290,7 +324,10 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            git_diff(&top, revs, &rels, path)
+            match git_diff(&top, revs, &rels, path) {
+                (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
+                read => read,
+            }
         }
         _ => (Read::Unreadable, None),
     }
@@ -662,6 +699,16 @@ impl Workspace {
         takes
     }
 
+    /// A read on its way: nothing for `SPIN_DELAY` (most reads are done by then), then a spinner
+    /// fading in over `SPIN_FADE`; at once under Reduce Motion.
+    fn viewer_loading(&self, view: Option<&FileView>) -> AnyElement {
+        let calm = crate::dial::calm();
+        let age = view.map_or(SPIN_DELAY, |view| view.asked.elapsed()).saturating_sub(SPIN_DELAY);
+        let shown = if calm { 1. } else { (age.as_secs_f32() / SPIN_FADE.as_secs_f32()).min(1.) };
+        let line = div().opacity(shown).text_lg().child(self.spinner_glyph(calm));
+        div().size_full().flex().items_center().justify_center().child(line).into_any_element()
+    }
+
     /// A viewer pane's body: what the file is, else why it is not shown.
     pub(crate) fn viewer_body(&self, id: PaneId, path: &str, cx: &mut Context<Self>) -> AnyElement {
         let read = self.model.viewer(id).map(|view| view.read.clone()).unwrap_or_default();
@@ -679,7 +726,7 @@ impl Workspace {
         };
         let view = self.viewers.get(&id);
         let shown = match read {
-            Read::Reading => return said("Reading…".into()),
+            Read::Reading => return self.viewer_loading(view),
             Read::Missing => return said("File not found".into()),
             Read::TooLarge { bytes } => {
                 let most = if self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image) {
@@ -701,6 +748,10 @@ impl Workspace {
                 ));
             }
             Read::Broken => return said("This picture could not be read".into()),
+            // The file itself, read when no line changed; its title says so.
+            Read::NoChange if view.is_some_and(|view| matches!(view.body, Body::Lines(..))) => {
+                view.map(|view| &view.body)
+            }
             Read::NoChange => {
                 let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
                 let text = match base {
@@ -713,7 +764,7 @@ impl Workspace {
             Read::Shown { .. } | Read::Diff { .. } => view.map(|view| &view.body),
             Read::Picture { .. } => match view {
                 Some(view) => return self.picture_body(id, view, cx),
-                None => return said("Reading…".into()),
+                None => return self.viewer_loading(view),
             },
         };
         let (_, dir) = name_and_dir(path);
@@ -825,7 +876,7 @@ impl Workspace {
                     .text_xs();
                 list.into_any_element()
             }
-            _ => return said("Reading…".into()),
+            _ => return self.viewer_loading(view),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
@@ -1595,6 +1646,19 @@ mod tests {
         fs::write(top.join("c.rs"), "b\nstaged\n").expect("an edit");
         assert_eq!(counts(read("c.rs", staged(None))), Some((1, 0)), "the index's line alone");
         assert_eq!(counts(read("c.rs", unstaged(None))), Some((1, 1)), "the working tree's alone");
+        // No line changed (its mode alone staged): the file as the index has it, not the working tree.
+        fs::write(top.join("d.rs"), "d\n").expect("a file");
+        git(&["add", "d.rs"]);
+        git(&["commit", "-q", "-m", "four", "d.rs"]);
+        fs::set_permissions(top.join("d.rs"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a mode");
+        git(&["add", "d.rs"]);
+        fs::write(top.join("d.rs"), "unstaged\n").expect("an edit");
+        let shown = |base: review::Base| match read_base_diff(&format!("{root}/d.rs"), &base, &roots) {
+            (Read::NoChange, Some(Loaded::Lines(lines, ..))) => Some(lines),
+            _ => None,
+        };
+        assert_eq!(shown(staged(None)), Some(vec!["d".to_string()]));
+        assert_eq!(shown(unstaged(None)), None, "a line changed");
         // `git add` moves an open diff's stamp, the file unchanged: it is read again.
         let before = diff_stamp(&format!("{root}/c.rs"));
         git(&["add", "c.rs"]);

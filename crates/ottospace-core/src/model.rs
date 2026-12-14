@@ -245,6 +245,10 @@ pub struct Confirm {
     pub delete: Option<String>,
     /// Not the quit question: "Delete N done worktrees?" for these linked ones (`done_worktrees`).
     pub delete_all: Vec<String>,
+    /// Not the quit question: "Delete this routine?" for the listed one of this name and file: yes
+    /// moves that file to the Trash. In the state as `true`: a routine's name is in no reply.
+    #[serde(serialize_with = "named")]
+    pub routine: Option<(String, String)>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -255,6 +259,11 @@ pub struct Confirm {
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
     pub unsent: Vec<quit::Unsent>,
+}
+
+/// A name held, said only as there or not.
+fn named<S: serde::Serializer, T>(name: &Option<T>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(name.is_some())
 }
 
 impl Confirm {
@@ -298,6 +307,7 @@ impl Confirm {
             _ if self.done.is_some() => ("Cancel", "Done, close workspace"),
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
+            _ if self.routine.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ => ("Cancel", "Quit"),
         };
@@ -334,12 +344,15 @@ impl Confirm {
         if self.discard.is_some() {
             return "Remove this worktree?".into();
         }
+        if self.routine.is_some() {
+            return "Delete this routine?".into();
+        }
         "Quit ottospace?".into()
     }
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
     pub fn destroys(&self) -> bool {
-        self.delete.is_some() || !self.delete_all.is_empty() || self.discard.is_some()
+        self.delete.is_some() || !self.delete_all.is_empty() || self.discard.is_some() || self.routine.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -4594,6 +4607,10 @@ pub enum Effect {
     },
     /// The system's folder picker, for the Repos list: its choice comes back as `RepoAdd`.
     PickRepoFolder,
+    /// Move this routine's file to the Trash, then read the folder again (the user's Delete routine…).
+    TrashRoutine {
+        file: String,
+    },
     /// Clone `remote` of `provider` into `staging` (`clone::staging`: a crashed run's is removed
     /// first), then rename it to `dest` (`<clone_dir>/<name>`), never over anything there; then
     /// send `CloneDone`. `make_dir`: `clone_dir` may be made first.
@@ -7551,6 +7568,18 @@ impl Model {
         // While the user types in the drawer, no one else moves what their keys go to.
         let typing = !user && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing());
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone()));
+        // A task's first start that failed with nothing written shows Not running, no composer (#1016):
+        // the keyboard leaves the conversation, whatever kept it through this step.
+        let failed = match &action {
+            Action::AgentExited { task } if !self.agents.contains(task) => {
+                let empty = |chat: &chat::Chat| chat.draft.text().is_empty() && chat.queued.is_none();
+                let unstarted = task.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.session.is_none());
+                self.talk.as_ref().is_some_and(|talk| talk.task == *task)
+                    && unstarted
+                    && self.chat(task).is_none_or(empty)
+            }
+            _ => false,
+        };
         // A client's × is a hide: only the user is asked, and closes one.
         let action = match action {
             Action::SpaceHideAsked { index, .. } if !user => Action::SpaceHide { index },
@@ -7591,6 +7620,9 @@ impl Model {
                 now.keys = true;
                 (self.list, self.rail_focus) = (None, None);
             }
+        }
+        if let Some(talk) = self.talk.as_mut().filter(|_| failed) {
+            talk.keys = false;
         }
         let view = self.drawer_view();
         // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
@@ -7648,6 +7680,8 @@ impl Model {
             self.confirm.iter().flat_map(|c| &c.delete_all).filter(|p| self.worktree_done(p)).cloned().collect();
         let discard = self.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let discardable = discard.is_some_and(|id| self.discardable(id));
+        let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
+        let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -7666,6 +7700,8 @@ impl Model {
                 }
                 // "Remove this worktree?" goes once its task is not done, or the worktree went.
                 None if confirm.discard.is_some() => discardable,
+                // "Delete this routine?" goes once it is not listed, or another file took its name.
+                None if confirm.routine.is_some() => routine_listed,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -9276,6 +9312,13 @@ impl Model {
             {
                 self.confirm = None;
                 self.worktree_delete(path, effects);
+            }
+            // Yes to "Delete this routine?": its file to the Trash.
+            Action::QuitConfirm if let Some((name, file)) = self.confirm.as_ref().and_then(|c| c.routine.clone()) => {
+                self.confirm = None;
+                if self.routine_listed(&name, &file) {
+                    effects.push(Effect::TrashRoutine { file });
+                }
             }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
@@ -11867,6 +11910,20 @@ impl Model {
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
             self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
         })
+    }
+
+    /// Delete routine…: "Delete this routine?" over the workspace, for a listed one.
+    pub(crate) fn routine_delete_ask(&mut self, name: String, effects: &mut Vec<Effect>) {
+        if let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) {
+            // The question is ottospace's own UI: a live window would cover it.
+            self.leave(effects);
+            self.confirm = Some(Confirm { routine: Some((name, file)), ..Confirm::default() });
+        }
+    }
+
+    /// The routine `name` is listed, read from `file`: what "Delete this routine?" asked about.
+    pub(crate) fn routine_listed(&self, name: &str, file: &str) -> bool {
+        self.routines.listed.iter().any(|r| r.name == name && r.file == file)
     }
 
     /// A run of the routine `name` can be stopped: its agent runs, or a resume of it is on its way.

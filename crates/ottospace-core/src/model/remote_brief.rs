@@ -45,12 +45,12 @@ impl Model {
         let late = now.saturating_sub(self.now);
         let summary = self.brief_row(task).map(|row| match row {
             Row::Ready(brief) => {
-                SummaryView { state: "ready", brief: Some(self.shown(brief, false)), stale: false, age_ms: read }
+                SummaryView { state: "ready", brief: Some(self.shown(brief, Some(task))), stale: false, age_ms: read }
             }
             Row::Failed => SummaryView { state: "failed", brief: None, stale: false, age_ms: None },
             Row::Pending => match self.brief_stale(task) {
                 Some((brief, age)) => {
-                    let brief = Some(self.shown(brief, true));
+                    let brief = Some(self.shown(brief, None));
                     SummaryView { state: "pending", brief, stale: true, age_ms: Some(age + late) }
                 }
                 None => SummaryView { state: "pending", brief: None, stale: false, age_ms: None },
@@ -59,13 +59,14 @@ impl Model {
         Some(BriefView { task, title: t.title.clone(), name, needs, summary })
     }
 
-    /// `brief` as the Mac draws it: a link only on an allowed host, none of a stale one; no
-    /// suggestion with `suggested_reply` off.
-    fn shown(&self, brief: &Summary, stale: bool) -> Summary {
+    /// `brief` as the Mac draws it: task `ready`'s links (`brief_links`), none of a stale one
+    /// (`None`); no suggestion with `suggested_reply` off.
+    fn shown(&self, brief: &Summary, ready: Option<TaskId>) -> Summary {
         let mut brief = brief.clone();
-        for artifact in &mut brief.artifacts {
-            let allowed = |url: &String| !stale && crate::summary::on_hosts(url, &self.brief_hosts);
-            artifact.url = artifact.url.take().filter(allowed);
+        let links = ready.map(|task| self.brief_links(task)).unwrap_or_default();
+        let links = links.into_iter().chain(std::iter::repeat(None));
+        for (artifact, link) in brief.artifacts.iter_mut().zip(links) {
+            artifact.url = link;
         }
         if self.features.on(Feature::SuggestedReply) { brief } else { brief.unsuggested() }
     }

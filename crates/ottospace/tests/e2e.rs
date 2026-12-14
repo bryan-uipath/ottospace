@@ -27736,9 +27736,9 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_routines_row_folds_its_last_five_runs_and_its_hover_opens_its_file() {
+fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_file() {
     // Seven done runs of a made-up routine, kept from a run before: a click on its row lists the
-    // newest five under it; a run's click shows its row in Tasks' Done; ≡ opens its file.
+    // newest five under it; a run's click shows its row in Tasks' Done; ⋯ opens its file, then deletes it.
     let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("routine-runs", &settings.to_string());
     std::fs::create_dir_all(home.join("tasks")).unwrap();
@@ -27776,10 +27776,18 @@ fn a_routines_row_folds_its_last_five_runs_and_its_hover_opens_its_file() {
     });
     assert!(otto.control_opt("routine-runrow:2").is_none(), "only the last five");
     assert!(rows.windows(2).all(|w| w[0][1] < w[1][1]), "newest first: {rows:?}");
-    // Hovered: ≡ shows; a click opens its file in a viewer.
-    otto.call(json!({"cmd": "mouse", "action": "move", "x": play[0] - 80.0, "y": play[1] + play[3] / 2.0}));
-    let read = steady("routine-file:0");
-    otto.user_click(at(read, 0.5, 0.5));
+    // Hovered: ⋯ shows; its menu's Open file opens its file in a viewer.
+    let hover = || {
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": play[0] - 80.0, "y": play[1] + play[3] / 2.0}));
+        otto.user_click(at(steady("routine-menu:0"), 0.5, 0.5));
+        let state = otto.drawn();
+        let labels: Vec<&str> =
+            state["row_menu"]["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+        assert_eq!(labels, ["Open file", "Delete routine…"]);
+        state
+    };
+    let state = hover();
+    otto.user_click(at(rect(&state["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let viewed = otto.wait_for("its file in a viewer", |o| {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
         let file =
@@ -27794,6 +27802,19 @@ fn a_routines_row_folds_its_last_five_runs_and_its_hover_opens_its_file() {
     let run = steady("routine-runrow:7");
     otto.user_click(at(run, 0.5, 0.5));
     otto.wait_for("Tasks shown", |o| (o.call(json!({"cmd": "state"}))["state"]["sidebar"] == "tasks").then_some(()));
+    // Delete routine…: asked; a client's ↵ answers nothing; the user's ⌘↵ removes its file and row.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let state = hover();
+    otto.user_click(at(rect(&state["row_menu"]["items"][1]["rect"]), 0.5, 0.5));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["confirm"]["routine"], true);
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    assert!(refused["error"].is_string(), "{refused}");
+    assert!(dir.join("made-up-ci.md").exists());
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    otto.wait_for("its file and row gone", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"].as_array()?.len();
+        (!dir.join("made-up-ci.md").exists() && rows == 0).then_some(())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

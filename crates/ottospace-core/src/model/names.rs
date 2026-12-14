@@ -239,16 +239,30 @@ impl Model {
     }
 
     /// Artifact `n`'s link in task `id`'s brief, if its host is still allowed (`summary::on_hosts`).
-    pub fn brief_link(&self, id: TaskId, n: usize) -> Option<&str> {
+    pub fn brief_link(&self, id: TaskId, n: usize) -> Option<String> {
         self.brief_links(id).into_iter().nth(n).flatten()
     }
 
     /// Each artifact's link in task `id`'s brief, `None` where it has none or its host is no
-    /// longer allowed: what is drawn, opened and copied as a link.
-    pub fn brief_links(&self, id: TaskId) -> Vec<Option<&str>> {
+    /// longer allowed: what is drawn, opened and copied as a link. A bare `#N` with none links to
+    /// the task's GitHub repository (`summary::repo_link`): its branch's pull request's (a fork's
+    /// numbers are upstream's), else where it pushes.
+    pub fn brief_links(&self, id: TaskId) -> Vec<Option<String>> {
         let Some(brief) = self.brief(id) else { return Vec::new() };
         let allowed = |url: &&str| crate::summary::on_hosts(url, &self.brief_hosts);
-        brief.artifacts.iter().map(|artifact| artifact.url.as_deref().filter(allowed)).collect()
+        let branch = self.task_worktree(id).and_then(|path| self.checkout_branch(path));
+        // `https://github.com/org/app/pull/7` → `org/app`.
+        let base = |pr: &crate::prs::Pr| {
+            let url = pr.url.as_deref().filter(|url| crate::prs::openable(url))?;
+            crate::prs::slug(url.rsplitn(3, '/').nth(2)?)
+        };
+        let prs = branch.and_then(|branch| branch.prs.as_deref()).unwrap_or_default();
+        let slug = prs.iter().find_map(base).or_else(|| branch.and_then(|branch| branch.slug.clone()));
+        let link = |artifact: &crate::summary::Artifact| match artifact.url.as_deref() {
+            Some(url) => Some(url).filter(allowed).map(str::to_string),
+            None => slug.as_deref().and_then(|slug| crate::summary::repo_link(artifact, slug)),
+        };
+        brief.artifacts.iter().map(link).collect()
     }
 
     /// The user's `act` on task `id`'s summary row.
@@ -273,14 +287,14 @@ impl Model {
                 let Row::Ready(brief) = row else { return };
                 let mut brief = brief.clone();
                 for (artifact, link) in brief.artifacts.iter_mut().zip(self.brief_links(id)) {
-                    artifact.url = link.map(str::to_string);
+                    artifact.url = link;
                 }
                 let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
                 effects.push(Effect::CopyText { text: brief.markdown(title) });
             }
             Act::Open(n) => {
                 if let Some(url) = self.brief_link(id, n) {
-                    effects.push(Effect::OpenWeb { url: url.to_string() });
+                    effects.push(Effect::OpenWeb { url });
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
@@ -690,6 +704,54 @@ pub(in crate::model) mod tests {
         assert!(matches!(m.brief_row(id), Some(Row::Ready(_))), "a failure after keeps the brief");
         m.update(Action::SetFeatures { features: lines_only() });
         assert_eq!(m.brief_row(id), None, "the flag off");
+    }
+
+    /// A bare `#N` with no URL read links to the task's GitHub repository; none off GitHub.
+    #[test]
+    fn a_bare_number_in_a_brief_links_to_its_tasks_repository() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let repo = crate::repos::Repo {
+            name: "app".into(),
+            path: "/code/app".into(),
+            branch: Some("main".into()),
+            worktrees: Vec::new(),
+        };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        m.tasks.list[0].worktree = Some("/code/app".into());
+        said(&mut m, id, "Merged #1001. Start #1010?");
+        let (_, item, _) =
+            brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        let answer = r##"{"status":"Merged","next":"Start","artifacts":[{"kind":"pr","ref":"#1001"},
+            {"kind":"issue","ref":"#1010"},{"kind":"ticket","ref":"APP-4"}]}"##;
+        summarized(&mut m, id, item, answer, &[], Origin::System);
+        assert_eq!(m.brief_links(id), [None, None, None], "the repository not read: not on GitHub");
+        let branch = crate::prs::Branch {
+            path: "/code/app".into(),
+            name: "main".into(),
+            slug: Some("o/app".into()),
+            ..Default::default()
+        };
+        let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![branch] };
+        m.update(set.sent_by(Origin::System));
+        let links = m.brief_links(id);
+        let pr = Some("https://github.com/o/app/pull/1001".to_string());
+        assert_eq!(links, [pr.clone(), Some("https://github.com/o/app/issues/1010".into()), None]);
+        let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
+        assert_eq!(opened, [Effect::OpenWeb { url: pr.unwrap_or_default() }]);
+        // Pushed to a fork: its pull request's repository numbers them.
+        let upstream = crate::prs::Pr { url: Some("https://github.com/org/app/pull/7".into()), ..Default::default() };
+        let fork = crate::prs::Branch {
+            path: "/code/app".into(),
+            name: "main".into(),
+            slug: Some("me/app".into()),
+            tracked: true,
+            prs: Some(vec![upstream]),
+            ..Default::default()
+        };
+        let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![fork] };
+        m.update(set.sent_by(Origin::System));
+        assert_eq!(m.brief_links(id)[1].as_deref(), Some("https://github.com/org/app/issues/1010"));
     }
 
     /// The user opens a brief, asks again, copies it and opens its links: only checked ones, on

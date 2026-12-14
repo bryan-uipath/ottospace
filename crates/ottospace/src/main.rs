@@ -2781,6 +2781,18 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::TrashRoutine { file } => {
+                    let done = match std::env::var_os("OTTOSPACE_E2E") {
+                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
+                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
+                    };
+                    match done {
+                        Ok(()) => self.routines.read_now(),
+                        // No path in the toast: its words reach socket replies.
+                        Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
+                    }
+                }
                 Effect::Clone { id, provider, remote, staging, dest, make_dir } => {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
@@ -8017,9 +8029,11 @@ impl Workspace {
             // A window with no title says whose it is.
             Kind::App { title, name, .. } if title.is_empty() => name.clone(),
             Kind::App { title, .. } => title.clone(),
-            // A diff view says so: `main.rs · diff`.
+            // A diff view says so: `main.rs · diff`, or `main.rs · no change` showing the file.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
-                format!("{} · diff", viewer::name_and_dir(path).0)
+                let same =
+                    self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
+                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,

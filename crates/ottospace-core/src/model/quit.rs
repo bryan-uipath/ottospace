@@ -82,6 +82,7 @@ impl Confirm {
             && self.delete_all.is_empty()
             && self.discard.is_none()
             && self.done.is_none()
+            && self.routine.is_none()
     }
 }
 

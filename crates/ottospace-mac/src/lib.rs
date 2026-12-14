@@ -30,6 +30,7 @@ pub mod speech;
 pub mod status_item;
 pub mod thread;
 pub mod time;
+pub mod trash;
 pub mod usage;
 pub mod wake;
 pub mod wheel;

@@ -726,6 +726,28 @@ impl<'a> Entry<'a> {
     }
 }
 
+/// How `REPORT_CSS` starts: a page with it is drawn clear, over its pane's ground. Not the mark's
+/// word alone: a report quoting this file stays as it is.
+pub const REPORT_MARK: &str = ":root{--ottospace:report";
+
+/// A routine report's stylesheet: apollo-ui's future-dark tokens, as ottospace's own UI (`theme`).
+/// A run is asked to put it first in its HTML report and to colour by its variables and classes.
+pub(crate) const REPORT_CSS: &str = ":root{--ottospace:report;color-scheme:dark;--bg:#09090b;--raised:#ffffff0f;--line:#27272a;\
+--fg:#fafafa;--muted:#9f9fa9;--link:#00d3f2;--ok:#00d492;--warn:#ffb900;--err:#ff8484;--info:#00d3f2;\
+--ok-bg:#002c22;--warn-bg:#461901;--err-bg:#460809;--info-bg:#053345}\
+body{background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,system-ui,sans-serif;max-width:900px;\
+margin:24px auto;padding:0 16px}h1{font-size:20px}h2{font-size:16px;margin-top:28px;padding-bottom:6px;\
+border-bottom:1px solid var(--line)}a{color:var(--link)}code,pre{font:12px/1.5 ui-monospace,Menlo,monospace}\
+code{background:var(--raised);padding:1px 4px;border-radius:4px}pre{background:var(--raised);\
+border:1px solid var(--line);border-radius:6px;padding:10px;white-space:pre-wrap}table{border-collapse:collapse}\
+td,th{border:1px solid var(--line);padding:4px 8px;text-align:left}th{background:var(--raised);color:var(--muted)}\
+.card{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0}\
+.card.err{border-left:3px solid var(--err)}.card.warn{border-left:3px solid var(--warn)}\
+.card.ok{border-left:3px solid var(--ok)}.muted{color:var(--muted)}.chip{display:inline-block;padding:1px 8px;\
+border-radius:10px;font-size:12px;background:var(--raised)}.chip.err{background:var(--err-bg);color:var(--err)}\
+.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.ok{background:var(--ok-bg);color:var(--ok)}\
+.chip.info{background:var(--info-bg);color:var(--info)}summary{cursor:pointer;color:var(--muted)}";
+
 impl Routine {
     /// Its name as its row says it, under its repository's heading: `ci`, not `/code/app/ci`.
     pub fn label(&self) -> &str {
@@ -763,7 +785,10 @@ impl Routine {
             "You are running the routine `{}` (its file: {}, trigger: {trigger}) in ottospace, started by \
              {by}. Its instructions follow. Never push to a protected branch. Every run ends with a report: \
              a single self-contained HTML file at the path in $OTTO_REPORT, or, if the routine does not call \
-             for HTML, a short markdown summary at the path in $OTTO_REPORT_MD. Also write $OTTO_VERDICT as \
+             for HTML, a short markdown summary at the path in $OTTO_REPORT_MD. An HTML report is drawn dark, \
+             as ottospace is: its <style> starts with this stylesheet, and any colour of its own uses its \
+             variables and classes (card, chip, with err, warn, ok, info; muted), never a light background: \
+             {REPORT_CSS}\n\nAlso write $OTTO_VERDICT as \
              JSON: {{\"level\":\"normal|critical|immediate\",\"incident_key\":\"stable id for this issue\",\
              \"headline\":\"<=80 chars\",\"summary\":\"1-4 sentences\",\"evidence\":[\"numbers vs \
              baseline\"],\"action\":\"next step\"}}. normal = nothing needs a human soon (the run is done, \
@@ -854,6 +879,24 @@ mod tests {
             body,
             hash,
         }
+    }
+
+    #[test]
+    fn a_run_is_asked_for_a_dark_report_in_ottospaces_colours() {
+        let told = cron("ci", None).instructions("the user");
+        // The stylesheet whole, its dark canvas first: a report that keeps it is never light.
+        assert!(told.contains(REPORT_CSS) && REPORT_CSS.contains("--bg:#09090b"), "{told}");
+        assert!(REPORT_CSS.starts_with(REPORT_MARK), "a report in it is drawn clear");
+        // Its colours are the UI's (`theme`): a change there changes reports too.
+        use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, PICK, SNEAK, TEXT, notice};
+        let (info_bg, info) = notice(crate::notice::Level::Info);
+        for (var, colour) in [("bg", BACKGROUND), ("line", BORDER), ("fg", TEXT), ("muted", MUTED), ("err", ERROR)]
+            .into_iter()
+            .chain([("ok", PICK), ("warn", SNEAK), ("info", info), ("info-bg", info_bg), ("link", info)])
+        {
+            assert!(REPORT_CSS.contains(&format!("--{var}:#{colour:06x}")), "--{var}");
+        }
+        assert!(told.ends_with("Made up."), "the routine's body still comes last");
     }
 
     fn event(name: &str) -> Routine {
@@ -1345,6 +1388,60 @@ mod tests {
         let long = format!("/{}/ci", "r".repeat(300));
         assert!(memory_folder(&long).len() <= MEMORY_SLUG + 17);
         assert_ne!(memory_folder(&long), memory_folder(&format!("{long}2")));
+    }
+
+    #[test]
+    fn a_routines_menu_opens_its_file_or_asks_then_trashes_it() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Effect, Model, Origin, Section};
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Routines });
+        let row = MenuOf::Row(ListRow::Routine("ci".into()));
+        let open = Action::RowMenu { row: row.clone(), dots: None, keys: false };
+        // A client opens none: it holds a delete.
+        assert!(m.refusal(&open, Origin::Socket).is_some());
+        m.update(open.clone());
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::RoutineFile, Item::DeleteRoutine]));
+        // Open file: the menu closes, asking nothing (the shell opens its viewer, `RoutineView`).
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }), vec![]);
+        assert!(m.row_menu.is_none() && m.confirm.is_none());
+        // Delete routine…: asked first, nothing trashed; Keep it keeps it.
+        if m.sidebar != Some(Section::Routines) {
+            m.update(Action::ToggleSection { section: Section::Routines });
+        }
+        m.update(open.clone());
+        assert!(m.row_menu.is_some());
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![]);
+        let confirm = m.confirm.clone().unwrap_or_default();
+        assert_eq!(
+            (confirm.title().as_str(), confirm.destroys(), confirm.quits()),
+            ("Delete this routine?", true, false)
+        );
+        // Only the user answers.
+        assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
+        m.update(Action::QuitCancel);
+        assert!(m.confirm.is_none());
+        // Yes: its file to the Trash.
+        m.update(open);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!(m.update(Action::QuitConfirm), vec![Effect::TrashRoutine { file: "/r/ci.md".into() }]);
+        // The question goes once the routine is not listed, or another file took its name.
+        m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let other = Routine { file: "/r/other.md".into(), ..cron("ci", None) };
+        let moved = Action::SetRoutines { dir: Some("/r".into()), listed: vec![other], broken: Vec::new() };
+        m.update(moved.sent_by(Origin::System));
+        assert!(m.confirm.is_none(), "asked about another file");
+        let back = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(back.sent_by(Origin::System));
+        m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let gone = Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() };
+        m.update(gone.sent_by(Origin::System));
+        assert!(m.confirm.is_none());
     }
 
     #[test]

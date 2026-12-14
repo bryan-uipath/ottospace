@@ -308,6 +308,11 @@ impl Gen<'_> {
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
+            3 => {
+                let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
+                let name = if names.is_empty() { "made-up".into() } else { self.rng.pick(&names).clone() };
+                ListRow::Routine(name).into()
+            }
             _ => MenuOf::Space(self.workbook()),
         }
     }
@@ -4225,6 +4230,8 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
+            // "Delete this routine?" of the listed one, read from the file it asked about.
+            None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -7388,6 +7395,10 @@ impl Run {
                         "{origin:?}'s {action:?} picks a folder"
                     )
                 }
+                // A routine's file to the Trash: only the user's yes to "Delete this routine?".
+                Effect::TrashRoutine { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
                     let dir = m.repo_dirs.clone.as_deref().unwrap_or("");
@@ -7711,7 +7722,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -7730,7 +7741,7 @@ impl Run {
                     // A brief: the user's Copy, its links only those it keeps checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
-                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
                     ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }

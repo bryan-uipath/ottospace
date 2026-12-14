@@ -129,6 +129,13 @@ impl Workspace {
                 "Its folder goes for good. The branch stays, and git refuses if it has changes.",
                 Some(div().child(path)),
             )
+        } else if let Some((name, _)) = &confirm.routine {
+            // "Delete <routine>?": its file, and that the Trash keeps it.
+            let routine = self.model.routines.listed.iter().find(|r| r.name == *name);
+            let label = routine.map_or(name.as_str(), |r| r.label());
+            let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
+            let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
+            (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
         } else if !confirm.delete_all.is_empty() {
             // "Delete N done worktrees?": each one's branch, at most 8.
             let branch = |path: &String| {
