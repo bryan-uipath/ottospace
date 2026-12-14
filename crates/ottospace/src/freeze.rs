@@ -145,13 +145,6 @@ fn mode_code(mode: Option<&str>) -> u8 {
     }
 }
 
-/// At a mend (a resize, a move, the window made key): it was frozen if nothing showed for
-/// `STILL_MS` while the user had given input in the last `INPUT_MS`, or a frame was owed.
-pub(crate) fn looked_frozen(last: &Sample) -> bool {
-    let input = [last.app_key_ms, last.app_click_ms].into_iter().flatten().any(|ms| ms <= INPUT_MS);
-    last.shown_ms.is_none_or(|ms| ms >= STILL_MS) && (input || last.wants == 1)
-}
-
 /// Why a file was saved.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Why {
@@ -175,7 +168,8 @@ impl Why {
 }
 
 /// When each reason last saved, for `GAP`.
-static SAVED: Mutex<Vec<(&'static str, Instant)>> = Mutex::new(Vec::new());
+/// When each reason last saved, and whether that looked frozen.
+static SAVED: Mutex<Vec<(&'static str, Instant, bool)>> = Mutex::new(Vec::new());
 
 /// The folder files go in: the app's home, also a test run's own (`OTTOSPACE_HOME`), never the
 /// user's from a test run.
@@ -186,38 +180,65 @@ fn folder() -> Option<PathBuf> {
 /// At a mend: saves the history if `last` (the window as of the mend) looked frozen, or always for
 /// a resize or a move (rare, and a page that froze shows frames all the same). `GAP` apart.
 pub(crate) fn mended(why: Why, last: Sample) {
-    // A frame owed as of the tick before: the mend itself owes one.
-    let owed = HISTORY.lock().is_ok_and(|history| history.back().is_some_and(|before| before.wants == 1));
-    let frozen = looked_frozen(&Sample { wants: u8::from(owed), ..last.clone() });
+    let frozen = {
+        let Ok(mut history) = HISTORY.lock() else { return };
+        let frozen = judge(history.back(), &last);
+        // A drag moves the window each frame: the history stays a sample each `EVERY_MS`.
+        if history.back().is_none_or(|before| last.t >= before.t + EVERY_MS) {
+            push(&mut history, last);
+        }
+        frozen
+    };
     if why == Why::Key && !frozen {
         return;
     }
-    record(last);
     save(why, frozen);
 }
 
+/// Frozen, judged at a mend (or an ask) from the tick before it, aged to `last`: the mend may
+/// draw a frame first (activation does). Input that came `STILL_MS` or more ago with no frame shown
+/// since, or a frame owed by a window on screen a moment ago and none shown for `STILL_MS`. Input
+/// newer than `STILL_MS` (the click that activated the window) is no sign.
+fn judge(before: Option<&Sample>, last: &Sample) -> bool {
+    let Some(before) = before else { return false };
+    let since = last.t.saturating_sub(before.t);
+    let aged = |ms: Option<u64>| ms.map(|ms| ms + since);
+    let shown = aged(before.shown_ms).unwrap_or(u64::MAX);
+    let inputs = [aged(before.app_key_ms), aged(before.app_click_ms), last.app_key_ms, last.app_click_ms];
+    let unanswered = inputs.into_iter().flatten().any(|ms| (STILL_MS..=KEEP_MS).contains(&ms) && shown > ms);
+    let owed = before.wants == 1 && before.visible == 1 && since <= INPUT_MS && shown >= STILL_MS;
+    unanswered || owed
+}
+
 /// Saves the history as `<home>/freezes/<unix ms>-<why>.json`, `GAP` after this reason's last; the
-/// newest `FILES` kept. Any thread: the watchdog's, while the main thread is held.
-pub(crate) fn save(why: Why, frozen: bool) -> Option<PathBuf> {
+/// newest `FILES` kept. Written on a thread of its own: a write holds neither the window being
+/// mended nor the watchdog.
+pub(crate) fn save(why: Why, frozen: bool) {
+    let _ = std::thread::Builder::new().name("freeze-save".into()).spawn(move || write(why, frozen));
+}
+
+fn write(why: Why, frozen: bool) -> Option<()> {
     let at = Instant::now();
     {
-        let Ok(mut saved) = SAVED.lock() else { return None };
-        if why != Why::Asked && saved.iter().any(|(name, last)| *name == why.name() && at - *last < GAP) {
+        let mut saved = SAVED.lock().ok()?;
+        // A frozen one is not held back by a healthy one's gap: a routine resize, then the mending one.
+        let held =
+            |(name, last, was): &(&str, Instant, bool)| *name == why.name() && at - *last < GAP && (*was || !frozen);
+        if why != Why::Asked && saved.iter().any(held) {
             return None;
         }
-        saved.retain(|(name, _)| *name != why.name());
-        saved.push((why.name(), at));
+        saved.retain(|(name, _, _)| *name != why.name());
+        saved.push((why.name(), at, frozen));
     }
     let dir = folder()?;
     let samples: Vec<Sample> = HISTORY.lock().map(|history| history.iter().cloned().collect()).unwrap_or_default();
     let body = file_body(why, frozen, now(), samples);
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let name = format!("{unix}-{}.json", why.name());
-    std::fs::create_dir_all(&dir).ok()?;
     config::write_private(&dir, &name, body.to_string().as_bytes()).ok()?;
     prune(&dir);
     event_log::event("freeze_saved", json!({ "why": why.name(), "frozen": u8::from(frozen) }));
-    Some(dir.join(name))
+    Some(())
 }
 
 /// A file's JSON: what is known off the main thread now, and the samples, each `t` made an age.
@@ -256,16 +277,35 @@ fn prune(dir: &Path) {
 
 /// The stems of saved files past the newest `FILES` (names start with the time).
 fn old_stems(names: Vec<String>) -> Vec<String> {
-    let mut stems: Vec<String> = names.into_iter().filter_map(|n| n.strip_suffix(".json").map(str::to_owned)).collect();
-    stems.sort_by_key(|stem| std::cmp::Reverse(stem.split('-').next().and_then(|t| t.parse::<u128>().ok())));
+    let time = |stem: &str| stem.split('-').next().and_then(|t| t.parse::<u128>().ok());
+    // Only ours, `<unix ms>-<why>`: a file of the user's there stays.
+    let mut stems: Vec<String> = names
+        .into_iter()
+        .filter_map(|n| n.strip_suffix(".json").map(str::to_owned))
+        .filter(|s| time(s).is_some())
+        .collect();
+    stems.sort_by_key(|stem| std::cmp::Reverse(time(stem)));
     stems.split_off(FILES.min(stems.len()))
 }
 
 /// The watchdog's look: `ottospace freeze` left its ask; saved now, off the main thread.
 pub(crate) fn answer_ask() {
     let Some(dir) = folder() else { return };
+    // Asked of another instance with this home (the running one's pid): left for it.
+    let Ok(asked) = std::fs::read_to_string(dir.join(ASK)) else { return };
+    if asked.trim().parse::<u32>().is_ok_and(|pid| pid != std::process::id()) {
+        return;
+    }
     if std::fs::remove_file(dir.join(ASK)).is_ok() {
-        let frozen = HISTORY.lock().is_ok_and(|history| history.back().is_some_and(looked_frozen));
+        let at = Instant::now();
+        let input = |last: Option<Instant>| age(last, at);
+        let last = Sample {
+            t: now(),
+            app_key_ms: input(ottospace_mac::app_input::last()),
+            app_click_ms: input(ottospace_mac::app_input::last_click()),
+            ..Sample::default()
+        };
+        let frozen = HISTORY.lock().is_ok_and(|history| judge(history.back(), &last));
         save(Why::Asked, frozen);
     }
 }
@@ -276,14 +316,22 @@ pub(crate) fn answer_ask() {
 pub(crate) fn command(args: &[String]) -> ! {
     let picture = args.iter().any(|a| a == "--picture");
     let Some(dir) = folder() else { fail("no ottospace home") };
+    // The running app's, as `<home>/running` says: another instance with this home leaves it.
+    let pid = config::get().home.as_deref().and_then(crate::running::recorded).map_or(String::new(), |p| p.to_string());
     let before = Instant::now();
-    if let Err(err) = std::fs::create_dir_all(&dir).and_then(|()| config::write_private(&dir, ASK, b"")) {
+    if let Err(err) = config::write_private(&dir, ASK, pid.as_bytes()) {
         fail(&format!("cannot ask: {err}"));
     }
     // The watchdog answers within a second, the main thread frozen or not.
-    let saved = loop {
-        if let Some(path) = newest_asked(&dir, before) {
-            break path;
+    let (saved, body) = loop {
+        // The asked instance's answer, by its pid when `running` named one.
+        let answer = newest_asked(&dir, before).and_then(|path| {
+            let body: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            let theirs = body["pid"].as_u64().map(|p| p.to_string());
+            (pid.is_empty() || theirs.as_deref() == Some(pid.as_str())).then_some((path, body))
+        });
+        if let Some(answer) = answer {
+            break answer;
         }
         if before.elapsed() > Duration::from_secs(3) {
             let _ = std::fs::remove_file(dir.join(ASK));
@@ -291,8 +339,6 @@ pub(crate) fn command(args: &[String]) -> ! {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let body: serde_json::Value =
-        std::fs::read(&saved).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let stem = saved.with_extension("");
     println!("{}", saved.display());
     if let Some(pid) = body["pid"].as_u64() {
@@ -370,17 +416,22 @@ mod tests {
     }
 
     #[test]
-    fn a_mend_after_input_that_showed_nothing_looked_frozen() {
-        let typed = Sample { app_key_ms: Some(300), shown_ms: Some(4_000), ..at(0) };
-        assert!(looked_frozen(&typed));
-        // Shown just now: it drew.
-        assert!(!looked_frozen(&Sample { shown_ms: Some(16), ..typed.clone() }));
-        // Nothing done, nothing owed: an idle window, resized.
-        assert!(!looked_frozen(&Sample { app_key_ms: Some(60_000), ..typed.clone() }));
-        // A frame owed and none shown: frozen, input or not.
-        assert!(looked_frozen(&Sample { app_key_ms: None, wants: 1, ..typed.clone() }));
-        // Never shown at all, after a click.
-        assert!(looked_frozen(&Sample { app_click_ms: Some(10), shown_ms: None, ..at(0) }));
+    fn a_mend_is_judged_by_the_tick_before_it() {
+        // Typed 2 s before ⌘-Tab, nothing shown since; activation then drew a frame.
+        let before = Sample { shown_ms: Some(3_000), app_key_ms: Some(1_800), visible: 1, ..at(10_000) };
+        let last = Sample { shown_ms: Some(5), ..at(10_200) };
+        assert!(judge(Some(&before), &last));
+        // A frame came after the key: it drew.
+        assert!(!judge(Some(&Sample { shown_ms: Some(1_000), ..before.clone() }), &last));
+        // An hour idle, then the click that activates it: no sign.
+        let idle = Sample { shown_ms: Some(3_600_000), app_click_ms: Some(3_600_000), ..at(0) };
+        assert!(!judge(Some(&idle), &Sample { app_click_ms: Some(5), ..at(3_600_000) }));
+        // A hidden window owing a frame (output in a covered pane), brought back: no sign.
+        let hidden = Sample { wants: 1, visible: 0, shown_ms: Some(60_000), ..at(0) };
+        assert!(!judge(Some(&hidden), &at(300)));
+        // Shown, owing a frame, none for a second: frozen.
+        assert!(judge(Some(&Sample { visible: 1, ..hidden }), &at(300)));
+        assert!(!judge(None, &last));
     }
 
     #[test]
@@ -402,7 +453,8 @@ mod tests {
     #[test]
     fn only_the_newest_files_stay() {
         let names: Vec<String> = (0..25).map(|t| format!("{}-resized.json", 1_000 + t)).collect();
-        let mut old = old_stems(names.into_iter().chain(["1999-asked.sample.txt".into()]).collect());
+        let ours = names.into_iter().chain(["1999-asked.sample.txt".into(), "notes.json".into()]);
+        let mut old = old_stems(ours.collect());
         old.sort();
         assert_eq!(old, (0..5).map(|t| format!("{}-resized", 1_000 + t)).collect::<Vec<_>>());
     }

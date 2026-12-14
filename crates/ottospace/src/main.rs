@@ -1260,8 +1260,8 @@ struct Workspace {
     resizes: stall::Resizes,
     /// When our view last rendered, for `resized`.
     rendered_at: Option<Instant>,
-    /// The window's origin at the last bounds change: a move is a mend too (`freeze`).
-    origin: Option<(f32, f32)>,
+    /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
+    origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
     /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
@@ -3330,8 +3330,12 @@ impl Workspace {
         let now = Instant::now();
         let size = window.viewport_size();
         let origin = window.bounds().origin;
-        let origin = (f32::from(origin.x), f32::from(origin.y));
-        let moved = self.origin.replace(origin).is_some_and(|was| was != origin);
+        let origin = (f32::from(origin.x), f32::from(origin.y), f32::from(size.width), f32::from(size.height));
+        // Moved, its size the same: a resize from the left or top edge moves its origin too.
+        let moved = self
+            .origin
+            .replace(origin)
+            .is_some_and(|was| (was.0, was.1) != (origin.0, origin.1) && (was.2, was.3) == (origin.2, origin.3));
         if !self.resizes.resized(now, (f32::from(size.width), f32::from(size.height))) {
             if moved {
                 freeze::mended(freeze::Why::Moved, self.freeze_sample(window, now));
