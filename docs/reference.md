@@ -1823,7 +1823,7 @@ the run since it started and nobody edited it (skills, images, its words). ottob
 verdict and report files are, below). The row says `running` or `needs you` while its latest run does. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
-shows its latest run while it is not done; a done one is in Tasks' Done list. A run can be gone on
+folds its last runs under it (Runs and file, above). A run can be gone on
 with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
 client's click, ↵ or label runs nothing.
 

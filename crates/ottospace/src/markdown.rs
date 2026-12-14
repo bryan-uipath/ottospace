@@ -249,6 +249,19 @@ pub fn parse(text: &str, repo: Option<&str>) -> Vec<Block> {
     parse_with(text, repo, CHAT)
 }
 
+/// The frontmatter between a first line `---` and the next line `---` (the routine reader's rule),
+/// its newline kept, and what follows it; else none and all of `text`.
+fn frontmatter(text: &str) -> (Option<&str>, &str) {
+    let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else { return (None, text) };
+    let Some(end) = rest.find("\n---") else { return (None, text) };
+    let after = &rest[end + 4..];
+    match after.split_once('\n') {
+        Some((line, body)) if line.trim().is_empty() => (Some(&rest[..end + 1]), body),
+        None if after.trim().is_empty() => (Some(&rest[..end + 1]), ""),
+        _ => (None, text),
+    }
+}
+
 /// `parse`, and a picture by its absolute path in `shared` (ottospace's shared folder) drawn too.
 pub fn parse_reply(text: &str, repo: Option<&str>, shared: Option<&str>) -> Vec<Block> {
     build(text, repo, shared, CHAT)
@@ -265,8 +278,6 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_GFM;
-    // A file's YAML frontmatter (a skill's, a routine's): a code block, not a heading.
-    let options = if caps == FILE { options | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS } else { options };
     let mut b = Builder {
         repo,
         shared,
@@ -285,6 +296,13 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
         notes: Vec::new(),
         colour_until: crate::syntax::Until::new(caps.colour),
     };
+    // A file's leading YAML frontmatter (a skill's, a routine's): a `yaml` code block, not a heading.
+    let (front, text) = if caps == FILE { frontmatter(text) } else { (None, text) };
+    if let Some(front) = front {
+        b.event(Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced("yaml".into()))));
+        b.event(Event::Text(front.into()));
+        b.event(Event::End(TagEnd::CodeBlock));
+    }
     // Merged: a bare address or a mention is found whole.
     for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         b.event(event);
@@ -399,7 +417,6 @@ impl Builder<'_> {
                 };
                 self.frames.push(Frame::Code { label: label.filter(|label| !label.is_empty()), text: String::new() });
             }
-            Tag::MetadataBlock(_) => self.frames.push(Frame::Code { label: Some("yaml".into()), text: String::new() }),
             Tag::List(start) => self.open(Frame::List { start, items: Vec::new() }),
             Tag::Item => self.open(Frame::Item(None, Vec::new(), Vec::new())),
             Tag::Table(align) => {
@@ -434,7 +451,6 @@ impl Builder<'_> {
             | TagEnd::Heading(_)
             | TagEnd::BlockQuote(_)
             | TagEnd::CodeBlock
-            | TagEnd::MetadataBlock(_)
             | TagEnd::List(_)
             | TagEnd::Item
             | TagEnd::FootnoteDefinition
@@ -1069,6 +1085,12 @@ mod tests {
         assert_eq!((label.as_deref(), copy.as_str()), (Some("yaml"), "name: made-up\ntrigger:\n  cron: \"0 7 * * *\""));
         assert_eq!(kind(&blocks[1]), "para");
         assert_ne!(kind(&parse(text, REPO)[0]), "code");
+        // Only at its top: rules further down stay rules, their Markdown read.
+        let body = parse_with("# Guide\n\n---\n**Bold** [a](https://example.com)\n\n---\n", REPO, FILE);
+        assert!(body.iter().all(|b| kind(b) != "code"), "{body:?}");
+        // A blank line after its opening `---`, as the routine reader takes it: still one.
+        let blank = parse_with("---\n\nname: x\n---\nBody\n", REPO, FILE);
+        assert_eq!(kind(&blank[0]), "code", "{blank:?}");
     }
 
     #[test]

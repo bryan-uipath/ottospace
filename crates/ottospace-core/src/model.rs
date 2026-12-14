@@ -8501,7 +8501,6 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
-            // List mode's selection stays on its row, or goes to the heading that folded it away.
             // List mode's selection stays on its row, or goes to the routine whose runs folded away.
             Action::RoutineRuns { name } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
@@ -8513,6 +8512,7 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(head));
                 }
             }
+            // List mode's selection stays on its row, or goes to the heading that folded it away.
             Action::RoutineGroupFold { repo } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.routines.fold(repo.clone());
@@ -8618,7 +8618,6 @@ impl Model {
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
-                // ↵ on a routine shows its latest run, as a click does.
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -9781,8 +9780,7 @@ impl Model {
             Action::RoutineVerdict { task, text, report } => {
                 self.routine_verdict(task, text.as_deref(), report, effects)
             }
-            // Shows a run not done: opening a done one would take it up again (`revive`), which
-            // Tasks' Done list is for.
+            // A done run is never opened here: that would take it up again (`revive`).
             Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
@@ -11642,20 +11640,21 @@ impl Model {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
     }
 
-    /// The routine `name`'s last runs, newest first: at most `routines::RUNS_SHOWN`.
+    /// The routine `name`'s last runs, newest first: at most `routines::RUNS_SHOWN`. Only runs a click
+    /// opens something of (`routine_run_open`): one dismissed or cleaned with no report is none.
     pub fn routine_runs(&self, name: &str) -> Vec<&Task> {
-        let mut runs: Vec<&Task> = self.tasks.list.iter().filter(|task| routine_of(task, name)).collect();
+        let opens = |t: &&Task| t.undone() || t.report.is_some() || t.group().is_some();
+        let mut runs: Vec<&Task> = self.tasks.list.iter().filter(|task| routine_of(task, name)).filter(opens).collect();
         runs.sort_by_key(|task| std::cmp::Reverse(task.id));
         runs.truncate(crate::routines::RUNS_SHOWN);
         runs
     }
 
-    /// Run `task` opened from its row: not done, its conversation; done, its report if it wrote
-    /// one, else its row in Tasks' Done, selected (nothing resumes it). No routine's run: nothing.
+    /// Run `task` opened from its row: not done, its conversation; done (or dismissed), its report if it
+    /// wrote one, else its row in Tasks' Done, selected (nothing resumes it). No routine's run: nothing.
     fn routine_run_open(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
         let Some(run) = self.tasks.get(task).filter(|t| t.routine.is_some()) else { return };
-        let (undone, report) = (run.undone(), run.report);
-        match (undone, report) {
+        match (run.undone(), run.report) {
             (true, _) => self.talk_to(Subject::Task(task), false, effects),
             (false, Some(report)) => self.report_open(task, report, effects),
             (false, None) => self.reveal_done(task, effects),
@@ -11674,13 +11673,18 @@ impl Model {
 
     /// Done task `id` shown where it is listed: the Tasks section open, its Done heading (or its
     /// project's Done line) unfolded, its row selected.
+    /// None listed (dismissed, cleaned): nothing.
     fn reveal_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
-        let project = self.tasks.get(id).map(|t| t.project.clone());
+        // Its group as the Project view files it: its repository's with no `#project`.
+        let Some(project) = self.tasks.get(id).filter(|t| t.group().is_some()).map(|t| self.task_project(t)) else {
+            return;
+        };
         if self.sidebar != Some(Section::Tasks) {
             self.act(Action::ToggleSection { section: Section::Tasks }, effects);
         }
         self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday));
-        if let Some(project) = project.filter(|p| !self.open_done.contains(p)) {
+        self.folded_projects.retain(|p| *p != project);
+        if !self.open_done.contains(&project) {
             self.open_done.push(project);
         }
         if let Some(at) = self.list_rows().iter().position(|row| *row == ListRow::Task(id)) {

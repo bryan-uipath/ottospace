@@ -1327,6 +1327,12 @@ mod tests {
         assert_eq!(m.tasks.get(runs[2]).map(|t| t.state), Some(State::Done), "nothing resumes it");
         // A client opens none.
         assert_eq!(m.refusal(&Action::RoutineRunOpen { task: runs[2] }, Origin::Socket), Some(USERS_ALONE));
+        // Dismissed with no report: nothing to open, so not listed.
+        m.tasks.dismiss(runs[3]);
+        assert!(!m.routine_runs("ci").iter().any(|t| t.id == runs[3]));
+        // Cleaned with no report: nothing to open, so not listed.
+        m.tasks.set_state(runs[2], State::Cleaned);
+        assert!(!m.routine_runs("ci").iter().any(|t| t.id == runs[2]));
     }
 
     #[test]

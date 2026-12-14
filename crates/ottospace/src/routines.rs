@@ -343,6 +343,12 @@ impl Workspace {
                     .child(self.controls.mark(control))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
+                        // Its row in Done, revealed: scrolled into view, as ↵ would.
+                        if let Some(child) =
+                            this.selected_child().filter(|_| this.model.sidebar == Some(Section::Tasks))
+                        {
+                            this.list_scroll.scroll_to_item(child);
+                        }
                     }))
                     .into_any_element()
             })
