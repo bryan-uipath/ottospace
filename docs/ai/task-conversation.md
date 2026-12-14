@@ -34,7 +34,7 @@ Starting is its own act, the user's only (`TalkStart`):
 
 | The task | A click shows | Then |
 |---|---|---|
-| Never started | the conversation, Not running | Start agent: its task is sent once |
+| Never started | the conversation: its task as your message, a `paused` line (`Transcript::preview`, nothing sent) | Start agent: its task is sent once, then what the composer holds (↵ does the same) |
 | Has a session, no live terminal | the conversation, ended | Resume session: gone on with, nothing sent again. A session never written (`SessionMissing`) starts afresh with its prompt once |
 | Its agent runs | the conversation, with the keyboard | |
 | `@agent` is a saved agent | the conversation; it says a saved agent cannot be started yet | |

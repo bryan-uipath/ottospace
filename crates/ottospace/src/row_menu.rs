@@ -147,7 +147,17 @@ impl Workspace {
                 if matches!(stood, Some(Action::ListenPause { .. })) && self.input == Origin::User {
                     self.listen_flush(window, cx);
                 }
+                // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
+                let routine_file = self.model.row_menu().and_then(|(menu, items)| {
+                    match (&menu.row, items.get(index.or(menu.selected)?)) {
+                        (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => Some(name.clone()),
+                        _ => None,
+                    }
+                });
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
+                if let Some(view) = routine_file.and_then(|name| crate::routines::view(&name, false)) {
+                    self.dispatch(view, self.input, window, cx);
+                }
                 // A pane's Create or Edit: the dialog, with a look at the app's windows now (the user's alone).
                 match stood.filter(|_| self.input == Origin::User) {
                     Some(Action::SlotDialogOpen { pane, .. }) => self.slot_dialog_open(pane, window, cx),

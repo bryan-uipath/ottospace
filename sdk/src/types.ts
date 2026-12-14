@@ -373,6 +373,8 @@ export interface Viewer {
   diff: boolean;
   /** Rows picked to comment on (`V`, `diff_comments`): where it started and where its cursor is, from 0. */
   select?: [number, number];
+  /** A routine's viewer (`routines`): its file and its notes, a tab each; `memory`, the notes' on show. */
+  routine?: { name: string; file: string; notes: string; memory: boolean };
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
@@ -1279,13 +1281,13 @@ export interface SkillRow {
 export interface AgentsBar {
   /** The `agents` flag is on. */
   on: boolean;
-  /** The worker, the secretary, then each saved agent. */
+  /** The worker, the briefer, then each saved agent. */
   rows: AgentRow[];
 }
 
 export interface AgentRow {
   name: string;
-  kind: "worker" | "assistant" | "secretary" | "saved";
+  kind: "worker" | "dispatcher" | "briefer" | "saved";
   /** What it runs (`claude haiku`), or why it runs nothing. */
   detail: string;
   /** It runs nothing: `detail` says why. */
@@ -2866,7 +2868,7 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean } | null;
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words (`later`): `now`, `at 22:00`. Null: the flag is off. */ when: string | null } | null;
   /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */

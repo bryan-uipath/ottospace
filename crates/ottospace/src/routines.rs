@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListRow;
-use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routine, Trigger, Verdict};
+use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
@@ -23,8 +23,8 @@ pub struct Read {
     repos: Vec<String>,
     listed: Vec<Routine>,
     broken: Vec<Broken>,
-    /// The memory folders holding notes (`noted_folders`).
-    memories: Vec<String>,
+    /// The listed routines' notes (`notes_of`).
+    notes: Vec<Notes>,
     /// `Reader::epoch` when asked.
     epoch: u64,
 }
@@ -48,8 +48,6 @@ pub struct Reader {
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
-    /// The memory folders the last read found notes in (`routines::memory_folder`): their rows offer them.
-    memories: Vec<String>,
     /// Counts files trashed: a read asked before one is dropped, or the routine would be listed again.
     epoch: u64,
 }
@@ -66,8 +64,8 @@ impl Reader {
                 }
                 let (dir, repos, epoch) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
-                let memories = noted_folders();
-                if done.send(Read { dir, repos, listed, broken, memories, epoch }).is_err() {
+                let notes = notes_of(&listed);
+                if done.send(Read { dir, repos, listed, broken, notes, epoch }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -84,7 +82,6 @@ impl Reader {
             written,
             changed,
             drawn: Default::default(),
-            memories: Vec::new(),
             epoch: 0,
         }
     }
@@ -130,9 +127,11 @@ impl Workspace {
         let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos && read.epoch == epoch;
         let reads: Vec<Read> = reads.into_iter().filter(fresh).collect();
         for read in reads {
-            self.routines.memories = read.memories;
             let set = Action::SetRoutines { dir: Some(named(&read.dir)), listed: read.listed, broken: read.broken };
             self.dispatch(set, Origin::System, window, cx);
+            if read.notes != self.model.routines.notes {
+                self.dispatch(Action::SetRoutineNotes { notes: read.notes }, Origin::System, window, cx);
+            }
             cx.notify();
         }
     }
@@ -315,37 +314,29 @@ impl Workspace {
                             }))
                     });
                     // `notes` on hover, once a run kept some: its memory in the viewer.
-                    let notes = self
-                        .routines
-                        .memories
-                        .contains(&routines::memory_folder(&routine.name))
-                        .then(|| config::memory_file(&routine.name))
-                        .flatten()
-                        .map(|path| {
-                            div()
-                                .id(("routine-notes", at))
-                                .relative()
-                                .flex_none()
-                                .px_1()
-                                .rounded_sm()
-                                .text_xs()
-                                .text_color(rgb(theme::MUTED))
-                                .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                                .when(self.model.sneak.is_none(), |b| {
-                                    b.invisible().group_hover("routine-row", |s| s.visible())
-                                })
-                                .child("notes")
-                                .child(self.controls.mark(format!("routine-notes:{at}")))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.dispatch(
-                                        open_file(path.to_string_lossy().into_owned()),
-                                        this.input,
-                                        window,
-                                        cx,
-                                    );
-                                }))
-                        });
+                    let notes = self.model.routine_notes(&routine.name).map(|_| {
+                        let name = routine.name.clone();
+                        div()
+                            .id(("routine-notes", at))
+                            .relative()
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
+                            .when(self.model.sneak.is_none(), |b| {
+                                b.invisible().group_hover("routine-row", |s| s.visible())
+                            })
+                            .child("notes")
+                            .child(self.controls.mark(format!("routine-notes:{at}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if let Some(view) = view(&name, true) {
+                                    this.dispatch(view, this.input, window, cx);
+                                }
+                            }))
+                    });
                     let row = row.child(meta).children(notes).child(dots).children(report).child(play).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
@@ -546,16 +537,18 @@ impl Reader {
     }
 }
 
-/// The memory folders under `config::memory_dir` holding notes: each a folder itself and its
-/// `notes.md` a plain file, neither a link. One read of the folder, not one per routine.
-fn noted_folders() -> Vec<String> {
-    let Some(root) = config::memory_dir() else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
-    let plain = |path: &std::path::Path, dir: bool| {
-        std::fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() })
+/// Each listed routine's notes (`config::memory_file`): its folder itself and its `notes.md` a
+/// plain file, neither a link; when it changed and its size.
+fn notes_of(listed: &[Routine]) -> Vec<Notes> {
+    let plain = |path: &std::path::Path| std::fs::symlink_metadata(path).ok().filter(|meta| !meta.is_symlink());
+    let read = |routine: &Routine| {
+        let file = config::memory_file(&routine.name)?;
+        plain(file.parent()?).filter(std::fs::Metadata::is_dir)?;
+        let meta = plain(&file).filter(std::fs::Metadata::is_file)?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        Some(Notes { name: routine.name.clone(), modified, bytes: meta.len() })
     };
-    let noted = |path: &std::path::Path| plain(path, true) && plain(&path.join("notes.md"), false);
-    entries.flatten().filter(|e| noted(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+    listed.iter().filter_map(read).collect()
 }
 
 /// What a routine run writes, in its folder (`config::run_dir`): its verdict, and its report as HTML
@@ -698,7 +691,132 @@ fn said(v: &Verdict) -> String {
     }
 }
 
-/// A routine's file opened in the viewer beside, as a skill's.
-pub(crate) fn open_file(path: String) -> Action {
-    Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+impl Workspace {
+    /// A routine's viewer: its File and Memory tabs over the tab on show, the notes' when they
+    /// changed and which run wrote them, or why there are none yet.
+    pub(crate) fn routine_viewer(
+        &self,
+        id: ottospace_core::PaneId,
+        tabs: &ottospace_core::viewer::RoutineTabs,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let unseen = !tabs.memory && self.model.routine_notes_unseen(&tabs.name);
+        let tab = |memory: bool, word: &'static str| {
+            let on = tabs.memory == memory;
+            let dot = (memory && unseen).then(|| div().size(px(5.)).rounded_full().bg(rgb(theme::PRIMARY)));
+            div()
+                .id((if memory { "viewer-tab-memory" } else { "viewer-tab-file" }, id))
+                .relative()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_3()
+                .pb(px(5.))
+                .pt(px(4.))
+                .border_b_2()
+                .border_color(rgb(if on { theme::PRIMARY } else { theme::RAISED }))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                .when(!on, |t| t.cursor_pointer().hover(|s| s.text_color(rgb(theme::TEXT))))
+                .child(word)
+                .children(dot)
+                .child(self.controls.mark(format!("viewer-tab:{id}:{}", if memory { "memory" } else { "file" })))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let tab = Action::ViewerTab { pane: Some(id), memory: Some(memory) };
+                    this.dispatch(tab, this.input, window, cx);
+                }))
+        };
+        let strip = div()
+            .flex_none()
+            .flex()
+            .items_end()
+            .px_2()
+            .bg(rgb(theme::RAISED))
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .child(tab(false, "File"))
+            .child(tab(true, "Memory"))
+            .child(div().flex_1())
+            .child(div().pb(px(6.)).px_2().text_color(rgb(theme::MUTED)).child("⇥ switches"));
+        let notes = self.model.routine_notes(&tabs.name);
+        let missing = self.model.viewer(id).is_some_and(|view| view.read == ottospace_core::viewer::Read::Missing);
+        let body = match (tabs.memory, notes) {
+            (true, None) => self.notes_none(tabs),
+            (true, Some(_)) if missing => self.notes_none(tabs),
+            (true, Some(notes)) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.notes_head(&tabs.name, notes, cx))
+                .child(div().flex_1().min_h_0().child(self.viewer_body(id, tabs.path(), cx)))
+                .into_any_element(),
+            (false, _) => self.viewer_body(id, tabs.path(), cx),
+        };
+        div().size_full().flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element()
+    }
+
+    /// Over a routine's notes: when they changed, by which run (a click opens it), their size.
+    fn notes_head(&self, name: &str, notes: &Notes, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let age = ottospace_core::tasks::age(notes.modified, now_ms());
+        let writer = self.model.routine_notes_writer(name).map(|task| {
+            div()
+                .id(("notes-writer", task))
+                .relative()
+                .cursor_pointer()
+                .text_color(rgb(theme::PRIMARY))
+                .hover(|s| s.underline())
+                .child(format!("run #{task}"))
+                .child(self.controls.mark(format!("notes-writer:{task}")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
+                }))
+        });
+        let by = writer.is_some().then_some("by");
+        let size = format!("{:.1} KB of {} KB", notes.bytes as f64 / 1024., routines::NOTES_MOST >> 10);
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .mx_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(format!("Updated {age}"))
+            .children(by)
+            .children(writer)
+            .child(div().ml_2().px_1().rounded_md().border_1().border_color(rgb(theme::BORDER)).child(size))
+            .child(div().flex_1())
+            .child("read-only · written by its runs")
+            .into_any_element()
+    }
+
+    /// A routine's Memory tab before any run wrote notes: what they are, and where they will be.
+    fn notes_none(&self, tabs: &ottospace_core::viewer::RoutineTabs) -> gpui::AnyElement {
+        let said = format!(
+            "Each run reads $OTTO_MEMORY first and rewrites it at the end. The first run of {} writes them.",
+            tabs.name
+        );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_6()
+            .text_color(rgb(theme::MUTED))
+            .child(div().text_base().text_color(rgb(theme::TEXT)).child("No notes yet"))
+            .child(div().text_sm().max_w(px(380.)).text_center().child(said))
+            .child(div().text_xs().child(tabs.notes.clone()))
+            .into_any_element()
+    }
+}
+
+/// The routine `name` in its viewer beside, on its notes' tab (`memory`) or its file's.
+pub(crate) fn view(name: &str, memory: bool) -> Option<Action> {
+    let notes = config::memory_file(name)?.to_string_lossy().into_owned();
+    Some(Action::RoutineView { name: name.to_string(), notes, memory })
 }

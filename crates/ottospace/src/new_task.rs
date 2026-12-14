@@ -447,11 +447,12 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        let list = menu.map(|menu| self.picker_list(&menu, mark == '@', cx));
+        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '~'), cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
             '>' => "Repository · type >",
+            '~' => "When it starts",
             _ => "Agent · type @",
         };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
@@ -550,15 +551,19 @@ impl Workspace {
         [self.picker('#', project, cx), self.picker('>', place, cx)].into_iter().chain(worktree).collect()
     }
 
-    /// The agent's picker, at the edge's right: the default shows from the start.
+    /// The agent's picker, at the edge's right: the default shows from the start; then the clock's
+    /// (`later`).
     fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let choices = self.model.compose_choices()?;
-        Some(self.picker('@', choices.agent.to_string(), cx))
+        let agent = self.picker('@', choices.agent.to_string(), cx);
+        let when = choices.when.map(|when| self.picker('~', when, cx));
+        Some(div().flex().items_center().gap_1().child(agent).children(when).into_any_element())
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
     fn compose_button(&self, quick: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let label = if quick { "File ↵" } else { "Start ↵" };
+        let when = self.model.compose_choices().and_then(|c| c.when);
+        let label = if quick { "File ↵" } else { start_label(when.as_deref()) };
         ui::button("compose-start", ui::Button::Primary(label.into()), ui::State::Rest)
             .flex_none()
             .whitespace_nowrap()
@@ -911,4 +916,9 @@ impl Workspace {
             .children(open.then(|| self.new_task_content(cx)))
             .children(idle)
     }
+}
+
+/// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
+pub(crate) fn start_label(when: Option<&str>) -> &'static str {
+    if when.is_some_and(|when| when != "now") { "Later ↵" } else { "Start ↵" }
 }

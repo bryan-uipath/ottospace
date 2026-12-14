@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, trees};
+use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, short_path, trees};
 use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
@@ -153,7 +153,7 @@ impl Workspace {
                 let from = (*status == Status::Renamed)
                     .then(|| self.model.changes_from(&files[at].0))
                     .flatten()
-                    .map(|from| format!("Renamed from {from}"));
+                    .map(str::to_string);
                 let row = sidebar_row(("change", at), self.model.list == Some(at))
                     .gap_1()
                     .pl(px(indent(depth)))
@@ -168,8 +168,11 @@ impl Workspace {
                     .children(lines)
                     .children(tick)
                     .child(mark(&self.marks, Mark::Change(at)))
-                    .when_some(from, |row, tip| {
-                        row.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
+                    .when_some(from, |row, from| {
+                        row.tooltip(move |window, cx| {
+                            let tip = format!("Renamed from {}", fit_path(&from, window));
+                            gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                        })
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
@@ -391,6 +394,32 @@ fn heading(label: &str, count: usize) -> gpui::Div {
         .pt_1()
         .child(div().text_xs().text_color(rgb(theme::TEXT)).child(label.to_string()))
         .child(muted(format!("· {count}")))
+}
+
+/// `path` cut (`short_path`) to the most letters whose tooltip, measured as drawn, fits the window.
+fn fit_path(path: &str, window: &mut gpui::Window) -> String {
+    // The window, less a margin each side and the tooltip's padding and border.
+    let room = window.viewport_size().width - px(2. * theme::SPACE_4 + 2. * theme::SPACE_2 + 2.);
+    let font = window.text_style().font();
+    let mut fits = |text: String| {
+        let tip = format!("Renamed from {text}");
+        let run = gpui::TextRun {
+            len: tip.len(),
+            font: font.clone(),
+            color: rgb(theme::TEXT).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window.text_system().shape_line(tip.into(), px(theme::TEXT_XS), &[run], None).width <= room
+    };
+    // The most letters that fit: a binary search, a shorter cut never wider. Chars bound the letters.
+    let (mut lo, mut hi): (usize, usize) = (0, path.chars().count());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(short_path(path, mid)) { lo = mid } else { hi = mid - 1 }
+    }
+    short_path(path, lo)
 }
 
 /// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.

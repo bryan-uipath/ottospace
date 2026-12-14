@@ -502,13 +502,11 @@ impl Model {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
-            (MenuOf::Row(ListRow::Routine(name)), Item::RoutineFile) => {
-                let path = self.routines.listed.iter().find(|r| r.name == *name)?.file.clone();
-                let axis = crate::layout::Axis::Right;
-                return Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None });
+            // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
+            // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
+            (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
+                return Some(Action::RowMenuClose);
             }
-            // The question is asked as the menu closes (`routine_delete_ask`), none to wait for.
-            (MenuOf::Row(ListRow::Routine(_)), Item::DeleteRoutine) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -547,7 +545,6 @@ impl Model {
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
-            action @ Action::OpenFile { .. } => self.act(action, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),

@@ -3321,6 +3321,34 @@ fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
+    let home = support::temp(&format!("ottospace-e2e-later-clock-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let otto = Otto::launch_with("later-clock", &[LATER, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    assert_eq!(otto.user_key("cmd-n")["compose_choices"]["when"], "now");
+    otto.user_key("t i d y");
+    // Keys only: Tab to the clock (#, >, @, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
+    for mark in ["#", ">", "@", "~"] {
+        assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
+    }
+    otto.wait_for("tomorrow's row", |o| {
+        let list = o.user_key("down");
+        let at = list["compose_picker"]["selected"].as_u64()? as usize;
+        (list["compose_picker"]["rows"][at]["name"] == "tomorrow").then_some(())
+    });
+    let taken = otto.user_key("enter");
+    let when = taken["compose_choices"]["when"].as_str().unwrap_or_default().to_string();
+    assert!(when.starts_with("tomorrow "), "{}", taken["compose_choices"]);
+    let filed = otto.user_key("enter");
+    assert_eq!(filed["notice"], format!("Later · {when}"));
+    let task = &filed["state"]["tasks"]["list"][0];
+    assert!(task["later"]["when"]["at"].as_u64().is_some() && task["session"].is_null(), "{task}");
+    let arms = std::fs::read_to_string(home.join("later.json")).unwrap_or_default();
+    assert!(arms.contains("\"tidy\""), "armed by the user's ↵: {arms}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     let otto = Otto::launch("tasks-bar");
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
@@ -6244,7 +6272,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Agents section lists the worker, the assistant, the secretary and each saved agent, with what each runs
+/// The Agents section lists the worker, the dispatcher, the briefer and each saved agent, with what each runs
 /// and its tasks; the user's click on a task's row opens its conversation. Behind its flag.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -6252,8 +6280,8 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let home = user_folder("agents-section", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
     std::fs::create_dir_all(home.join("agents")).unwrap();
     std::fs::write(home.join("agents/bob.md"), "---\nrunner: codex\nmodel: gpt-6-astra\n---\nMade up.\n").unwrap();
-    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
-    std::fs::write(home.join("agents/assistant.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
+    std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    std::fs::write(home.join("agents/dispatcher.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
     let home_s = home.to_str().unwrap();
     let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "agents")]);
     otto.call(json!({"cmd": "task_new", "line": "made-up review @bob"}));
@@ -6281,8 +6309,8 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
         read,
         [
             ("worker", "worker", "claude", json!([2])),
-            ("assistant", "assistant", "claude opus", json!([])),
-            ("secretary", "secretary", "claude sonnet", json!([])),
+            ("dispatcher", "dispatcher", "claude opus", json!([])),
+            ("briefer", "briefer", "claude sonnet", json!([])),
             ("bob", "saved", "codex gpt-6-astra", json!([1])),
         ]
     );
@@ -19748,7 +19776,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.wait_for("the reply", |o| {
         (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
     });
-    let context = json!({"items": 3, "via": "server", "tools": 11, "briefed": false, "folder": true, "open": false});
+    let context = json!({"items": 3, "via": "server", "tools": 12, "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
     assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.
@@ -27478,6 +27506,27 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
         file.and_then(|path| path.as_str().map(PathBuf::from))
     });
     assert_eq!(viewed.canonicalize().ok(), kept.canonicalize().ok(), "{viewed:?}");
+    // Its viewer has two tabs, on Memory: the run that wrote them over them, a link.
+    let state = otto.call(json!({"cmd": "state"}))["state"].clone();
+    let pane = state["panes"].as_array().and_then(|p| p.iter().find(|p| p["kind"]["type"] == "file").cloned());
+    let pane = pane.and_then(|p| p["id"].as_u64()).unwrap_or_default();
+    let tabs = &state["viewers"][pane.to_string()]["routine"];
+    assert_eq!((tabs["name"].as_str(), tabs["memory"].as_bool()), (Some("made-up-ci"), Some(true)), "{tabs}");
+    otto.wait_for("the run that wrote them", |o| o.control_opt("notes-writer:1"));
+    let shown = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}))["state"].clone();
+        let file = state["panes"].as_array()?.iter().find(|p| p["id"] == pane)?["kind"]["path"].as_str()?.to_string();
+        Some((file, state["viewers"][pane.to_string()]["routine"]["memory"].as_bool()?))
+    };
+    // File: its routine's file, in the same pane.
+    otto.user_click(at(otto.wait_for("its File tab", |o| o.control_opt(&format!("viewer-tab:{pane}:file"))), 0.5, 0.5));
+    let file = otto.wait_for("its file shown", |o| shown(o).filter(|(_, memory)| !memory));
+    assert!(file.0.ends_with("made-up-ci.md"), "{file:?}");
+    // Tab in it: Memory again.
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    otto.call(json!({"cmd": "key", "key": "tab"}));
+    let notes = otto.wait_for("its notes shown again", |o| shown(o).filter(|(_, memory)| *memory));
+    assert_eq!(PathBuf::from(notes.0).canonicalize().ok(), kept.canonicalize().ok());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
@@ -27926,16 +27975,16 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     let (given, model) = (dir.join("given"), dir.join("model"));
     let summarize = dir.join("summarize");
     let body = format!(
-        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_SECRETARY_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
+        "#!/bin/sh\ncat >> '{}'\nprintf '%s' \"$OTTOSPACE_BRIEFER_MODEL\" > '{}'\necho '\"Snooze loses focus.\"'\n",
         given.display(),
         model.display()
     );
     std::fs::write(&summarize, body).unwrap();
     std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // The secretary's file picks its model over `summarize.model`.
+    // The briefer's file picks its model over `summarize.model`.
     let home = user_folder("task-names", r#"{"summarize": {"model": "haiku"}}"#);
     std::fs::create_dir_all(home.join("agents")).unwrap();
-    std::fs::write(home.join("agents/secretary.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
+    std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
     let env = [
         ("OTTOSPACE_FEATURES", "task_names"),
         ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()),

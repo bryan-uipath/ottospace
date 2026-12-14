@@ -148,10 +148,10 @@ pub struct Settings {
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
-    /// The assistant (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
-    /// never in `assistant.md`, which an agent may write.
-    #[serde(default)]
-    pub assistant: Option<Assistant>,
+    /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
+    /// never in `dispatcher.md`, which an agent may write.
+    #[serde(default, alias = "assistant")]
+    pub dispatcher: Option<Dispatcher>,
     /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
@@ -771,17 +771,17 @@ pub struct Dictation {
     pub translate_tools: Option<bool>,
 }
 
-/// The assistant's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
+/// The dispatcher's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Assistant {
+pub struct Dispatcher {
     /// Its permission mode: `default` (your allow and deny lists, anything else refused),
     /// `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent). Default: `default`.
     #[serde(default)]
     pub permission_mode: Option<PermissionMode>,
 }
 
-/// `assistant.permission_mode`. No `bypassPermissions` of its own: `inherit` reaches it only where
+/// `dispatcher.permission_mode`. No `bypassPermissions` of its own: `inherit` reaches it only where
 /// your Claude settings already chose it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub enum PermissionMode {
@@ -901,7 +901,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Read each time a task is named.
         summarize: _,
         // Told to the core again on each good read.
-        assistant: _,
+        dispatcher: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
@@ -1609,13 +1609,19 @@ mod tests {
     }
 
     #[test]
-    fn the_assistants_permission_mode_is_default_unless_set_and_never_bypass() {
-        let read = |text: &str| Settings::read(text).0.assistant.and_then(|a| a.permission_mode);
+    fn the_dispatchers_permission_mode_is_default_unless_set_and_never_bypass() {
+        let read = |text: &str| Settings::read(text).0.dispatcher.and_then(|a| a.permission_mode);
         assert_eq!(read("{}"), None);
-        assert_eq!(read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
-        assert_eq!(read(r#"{"assistant": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
+        assert_eq!(read(r#"{"dispatcher": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
+        // Its key before the rename still reads, and keeps the file valid.
+        let (was, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#);
+        assert_eq!(
+            (was.dispatcher.and_then(|a| a.permission_mode), wrong),
+            (Some(PermissionMode::AcceptEdits), vec![])
+        );
+        assert_eq!(read(r#"{"dispatcher": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
         assert_eq!(PermissionMode::default().flag(), Some("default"));
-        let (_, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "bypassPermissions"}}"#);
+        let (_, wrong) = Settings::read(r#"{"dispatcher": {"permission_mode": "bypassPermissions"}}"#);
         assert!(!wrong.is_empty());
     }
 

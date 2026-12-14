@@ -640,6 +640,10 @@ function viewer(value: unknown, at: string): Viewer {
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
   if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
+  if (o.routine !== undefined) {
+    const r = fields(o.routine, `${at}.routine`);
+    view.routine = { name: str(r.name, `${at}.routine.name`), file: str(r.file, `${at}.routine.file`), notes: str(r.notes, `${at}.routine.notes`), memory: bool(r.memory, `${at}.routine.memory`) };
+  }
   return view;
 }
 
@@ -1388,6 +1392,7 @@ function composeChoices(value: unknown, at: string): Snapshot["compose_choices"]
     place: orNull(str)(o.place, `${at}.place`),
     agent: str(o.agent, `${at}.agent`),
     default: bool(o.default, `${at}.default`),
+    when: orNull(str)(o.when, `${at}.when`),
   };
 }
 
@@ -2078,7 +2083,7 @@ function agentRow(value: unknown, at: string): AgentRow {
   const o = fields(value, at);
   return {
     name: str(o.name, `${at}.name`),
-    kind: oneOf(["worker", "assistant", "secretary", "saved"] as const, "an agent's kind")(o.kind, `${at}.kind`),
+    kind: oneOf(["worker", "dispatcher", "briefer", "saved"] as const, "an agent's kind")(o.kind, `${at}.kind`),
     detail: str(o.detail, `${at}.detail`),
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),

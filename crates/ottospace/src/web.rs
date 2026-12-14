@@ -2502,7 +2502,10 @@ mod cef_pages {
             external_begin_frame_enabled: chat.into(),
             ..Default::default()
         };
-        let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+        // Off-screen, an unset colour is a transparent canvas: a page with no background of its own
+        // (a report's `color:#222` alone) drew on the pane's dark. White, as a browser's; the chat's stays clear.
+        let background_color = if chat { 0 } else { 0xFFFF_FFFF };
+        let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),

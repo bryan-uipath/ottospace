@@ -63,6 +63,82 @@ impl Later {
     }
 }
 
+/// The new-task box's clock (`~`): when ↵ starts its task. Its time is the person's local one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clock {
+    #[default]
+    Now,
+    InHour,
+    Tonight,
+    Tomorrow,
+}
+
+/// The clock's choices, in its list's order.
+pub const CLOCKS: [Clock; 4] = [Clock::Now, Clock::InHour, Clock::Tonight, Clock::Tomorrow];
+
+const HOUR: u64 = 3_600_000;
+
+impl Clock {
+    /// Its row's name in the clock's list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Clock::Now => "now",
+            Clock::InHour => "in 1 hour",
+            Clock::Tonight => "tonight",
+            Clock::Tomorrow => "tomorrow",
+        }
+    }
+
+    /// Its time from `now` in `zone`: in an hour, 22:00 today, 09:00 tomorrow, by the wall clock
+    /// (summer time starting tonight keeps 09:00 at 09:00). None: now, tonight once 22:00 is past,
+    /// or a time past the clock's end.
+    pub fn at(self, now: u64, zone: &Zone) -> Option<u64> {
+        let (day, hour) = (24 * HOUR as i128, HOUR as i128);
+        let ms = |offset: i64| i128::from(offset) * 1_000;
+        let local = i128::from(now) + ms(zone.at(now));
+        let date = local - local.rem_euclid(day);
+        // The wall time `hours` after today's midnight, by the offset in force then.
+        let wall = |hours: i128| {
+            let naive = date + hours * hour;
+            let guess = u64::try_from(naive - ms(zone.at(now))).ok()?;
+            u64::try_from(naive - ms(zone.at(guess))).ok()
+        };
+        match self {
+            Clock::Now => None,
+            Clock::InHour => now.checked_add(HOUR),
+            Clock::Tonight => wall(22).filter(|at| *at > now),
+            Clock::Tomorrow => wall(33),
+        }
+    }
+
+    /// What its pick says: `now`, `at 22:00`, `tomorrow 09:00`.
+    pub fn label(self, now: u64, zone: &Zone) -> String {
+        match (self, self.at(now, zone)) {
+            (Clock::Tomorrow, Some(at)) => format!("tomorrow {}", crate::calendar::clock(at, zone.at(at))),
+            (_, Some(at)) => format!("at {}", crate::calendar::clock(at, zone.at(at))),
+            (_, None) => "now".into(),
+        }
+    }
+}
+
+/// The system's time zone, as the shell reads it: its offset now, seconds east of UTC, and its
+/// next change (summer time) within two days: when (ms), and the offset after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zone {
+    pub offset: i64,
+    pub next: Option<(u64, i64)>,
+}
+
+impl Zone {
+    /// The offset in force at `t`.
+    pub fn at(&self, t: u64) -> i64 {
+        match self.next {
+            Some((change, after)) if t >= change => after,
+            _ => self.offset,
+        }
+    }
+}
+
 /// What a task's start would run, as armed: its words, where, who, and when. Every field a start
 /// reads: one changed since moves the start elsewhere or says other words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +216,9 @@ pub const AT_ONCE: usize = 1;
 /// Why a client's request to arm or read the arms is refused.
 pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
 
+/// Why a client's time zone is refused: the clock's times are the system's.
+pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
+
 impl Arms {
     /// `task`'s arm, if it still says what the task does.
     pub fn armed(&self, task: &Task) -> bool {
@@ -187,6 +266,25 @@ mod tests {
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!arms.armed(&tasks.list[0]));
         assert!(arms.disarm(id) && arms.arms.is_empty() && !arms.disarm(id));
+    }
+
+    #[test]
+    fn the_clock_says_its_local_time() {
+        // 14:40 in a zone 8 hours behind UTC (22:40 UTC).
+        let (zone, now) = (Zone { offset: -8 * 3_600, next: None }, 22 * HOUR + 40 * 60_000);
+        let said: Vec<String> = CLOCKS.iter().map(|c| c.label(now, &zone)).collect();
+        assert_eq!(said, ["now", "at 15:40", "at 22:00", "tomorrow 09:00"]);
+        assert_eq!(Clock::Tonight.at(now, &zone), Some(now + 7 * HOUR + 20 * 60_000));
+        // Past 22:00 there: tonight is gone, tomorrow is the next day's 09:00.
+        let late = now + 8 * HOUR;
+        assert_eq!(Clock::Tonight.at(late, &zone), None);
+        assert_eq!(Clock::Tomorrow.label(late, &zone), "tomorrow 09:00");
+        // Summer time starts at 02:00 tonight (10:00 UTC): tomorrow's 09:00 is 16:00 UTC, not 17:00.
+        let spring = Zone { offset: -8 * 3_600, next: Some((34 * HOUR, -7 * 3_600)) };
+        assert_eq!(Clock::Tomorrow.at(now, &spring), Some(40 * HOUR));
+        assert_eq!(Clock::Tomorrow.label(now, &spring), "tomorrow 09:00");
+        // The clock's end: no time, no wrap.
+        assert_eq!(CLOCKS.map(|c| c.at(u64::MAX, &zone)), [None; 4]);
     }
 
     #[test]
