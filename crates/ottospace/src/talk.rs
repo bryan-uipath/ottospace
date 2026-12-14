@@ -252,15 +252,18 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, the routines folder it started in (both resolved).
+    /// run or an agent's draft, the routines or agents folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
-        // A run, or a routine's draft: both work in the routines folder.
+        // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
-        let routine = task.is_some_and(|task| task.routine.is_some() || task.routine_draft);
-        let routines = crate::config::routines_dir().and_then(|routines| std::fs::canonicalize(routines).ok());
-        let real = std::fs::canonicalize(dir).ok();
-        match (routine, routines, real) {
-            (true, Some(routines), Some(real)) if real == routines => Ok(()),
+        let home = match task {
+            Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
+            Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
+            _ => None,
+        };
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok());
+        match (home, std::fs::canonicalize(dir).ok()) {
+            (Some(home), Some(real)) if real == home => Ok(()),
             _ => self.in_checkout(dir),
         }
     }

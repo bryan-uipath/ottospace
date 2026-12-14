@@ -386,6 +386,8 @@ struct KeptDraft {
     picked: Picked,
     /// It was a new routine's line (`compose_routine`).
     routine: bool,
+    /// It was an agent's line (`compose_agent`).
+    agent: Option<String>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -9800,6 +9802,8 @@ impl Model {
             // Written where the routines are read: none known (another ottospace has them), no box.
             // Written where the saved agents are read: none known, no box.
             Action::AgentDraft { .. } if self.agents_dir.is_none() => {}
+            // A file's name goes into its agent's prompt: only one a tag could name.
+            Action::AgentDraft { name: Some(name) } if !agents::is_name(&name) => {}
             Action::AgentDraft { name } => {
                 self.open_box(String::new(), false, effects);
                 self.compose_agent = Some(name.unwrap_or_default());
@@ -10317,6 +10321,11 @@ impl Model {
     }
 
     /// The agent a task with no `@agent` starts: the settings', else the default runner.
+    /// Where the saved agents are read, if known: the Agents section's + writes there.
+    pub fn agents_dir(&self) -> Option<&str> {
+        self.agents_dir.as_deref()
+    }
+
     pub(crate) fn default_agent(&self) -> &str {
         self.default_agent.as_deref().unwrap_or(RunnerId::DEFAULT.name())
     }
@@ -10513,7 +10522,8 @@ impl Model {
         let added = match &start {
             agents::Start::New(launch) if subject.task().is_some() => {
                 let task = subject.task().and_then(|id| self.tasks.get(id));
-                let authoring = task.and_then(|task| self.routine_authoring(task)).is_some();
+                let authoring =
+                    task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
             }
             _ => None,
@@ -10602,8 +10612,8 @@ impl Model {
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
-            let (theirs, routine) = (self.compose_theirs, self.compose_routine);
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine });
+            let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
+            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent });
         }
         self.compose_reset();
     }
@@ -10724,7 +10734,7 @@ impl Model {
         {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
-            (self.compose_picked, self.compose_routine) = (kept.picked, kept.routine);
+            (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -11029,7 +11039,7 @@ impl Model {
             return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
         }
         // An agent's line too: it is written in the agents folder (`agent_draft`).
-        if self.compose_agent.is_some() && path.is_none() {
+        if self.compose_agent.is_some() {
             return Some(Plan { agent, starts, dir: self.agents_dir.clone(), branch: None });
         }
         // None on the line: the folder of the workspace it would join.
@@ -11581,21 +11591,27 @@ impl Model {
     /// A task filed from the box's agent line: its agent writes the agent `name`'s file (`""` a new
     /// one's), working in the agents folder unless the line names a folder.
     fn agent_draft(&mut self, id: TaskId, name: String) {
+        // Written in the agents folder, whatever the line's >repo or folder said.
         self.tasks.set_agent_draft(id, name);
-        if self.tasks.get(id).is_some_and(|task| task.dir().is_none()) {
-            self.tasks.set_folder(id, self.agents_dir.clone());
-        }
+        self.tasks.set_folder(id, self.agents_dir.clone());
     }
 
     /// What an agent's draft's agent is told of writing one (`agents::authoring`): `None` for
     /// another task, or with no agents folder known.
     fn agent_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.agents_dir.as_deref()?;
-        let name = task.agent_draft.as_deref()?;
+        let name = task.agent_draft.as_deref().filter(|name| name.is_empty() || agents::is_name(name))?;
+        // The worker's row stands for the default: a saved default's file, else the setting.
+        let default = self.default_agent();
+        let name = match name {
+            crate::model::personas::WORKER if self.is_saved(default) => default,
+            _ => name,
+        };
         // Names as tags read them: a file's name is the only text of it put in the prompt.
         let names = self.saved_agents.iter().map(|saved| saved.name.as_str());
         let taken: Vec<&str> = names.filter(|name| agents::is_name(name)).collect();
         let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        let saved = saved.filter(|_| name != crate::model::personas::WORKER);
         let now = match name {
             "" => None,
             _ if saved.is_some() => None,

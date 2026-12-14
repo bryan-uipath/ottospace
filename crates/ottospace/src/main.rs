@@ -7599,7 +7599,7 @@ impl Workspace {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
-            Section::Agents => Some(("New agent", "bar:add")),
+            Section::Agents => self.model.agents_dir().is_some().then_some(("New agent", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)

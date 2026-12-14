@@ -71,17 +71,21 @@ impl Workspace {
             .child(cut_text(persona.name.clone()).flex_none())
             .child(detail.flex_1())
             .children(count)
-            .child(edit)
+            // A name no tag could name gets no ✎: the core refuses its draft.
+            .children(ottospace_core::agents::is_name(&persona.name).then_some(edit))
             .child(mark(&self.marks, Mark::AgentRow(at)))
     }
 
     /// The section's + (`name` none) or a row's ✎: the box, its line what the user wants of that
     /// agent. The agents folder is made first, so its agent can start in it.
     pub(crate) fn agent_draft(&mut self, name: Option<String>, window: &Window, cx: &mut Context<Self>) {
-        if let Some(dir) = crate::tags::agents_dir() {
+        self.dispatch(Action::AgentDraft { name }, self.input, window, cx);
+        // Made once the core opened the box: a refused click writes nothing.
+        if self.model.compose_agent.is_some()
+            && let Some(dir) = crate::tags::agents_dir()
+        {
             let _ = std::fs::create_dir_all(dir);
         }
-        self.dispatch(Action::AgentDraft { name }, self.input, window, cx);
     }
 
     /// The section as the state gives it: each persona's name, kind, what it runs, whether it

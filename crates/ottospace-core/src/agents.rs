@@ -295,7 +295,8 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
             format!(
                 "Your task is to write a new ottospace saved agent from the user's request: a Markdown file \
                  {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
-                 {taken}, nor claude, codex, worker or secretary. Check that no file has that path first: never \
+                 {taken}, nor claude, codex, worker or secretary, nor starting claude- or codex- (a tag reads those as a \
+                 model). Check that no file has that path first: never \
                  overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
             )
         }
@@ -306,9 +307,9 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
         (_, None) if name.eq_ignore_ascii_case("worker") => format!(
             "Your task is to change the ottospace agent worker as the user asks. It runs as {}. The worker is \
              whoever starts a task with no @agent: the `default_agent` setting names it (a runner, a runner \
-             and a model, or a saved agent's name). To change its runner or model, propose `default_agent` with \
-             the settings_propose tool (the user approves it); to give it instructions, write a saved agent \
-             {dir}/<name>.md as for a new one and propose `default_agent` as its name. {format}",
+             and a model, or a saved agent's name), and it is the user's alone. Write a saved agent \
+             {dir}/<name>.md as for a new one, with what the user asks, then tell the user to make it the \
+             default: ⌥↵ on it in the new-task box's @ picker. {format}",
             now.unwrap_or("the default")
         ),
         (_, None) => format!(
