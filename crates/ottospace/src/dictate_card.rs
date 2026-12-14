@@ -76,7 +76,7 @@ fn translate(words: &str, folder: &str, shell: &str, by: Result<OneShot, String>
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
-    let argv = ottospace_agents::translate::claude(&by.model).ok_or("the secretary's model is no model")?;
+    let argv = ottospace_agents::translate::claude(&by.model).ok_or("the assistant's model is no model")?;
     // The pane's folder goes as a fact in the input.
     no_tools_answer(argv, &input, "ottospace-translate")
 }

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ottospace_core::agents::{SECRETARY, Saved};
+use ottospace_core::agents::{BUILTIN, Saved};
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -32,11 +32,12 @@ pub fn read(dir: &Path) -> Vec<Saved> {
         })
         .collect();
     files.sort();
-    // Past the cap, the secretary still reads: without it its jobs would run on another model.
-    if let Some(at) =
-        files.iter().position(|(name, _)| name.eq_ignore_ascii_case(SECRETARY)).filter(|at| *at >= MAX_AGENTS)
-    {
-        files.swap(at, MAX_AGENTS - 1);
+    // Past the cap, the built-ins still read: without them their jobs would run on another model.
+    for (slot, builtin) in BUILTIN.iter().enumerate() {
+        let past = files.iter().position(|(name, _)| name.eq_ignore_ascii_case(builtin)).filter(|at| *at >= MAX_AGENTS);
+        if let Some(at) = past {
+            files.swap(at, MAX_AGENTS - 1 - slot);
+        }
     }
     files.truncate(MAX_AGENTS);
     files.sort();
@@ -63,9 +64,15 @@ mod tests {
             std::fs::write(dir.join(format!("a{at:03}.md")), "---\nrunner: claude\n---\n").unwrap();
         }
         std::fs::write(dir.join("secretary.md"), "---\nrunner: codex\n---\n").unwrap();
+        std::fs::write(dir.join("assistant.md"), "---\nrunner: codex\n---\n").unwrap();
         let read = read(dir);
         assert_eq!(read.len(), MAX_AGENTS);
-        assert!(read.iter().any(|agent| agent.name == SECRETARY && agent.runner == Some(RunnerId::Codex)));
+        for builtin in BUILTIN {
+            assert!(
+                read.iter().any(|agent| agent.name == builtin && agent.runner == Some(RunnerId::Codex)),
+                "{builtin}"
+            );
+        }
     }
 
     #[test]

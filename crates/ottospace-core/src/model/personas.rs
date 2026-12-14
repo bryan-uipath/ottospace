@@ -64,10 +64,16 @@ impl Model {
             };
             Persona { name: name.into(), kind, detail, broken, tasks: Vec::new() }
         };
-        let assistant = one_shot(ASSISTANT, Kind::Assistant, self.assistant(false));
+        let mut assistant = one_shot(ASSISTANT, Kind::Assistant, self.assistant(false));
+        // Dictation's model, where its own setting makes it another: `claude sonnet · dictation haiku`.
+        if let (Ok(say), Ok(dictation)) = (self.assistant(false), self.assistant(true))
+            && say.model != dictation.model
+        {
+            assistant.detail = format!("{} · dictation {}", assistant.detail, dictation.model);
+        }
         let secretary = one_shot(SECRETARY, Kind::Secretary, self.secretary());
         // `assistant.md` and `secretary.md` are theirs; a `worker.md` is a saved agent of its own.
-        let builtin = |name: &str| [ASSISTANT, SECRETARY].iter().any(|b| name.eq_ignore_ascii_case(b));
+        let builtin = |name: &str| agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
         let saved = self.saved_agents.iter().filter(|saved| !builtin(&saved.name)).map(|saved| {
             // As it starts: no model of its own takes the default's, if the default's runner is its.
             let start = agents::launch(
@@ -174,6 +180,18 @@ mod tests {
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// The assistant runs two jobs: its row says dictation's model where its setting makes it another.
+    #[test]
+    fn the_assistants_row_says_dictations_model_when_it_differs() {
+        let mut m = Model::default();
+        m.legacy_models = ("sonnet".into(), "haiku".into());
+        let detail = |m: &Model| m.personas().into_iter().find(|p| p.kind == Kind::Assistant).map(|p| p.detail);
+        assert_eq!(detail(&m).as_deref(), Some("claude sonnet · dictation haiku"));
+        let file = vec![Saved::new("assistant".into(), Some("claude"), Some("opus"), "")];
+        m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
+        assert_eq!(detail(&m).as_deref(), Some("claude opus"));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its

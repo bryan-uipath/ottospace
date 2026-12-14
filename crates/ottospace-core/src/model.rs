@@ -11604,6 +11604,7 @@ impl Model {
     /// What an agent's draft's agent is told of writing one (`agents::authoring`): `None` for
     /// another task, or with no agents folder known.
     fn agent_authoring(&self, task: &Task) -> Option<String> {
+        let one_shot = |one: &agents::OneShot| format!("runner {}, model {}", one.runner.name(), one.model);
         let dir = self.agents_dir.as_deref()?;
         let name = task.agent_draft.as_deref().filter(|name| name.is_empty() || agents::is_name(name))?;
         // The worker's row stands for the default: a saved default's file, else the setting.
@@ -11623,10 +11624,16 @@ impl Model {
             crate::model::personas::WORKER => {
                 Some(format!("the default agent, `default_agent` {:?}", self.default_agent()))
             }
-            agents::SECRETARY | agents::ASSISTANT => {
-                let one = if name == agents::SECRETARY { self.secretary() } else { self.assistant(false) };
-                Some(one.map_or_else(|why| why, |one| format!("runner {}, model {}", one.runner.name(), one.model)))
-            }
+            agents::SECRETARY => Some(self.secretary().map_or_else(|why| why, |one| one_shot(&one))),
+            // Two jobs, maybe two models: both said, so a file written whole keeps each.
+            agents::ASSISTANT => Some(match (self.assistant(false), self.assistant(true)) {
+                (Ok(say), Ok(dictation)) if say.model != dictation.model => format!(
+                    "{} for a remote device's say, model {} for dictation (leave `model:` out to keep both)",
+                    one_shot(&say),
+                    dictation.model
+                ),
+                (say, _) => say.map_or_else(|why| why, |one| one_shot(&one)),
+            }),
             _ => None,
         };
         Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))

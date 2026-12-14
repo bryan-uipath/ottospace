@@ -1711,7 +1711,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 - `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
   state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
   the assistant (`assistant.md`, else the secretary: a remote device's say, dictation's commands), the
-  secretary (task names, needs lines, briefs) and each saved agent, each with its runner and model (the secretary's refusal in red),
+  secretary (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
   then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) and a row's ✎ (on hover: Customize) open the new-task box: what you type

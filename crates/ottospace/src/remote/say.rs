@@ -29,7 +29,7 @@ impl Drop for Routing {
     }
 }
 
-/// The router's raw answer to `input`, from the secretary `by`. Waits: off the main thread.
+/// The router's raw answer to `input`, from the assistant `by`. Waits: off the main thread.
 fn route(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
     let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -37,7 +37,7 @@ fn route(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
         return answer(crate::task_names::stand_in_for(stand_in, &by), input);
     }
     let argv = ottospace_agents::translate::no_tools(&by.model, ottospace_agents::say::SYSTEM)
-        .ok_or("the secretary's model is no model")?;
+        .ok_or("the assistant's model is no model")?;
     no_tools_answer(argv, input, "ottospace-say")
 }
 

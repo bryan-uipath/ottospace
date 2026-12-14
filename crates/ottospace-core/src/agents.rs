@@ -131,6 +131,9 @@ pub const SECRETARY: &str = "secretary";
 /// commands): `assistant.md`, else the secretary as it would run the job.
 pub const ASSISTANT: &str = "assistant";
 
+/// The built-ins a file of the same name replaces: read past the cap, kept off the saved agents' rows.
+pub const BUILTIN: [&str; 2] = [ASSISTANT, SECRETARY];
+
 /// A one-shot job's agent: its runner and model, as the CLI takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OneShot {
