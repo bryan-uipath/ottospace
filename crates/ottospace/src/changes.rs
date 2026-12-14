@@ -401,7 +401,7 @@ fn fit_path(path: &str, window: &mut gpui::Window) -> String {
     // The window, less a margin each side and the tooltip's padding and border.
     let room = window.viewport_size().width - px(2. * theme::SPACE_4 + 2. * theme::SPACE_2 + 2.);
     let font = window.text_style().font();
-    let mut fits = |text: String| {
+    let fits = |text: String| {
         let tip = format!("Renamed from {text}");
         let run = gpui::TextRun {
             len: tip.len(),
