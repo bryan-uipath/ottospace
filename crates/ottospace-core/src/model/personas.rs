@@ -10,6 +10,9 @@ use crate::agents::{self, BRIEFER, DISPATCHER};
 use crate::list::ListRow;
 use crate::tasks::TaskId;
 
+/// The most of the dispatcher's jobs its row lists.
+pub const DISPATCHER_JOBS: usize = 10;
+
 /// The persona a task with no `@agent` of a saved agent's works under.
 pub const WORKER: &str = "worker";
 
@@ -109,7 +112,7 @@ impl Model {
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new(), folded: false }
         });
         let mut personas: Vec<Persona> = [worker, dispatcher, briefer].into_iter().chain(saved).collect();
-        for task in self.tasks.list.iter().filter(|task| task.undone()) {
+        for task in self.tasks.list.iter().filter(|task| task.undone() && !task.dispatched) {
             // A saved agent's tag (`@briefer` too) is that file's row; any other task the worker's.
             let owner = task.who().filter(|name| self.is_saved(name));
             let mine = |p: &&mut Persona| match owner {
@@ -119,6 +122,11 @@ impl Model {
             if let Some(persona) = personas.iter_mut().find(mine) {
                 persona.tasks.push(task.id);
             }
+        }
+        // The dispatcher's: after its tagged tasks, its jobs still listed, the latest first.
+        if let Some(dispatcher) = personas.iter_mut().find(|p| p.kind == Kind::Dispatcher) {
+            let jobs = self.tasks.list.iter().rev().filter(|task| task.dispatched && task.group().is_some());
+            dispatcher.tasks.extend(jobs.map(|task| task.id).take(DISPATCHER_JOBS));
         }
         for persona in &mut personas {
             persona.folded = self.agents_folded.contains(&persona.key());
@@ -224,6 +232,22 @@ impl Model {
             .and_then(|saved| saved.model.clone());
         let model = briefer_model.map(|model| format!("model: {model}\n")).unwrap_or_default();
         Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
+    }
+
+    /// `DispatcherJob`: a done task in the Dispatcher group, Claude's session `session` in `folder`
+    /// its conversation, filed for the dispatcher. A session or folder that is no id or path: none.
+    pub(super) fn dispatcher_job(&mut self, title: String, session: String, folder: String) {
+        if !crate::agents::is_uuid(&session) || !crate::viewer::sound(&folder) {
+            return;
+        }
+        let title: String = crate::spoken::one_line(&title).chars().take(200).collect();
+        let title = if title.is_empty() { "Dispatcher job".to_string() } else { title };
+        let task = self.file(title, 3, crate::tasks::State::Done);
+        self.tasks.set_folder(task, Some(folder));
+        // Gone on with, Claude's own default: the job's model was for a quick answer.
+        self.tasks.assign(task, crate::tasks::Assign { agent: Some("claude".into()), ..Default::default() });
+        self.tasks.link(task, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        self.tasks.set_dispatched(task, self.now);
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
@@ -570,5 +594,44 @@ mod tests {
         m.update(Action::AgentOpen { name: "@worker".into() });
         m.update(Action::AgentOpen { name: "@cy".into() });
         assert_eq!((shown(&m), m.panes.len()), (file("/h/agents/Cy.MD"), panes));
+    }
+
+    #[test]
+    fn a_dispatcher_job_is_a_done_task_of_its_own_group_and_the_dispatchers_row() {
+        let mut m = Model::default();
+        let job = |title: &str| Action::DispatcherJob {
+            title: title.into(),
+            session: "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab".into(),
+            folder: "/h/dispatcher/job".into(),
+        };
+        // Only the shell files one.
+        m.update(job("made-up").sent_by(Origin::Socket));
+        assert!(m.tasks.list.is_empty());
+        m.now = 40_005;
+        m.update(job("  find   the\nfailing test ").sent_by(Origin::System));
+        let task = &m.tasks.list[0];
+        assert_eq!(task.finished_at, Some(40_005), "cleared with the rest of Done in time");
+        assert_eq!((task.title.as_str(), task.state, task.dispatched), ("find the failing test", State::Done, true));
+        assert_eq!((task.folder.as_deref(), task.agent.as_deref()), (Some("/h/dispatcher/job"), Some("claude")));
+        assert_eq!(
+            task.session.as_ref().map(|s| (s.runner.as_str(), s.id.as_str())),
+            Some(("claude", "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab"))
+        );
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert!(m.list_rows().contains(&ListRow::Heading(crate::tasks::Heading::Dispatcher)));
+        assert_eq!(m.personas()[1].tasks, [1]);
+        // A job cleared in Tasks leaves the dispatcher's row too.
+        m.tasks.dismiss(1);
+        assert_eq!(m.personas()[1].tasks, [] as [TaskId; 0]);
+        // No session id, or no path: nothing filed.
+        m.update(
+            Action::DispatcherJob { title: "x".into(), session: "../x".into(), folder: "/h/d".into() }
+                .sent_by(Origin::System),
+        );
+        m.update(
+            Action::DispatcherJob { title: "x".into(), session: "abc".into(), folder: "/h/d".into() }
+                .sent_by(Origin::System),
+        );
+        assert_eq!(m.tasks.list.len(), 1);
     }
 }

@@ -2701,6 +2701,15 @@ pub enum Action {
     AgentDraft {
         name: Option<String>,
     },
+    /// A job the dispatcher ran that used a tool (a remote device's say, dictation's command):
+    /// filed as a done task in the Dispatcher group, its session (`session`, Claude's, in `folder`)
+    /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
+    /// (`Origin::System`).
+    DispatcherJob {
+        title: String,
+        session: String,
+        folder: String,
+    },
     /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
@@ -3716,6 +3725,7 @@ impl Action {
             | Action::CalendarRetry
             | Action::CopyPath { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -4335,6 +4345,7 @@ impl Action {
             | Action::WorkbookUndo
             | Action::SetAgents { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -5984,7 +5995,7 @@ impl Default for Model {
             terminals: Vec::new(),
             home: None,
             // Done is at the bottom, folded: what is finished is counted, not listed.
-            collapsed: vec![Heading::Done, Heading::Sessions],
+            collapsed: vec![Heading::Done, Heading::Dispatcher, Heading::Sessions],
             tasks_view: TasksView::State,
             folded_projects: Vec::new(),
             open_done: Vec::new(),
@@ -6854,6 +6865,7 @@ impl Model {
             // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                 Some(chat::RUNNERS_ALONE)
@@ -7862,6 +7874,7 @@ impl Model {
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
             Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
@@ -12620,6 +12633,7 @@ impl Model {
         let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
+                Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
                 // Snoozed in its header: off Needs you until its agent's news. With `later`, also
                 // while its turn runs (its row keeps the running dot).
@@ -15199,6 +15213,7 @@ mod tests {
         Action::CalendarRetry,
         Action::CopyPath { .. },
         Action::AgentEvents { .. },
+        Action::DispatcherJob { .. },
         Action::AgentSendFailed { .. },
         Action::ImagePaste { .. },
         Action::ImageRemove { .. },
@@ -15742,6 +15757,7 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
+            Action::DispatcherJob { title: text(), session: text(), folder: text() },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -16510,6 +16526,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)
@@ -21648,7 +21665,7 @@ mod tests {
             (
                 vec![needs.clone(), running.clone(), task(3)],
                 Some(2),
-                &[Heading::Done, Heading::Sessions, Heading::NeedsYou][..]
+                &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou][..]
             )
         );
         // All folded is no dead end: a heading is a row, and ↵ on it unfolds it. The selection stays on it.
@@ -21660,9 +21677,12 @@ mod tests {
             (vec![needs.clone(), running.clone(), task(3)], Some(1), Mode::List)
         );
         m.update(Action::ListChoose { axis: Right });
-        assert_eq!(m.collapsed.as_slice(), &[Heading::Done, Heading::Sessions, Heading::NeedsYou, Heading::Running]);
+        assert_eq!(
+            m.collapsed.as_slice(),
+            &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou, Heading::Running]
+        );
         m.update(Action::ToggleGroup { heading: Heading::NeedsYou });
-        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 3));
+        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 4));
     }
 
     #[test]
@@ -26119,6 +26139,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)

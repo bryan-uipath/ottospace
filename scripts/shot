@@ -37,6 +37,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file)
                               "executable":true: its mode 755 (a change of mode alone)
+                              "first":true: written before the app starts (what it reads only then: a kept task)
   {"remove":"repos/app/old.md"} a file in the instance's own folder removed (a rename: remove, write, commit)
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
   {"commit":"repos/app"}      a git repository there (made if none), all of it committed: what a diff is from
@@ -112,6 +113,21 @@ def fill(text, root):
 
 def split_flags(text):
     return [f.strip() for f in (text or "").split(",") if f.strip()]
+
+
+def write_step(at, step):
+    """A `write` step: renamed into place, as an editor saves (the app never reads half a file),
+    only inside the instance's folder `at`, its folders made there, never elsewhere."""
+    path = os.path.join(at, step["write"])
+    root = os.path.realpath(at)
+    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+        raise Failed(f"write outside the instance: {step['write']}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write(step["text"] * step.get("repeat", 1))
+    os.replace(path + ".new", path)
+    if step.get("executable"):
+        os.chmod(path, 0o755)
 
 
 def settings_features(path=None, text=None):
@@ -367,6 +383,10 @@ class Instance:
         self.steps = read_steps(scenario, self.root) if scenario else []
         # A first line `{"env":{..}}`: what the scenario adds to the instance's environment.
         extra = self.steps.pop(0)["env"] if self.steps and "env" in self.steps[0] else {}
+        # Files the app reads only at its start: there before it.
+        for step in [step for step in self.steps if step.get("first")]:
+            write_step(self.root, step)
+        self.steps = [step for step in self.steps if not step.get("first")]
         # The run's flags (`flags`: the user's) on too. In the settings, so a scenario's settings
         # write still turns its own flags at that step; in its env (which wins over them) if it names its own.
         own = split_flags(extra.get("OTTOSPACE_FEATURES"))
@@ -773,18 +793,7 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
             elif "sleep_ms" in step:
                 time.sleep(step["sleep_ms"] / 1000)
             elif "write" in step:
-                # Renamed into place, as an editor saves: the app never reads half a file.
-                path = os.path.join(inst.root, step["write"])
-                # Only inside the instance's own folder: its folders made there, never elsewhere.
-                root = os.path.realpath(inst.root)
-                if os.path.commonpath([root, os.path.realpath(path)]) != root:
-                    raise Failed(f"write outside the instance: {step['write']}")
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path + ".new", "w") as f:
-                    f.write(step["text"] * step.get("repeat", 1))
-                os.replace(path + ".new", path)
-                if step.get("executable"):
-                    os.chmod(path, 0o755)
+                write_step(inst.root, step)
             elif "remove" in step:
                 # Only inside the instance's own folder, as "write".
                 path = os.path.join(inst.root, step["remove"])

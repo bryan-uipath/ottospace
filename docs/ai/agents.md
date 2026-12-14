@@ -53,7 +53,12 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      private folder, removed after; a yes to dictation's card from before (`translate`, "no tools")
      asks once more (`translate_tools`).
    - 3b′. Each dispatcher job that runs a tool is recorded as a task done at once (`stream-json`), its
-     calls readable under the dispatcher's row.
+     calls readable under the dispatcher's row. Done: the call keeps its Claude session
+     (`--session-id`, `translate::kept`) and runs in `<home>/dispatcher/<session>` (0700), kept for a
+     job that ran a tool (`Action::DispatcherJob`: a done task, its title the words, that session
+     its conversation, continued as any task's), else removed. Its group in Tasks is Dispatcher
+     (folded, after Done); the dispatcher's row lists its latest 10. A call with no tools, or a test
+     run with no home, keeps nothing.
    - 3c. More decisions the dispatcher may return: answer from what it was given, ask which task,
      snooze, file under a project.
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
