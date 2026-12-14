@@ -140,15 +140,19 @@ impl Model {
             .collect()
     }
 
-    /// The path a renamed row was renamed from: the hover of its row says it.
+    /// The path a renamed row was renamed from: the hover of its row says it. A copy (`C`, added)
+    /// keeps its source for its diff, but was not renamed: none.
     pub fn changes_from(&self, row: &Row) -> Option<&str> {
         let (area, path) = row;
         if *area == Area::Branch {
-            let files = self.changes_branch()?.files();
-            return files.iter().find(|f| f.path == *path)?.from.as_deref();
+            let file = self.changes_branch()?.files().iter().find(|f| f.path == *path)?;
+            return file.from.as_deref().filter(|_| file.status == Status::Renamed);
         }
         match &self.changes_bar.locals {
-            Locals::Read(files) => files.iter().find(|f| (f.area, &f.path) == (*area, path))?.from.as_deref(),
+            Locals::Read(files) => {
+                let file = files.iter().find(|f| (f.area, &f.path) == (*area, path))?;
+                file.from.as_deref().filter(|_| file.status == Status::Renamed)
+            }
             _ => None,
         }
     }
@@ -313,8 +317,16 @@ mod tests {
             from: Some("src/old.rs".into()),
             conflict: false,
         };
-        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved]) }.sent_by(Origin::System));
+        let copied = Local {
+            path: "src/copy.rs".into(),
+            area: Area::Staged,
+            status: Status::Added,
+            from: Some("src/old.rs".into()),
+            conflict: false,
+        };
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved, copied]) }.sent_by(Origin::System));
         assert_eq!(m.changes_from(&(Area::Staged, "src/new.rs".into())), Some("src/old.rs"));
+        assert_eq!(m.changes_from(&(Area::Staged, "src/copy.rs".into())), None, "a copy was not renamed");
         assert_eq!(m.changes_from(&(Area::Branch, "src/lib.rs".into())), None, "a modified file: none");
     }
 

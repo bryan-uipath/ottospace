@@ -150,7 +150,10 @@ impl Workspace {
                 });
                 let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
                 // A rename's hover names the file it was renamed from.
-                let from = self.model.changes_from(&(*area, path.clone())).map(|from| format!("Renamed from {from}"));
+                let from = (*status == Status::Renamed)
+                    .then(|| self.model.changes_from(&files[at].0))
+                    .flatten()
+                    .map(|from| format!("Renamed from {from}"));
                 let row = sidebar_row(("change", at), self.model.list == Some(at))
                     .gap_1()
                     .pl(px(indent(depth)))
