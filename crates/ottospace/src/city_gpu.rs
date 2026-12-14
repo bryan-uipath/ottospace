@@ -115,8 +115,7 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     // Its cap grows with it.
     out.cap = vec4(cap.rgb * light, cap.w * grown);
     // `scene::appeared`: from the background's colour to its own as it starts.
-    let shown = clamp((frame.light.w - delay) / APPEAR, 0., 1.);
-    out.appear = select(shown * shown * (3. - 2. * shown), 1., delay < 0.);
+    out.appear = select(smoothstep(0., APPEAR, frame.light.w - delay), 1., delay < 0.);
     return out;
 }
 
