@@ -62,7 +62,6 @@ mod tests {
         }
         std::fs::write(dir.join("briefer.md"), "---\nrunner: codex\n---\n").unwrap();
         std::fs::write(dir.join("dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
-        std::fs::write(dir.join("secretary.md"), "---\nrunner: codex\n---\n").unwrap();
         let read = read(dir);
         assert_eq!(read.len(), MAX_AGENTS);
         for builtin in BUILTIN {

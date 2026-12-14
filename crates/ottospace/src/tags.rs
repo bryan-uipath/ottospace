@@ -68,7 +68,7 @@ impl Reader {
         let spawned = std::thread::Builder::new().name("tags".into()).spawn(move || {
             let (agents_dir, globals) = (agents_dir(), config::skills_globals());
             let models = Models::with(config::get().settings.agent_models.as_ref());
-            let read_saved = || agents_dir.as_deref().map(ottospace_routines::agents::read).unwrap_or_default();
+            let read_saved = || agents_dir.as_deref().map(read_agents).unwrap_or_default();
             // The saved agents last sent; sent again only when they read differently.
             let mut saved = read_saved();
             // At start, the names and saved agents: a task filed earlier starts its saved agent's runner.
@@ -207,7 +207,17 @@ pub(crate) fn agents_dir() -> Option<PathBuf> {
 
 /// The saved agents as they read now: at start, before the reader's thread has sent any.
 pub(crate) fn saved_agents() -> Vec<Saved> {
-    agents_dir().as_deref().map(ottospace_routines::agents::read).unwrap_or_default()
+    agents_dir().as_deref().map(read_agents).unwrap_or_default()
+}
+
+/// The saved agents in `dir`. A `secretary.md` (the briefer's old name) becomes `briefer.md` first,
+/// where there is none: one file, read by every place that reads the briefer's.
+fn read_agents(dir: &Path) -> Vec<Saved> {
+    let (was, now) = (dir.join("secretary.md"), dir.join(format!("{}.md", ottospace_core::agents::BRIEFER)));
+    if was.is_file() && !now.exists() {
+        let _ = std::fs::rename(&was, &now);
+    }
+    ottospace_routines::agents::read(dir)
 }
 
 /// The built-in runners and their models, then the saved agents.
@@ -262,6 +272,18 @@ mod tests {
 
     fn words(line: &str) -> Vec<Vec<String>> {
         compose::path_words(line)
+    }
+
+    #[test]
+    fn a_secretary_md_becomes_the_briefers_file_unless_there_is_one() {
+        let dir = temp("briefer");
+        std::fs::write(dir.join("secretary.md"), "---\nmodel: opus\n---\nBe brief.").unwrap();
+        let read = read_agents(&dir);
+        assert_eq!(read.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(), ["briefer"]);
+        assert!(!dir.join("secretary.md").exists());
+        // With a briefer.md already, the old file is left as it is: a saved agent of its own.
+        std::fs::write(dir.join("secretary.md"), "---\nmodel: haiku\n---\n").unwrap();
+        assert_eq!(read_agents(&dir).len(), 2);
     }
 
     #[test]

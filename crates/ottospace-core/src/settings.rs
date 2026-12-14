@@ -150,7 +150,7 @@ pub struct Settings {
     pub summarize: Option<Summarize>,
     /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
     /// never in `dispatcher.md`, which an agent may write.
-    #[serde(default)]
+    #[serde(default, alias = "assistant")]
     pub dispatcher: Option<Dispatcher>,
     /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
     /// "control": false}`. It listens on loopback and those interfaces only.
@@ -1613,6 +1613,12 @@ mod tests {
         let read = |text: &str| Settings::read(text).0.dispatcher.and_then(|a| a.permission_mode);
         assert_eq!(read("{}"), None);
         assert_eq!(read(r#"{"dispatcher": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
+        // Its key before the rename still reads, and keeps the file valid.
+        let (was, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#);
+        assert_eq!(
+            (was.dispatcher.and_then(|a| a.permission_mode), wrong),
+            (Some(PermissionMode::AcceptEdits), vec![])
+        );
         assert_eq!(read(r#"{"dispatcher": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
         assert_eq!(PermissionMode::default().flag(), Some("default"));
         let (_, wrong) = Settings::read(r#"{"dispatcher": {"permission_mode": "bypassPermissions"}}"#);

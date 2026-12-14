@@ -16,8 +16,8 @@ Built: steps 1, 2, 4, 5, 6 and 3a. An alias model; `briefer.md` picking the unat
 model (`Model::briefer`) and `dispatcher.md` the user's (`Model::dispatcher`), each asked as its job starts.
 
 Renamed: the secretary is the briefer, the assistant the dispatcher (the old names read as a person's
-role). A `secretary.md` still is the briefer's file where no `briefer.md` is; the setting is
-`dispatcher.permission_mode`.
+role). The shell renames a `secretary.md` to `briefer.md` where there is none, and new agents may not
+take the old name; the setting is `dispatcher.permission_mode`, `assistant` still read.
 
 | Question | Decision | Why |
 |---|---|---|

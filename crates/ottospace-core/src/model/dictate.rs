@@ -100,7 +100,7 @@ impl Model {
                 if self.dictate_open(&Target::Terminal(pane)) {
                     let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
                     self.dictate_cards += 1;
-                    // A briefer that cannot translate: why, never a question or a call.
+                    // A dispatcher that cannot translate: why, never a question or a call.
                     let stage = match self.dispatcher(true) {
                         Err(why) => Stage::Failed(why),
                         Ok(_) if !ask => {

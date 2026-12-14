@@ -131,12 +131,8 @@ pub const BRIEFER: &str = "briefer";
 /// commands): `dispatcher.md`, else the briefer as it would run the job.
 pub const DISPATCHER: &str = "dispatcher";
 
-/// The briefer's name before it was the briefer: a `secretary.md` still is its file, where no
-/// `briefer.md` is.
-pub const BRIEFER_WAS: &str = "secretary";
-
 /// The built-ins a file of the same name replaces: read past the cap, kept off the saved agents' rows.
-pub const BUILTIN: [&str; 3] = [DISPATCHER, BRIEFER, BRIEFER_WAS];
+pub const BUILTIN: [&str; 2] = [DISPATCHER, BRIEFER];
 
 /// A one-shot job's agent: its runner and model, as the CLI takes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,7 +145,7 @@ pub struct OneShot {
 /// `summarize.model`, `dictation.translate_model`). Only a runner that runs with no tools takes
 /// untrusted text: Claude (`--tools ""`). A file with no model: `legacy`'s.
 pub(crate) fn briefer(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
-    let Some(file) = find(BRIEFER, saved).or_else(|| find(BRIEFER_WAS, saved)) else {
+    let Some(file) = find(BRIEFER, saved) else {
         return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
     };
     one_shot(file, legacy)
@@ -329,7 +325,7 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
             format!(
                 "Your task is to write a new ottospace saved agent from the user's request: a Markdown file \
                  {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
-                 {taken}, nor claude, codex, worker, dispatcher or briefer, nor starting claude- or codex- (a tag reads those as a \
+                 {taken}, nor claude, codex, worker, dispatcher, briefer or secretary (the briefer's old name), nor starting claude- or codex- (a tag reads those as a \
                  model). Check that no file has that path first: never \
                  overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
             )
@@ -1168,10 +1164,6 @@ mod tests {
         let codex = briefer(&file(Some("codex"), Some("gpt-6-luna")), "haiku");
         assert!(codex.is_err_and(|why| why.contains("codex")));
         assert!(briefer(&file(None, None), "haiku").is_err());
-        // Its old name's file still is its, until a `briefer.md` is.
-        let was = Saved::new("secretary".into(), Some("claude"), Some("opus"), "");
-        assert_eq!(briefer(std::slice::from_ref(&was), "haiku"), one("opus"));
-        assert_eq!(briefer(&[was, file(Some("claude"), Some("sonnet"))[0].clone()], "haiku"), one("sonnet"));
     }
 
     #[test]
