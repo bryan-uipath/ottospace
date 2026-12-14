@@ -1,0 +1,15 @@
+# A table streaming into the conversation pane (`pane_tabs`, `web_conversation`; the web bundle:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): its half-typed last row waits for its
+# end, so the rows above keep their columns. The stand-in `claude` replays chat-page-table/fixtures.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache to the login service"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"sleep_ms":5000}
+{"shot":"mid-row"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":800}
+{"shot":"done"}
