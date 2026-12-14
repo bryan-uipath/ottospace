@@ -34,12 +34,23 @@ pub struct Persona {
     pub broken: bool,
     /// Its tasks not done, in the list's order.
     pub tasks: Vec<TaskId>,
+    /// Its tasks are folded under its heading (`AgentFold`).
+    pub folded: bool,
 }
 
 impl Persona {
-    /// Its row, then one per task.
+    /// Its row, then one per task shown.
     pub fn rows(self) -> Vec<ListRow> {
-        std::iter::once(ListRow::Agent(self.name)).chain(self.tasks.into_iter().map(ListRow::Task)).collect()
+        let head = ListRow::Agent(self.key());
+        let tasks = if self.folded { Vec::new() } else { self.tasks };
+        std::iter::once(head).chain(tasks.into_iter().map(ListRow::Task)).collect()
+    }
+
+    /// Its own among the rows, its fold's too: a built-in's name, a saved agent's as tagged
+    /// (`@bob`), so a `worker.md` is not the built-in worker.
+    pub fn key(&self) -> String {
+        let name = self.name.to_lowercase();
+        if self.kind == Kind::Saved { format!("@{name}") } else { name }
     }
 }
 
@@ -56,13 +67,14 @@ impl Model {
         let (detail, broken) = what(self.agent(default));
         // The default a saved agent: its name first (`bob · codex gpt-6-astra`).
         let detail = if self.is_saved(default) { format!("{default} · {detail}") } else { detail };
-        let worker = Persona { name: WORKER.into(), kind: Kind::Worker, detail, broken, tasks: Vec::new() };
+        let worker =
+            Persona { name: WORKER.into(), kind: Kind::Worker, detail, broken, tasks: Vec::new(), folded: false };
         let one_shot = |name: &str, kind, one: Result<agents::OneShot, String>| {
             let (detail, broken) = match one {
                 Ok(one) => (format!("{} {}", one.runner.name(), one.model), false),
                 Err(why) => (why, true),
             };
-            Persona { name: name.into(), kind, detail, broken, tasks: Vec::new() }
+            Persona { name: name.into(), kind, detail, broken, tasks: Vec::new(), folded: false }
         };
         let mut dispatcher = one_shot(DISPATCHER, Kind::Dispatcher, self.dispatcher(false));
         // Dictation's model, where its own setting makes it another: `claude sonnet · dictation haiku`.
@@ -94,7 +106,7 @@ impl Model {
                 runner: start.as_ref().map(|start| start.runner),
                 model: start.and_then(|start| start.model),
             });
-            Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new() }
+            Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new(), folded: false }
         });
         let mut personas: Vec<Persona> = [worker, dispatcher, briefer].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
@@ -108,7 +120,42 @@ impl Model {
                 persona.tasks.push(task.id);
             }
         }
+        for persona in &mut personas {
+            persona.folded = self.agents_folded.contains(&persona.key());
+        }
         personas
+    }
+
+    /// Folds or unfolds the agent `key`'s tasks under its heading: `None` toggles. List mode's selection
+    /// stays on its row, or goes to the heading when that row is folded away.
+    pub(super) fn agent_fold(&mut self, key: &str, fold: Option<bool>) {
+        let Some(persona) = self.personas().into_iter().find(|p| p.key() == key) else { return };
+        let fold = fold.unwrap_or(!persona.folded);
+        if fold == persona.folded {
+            return;
+        }
+        let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+        let key = persona.key();
+        self.agents_folded.retain(|folded| *folded != key);
+        if fold {
+            self.agents_folded.push(key.clone());
+        }
+        if let (Some(row), Some(_)) = (selected, self.list) {
+            let rows = self.list_rows();
+            let head = ListRow::Agent(key);
+            self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
+        }
+    }
+
+    /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
+    pub fn selected_agent(&self) -> Option<String> {
+        let at = self.list.filter(|_| self.sidebar == Some(crate::model::Section::Agents))?;
+        let mut rows = 0;
+        self.personas().into_iter().find_map(|persona| {
+            let key = persona.key();
+            rows += persona.rows().len();
+            (at < rows).then_some(key)
+        })
     }
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
@@ -340,5 +387,43 @@ mod tests {
         let off = crate::features::Features::all().with(Feature::Agents, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert!(!m.sections().contains(&Section::Agents) && m.sidebar.is_none());
+    }
+
+    #[test]
+    fn an_agents_tasks_fold_under_its_heading_and_the_selection_stays_or_goes_to_it() {
+        let mut m = Model::default();
+        add(&mut m, "one", None);
+        add(&mut m, "two", None);
+        m.update(Action::ToggleSection { section: Section::Agents });
+        m.update(Action::ListMove { delta: 2 }); // the worker's second task
+        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(2), Some("worker")));
+        m.update(Action::AgentFold { name: "worker".into(), fold: Some(true) });
+        let agent = |name: &str| ListRow::Agent(name.into());
+        assert_eq!(m.list_rows(), [agent("worker"), agent("dispatcher"), agent("briefer")]);
+        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(0), 2, vec!["worker".into()]));
+        // ↵ on its heading unfolds; the selection stays there.
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows().len(), m.list), (5, Some(0)));
+        assert!(m.agents_folded.is_empty());
+        // No such agent: nothing.
+        m.update(Action::AgentFold { name: "nobody".into(), fold: Some(true) });
+        assert!(m.agents_folded.is_empty());
+    }
+
+    #[test]
+    fn a_worker_md_folds_apart_from_the_built_in_worker() {
+        let mut m = Model::default();
+        let saved = vec![Saved::new("worker".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        add(&mut m, "untagged", None);
+        add(&mut m, "its own", Some("worker"));
+        m.update(Action::ToggleSection { section: Section::Agents });
+        m.update(Action::AgentFold { name: "@worker".into(), fold: Some(true) });
+        let agent = |key: &str| ListRow::Agent(key.into());
+        assert_eq!(
+            m.list_rows(),
+            [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
+        );
+        assert_eq!(m.agents_folded, ["@worker"]);
     }
 }

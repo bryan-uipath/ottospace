@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in: bare `#120` and `#121`, no URL, as when the agent never wrote one.
+cat > /dev/null
+echo '{"status":"Redirect keeps the return path","next":"Open the PR","needs_you":"Choose: open the PR or add a test first","artifacts":[{"kind":"pr","ref":"#120"},{"kind":"issue","ref":"#121"},{"kind":"ticket","ref":"APP-4"}]}'

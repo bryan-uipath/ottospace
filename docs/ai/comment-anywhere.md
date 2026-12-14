@@ -24,6 +24,10 @@ captured … never the screen, never a window it does not host". Capture itself 
 3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
    once (cached per window, read again when it moves or resizes), and `ottospace_core::block::Pick::at` chooses
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
+   ottospace's own main window too (Bryan, 2026-12-14: "i can comment on a open viewed file"):
+   GPUI exposes no accessibility tree, so its tree is what it drew (`comment::own_tree`, nested by
+   `block::nest`): each pane (not an app's), a viewed file's rows or markdown blocks on show and a
+   terminal's rows, with their text, and its controls by id.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
 5. The overlay closes; the new-task box opens with the pill. ↵ files the task with the brief,
@@ -79,7 +83,8 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `CaptureTaken`. The state's `comment`: `outline` (window, frame, role) and `reading`, never
    text or a title. Drag-to-draw is not built yet.
 3. **Platform** (built): `ottospace_mac::on_screen` (the windows on screen, the pointer),
-   `block::front_at` (the frontmost ordinary window under a point, never ottospace's own),
+   `block::front_at` (the frontmost ordinary window under a point: ottospace's main one, never
+   another of its own),
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
 4. **Shell** (built): `comment.rs`. 💬 in the status bar and Tasks › Comment on Any Window (both
    behind the flag); a clear non-activating panel over each display, the outline drawn on it; the

@@ -513,6 +513,7 @@ function taskRow(value: unknown, at: string): TaskRow {
     pending: list(pending)(o.pending, `${at}.pending`),
     more: num(o.more, `${at}.more`),
     needs: bool(o.needs, `${at}.needs`),
+    opened: bool(o.opened, `${at}.opened`),
     ...(o.fold === undefined ? {} : { fold: runFold(o.fold, `${at}.fold`) }),
   };
 }
@@ -2087,6 +2088,7 @@ function agentRow(value: unknown, at: string): AgentRow {
     detail: str(o.detail, `${at}.detail`),
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),
+    folded: bool(o.folded, `${at}.folded`),
     row: orNull(rect)(o.row, `${at}.row`),
     task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };
@@ -2418,6 +2420,8 @@ function confirm(value: unknown, at: string): Confirm {
     delete: orNull(str)(o.delete, `${at}.delete`),
     // An older app has none.
     delete_all: o.delete_all === undefined ? [] : list(str)(o.delete_all, `${at}.delete_all`),
+    // An older app has none.
+    routine: o.routine === undefined ? false : bool(o.routine, `${at}.routine`),
     // An older app has neither field.
     discard: o.discard === undefined ? null : orNull(discard)(o.discard, `${at}.discard`),
     done: o.done === undefined ? null : orNull(num)(o.done, `${at}.done`),
@@ -2566,7 +2570,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "routine_file", "delete_routine", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",

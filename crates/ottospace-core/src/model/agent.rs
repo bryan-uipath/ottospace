@@ -183,6 +183,19 @@ impl Model {
         }
     }
 
+    /// The task whose workspace a client's `open_file` goes to (`OpenFile`'s `owner`): `caller`'s, none
+    /// for no pass. A made-up or dead pass, or a task's `beside` in another workspace, is refused.
+    pub fn file_owner(&self, caller: Caller, beside: Option<PaneId>) -> Result<Option<TaskId>, String> {
+        if let Some(pane) = beside {
+            self.pane_access(pane, caller)?;
+        }
+        match caller {
+            Caller::Task(task) => Ok(Some(task)),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Anyone => Ok(None),
+        }
+    }
+
     /// The workspace `caller`'s task works in, else the one `pane` is in: its tabs, their panes and
     /// each app pane's grant. A made-up or dead pass is refused, never answered as no task.
     pub fn workspace_view(&self, caller: Caller, pane: Option<PaneId>) -> Result<WorkspaceView, String> {

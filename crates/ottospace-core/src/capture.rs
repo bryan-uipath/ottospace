@@ -424,7 +424,9 @@ pub fn nodes_under(root: &Node, shot: &Shot, region: &Frame) -> Vec<Found> {
     let flat = ax::flatten(root);
     let touches = |f: &Frame| {
         let (r, b) = (region.x + region.w, region.y + region.h);
-        f.x <= r && region.x <= f.x + f.w && f.y <= b && region.y <= f.y + f.h
+        // More than an edge (of 0..1, rounding aside): rows stacked edge to edge do not touch the one a box holds.
+        const EDGE: f64 = 1e-6;
+        f.x < r - EDGE && region.x + EDGE < f.x + f.w && f.y < b - EDGE && region.y + EDGE < f.y + f.h
     };
     // (place in `flat`, frame in the picture) of every labelled node the region touches.
     let hits: Vec<(usize, Frame)> = flat

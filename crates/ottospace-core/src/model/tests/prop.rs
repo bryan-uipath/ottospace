@@ -308,6 +308,11 @@ impl Gen<'_> {
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
+            3 => {
+                let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
+                let name = if names.is_empty() { "made-up".into() } else { self.rng.pick(&names).clone() };
+                ListRow::Routine(name).into()
+            }
             _ => MenuOf::Space(self.workbook()),
         }
     }
@@ -1939,9 +1944,14 @@ const MAKERS: &[Make] = &[
             .rng
             .coin()
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
+        owner: g.rng.coin().then(|| g.task()),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
-    |g| Action::OpenPage { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
+    |g| Action::OpenPage {
+        path: g.file_path(),
+        beside: g.rng.coin().then(|| g.pane()),
+        owner: g.rng.coin().then(|| g.task()),
+    },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
@@ -2539,6 +2549,10 @@ const MAKERS: &[Make] = &[
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
+    |g| Action::AgentFold {
+        name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
+        fold: g.rng.pick(&[None, Some(true), Some(false)]),
+    },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
@@ -3122,7 +3136,7 @@ fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow 
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
     let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
     let family = crate::ax_mode::Family::Electron;
-    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family }
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false }
 }
 
 /// Its tree: a list of two messages and a button.
@@ -3516,6 +3530,8 @@ fn check(m: &Model) -> Result<(), String> {
     check_focus(m)?;
     check_filed(m)?;
     check_zoom(m)?;
+    // A row is marked for what opened behind: never the workspace on show's.
+    ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
     if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
         let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);
@@ -4225,6 +4241,8 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
+            // "Delete this routine?" of the listed one, read from the file it asked about.
+            None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -5275,6 +5293,7 @@ impl Run {
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
         let tab_before = m.tabs[m.active].id;
+        let space_before = m.space().clone();
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
@@ -6284,6 +6303,9 @@ impl Run {
                 || new_window_tab,
             "{origin:?}'s {action:?} changed the tab on show from {tab_before} to {tab_now}"
         );
+        // A task's agent's file or page opens in its workspace: never another on show.
+        let owned = matches!(action, Action::OpenFile { owner: Some(_), .. } | Action::OpenPage { owner: Some(_), .. });
+        ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
@@ -7388,6 +7410,10 @@ impl Run {
                         "{origin:?}'s {action:?} picks a folder"
                     )
                 }
+                // A routine's file to the Trash: only the user's yes to "Delete this routine?".
+                Effect::TrashRoutine { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
                     let dir = m.repo_dirs.clone.as_deref().unwrap_or("");
@@ -7711,7 +7737,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -7730,7 +7756,7 @@ impl Run {
                     // A brief: the user's Copy, its links only those it keeps checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
-                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
                     ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
@@ -8946,11 +8972,18 @@ fn every_action_can_be_written_as_code() {
     );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
-    let file = Action::OpenFile { path: "/a".into(), axis: Axis::Right, beside: None, reuse: false, at: Some(lines) };
+    let file = Action::OpenFile {
+        path: "/a".into(),
+        axis: Axis::Right,
+        beside: None,
+        reuse: false,
+        at: Some(lines),
+        owner: None,
+    };
     assert_eq!(
         code(&file.sent_by(Origin::User)),
         "Action::OpenFile { path: \"/a\".into(), axis: Axis::Right, beside: None, reuse: false, \
-         at: Some(crate::viewer::Lines { first: 3, last: 9 }) }.sent_by(Origin::User)"
+         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None }.sent_by(Origin::User)"
     );
     // The helpers its output calls for actions read from files build them again.
     let work = serde_json::to_string(&progress::Work::default()).expect("work is JSON");
@@ -9463,8 +9496,15 @@ fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Right, beside: Some(2), reuse: true, at: None }
-            .sent_by(Origin::User),
+        Action::OpenFile {
+            path: "/w/notes.txt".into(),
+            axis: Axis::Right,
+            beside: Some(2),
+            reuse: true,
+            at: None,
+            owner: None,
+        }
+        .sent_by(Origin::User),
         Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
         Action::DropPane { source: 4, target: 3, zone: Zone::Center }.sent_by(Origin::User),
         Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::By { factor: 1.1 }, fit: 0.0 }
@@ -11155,6 +11195,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
                 beside: Some(2),
                 reuse: true,
                 at: None,
+                owner: None,
             },
         ),
     ])
@@ -11508,6 +11549,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
                 beside: None,
                 reuse: false,
                 at: Some(crate::viewer::Lines { first: 351, last: 111 }),
+                owner: None,
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
@@ -12376,8 +12418,15 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: Some(4294967295) }.sent_by(Origin::User),
         Action::PaneTabNew.sent_by(Origin::System),
         Action::Focus { pane: 2 }.sent_by(Origin::User),
-        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Down, beside: Some(3), reuse: true, at: None }
-            .sent_by(Origin::User),
+        Action::OpenFile {
+            path: "/w/notes.txt".into(),
+            axis: Axis::Down,
+            beside: Some(3),
+            reuse: true,
+            at: None,
+            owner: None,
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

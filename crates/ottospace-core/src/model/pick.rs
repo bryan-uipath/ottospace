@@ -143,7 +143,7 @@ impl Model {
 
     /// A pane of `kind` in background tab `at`, beside `beside` if that tab holds it, else its
     /// focused pane; it fills that pane if empty. The tab on show does not change.
-    fn open_in_background(
+    pub(super) fn open_in_background(
         &mut self,
         at: usize,
         kind: Kind,

@@ -432,6 +432,7 @@ impl Workspace {
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
+            ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None
@@ -486,10 +487,14 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineReport { name })
             }
-            // Its ≡, by its row's place: its file opens.
-            ("routine-file", _) => {
+            // Its ⋯, by its row's place: its menu, the keys on Open file.
+            ("routine-menu", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
-                drawn.flatten().and_then(|name| crate::routines::view(&name, false))
+                if let Some(name) = drawn.flatten() {
+                    let row = ottospace_core::row_menu::MenuOf::Row(ottospace_core::list::ListRow::Routine(name));
+                    self.open_row_menu(row, true, window, cx);
+                }
+                None
             }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
