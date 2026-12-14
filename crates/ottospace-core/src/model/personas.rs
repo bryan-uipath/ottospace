@@ -1,11 +1,12 @@
 //! The Agents section (`agents` flag): each persona, what it runs and the tasks it works
-//! (`docs/ai/agents.md`, step 4). The worker is the default agent; the secretary runs ottospace's
-//! own short jobs (`Model::secretary`); then each saved agent, by name.
+//! (`docs/ai/agents.md`, step 4). The worker is the default agent; the assistant runs what the user
+//! asks of ottospace (`Model::assistant`); the secretary its unattended jobs (`Model::secretary`);
+//! then each saved agent, by name.
 
 use serde::Serialize;
 
 use super::Model;
-use crate::agents::{self, SECRETARY};
+use crate::agents::{self, ASSISTANT, SECRETARY};
 use crate::list::ListRow;
 use crate::tasks::TaskId;
 
@@ -17,6 +18,7 @@ pub const WORKER: &str = "worker";
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Worker,
+    Assistant,
     Secretary,
     Saved,
 }
@@ -42,7 +44,7 @@ impl Persona {
 }
 
 impl Model {
-    /// The Agents section's personas: the worker, the secretary, then each saved agent by name.
+    /// The Agents section's personas: the worker, the assistant, the secretary, then each saved agent by name.
     /// A task belongs to the saved agent its `@agent` names, else to the worker.
     pub fn personas(&self) -> Vec<Persona> {
         let what = |agent: agents::Agent| match (agent.runner, agent.model) {
@@ -55,13 +57,24 @@ impl Model {
         // The default a saved agent: its name first (`bob · codex gpt-6-astra`).
         let detail = if self.is_saved(default) { format!("{default} · {detail}") } else { detail };
         let worker = Persona { name: WORKER.into(), kind: Kind::Worker, detail, broken, tasks: Vec::new() };
-        let (detail, broken) = match self.secretary(false) {
-            Ok(one) => (format!("{} {}", one.runner.name(), one.model), false),
-            Err(why) => (why, true),
+        let one_shot = |name: &str, kind, one: Result<agents::OneShot, String>| {
+            let (detail, broken) = match one {
+                Ok(one) => (format!("{} {}", one.runner.name(), one.model), false),
+                Err(why) => (why, true),
+            };
+            Persona { name: name.into(), kind, detail, broken, tasks: Vec::new() }
         };
-        let secretary = Persona { name: SECRETARY.into(), kind: Kind::Secretary, detail, broken, tasks: Vec::new() };
-        // `secretary.md` is the secretary; a `worker.md` is a saved agent until the worker is a persona (step 5).
-        let saved = self.saved_agents.iter().filter(|saved| !saved.name.eq_ignore_ascii_case(SECRETARY)).map(|saved| {
+        let mut assistant = one_shot(ASSISTANT, Kind::Assistant, self.assistant(false));
+        // Dictation's model, where its own setting makes it another: `claude sonnet · dictation haiku`.
+        if let (Ok(say), Ok(dictation)) = (self.assistant(false), self.assistant(true))
+            && say.model != dictation.model
+        {
+            assistant.detail = format!("{} · dictation {}", assistant.detail, dictation.model);
+        }
+        let secretary = one_shot(SECRETARY, Kind::Secretary, self.secretary());
+        // `assistant.md` and `secretary.md` are theirs; a `worker.md` is a saved agent of its own.
+        let builtin = |name: &str| agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
+        let saved = self.saved_agents.iter().filter(|saved| !builtin(&saved.name)).map(|saved| {
             // As it starts: no model of its own takes the default's, if the default's runner is its.
             let start = agents::launch(
                 Some(&saved.name),
@@ -76,7 +89,7 @@ impl Model {
             });
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new() }
         });
-        let mut personas: Vec<Persona> = [worker, secretary].into_iter().chain(saved).collect();
+        let mut personas: Vec<Persona> = [worker, assistant, secretary].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone()) {
             // A saved agent's tag (`@secretary` too) is that file's row; any other task the worker's.
             let owner = task.who().filter(|name| self.is_saved(name));
@@ -149,6 +162,8 @@ mod tests {
             rows,
             [
                 ("worker".into(), Kind::Worker, "claude".into(), false, vec![1, 3]),
+                // No `assistant.md`: the secretary, as it would run a say.
+                ("assistant".into(), Kind::Assistant, "claude sonnet".into(), false, vec![]),
                 ("secretary".into(), Kind::Secretary, "claude sonnet".into(), false, vec![4]),
                 ("bob".into(), Kind::Saved, "codex gpt-6-astra".into(), false, vec![2]),
                 ("ana".into(), Kind::Saved, "no runner".into(), true, vec![]),
@@ -165,6 +180,18 @@ mod tests {
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// The assistant runs two jobs: its row says dictation's model where its setting makes it another.
+    #[test]
+    fn the_assistants_row_says_dictations_model_when_it_differs() {
+        let mut m = Model::default();
+        m.legacy_models = ("sonnet".into(), "haiku".into());
+        let detail = |m: &Model| m.personas().into_iter().find(|p| p.kind == Kind::Assistant).map(|p| p.detail);
+        assert_eq!(detail(&m).as_deref(), Some("claude sonnet · dictation haiku"));
+        let file = vec![Saved::new("assistant".into(), Some("claude"), Some("opus"), "")];
+        m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
+        assert_eq!(detail(&m).as_deref(), Some("claude opus"));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its
@@ -192,7 +219,7 @@ mod tests {
         assert_eq!(m.task_instructions(1).as_deref(), Some("Be Bob."));
         let rows: Vec<_> = m.personas().into_iter().map(|p| (p.name, p.detail, p.tasks)).collect();
         assert_eq!(rows[0], ("worker".into(), "bob · codex gpt-6-astra".into(), vec![]));
-        assert_eq!(rows[2], ("bob".into(), "codex gpt-6-astra".into(), vec![1]));
+        assert_eq!(rows[3], ("bob".into(), "codex gpt-6-astra".into(), vec![1]));
         // A bare `@codex` takes the default's model, as a runner's tag does.
         let codex = agents::launch(Some("codex"), "bob", &m.models, &m.saved_agents, String::new());
         assert_eq!(codex.and_then(|launch| launch.model).as_deref(), Some("gpt-6-astra"));
@@ -292,7 +319,7 @@ mod tests {
         assert_eq!(m.sidebar, Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("secretary")]);
+        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("assistant"), agent("secretary")]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });

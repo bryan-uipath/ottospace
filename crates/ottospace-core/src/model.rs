@@ -681,7 +681,7 @@ pub enum Section {
     Calendar,
     /// The projects folder's projects. Only while `projects_dir` is set.
     Projects,
-    /// The agents: the worker, the secretary and the saved ones, each with its tasks.
+    /// The agents: the worker, the assistant, the secretary and the saved ones, each with its tasks.
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
@@ -5414,7 +5414,7 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
-    /// The secretary's model where `secretary.md` names none: `summarize.model`, then
+    /// The secretary's and assistant's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
     legacy_models: (String, String),
@@ -10372,12 +10372,17 @@ impl Model {
         joined(authoring, saved.map(str::to_string))
     }
 
-    /// Who runs a short job (`agents::secretary`): `translate` for dictation's card, else the
-    /// summarizer's (names, needs lines, briefs, a device's say). Asked as each job starts, so a
-    /// queued one follows an edit.
-    pub fn secretary(&self, translate: bool) -> Result<agents::OneShot, String> {
+    /// Who runs an unattended job (`agents::secretary`): names, needs lines, briefs. Asked as each
+    /// job starts, so a queued one follows an edit.
+    pub fn secretary(&self) -> Result<agents::OneShot, String> {
+        agents::secretary(&self.saved_agents, &self.legacy_models.0)
+    }
+
+    /// Who runs a job the user asked for (`agents::assistant`): `translate` dictation's (its model
+    /// `dictation.translate_model` by default), else a remote device's say (`summarize.model`).
+    pub fn assistant(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
-        agents::secretary(&self.saved_agents, if translate { dictation } else { summarize })
+        agents::assistant(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -11632,6 +11637,7 @@ impl Model {
     /// What an agent's draft's agent is told of writing one (`agents::authoring`): `None` for
     /// another task, or with no agents folder known.
     fn agent_authoring(&self, task: &Task) -> Option<String> {
+        let one_shot = |one: &agents::OneShot| format!("runner {}, model {}", one.runner.name(), one.model);
         let dir = self.agents_dir.as_deref()?;
         let name = task.agent_draft.as_deref().filter(|name| name.is_empty() || agents::is_name(name))?;
         // The worker's row stands for the default: a saved default's file, else the setting.
@@ -11651,9 +11657,15 @@ impl Model {
             crate::model::personas::WORKER => {
                 Some(format!("the default agent, `default_agent` {:?}", self.default_agent()))
             }
-            agents::SECRETARY => Some(match self.secretary(false) {
-                Ok(one) => format!("runner {}, model {}", one.runner.name(), one.model),
-                Err(why) => why,
+            agents::SECRETARY => Some(self.secretary().map_or_else(|why| why, |one| one_shot(&one))),
+            // Two jobs, maybe two models: both said, so a file written whole keeps each.
+            agents::ASSISTANT => Some(match (self.assistant(false), self.assistant(true)) {
+                (Ok(say), Ok(dictation)) if say.model != dictation.model => format!(
+                    "{} for a remote device's say, model {} for dictation (leave `model:` out to keep both)",
+                    one_shot(&say),
+                    dictation.model
+                ),
+                (say, _) => say.map_or_else(|why| why, |one| one_shot(&one)),
             }),
             _ => None,
         };

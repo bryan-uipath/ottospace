@@ -12,8 +12,8 @@ Fable and Codex gpt-6.3-astra. All three converged on it.
 
 ## Decisions
 
-Planned, not built, past the stack's steps 1, 2, 4 and 5: an alias model, and `secretary.md` picking
-the summarizer's, translator's and a device's say router's model (`Model::secretary`, asked as each job starts).
+Built: steps 1, 2, 4, 5, 6 and 3a. An alias model; `secretary.md` picking the unattended jobs'
+model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), each asked as its job starts.
 
 | Question | Decision | Why |
 |---|---|---|
@@ -23,6 +23,8 @@ the summarizer's, translator's and a device's say router's model (`Model::secret
 | Precedence | `secretary.md`, then the legacy setting for that job, then haiku | Settings that are already set keep working |
 | Secretary's body | Not added to the job prompts in v1. It applies only when a task is tagged `@secretary` | The job prompts hold the untrusted-input fences and strict output formats (JSON) |
 | Codex as secretary | Refused, with its reason, until `RunnerSpec` declares a verified tool-free one-shot run. Never a silent fallback | Today only Claude summarizes because `--tools ""` runs nothing. A read-only Codex sandbox can still read files |
+| Secretary and assistant | Two built-ins, split by whether the user is there. The secretary runs unattended jobs (names, needs lines, briefs) with no tools: nobody is there to approve a call, and they need none. The assistant runs what the user asked of ottospace itself (a remote device's say, dictation's commands); from 3b with the worker's permission model. No `assistant.md`: the secretary, as it would run that job | The risk is untrusted text + private data + a way out together. Unattended, only no tools removes it; with the user there, a permission card does, as for any task |
+| What a persona may do | Fixed by its role in the core, never a field of its file (no `tools:`) | An agent writes these files (step 6's ✎): a poisoned draft must not turn tools on |
 | Identity | `Task.persona`, set when the task is filed. A model pick changes `Task.agent` only | Picking a model rewrites `Task.agent` (`chat.rs`, `set_agent`), so `@bob` would drop off Bob's row |
 | Many agents | `@bob @alice` keeps "last `@` wins" for now. Later: a parent conversation with one child per persona and a distiller turn | Identity is the persona's name, not a runner/model pair, so a call can be a view over personas |
 
@@ -32,8 +34,18 @@ the summarizer's, translator's and a device's say router's model (`Model::secret
    `model: haiku` ran Claude's default model, so a `secretary.md` could not choose haiku or sonnet.
 2. `feat(agents): the secretary persona picks the summarizer's and translator's model`. Adds
    `agents::OneShot`, `Model::secretary`, and a `by` field on the four effects.
-3. `feat(agents): codex runs one-shot jobs`. Adds `RunnerSpec.one_shot`, only with a verified
-   tool-free mode.
+3. Step 3, revised (the secretary split in two, see Decisions):
+   - 3a. `feat(agents): an assistant persona runs a device's say and dictation`. Adds
+     `agents::ASSISTANT`, `Model::assistant` (its file, else the secretary), its row in the section
+     (`Kind::Assistant`). Still with no tools, Claude alone.
+   - 3b. The assistant with the worker's permission model: the user's allowlist runs, any other
+     call a permission card in needs-you.
+   - 3c. More decisions the assistant may return: answer from what it was given, ask which task,
+     snooze, file under a project.
+   - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
+     (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
+     config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
+     codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag. Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The secretary's jobs in flight are not shown yet.

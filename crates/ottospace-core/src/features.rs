@@ -199,7 +199,7 @@ impl Feature {
                 "When a task's agent ends its turn and waits for you, your claude (the secretary, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
             }
             Feature::Agents => {
-                "Your agents on the left rail: the worker (the default agent), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
+                "Your agents on the left rail: the worker (the default agent), the assistant (who routes what you say to ottospace and turns dictation into commands), the secretary (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
