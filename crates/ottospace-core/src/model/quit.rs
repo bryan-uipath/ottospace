@@ -62,8 +62,8 @@ impl Unsent {
 }
 
 /// The quit question's section of what quitting ends, and of the drafts it loses.
-pub const ENDS: &str = "Quitting ends these:";
-pub const NOT_SENT: &str = "Not sent yet";
+pub const ENDS: &str = "Running";
+pub const NOT_SENT: &str = "Unsent";
 
 impl Confirm {
     /// The quit question's sections, each with its rows. Never one with no rows.
@@ -98,9 +98,17 @@ impl Model {
         }
     }
 
-    /// The agents quitting stops, by their conversation's name: drawn in a terminal or natively.
+    /// A quit row's name: its task's row title (its short name, if it has one), else its session's.
+    fn row_named(&self, subject: &Subject) -> String {
+        match subject {
+            Subject::Task(id) => self.tasks.get(*id).map(|task| task.row_title().to_string()).unwrap_or_default(),
+            Subject::Session { .. } => self.named(subject),
+        }
+    }
+
+    /// The agents quitting stops, by their row's name: drawn in a terminal or natively.
     pub fn quit_agents(&self) -> Vec<String> {
-        self.agents.iter().map(|subject| self.named(subject)).collect()
+        self.agents.iter().map(|subject| self.row_named(subject)).collect()
     }
 
     /// The drafts quitting now loses, one row each, wherever they are: the conversation on show
@@ -110,7 +118,7 @@ impl Model {
         let mut rows = Vec::new();
         let mut row = |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None });
         for chat in &self.chats {
-            let (subject, place) = (&chat.subject, self.named(&chat.subject));
+            let (subject, place) = (&chat.subject, self.row_named(&chat.subject));
             // The editor's row stands for the message it holds.
             // A message waiting on its agent's start is unsent too.
             let message = words(chat.draft.text()) || chat.queued.is_some();
@@ -158,7 +166,7 @@ impl Model {
             }
         }
         match editing {
-            Some(Target::Chat(subject)) => row(Kind::Editor, self.named(subject), Some(subject.clone())),
+            Some(Target::Chat(subject)) => row(Kind::Editor, self.row_named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),
             None => {}
         }
@@ -264,6 +272,18 @@ mod tests {
         assert_eq!(ask(&mut m), []);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
         assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit ottospace?"));
+    }
+
+    /// A task with a short name (`task_names`): its row says the name, not the long title.
+    #[test]
+    fn an_agent_row_says_its_tasks_short_name() {
+        let (mut m, one) = live();
+        let id = one.task().unwrap_or_default();
+        if let Some(task) = m.tasks.list.iter_mut().find(|task| task.id == id) {
+            task.name = Some("Login fix".into());
+        }
+        ask(&mut m);
+        assert_eq!(sections(&m), [(ENDS, vec!["agent · Login fix".to_string()])]);
     }
 
     /// A message in a conversation's composer: its row names the task, never the words.

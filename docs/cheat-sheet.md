@@ -34,7 +34,7 @@ ottospace            # opens on the Repos list
 | Close the pane | ⌘W |
 | New tab | ⌘T: its empty pane offers Open an app, Terminal, File explorer (with a checkout) and New task; ⌘D fills it with a terminal |
 | Hide ottospace | ⌘H |
-| Quit | ⌘Q, or the window's close button. Asks first while a terminal or an agent runs ("Quitting ends these:") or a draft has words ("Not sent yet"; click a row to go to it): ↵, Q or ⌘Q again quits; Esc, any other key or shortcut cancels and does nothing else. Shells at a prompt and drafts of only spaces do not count. Dock ▸ Quit and logout do not ask |
+| Quit | ⌘Q, or the window's close button. Asks first while a terminal or an agent runs ("Running") or a draft has words ("Unsent"; click a row to go to it): ↵, Q or ⌘Q again quits; Esc, any other key or shortcut cancels and does nothing else. Shells at a prompt and drafts of only spaces do not count. Dock ▸ Quit and logout do not ask |
 | Start empty next time | File ▸ Start Fresh. Otherwise the tabs, splits, the tab on show and the drawer come back after quitting (`restore_layout`), and task agents that were running resume |
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |

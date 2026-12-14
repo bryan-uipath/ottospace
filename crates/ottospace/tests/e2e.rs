@@ -18378,7 +18378,7 @@ fn stopped_conversation(name: &str) -> (PathBuf, Otto) {
 }
 
 /// The user's ⌘Q with a message unsent and nothing running: the question lists that row alone,
-/// with no "Quitting ends these" (no terminal, no agent). A click on the row cancels and gives
+/// with no "Running" section (no terminal, no agent). A click on the row cancels and gives
 /// the composer the keyboard. With a program running too, both are listed; × cancels.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
