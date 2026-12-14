@@ -168,6 +168,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "window_display" => &["display", "size"],
         "window_state" => &["visible", "key"],
         "hidden_wait" => &["key", "n"],
+        // The tick before a resize: ages in ms, flags 1 or 0 (`stall::Resizes`).
+        "resized" => &["render_ms", "present_ms", "gpui_input_ms", "app_input_ms", "wants", "link", "visible", "key"],
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
@@ -441,6 +443,11 @@ mod tests {
             ("window_display", json!({ "display": 1, "size": "1728x1117" })),
             ("window_state", json!({ "visible": 0, "key": 1 })),
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
+            (
+                "resized",
+                json!({ "render_ms": 40, "present_ms": 9000, "gpui_input_ms": 3000, "app_input_ms": 200,
+                    "wants": 1, "link": 0, "visible": 1, "key": 1 }),
+            ),
             ("stall", json!({ "stalled_ms": 1500, "n": 1 })),
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
@@ -517,7 +524,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 36, "{text}");
+        assert_eq!(text.lines().count(), 37, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

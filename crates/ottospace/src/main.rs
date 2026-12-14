@@ -1255,6 +1255,10 @@ struct Workspace {
     frame_start: Rc<Cell<Option<Instant>>>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
     stall: stall::Stall,
+    /// The window as it was before the user resized it (`resized`).
+    resizes: stall::Resizes,
+    /// When our view last rendered, for `resized`.
+    rendered_at: Option<Instant>,
     redraws: u64,
     /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
@@ -2147,6 +2151,8 @@ impl Workspace {
             settling: Vec::new(),
             frame_start: Rc::default(),
             stall: stall::Stall::new(),
+            resizes: stall::Resizes::default(),
+            rendered_at: None,
             redraws: 0,
             cmd_taps: Default::default(),
             double_cmds: 0,
@@ -3340,6 +3346,31 @@ impl Workspace {
             let (visible, key) = (u8::from(shown), u8::from(key));
             event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
             watchdog::shown(shown);
+        }
+        // The tick before a resize, the user's way out of a freeze: did input come, was anything presented.
+        let (gpui_input, drawn) = window.frame_facts();
+        let ms = |age: Duration| age.as_millis() as u64;
+        let facts = stall::Facts {
+            render_ms: self.rendered_at.map(|at| ms(now.saturating_duration_since(at))),
+            present_ms: self.resizes.present_age(now, drawn.map(|(n, _)| n)).map(ms),
+            gpui_input_ms: ms(gpui_input),
+            app_input_ms: ottospace_mac::app_input::since().map(ms),
+            wants,
+            link: drawn.map(|(_, link)| link),
+            visible: shown,
+            key,
+        };
+        let size = window.viewport_size();
+        if let Some(f) = self.resizes.check(now, (f32::from(size.width) as i32, f32::from(size.height) as i32), facts) {
+            let (render_ms, present_ms, gpui_input_ms, app_input_ms) =
+                (f.render_ms, f.present_ms, f.gpui_input_ms, f.app_input_ms);
+            let (wants, link, visible, key) =
+                (u8::from(f.wants), f.link.map(u8::from), u8::from(f.visible), u8::from(f.key));
+            event_log::event(
+                "resized",
+                serde_json::json!({ "render_ms": render_ms, "present_ms": present_ms, "gpui_input_ms": gpui_input_ms,
+                    "app_input_ms": app_input_ms, "wants": wants, "link": link, "visible": visible, "key": key }),
+            );
         }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
@@ -11248,6 +11279,7 @@ impl Render for Workspace {
         self.drawn_seq = self.seq;
         self.output = false;
         self.frame_start.set(Some(Instant::now()));
+        self.rendered_at = Some(Instant::now());
         self.city_spin_frames(window, cx);
         // `cut_texts` lists this frame's texts only.
         CUT_TEXTS.with_borrow_mut(Vec::clear);
@@ -11770,6 +11802,10 @@ fn main() {
             // Pinches over ottospace's own windows, for the canvas and the code city.
             if let Err(err) = ottospace_mac::magnify::listen() {
                 eprintln!("pinch is off: {err}");
+            }
+            // Keys and clicks the app received, for `resized`: input that never reached GPUI.
+            if let Err(err) = ottospace_mac::app_input::listen() {
+                eprintln!("input watch is off: {err}");
             }
             // Right Option alone, in ottospace's own windows: dictation's key.
             if let Err(err) = ottospace_mac::right_option::listen() {

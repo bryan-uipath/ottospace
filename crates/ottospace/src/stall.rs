@@ -135,9 +135,81 @@ impl Stall {
     }
 }
 
+/// How long the window's size must hold before a change counts as a resize of its own.
+const STEADY: Duration = Duration::from_secs(1);
+
+/// What a tick saw of drawing, as ages in ms (None: never, or not known).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Facts {
+    pub(crate) render_ms: Option<u64>,
+    pub(crate) present_ms: Option<u64>,
+    pub(crate) gpui_input_ms: u64,
+    pub(crate) app_input_ms: Option<u64>,
+    pub(crate) wants: bool,
+    pub(crate) link: Option<bool>,
+    pub(crate) visible: bool,
+    pub(crate) key: bool,
+}
+
+/// A resize is how the user mends a frozen window: the facts of the tick before one, to tell a
+/// window that stopped drawing (input came, nothing presented) from one whose input stopped.
+#[derive(Default)]
+pub(crate) struct Resizes {
+    size: Option<(i32, i32)>,
+    since: Option<Instant>,
+    before: Option<Facts>,
+    /// Drawables presented so far, and since when that count holds.
+    presents: Option<(u64, Instant)>,
+}
+
+impl Resizes {
+    /// Since the count of drawables presented last changed. None: not known, or none seen change.
+    pub(crate) fn present_age(&mut self, now: Instant, presents: Option<u64>) -> Option<Duration> {
+        let presents = presents?;
+        if self.presents.is_none_or(|(n, _)| n != presents) {
+            self.presents = Some((presents, now));
+        }
+        self.presents.map(|(_, at)| now - at)
+    }
+
+    /// Each tick: the facts of the tick before when the size changes after holding `STEADY`.
+    pub(crate) fn check(&mut self, now: Instant, size: (i32, i32), facts: Facts) -> Option<Facts> {
+        let steady = self.since.is_some_and(|since| now - since >= STEADY);
+        let resized = self.size.is_some_and(|was| was != size) && steady;
+        let said = if resized { self.before.take() } else { None };
+        if self.size != Some(size) {
+            (self.size, self.since) = (Some(size), Some(now));
+        }
+        self.before = Some(facts);
+        said
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resize_after_a_steady_size_says_the_tick_before_it() {
+        let (start, mut r) = (Instant::now(), Resizes::default());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let facts = |render: u64| Facts { render_ms: Some(render), ..Facts::default() };
+        assert_eq!(r.check(at(0), (800, 600), facts(1)), None);
+        assert_eq!(r.check(at(2000), (800, 600), facts(2)), None);
+        // The drag's first step says the tick before; its next steps, close behind, nothing.
+        assert_eq!(r.check(at(2100), (810, 600), facts(3)), Some(facts(2)));
+        assert_eq!(r.check(at(2200), (820, 600), facts(4)), None);
+    }
+
+    #[test]
+    fn a_present_age_runs_from_the_last_change_of_the_count() {
+        let (start, mut r) = (Instant::now(), Resizes::default());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(r.present_age(at(0), None), None);
+        assert_eq!(r.present_age(at(0), Some(5)), Some(Duration::ZERO));
+        assert_eq!(r.present_age(at(900), Some(5)), Some(Duration::from_millis(900)));
+        assert_eq!(r.present_age(at(1000), Some(6)), Some(Duration::ZERO));
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
