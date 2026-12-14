@@ -46,14 +46,15 @@ impl Workspace {
             .min_w_0()
             .flex_shrink()
             .truncate();
-        // ✎: an agent drafts the change the user asks for. A name no tag could name gets none:
-        // the core refuses its draft.
+        // ✎: its file in a viewer, to comment on or edit (`AgentOpen`). A name no tag could name
+        // gets none: the core refuses it.
         let edit = ottospace_core::agents::is_name(&persona.name).then(|| {
-            let name = persona.name.clone();
+            let key = persona.key();
+            let control = format!("agent-edit:{key}");
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                this.agent_draft(Some(name.clone()), window, cx);
+                this.agent_draft(Action::AgentOpen { name: key.clone() }, window, cx);
             };
-            self.icon_word(format!("agent-edit:{}", persona.name), ("icons/pen.svg", "Customize"), click, cx)
+            self.icon_word(control, ("icons/pen.svg", "Customize"), click, cx)
         });
         let key = persona.key();
         let open = !persona.folded;
@@ -70,10 +71,10 @@ impl Workspace {
             }))
     }
 
-    /// The section's + (`name` none) or a row's ✎: the box, its line what the user wants of that
-    /// agent. The agents folder is made first, so its agent can start in it.
-    pub(crate) fn agent_draft(&mut self, name: Option<String>, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::AgentDraft { name }, self.input, window, cx);
+    /// The section's + (`AgentDraft`) or a row's ✎ (`AgentOpen`, the box where the agent has no
+    /// file). Where the box opened, the agents folder is made, so its agent can start in it.
+    pub(crate) fn agent_draft(&mut self, action: Action, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(action, self.input, window, cx);
         // Made once the core opened the box: a refused click writes nothing.
         if self.model.compose_agent.is_some()
             && let Some(dir) = crate::tags::agents_dir()
