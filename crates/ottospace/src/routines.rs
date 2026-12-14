@@ -184,16 +184,13 @@ impl Workspace {
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
-                    let said = |what: &str| if paused { format!("paused · {what}") } else { what.to_string() };
+                    // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
-                        Some(State::Running) => row_meta(said("running")).text_color(rgb(theme::PRIMARY)),
-                        // Its verdict says why: immediate, critical, or none valid.
-                        Some(State::NeedsYou) => match verdict.as_ref().map(|v| v.level) {
-                            Some(Level::Immediate) => row_meta(said("immediate")).text_color(rgb(theme::ERROR)),
-                            Some(Level::Critical) => row_meta(said("critical")).text_color(rgb(theme::SNEAK)),
-                            Some(Level::Unassessed) => row_meta(said("no verdict")).text_color(rgb(theme::SNEAK)),
-                            _ => row_meta(said("needs you")).text_color(rgb(theme::SNEAK)),
-                        },
+                        Some(State::Running | State::NeedsYou) => {
+                            let icon = last.map(|run| self.run_icon(run));
+                            let paused = paused.then(|| row_meta("paused"));
+                            div().flex_none().flex().items_center().gap_1().children(paused).children(icon)
+                        }
                         _ if paused => row_meta("paused"),
                         _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
@@ -203,7 +200,7 @@ impl Workspace {
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
-                        Armed::On => ("●", theme::PRIMARY),
+                        Armed::On => ("●", theme::ARMED),
                         Armed::Changed => ("◐", theme::SNEAK),
                         Armed::Off => ("○", theme::MUTED),
                     };
@@ -300,7 +297,7 @@ impl Workspace {
                         },
                     ));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, armed, paused, verdict.as_ref(), &home), runs)
+                    (row, tip(routine, armed, paused, state, verdict.as_ref(), &home), runs)
                 }
             };
             let row = row
@@ -316,7 +313,7 @@ impl Workspace {
     }
 
     /// A routine's runs shown under its row, newest first, each a list row (`listed` counts them):
-    /// its state's dot in the tasks' colours, how long ago, its verdict. A click opens it
+    /// its state's icon in the tasks' colours (`run_icon`), how long ago; its verdict on hover. A click opens it
     /// (`RoutineRunOpen`: its conversation, report, or row in Done).
     fn routine_run_rows(
         &self,
@@ -330,17 +327,21 @@ impl Workspace {
             .map(|run| {
                 let (id, selected) = (run.id, self.model.list == Some(*listed));
                 *listed += 1;
-                let color = run.group().map_or(theme::MUTED, theme::task);
-                let dot = div().flex_none().size(px(6.)).rounded_full().bg(rgb(color));
+                let icon = self.run_icon(run);
                 let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
-                let verdict = run.verdict.as_ref().map(|v| row_meta(format!("{:?}", v.level).to_lowercase()));
+                // Its state and verdict in words, on hover: the agent's headline as plain text.
+                let tip = match (run.state, &run.verdict) {
+                    (State::Running, _) => "running".to_string(),
+                    (_, Some(v)) => said(v),
+                    (state, None) => format!("{state:?}").to_lowercase(),
+                };
                 let control = format!("routine-runrow:{id}");
                 sidebar_row(("routine-runrow", id as usize), selected)
                     .child(slot())
-                    .child(div().flex_none().w(px(10.)).flex().items_center().child(dot))
+                    .child(div().flex_none().w(px(16.)).flex().justify_center().child(icon))
                     .child(cut_text(when).flex_1().text_color(rgb(theme::MUTED)))
-                    .children(verdict)
                     .child(self.controls.mark(control))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
                         // Its row in Done, revealed: scrolled into view, as ↵ would.
@@ -353,6 +354,26 @@ impl Workspace {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// A run's state as an icon in the tasks' colours: running the conversation's spinner (still
+    /// under Reduce Motion); needing you by its verdict, immediate ⯃ red, critical ▲ amber, none
+    /// valid ? amber; done ✓ green; else a muted dot.
+    fn run_icon(&self, run: &ottospace_core::tasks::Task) -> gpui::AnyElement {
+        let icon = |path: &'static str, color: u32| {
+            gpui::svg().path(path).flex_none().size(px(theme::ICON_SM)).text_color(rgb(color)).into_any_element()
+        };
+        match (run.state, run.verdict.as_ref().map(|v| v.level)) {
+            (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
+            (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
+            (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
+            (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::SNEAK),
+            (State::Done, _) => icon("icons/run-done.svg", theme::PICK),
+            _ => {
+                let color = run.group().map_or(theme::MUTED, theme::task);
+                div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)).into_any_element()
+            }
+        }
     }
 
     /// A group's heading: a chevron, its repository's name (or Global) and how many; a click or ↵
@@ -539,7 +560,14 @@ pub(crate) fn short(path: &str, home: &str) -> String {
 }
 
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
-fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>, home: &str) -> String {
+fn tip(
+    routine: &Routine,
+    armed: Armed,
+    paused: bool,
+    state: Option<State>,
+    verdict: Option<&Verdict>,
+    home: &str,
+) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
         Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
@@ -557,16 +585,24 @@ fn tip(routine: &Routine, armed: Armed, paused: bool, verdict: Option<&Verdict>,
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });
     let armed = armed.map(String::from);
-    // Its last run's verdict, the agent's words as plain text.
-    let last = verdict.map(|v| match v.headline.is_empty() {
-        true => format!("last run: {}", v.level.name()),
-        false => format!("last run: {} · {}", v.level.name(), v.headline),
-    });
+    // Its last run's state at work, else its verdict, the agent's words as plain text.
+    let last = match state {
+        Some(State::Running) => Some("last run: running".to_string()),
+        _ => verdict.map(|v| format!("last run: {}", said(v))),
+    };
     [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A verdict in words: its level, and its headline if it has one.
+fn said(v: &Verdict) -> String {
+    match v.headline.is_empty() {
+        true => v.level.name().to_string(),
+        false => format!("{} · {}", v.level.name(), v.headline),
+    }
 }
 
 /// A routine's file opened in the viewer beside, as a skill's.
