@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_lists_staged_unstaged_untracked_then_the_branch_in_reading_order() {
+    fn the_section_lists_staged_unstaged_untracked_then_the_branch_each_as_its_tree() {
         let m = opened();
         assert_eq!(m.changes_root(), Some(ROOT));
         let want = [
@@ -301,7 +301,7 @@ mod tests {
             (Area::Branch, "src/lib.rs"),
             (Area::Branch, "Cargo.lock"),
         ];
-        assert_eq!(areas(&m), want.map(|(a, p)| (a, p.to_string())), "the lock file last");
+        assert_eq!(areas(&m), want.map(|(a, p)| (a, p.to_string())), "folders first: src/ before Cargo.lock");
         let state = serde_json::to_string(&m).unwrap_or_default();
         assert!(!state.contains("notes.md") && !state.contains("src/a.rs"), "{state}");
     }

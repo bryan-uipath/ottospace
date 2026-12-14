@@ -246,21 +246,24 @@ pub enum Tree {
 
 /// `paths` as a tree, as GitHub draws a change's: folders first, then files, each by name;
 /// a folder with one folder and no file in it shares its line (`crates/app/src`).
-pub fn tree(paths: &[&str]) -> Vec<Tree> {
+fn tree(paths: &[&str]) -> Vec<Tree> {
     #[derive(Default)]
     struct Node<'a> {
         dirs: Vec<(&'a str, Node<'a>)>,
         files: Vec<(&'a str, usize)>,
+        // A folder's place in `dirs`, by name: a wide folder is no linear search.
+        by_name: std::collections::HashMap<&'a str, usize>,
     }
     let mut top = Node::default();
     for (at, path) in paths.iter().enumerate() {
         let (dirs, name) = path.rsplit_once('/').map_or((None, *path), |(d, n)| (Some(d), n));
         let mut node = &mut top;
         for part in dirs.into_iter().flat_map(|d| d.split('/')) {
-            let i = match node.dirs.iter().position(|(n, _)| *n == part) {
-                Some(i) => i,
+            let i = match node.by_name.get(part) {
+                Some(i) => *i,
                 None => {
                     node.dirs.push((part, Node::default()));
+                    node.by_name.insert(part, node.dirs.len() - 1);
                     node.dirs.len() - 1
                 }
             };

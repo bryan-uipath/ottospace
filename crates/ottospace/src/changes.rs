@@ -123,7 +123,8 @@ impl Workspace {
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
             .unwrap_or_default();
         let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
-        for (area, lines) in self.changes_lines() {
+        let rows: Vec<Row> = files.iter().map(|(row, _)| row.clone()).collect();
+        for (area, lines) in trees(&rows) {
             let n = lines.iter().filter(|line| matches!(line, Tree::File { .. })).count();
             if area == Area::Branch {
                 children.extend(self.branch_heading(pr, n, cx));
@@ -401,15 +402,14 @@ fn heading(label: &str, count: usize) -> gpui::Div {
         .child(muted(format!("· {count}")))
 }
 
-/// A tree line's left padding: one step a level, as the explorer pane's.
+/// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
 fn indent(depth: usize) -> f32 {
-    theme::SPACE_2 + 14. * depth as f32
+    crate::explorer_pane::indent(depth.min(8))
 }
 
 /// A file's or folder's Codicon, as the explorer pane draws it.
 fn icon(name: &str, dir: bool) -> gpui::Svg {
-    let path = crate::explorer_pane::icon(name, dir, true, false);
-    gpui::svg().path(path).flex_none().size(px(14.)).text_color(rgb(theme::MUTED))
+    crate::explorer_pane::icon_svg(crate::explorer_pane::icon(name, dir, true, false))
 }
 
 /// A folder's line: always open, not a row list mode stops on.

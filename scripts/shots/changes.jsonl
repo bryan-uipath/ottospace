@@ -31,8 +31,8 @@
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "diff"}
-{"click": {"rect": "changes_bar.rows.2.row"}}
-{"until": "changes_bar.rows.2.read", "is": true}
+{"click": {"rect": "changes_bar.rows.1.row"}}
+{"until": "changes_bar.rows.1.read", "is": true}
 {"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
