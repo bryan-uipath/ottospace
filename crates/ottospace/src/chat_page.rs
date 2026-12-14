@@ -780,7 +780,7 @@ impl Workspace {
         let checkout = self.chat_checkout(subject).filter(|_| !said);
         // Its open pull request, else its merged one, drawn as merged.
         let open = checkout.as_deref().and_then(|path| self.model.checkout_pr(path));
-        let merged = open.is_none().then(|| checkout.as_deref().and_then(|p| self.model.checkout_merged(p))).flatten();
+        let merged = checkout.as_deref().and_then(|path| self.model.checkout_merged(path));
         let pr = open.or(merged).map(|pr| format!("#{}", pr.number));
         let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
         Some(chat_page::Place { repo, path: place.path, pr, pr_merged: merged.is_some(), branch, full: place.full })
