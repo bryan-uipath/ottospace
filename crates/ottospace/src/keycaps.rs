@@ -52,7 +52,7 @@ impl Workspace {
         }
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
-        // ⌘⇧X's caps only where its row is drawn (a checkout): else ⇧ alone would redraw.
+        // ⌘O's caps only where its row is drawn (a checkout): else ⌘ alone would redraw.
         let explorer = places.into_iter().any(|at| self.model.empty_folder(at).is_some());
         let shown = empty::ALL.iter().filter(|hint| explorer || **hint != Hint::Explorer);
         // ⌘⇧R's caps where its conversation is offered (`reopens_conversation`).
@@ -87,11 +87,11 @@ impl Workspace {
         let row = |hint: Hint| -> Stateful<Div> {
             let stroke = stroke(&keymap, hint.command());
             // Its caps say its key: sneak mode gives it no letters. Not the explorer row of an empty
-            // pane not focused: its click opens there, ⌘⇧X beside the focused one.
+            // pane not focused: its click opens there, ⌘O beside the focused one.
             let elsewhere = hint == Hint::Explorer && pane.is_some_and(|pane| self.model.focused != Some(pane));
             let drawn = stroke.as_ref().filter(|_| !elsewhere).map(|_| Shortcut::Drawn);
             let fired = hint == Hint::OpenApp && picking;
-            // Room for three caps (⌘⇧X), also with no key, so the labels line up.
+            // Room for three caps (⌘⇧R), also with no key, so the labels line up.
             let keys = div().min_w(px(76.)).children(stroke.map(|stroke| key_caps(&stroke, held, fired)));
             let row = div()
                 .id(SharedString::from(format!("{prefix}:{}", hint.id())))
@@ -116,7 +116,7 @@ impl Workspace {
                     let split = Action::Split { axis: Axis::Right, kind: Kind::Terminal };
                     this.dispatch(split, this.input, window, cx);
                 })),
-                // ⌘⇧X's explorer: in the empty pane it is in, else beside the focused one.
+                // ⌘O's explorer: in the empty pane it is in, else beside the focused one.
                 Hint::Explorer => row.on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(pane) = pane {
                         this.dispatch(Action::Focus { pane }, this.input, window, cx);

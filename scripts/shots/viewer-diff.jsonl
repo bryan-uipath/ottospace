@@ -8,7 +8,7 @@
 {"until":"repos_bar.0"}
 {"cmd":"open_repo","path":"{ROOT}/repos/notes"}
 {"cmd":"close"}
-{"cmd":"key","keys":"cmd-shift-x","as":"user"}
+{"cmd":"key","keys":"cmd-o","as":"user"}
 {"until":"explorers.2.marked","is":1}
 {"cmd":"key","keys":"right","as":"user"}
 {"until":"explorers.2.rows","is":3}

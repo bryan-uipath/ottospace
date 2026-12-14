@@ -1003,7 +1003,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-/", ShowKeys, None),
         KeyBinding::new("cmd-shift-p", commands::CommandPalette, None),
         KeyBinding::new("cmd-p", commands::GoToPlace, None),
-        KeyBinding::new("cmd-shift-x", commands::FileExplorer, None),
+        KeyBinding::new("cmd-o", commands::FileExplorer, None),
         KeyBinding::new("cmd-,", commands::EditSettings, None),
         KeyBinding::new("cmd-w", ClosePane, None),
         KeyBinding::new("cmd-alt-left", FocusLeft, None),

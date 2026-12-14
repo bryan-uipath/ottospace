@@ -1893,7 +1893,7 @@ pub enum Action {
         pane: Option<PaneId>,
         play: bool,
     },
-    /// ⌘⇧X, the palette or a Repos row's menu: an explorer of `root` (default: the checkout on
+    /// ⌘O, the palette or a Repos row's menu: an explorer of `root` (default: the checkout on
     /// show), beside the focused pane. Only a checkout the Repos section lists.
     ExplorerOpen {
         root: Option<String>,
