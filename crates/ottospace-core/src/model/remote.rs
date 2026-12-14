@@ -396,7 +396,8 @@ impl Model {
     pub fn remote_tool_calls(&self, task: TaskId, group: u64) -> Option<ToolCalls> {
         self.tasks.get(task)?;
         let chat = self.chat(&Subject::Task(task))?;
-        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        // A preview (`settle_preview`) is nothing said yet.
+        let items: Vec<&transcript::Item> = chat.transcript.items().filter(|_| !chat.transcript.preview).collect();
         let groups = transcript::groups(&items, |_| false);
         let found = groups.iter().find(|found| items[found.items.start].id == group)?;
         let call = |item: &&transcript::Item| {

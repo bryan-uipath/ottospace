@@ -170,6 +170,13 @@ pub enum Primary {
     Start,
 }
 
+/// A task's first message as its start sends it: its line (else title), its images, its line as pills.
+fn first_message(task: &crate::tasks::Task) -> (String, Vec<Pasted>, Vec<crate::compose::Part>) {
+    let line = task.line.clone().unwrap_or_else(|| task.title.clone());
+    let parts = crate::compose::parts(&line, task);
+    (line, task.images.clone(), parts)
+}
+
 /// A message that waited on a start back in the composer, unless the user wrote another since.
 fn unqueue(chat: &mut Chat) {
     if let Some(text) = chat.queued.take().filter(|_| chat.draft.text().is_empty()) {
@@ -484,32 +491,29 @@ impl Model {
             return;
         }
         if self.chat(subject).is_none() {
-            // Room for it: the oldest ended one goes.
-            if self.chats.len() >= KEPT
-                && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
-            {
-                self.chats.remove(at);
-            }
             let chat = self.new_chat(subject);
             self.chats.push(chat);
+        }
+        // Room for it (a preview kept for its start too): the oldest ended one goes.
+        if self.chats.len() > KEPT
+            && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live && chat.subject != *subject)
+        {
+            self.chats.remove(at);
         }
         // A new session is asked its task first: shown as the user's own line, its tags as pills
         // (`compose::parts`); what ottospace adds (`Task: `, the brief, the skills asked, its
         // guidance) is behind the context dot, as the start recorded it (`Model::adding`).
-        let task = subject.task().and_then(|id| self.tasks.get(id));
-        let line = task.map(|task| task.line.clone().unwrap_or_else(|| task.title.clone()));
         // The task's images go with its first message (`Launch::images`): drawn under it.
-        let pictures = task.map(|task| task.images.clone()).unwrap_or_default();
-        let parts = task.zip(line.as_deref()).map(|(task, line)| crate::compose::parts(line, task));
+        let first = subject.task().and_then(|id| self.tasks.get(id)).map(first_message);
+        let (line, pictures, parts) = match first {
+            Some((line, pictures, parts)) => (Some(line), pictures, Some(parts)),
+            None => (None, Vec::new(), None),
+        };
         let added = self.adding.iter().position(|(of, _)| of == subject).map(|at| self.adding.remove(at).1);
         let now = self.now;
         self.runs += 1;
         let run = self.runs;
         if let Some(chat) = self.chat_mut(subject) {
-            // Its preview gives way to what is sent.
-            if chat.transcript.preview {
-                (chat.transcript, chat.asked) = (Transcript::default(), None);
-            }
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
             (chat.deny, chat.btw) = (false, None);
@@ -542,7 +546,17 @@ impl Model {
     pub(super) fn settle_preview(&mut self) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         let wanted = shown.filter(|subject| self.unstarted(subject));
-        let blank = |chat: &Chat| chat.draft.text().is_empty() && chat.images.is_empty() && chat.queued.is_none();
+        // Kept, its preview cleared: its agent starts (its queue's hold stays), or the editor has its draft.
+        let held: Vec<Subject> = (self.chats.iter())
+            .filter(|chat| chat.transcript.preview && (self.agent_runs(&chat.subject) || self.edits(&chat.subject)))
+            .map(|chat| chat.subject.clone())
+            .collect();
+        let blank = |chat: &Chat| {
+            chat.draft.text().is_empty()
+                && chat.images.is_empty()
+                && chat.queued.is_none()
+                && !held.contains(&chat.subject)
+        };
         self.chats.retain(|chat| !chat.transcript.preview || Some(&chat.subject) == wanted.as_ref() || !blank(chat));
         for chat in
             self.chats.iter_mut().filter(|chat| chat.transcript.preview && Some(&chat.subject) != wanted.as_ref())
@@ -551,9 +565,8 @@ impl Model {
         }
         let Some(subject) = wanted else { return };
         let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
-        let line = task.line.clone().unwrap_or_else(|| task.title.clone());
-        let preview = Transcript::preview(&line, task.images.clone());
-        let parts = crate::compose::parts(&line, task);
+        let (line, images, parts) = first_message(task);
+        let preview = Transcript::preview(&line, images);
         if self.chat(&subject).is_none() {
             // Past `KEPT` too: a selection never drops another conversation's transcript.
             let chat = self.new_chat(&subject);
@@ -1233,6 +1246,10 @@ impl Model {
                 let Some(chat) = self.shown_draft_chat_mut() else { return };
                 let text = chat.draft.text().to_string();
                 let subject = chat.subject.clone();
+                // An empty ↵ in a task not started: Start.
+                if text.trim().is_empty() && chat.transcript.preview && chat.queued.is_none() {
+                    return self.talk_to(subject, true, effects);
+                }
                 if text.trim().is_empty() || chat.queued.is_some() {
                     return;
                 }
@@ -1955,6 +1972,18 @@ pub(in crate::model) mod tests {
         assert_eq!(entries(&m, &one), [user("fix login"), user("use the staging db")]);
         assert!(effects.iter().any(|e| matches!(e, Effect::AgentSend { text, .. } if text == "use the staging db")));
         assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.preview));
+    }
+
+    /// An empty ↵ in a task not started starts it; its preview is kept, cleared, until it runs.
+    #[test]
+    fn an_empty_enter_starts_a_task_not_started() {
+        let mut m = Model::default();
+        add(&mut m, "fix login");
+        let (one, id) = (first(&m), m.tasks.list[0].id);
+        m.update(Action::TaskTalk { id });
+        m.update(Action::TalkKeys { on: true });
+        assert!(matches!(&m.update(Action::TalkSend)[..], [.., Effect::StartAgent { .. }]));
+        assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.preview && chat.transcript.items().len() == 0));
     }
 
     /// With no transcript of its own (in a terminal), the chip goes by the task and its process.

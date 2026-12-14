@@ -9545,9 +9545,12 @@ impl Model {
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             Action::TalkStart => {
-                // Words written in its composer go with the start, as its ↵ sends them.
-                let written = self.shown_draft_chat().is_some_and(|chat| !chat.draft.text().trim().is_empty());
-                if written && self.shown_chat().is_none() {
+                // Words written in a task not started go with its start, as its ↵ sends them.
+                let written = self.shown_draft_chat().is_some_and(|chat| {
+                    let free = chat.queued.is_none() && !self.edits(&chat.subject);
+                    chat.transcript.preview && free && !chat.draft.text().trim().is_empty()
+                });
+                if written {
                     return self.chat_act(Action::TalkSend, effects);
                 }
                 if let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) {

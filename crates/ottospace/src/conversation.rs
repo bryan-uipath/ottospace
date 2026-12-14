@@ -634,8 +634,10 @@ impl Workspace {
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
     /// and its transcript is left, natively or watched.
     pub(crate) fn is_native(&self, subject: &Subject) -> bool {
-        // A preview whose start failed: Not running, with Edit as new task (`talk_body`).
-        let failed = |chat: &chat::Chat| chat.transcript.preview && self.drawer.failed.contains(subject);
+        // A preview whose start failed, nothing written: Not running, with Edit as new task (`talk_body`).
+        let failed = |chat: &chat::Chat| {
+            chat.transcript.preview && chat.draft.text().is_empty() && self.drawer.failed.contains(subject)
+        };
         let kept = self.model.chat(subject).is_some_and(|chat| {
             !failed(chat) && (chat.transcript.watched || self.model.talk_view(subject) == View::Native)
         });
