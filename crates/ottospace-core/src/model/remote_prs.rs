@@ -185,7 +185,13 @@ mod tests {
     #[test]
     fn open_ones_with_their_checks_then_merged_and_closed_each_with_its_worktree_and_task() {
         let mut m = listed();
-        m.update(Action::TaskFromLine { line: "zoom >app-zoom".into(), known: Default::default(), open: false });
+        m.update(Action::TaskFromLine {
+            line: "zoom >app-zoom".into(),
+            known: Default::default(),
+            open: false,
+            body: None,
+            by: None,
+        });
         let zoom = Pr {
             title: Some("Fix \u{1b}[31mzoom\nnow".into()),
             is_draft: true,
@@ -285,7 +291,13 @@ mod tests {
     fn a_checkouts_task_is_the_one_its_repos_row_shows() {
         let mut m = listed();
         for line in ["zoom >app-zoom", "zoom again >app-zoom"] {
-            m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: false });
+            m.update(Action::TaskFromLine {
+                line: line.into(),
+                known: Default::default(),
+                open: false,
+                body: None,
+                by: None,
+            });
         }
         let branches = vec![branch("/code/app-zoom", "fix/zoom", None)];
         let set = Action::SetPrs { repo: "/code/app".into(), prs: vec![pr(7, "fix/zoom", "o")], branches };
