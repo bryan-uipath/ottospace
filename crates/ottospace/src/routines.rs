@@ -180,7 +180,6 @@ impl Workspace {
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let last = self.model.routine_last(&routine.name);
                     let state = last.map(|run| run.state);
-                    let verdict = last.and_then(|run| run.verdict.clone());
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
@@ -297,7 +296,7 @@ impl Workspace {
                         },
                     ));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, armed, paused, state, verdict.as_ref(), &home), runs)
+                    (row, tip(routine, armed, paused, last, &home), runs)
                 }
             };
             let row = row
@@ -330,11 +329,7 @@ impl Workspace {
                 let icon = self.run_icon(run);
                 let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
                 // Its state and verdict in words, on hover: the agent's headline as plain text.
-                let tip = match (run.state, &run.verdict) {
-                    (State::Running, _) => "running".to_string(),
-                    (_, Some(v)) => said(v),
-                    (state, None) => format!("{state:?}").to_lowercase(),
-                };
+                let tip = run_said(run);
                 let control = format!("routine-runrow:{id}");
                 sidebar_row(("routine-runrow", id as usize), selected)
                     .child(slot())
@@ -363,16 +358,17 @@ impl Workspace {
         let icon = |path: &'static str, color: u32| {
             gpui::svg().path(path).flex_none().size(px(theme::ICON_SM)).text_color(rgb(color)).into_any_element()
         };
+        // Put away (dismissed, snoozed, held): muted, as Tasks shows it, never loud again.
+        if run.group().is_none() {
+            return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
+        }
         match (run.state, run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
             (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
             (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::SNEAK),
             (State::Done, _) => icon("icons/run-done.svg", theme::PICK),
-            _ => {
-                let color = run.group().map_or(theme::MUTED, theme::task);
-                div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)).into_any_element()
-            }
+            _ => crate::home::dot(run.group().map_or(theme::MUTED, theme::task)).size(px(6.)).into_any_element(),
         }
     }
 
@@ -564,8 +560,7 @@ fn tip(
     routine: &Routine,
     armed: Armed,
     paused: bool,
-    state: Option<State>,
-    verdict: Option<&Verdict>,
+    last: Option<&ottospace_core::tasks::Task>,
     home: &str,
 ) -> String {
     let trigger = match &routine.trigger {
@@ -586,15 +581,26 @@ fn tip(
     });
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
-    let last = match state {
-        Some(State::Running) => Some("last run: running".to_string()),
-        _ => verdict.map(|v| format!("last run: {}", said(v))),
-    };
+    let last = last.map(|run| format!("last run: {}", run_said(run)));
     [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
+/// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
+fn run_said(run: &ottospace_core::tasks::Task) -> String {
+    let state = match run.state {
+        State::Running => Some("running"),
+        State::NeedsYou if run.verdict.is_none() => Some("needs you"),
+        State::Done if run.verdict.is_none() => Some("done"),
+        _ => None,
+    };
+    let state =
+        state.map(str::to_string).or_else(|| run.verdict.is_none().then(|| format!("{:?}", run.state).to_lowercase()));
+    [state, run.verdict.as_ref().map(said)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// A verdict in words: its level, and its headline if it has one.

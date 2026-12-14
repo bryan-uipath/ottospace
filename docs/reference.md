@@ -1797,8 +1797,8 @@ read (a bad cron, frontmatter that is not YAML, two files of one name) comes fir
 reason on hover.
 
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
-its arm says it has some), newest first: each its state's dot in the tasks' colours, how long ago,
-its verdict. A run's click: not done, its conversation; done, its report if it wrote one, else its
+its arm says it has some), newest first: each its state's icon in the tasks' colours and how long ago, its state and verdict
+on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its
 row in Tasks' Done. ≡ on a row's hover opens its file in the viewer (Edit there opens your editor).
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
@@ -1856,8 +1856,8 @@ files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts)
 ends (in the terminal view: when its agent exits), ottospace reads the verdict once (64 KB at most,
 never through a link) and removes the file, so a later turn says its own: `normal` makes the run
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
-`immediate` at P1; a missing or invalid verdict needs you, `no verdict` on its row. The row says
-the level while the run needs you, and its hover starts with the last verdict's level and headline,
+`immediate` at P1; a missing or invalid verdict needs you, ? on its row. The row shows
+the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
 Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
