@@ -8011,9 +8011,11 @@ impl Workspace {
             // A window with no title says whose it is.
             Kind::App { title, name, .. } if title.is_empty() => name.clone(),
             Kind::App { title, .. } => title.clone(),
-            // A diff view says so: `main.rs · diff`.
+            // A diff view says so: `main.rs · diff`, or `main.rs · no change` showing the file.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
-                format!("{} · diff", viewer::name_and_dir(path).0)
+                let same =
+                    self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
+                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,

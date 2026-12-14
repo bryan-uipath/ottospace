@@ -40,6 +40,9 @@ pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
 const LOOK: Duration = Duration::from_millis(500);
 const SETTLE: Duration = Duration::from_millis(200);
+/// A read shows nothing this long, then its spinner fades in over `SPIN_FADE`.
+const SPIN_DELAY: Duration = Duration::from_millis(300);
+const SPIN_FADE: Duration = Duration::from_millis(200);
 
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
@@ -95,6 +98,8 @@ pub struct FileView {
     began: Instant,
     frame: Cell<usize>,
     dragged: Cell<Option<Point<Pixels>>>,
+    /// When its last read began: its spinner fades in after `SPIN_DELAY`.
+    asked: Instant,
 }
 
 impl FileView {
@@ -118,12 +123,14 @@ impl FileView {
             began: Instant::now(),
             frame: Cell::new(0),
             dragged: Cell::new(None),
+            asked: Instant::now(),
         };
         view.read(shows);
         view
     }
 
     fn read(&mut self, shows: Shows) {
+        self.asked = Instant::now();
         let (send, read) = channel();
         let path = self.path.clone();
         if self.diff {
@@ -133,6 +140,14 @@ impl FileView {
                 let (read, loaded) = match &base {
                     Some(base) => read_base_diff(&path, base, &roots),
                     None => read_diff(&path, &roots),
+                };
+                // No line changed: the file itself, as code (a removed one: the message alone).
+                let loaded = match (&read, loaded) {
+                    (Read::NoChange, None) => match read_file(Path::new(&path), shows) {
+                        (_, Some(Loaded::Text(text))) => Some(lines_of(&path, shows, text)),
+                        _ => None,
+                    },
+                    (_, loaded) => loaded,
                 };
                 let _ = send.send((read, loaded, at));
                 ottospace_mac::wake::post();
@@ -148,23 +163,7 @@ impl FileView {
                     let dir = name_and_dir(&path).1;
                     (read, Some(Loaded::Markdown(markdown::parse_with(&text, Some(&dir), markdown::FILE))))
                 }
-                // A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its
-                // extension would be (`jsonl`): the lexer, also for a parse too large or slow.
-                (read, Some(Loaded::Text(text))) => {
-                    let lines = text.lines().map(str::to_string).collect();
-                    let lang = ottospace_core::viewer::lang_of(&path).filter(|_| shows == Shows::Code);
-                    let tree = lang
-                        .and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
-                    match tree {
-                        Some((lang, tree)) => {
-                            (read, Some(Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text)))))
-                        }
-                        None => {
-                            let marks = highlight::by_line(&text, &highlight::marks(extension(&path), &text));
-                            (read, Some(Loaded::Lines(lines, marks, None)))
-                        }
-                    }
-                }
+                (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text))),
                 read => read,
             };
             let _ = send.send((read, loaded, at));
@@ -186,6 +185,21 @@ impl FileView {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
             _ => self.scroll.clone(),
+        }
+    }
+}
+
+/// A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its extension would
+/// be (`jsonl`): the lexer, also for a parse too large or slow.
+fn lines_of(path: &str, shows: Shows, text: String) -> Loaded {
+    let lines = text.lines().map(str::to_string).collect();
+    let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
+    let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
+    match tree {
+        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text))),
+        None => {
+            let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
+            Loaded::Lines(lines, marks, None)
         }
     }
 }
@@ -662,6 +676,16 @@ impl Workspace {
         takes
     }
 
+    /// A read on its way: nothing for `SPIN_DELAY` (most reads are done by then), then a spinner
+    /// fading in over `SPIN_FADE`; at once under Reduce Motion.
+    fn viewer_loading(&self, view: Option<&FileView>) -> AnyElement {
+        let calm = crate::dial::calm();
+        let age = view.map_or(SPIN_DELAY, |view| view.asked.elapsed()).saturating_sub(SPIN_DELAY);
+        let shown = if calm { 1. } else { (age.as_secs_f32() / SPIN_FADE.as_secs_f32()).min(1.) };
+        let line = div().opacity(shown).text_lg().child(self.spinner_glyph(calm));
+        div().size_full().flex().items_center().justify_center().child(line).into_any_element()
+    }
+
     /// A viewer pane's body: what the file is, else why it is not shown.
     pub(crate) fn viewer_body(&self, id: PaneId, path: &str, cx: &mut Context<Self>) -> AnyElement {
         let read = self.model.viewer(id).map(|view| view.read.clone()).unwrap_or_default();
@@ -679,7 +703,7 @@ impl Workspace {
         };
         let view = self.viewers.get(&id);
         let shown = match read {
-            Read::Reading => return said("Reading…".into()),
+            Read::Reading => return self.viewer_loading(view),
             Read::Missing => return said("File not found".into()),
             Read::TooLarge { bytes } => {
                 let most = if self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image) {
@@ -701,6 +725,10 @@ impl Workspace {
                 ));
             }
             Read::Broken => return said("This picture could not be read".into()),
+            // The file itself, read when no line changed; its title says so.
+            Read::NoChange if view.is_some_and(|view| matches!(view.body, Body::Lines(..))) => {
+                view.map(|view| &view.body)
+            }
             Read::NoChange => {
                 let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
                 let text = match base {
@@ -713,7 +741,7 @@ impl Workspace {
             Read::Shown { .. } | Read::Diff { .. } => view.map(|view| &view.body),
             Read::Picture { .. } => match view {
                 Some(view) => return self.picture_body(id, view, cx),
-                None => return said("Reading…".into()),
+                None => return self.viewer_loading(view),
             },
         };
         let (_, dir) = name_and_dir(path);
@@ -825,7 +853,7 @@ impl Workspace {
                     .text_xs();
                 list.into_any_element()
             }
-            _ => return said("Reading…".into()),
+            _ => return self.viewer_loading(view),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
