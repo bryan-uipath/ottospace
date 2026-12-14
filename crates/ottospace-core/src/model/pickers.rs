@@ -10,6 +10,7 @@ use super::{Effect, Model};
 use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
+use crate::later::{CLOCKS, Clock};
 use crate::runner::RunnerId;
 
 /// Why a client's ⌥↵ in the agent list is refused: it writes the user's settings.
@@ -23,6 +24,8 @@ pub struct Choices {
     pub place: Option<String>,
     pub agent: String,
     pub default: bool,
+    /// The clock's words (`later`): `now`, `starts 22:00`. None: the flag is off.
+    pub when: Option<String>,
 }
 
 /// The kind of a list's first row, the one that takes the choice back.
@@ -34,6 +37,10 @@ impl Model {
         match (&self.compose, &self.quick) {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
+            // A time only where it can be kept: this instance holds later.json.
+            (Some(_), None) if self.features.on(crate::features::Feature::Later) && self.later.read => {
+                &['#', '>', '@', '~']
+            }
             (Some(_), None) => &['#', '>', '@'],
         }
     }
@@ -50,7 +57,8 @@ impl Model {
             None => dir,
         });
         let default = plan.agent.eq_ignore_ascii_case(self.default_agent());
-        Some(Choices { project: draft.project, place, agent: plan.agent, default })
+        let when = self.compose_pickers().contains(&'~').then(|| self.compose_picked.when.label(self.now, self.zone));
+        Some(Choices { project: draft.project, place, agent: plan.agent, default, when })
     }
 
     /// The box offers a project dropdown once some task has a project (a typed new one alone is none).
@@ -66,6 +74,8 @@ impl Model {
             '#' if self.quick.is_some() => self.quick_project(),
             '#' => draft.and_then(|draft| draft.project.clone()),
             '>' => draft.and_then(|draft| draft.repo.clone()),
+            // Now is the none row.
+            '~' => Some(self.compose_picked.when).filter(|when| *when != Clock::Now).map(|when| when.name().into()),
             _ => Some(draft.and_then(|draft| draft.agent.clone()).unwrap_or_else(|| self.default_agent().into())),
         }
         .unwrap_or_default()
@@ -88,6 +98,13 @@ impl Model {
                 rows
             }
             '>' => std::iter::once(none("no repository")).chain(named("repo")).collect(),
+            // Now, then each time still ahead with its local time.
+            '~' => {
+                let (now, zone) = (self.now, self.zone);
+                let at = |clock: Clock| clock.at(now, zone).map(|at| crate::calendar::clock(at, zone));
+                let times = CLOCKS.into_iter().filter_map(|clock| Some(row("time", clock.name().into(), at(clock)?)));
+                std::iter::once(none(Clock::Now.name())).chain(times).collect()
+            }
             '@' => {
                 let mut names = self.compose_picks().whos;
                 // The saved agents, and a model typed that no list has: still the one chosen.

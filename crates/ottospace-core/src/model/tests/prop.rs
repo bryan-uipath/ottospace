@@ -1553,7 +1553,7 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('/')]) },
+    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('~'), Some('/')]) },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1577,8 +1577,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#']);
-        let name = g.rng.coin().then(|| g.name(&["app", "claude", "codex-gpt-6-astra", "ana", "--yolo"]));
+        let mark = g.rng.pick(&['>', '@', '#', '~']);
+        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour"];
+        let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
     |g| {
@@ -2567,6 +2568,7 @@ const MAKERS: &[Make] = &[
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
+    |g| Action::SetZone { offset: g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]) },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,
@@ -7287,7 +7289,13 @@ impl Run {
                     let spent = arms.len() < later_before.len();
                     ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    ensure!(arms.len() <= later_before.len(), "{origin:?}'s {action:?} armed a task");
+                    // Only the user's own ↵ with a time on the clock arms one more.
+                    let files = origin == Origin::User
+                        && matches!(action, Action::ComposeSubmit { open: true } | Action::ComposeEnter);
+                    ensure!(
+                        arms.len() <= later_before.len() + usize::from(files),
+                        "{origin:?}'s {action:?} armed a task"
+                    );
                 }
                 Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User

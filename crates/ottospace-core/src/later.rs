@@ -63,6 +63,56 @@ impl Later {
     }
 }
 
+/// The new-task box's clock (`~`): when ↵ starts its task. Its time is the person's local one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clock {
+    #[default]
+    Now,
+    InHour,
+    Tonight,
+    Tomorrow,
+}
+
+/// The clock's choices, in its list's order.
+pub const CLOCKS: [Clock; 4] = [Clock::Now, Clock::InHour, Clock::Tonight, Clock::Tomorrow];
+
+const HOUR: u64 = 3_600_000;
+
+impl Clock {
+    /// Its row's name in the clock's list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Clock::Now => "now",
+            Clock::InHour => "in 1 hour",
+            Clock::Tonight => "tonight",
+            Clock::Tomorrow => "tomorrow",
+        }
+    }
+
+    /// Its time from `now` in a zone `offset` seconds east of UTC: in an hour, 22:00 today, 09:00
+    /// tomorrow. None: now, or tonight once 22:00 is past.
+    pub fn at(self, now: u64, offset: i64) -> Option<u64> {
+        let shift = offset * 1_000;
+        let local = now as i64 + shift;
+        let midnight = (local - local.rem_euclid(24 * HOUR as i64) - shift).max(0) as u64;
+        match self {
+            Clock::Now => None,
+            Clock::InHour => Some(now + HOUR),
+            Clock::Tonight => Some(midnight + 22 * HOUR).filter(|at| *at > now),
+            Clock::Tomorrow => Some(midnight + 33 * HOUR),
+        }
+    }
+
+    /// What its pick says: `now`, `starts 22:00`, `starts tomorrow 09:00`.
+    pub fn label(self, now: u64, offset: i64) -> String {
+        match (self, self.at(now, offset)) {
+            (Clock::Tomorrow, Some(at)) => format!("starts tomorrow {}", crate::calendar::clock(at, offset)),
+            (_, Some(at)) => format!("starts {}", crate::calendar::clock(at, offset)),
+            (_, None) => "now".into(),
+        }
+    }
+}
+
 /// What a task's start would run, as armed: its words, where, who, and when. Every field a start
 /// reads: one changed since moves the start elsewhere or says other words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +190,9 @@ pub const AT_ONCE: usize = 1;
 /// Why a client's request to arm or read the arms is refused.
 pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
 
+/// Why a client's time zone is refused: the clock's times are the system's.
+pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
+
 impl Arms {
     /// `task`'s arm, if it still says what the task does.
     pub fn armed(&self, task: &Task) -> bool {
@@ -187,6 +240,19 @@ mod tests {
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!arms.armed(&tasks.list[0]));
         assert!(arms.disarm(id) && arms.arms.is_empty() && !arms.disarm(id));
+    }
+
+    #[test]
+    fn the_clock_says_its_local_time() {
+        // 14:40 in a zone 8 hours behind UTC (22:40 UTC).
+        let (offset, now) = (-8 * 3_600, 22 * HOUR + 40 * 60_000);
+        let said: Vec<String> = CLOCKS.iter().map(|c| c.label(now, offset)).collect();
+        assert_eq!(said, ["now", "starts 15:40", "starts 22:00", "starts tomorrow 09:00"]);
+        assert_eq!(Clock::Tonight.at(now, offset), Some(now + 7 * HOUR + 20 * 60_000));
+        // Past 22:00 there: tonight is gone, tomorrow is the next day's 09:00.
+        let late = now + 8 * HOUR;
+        assert_eq!(Clock::Tonight.at(late, offset), None);
+        assert_eq!(Clock::Tomorrow.label(late, offset), "starts tomorrow 09:00");
     }
 
     #[test]
