@@ -195,6 +195,7 @@ pub(crate) fn arm() {
                             (sampled, started, kept) = (Some(of), Some(now), Some(now));
                         }
                         let Some(n) = streak.stall(now) else { continue };
+                        crate::freeze::save(crate::freeze::Why::MainStalled, true);
                         event_log::event("main_stalled", json!({ "ms": waited.as_millis() as u64, "n": n }));
                     }
                     Verdict::Resumed(waited) => {
@@ -209,6 +210,7 @@ pub(crate) fn arm() {
                 let (pending, passed) = (Outcome::Pending as u8, Outcome::Passed as u8);
                 let _ = OUTCOME.compare_exchange(pending, passed, Ordering::SeqCst, Ordering::SeqCst);
             }
+            crate::freeze::answer_ask();
             if let Some(fields) = watch.waits.hour(now) {
                 event_log::event("main_waits", fields);
             }
@@ -223,6 +225,16 @@ pub(crate) fn arm() {
 fn answer() {
     let ns = BASE.get().map_or(0, |base| base.elapsed().as_nanos() as u64);
     ANSWERED.store(ns + 1, Ordering::SeqCst);
+    LAST_ANSWER.store(ns + 1, Ordering::SeqCst);
+}
+
+/// As `ANSWERED`, never taken: for `answered_ms`.
+static LAST_ANSWER: AtomicU64 = AtomicU64::new(0);
+
+/// How long ago the main thread last answered a ping, in ms. None: never.
+pub(crate) fn answered_ms() -> Option<u64> {
+    let (base, at) = (BASE.get()?, LAST_ANSWER.load(Ordering::SeqCst).checked_sub(1)?);
+    Some((base.elapsed().as_nanos() as u64).saturating_sub(at) / 1_000_000)
 }
 
 /// What became of the sampled ping.
