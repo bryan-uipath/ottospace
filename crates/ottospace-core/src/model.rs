@@ -9982,8 +9982,9 @@ impl Model {
                     }
                     None => {
                         let default = self.default_agent();
+                        // Its tag, else the saved default it was filed for, though the default changed.
                         let launch = agents::launch(
-                            task.agent.as_deref(),
+                            task.agent.as_deref().or(task.persona.as_deref()),
                             default,
                             &self.models,
                             &self.saved_agents,
@@ -10096,11 +10097,12 @@ impl Model {
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 // A tag, or the default it falls back on, that starts nothing.
-                let name = task.agent.as_deref().unwrap_or(self.default_agent());
+                let filed = task.agent.as_deref().or(task.persona.as_deref());
+                let name = filed.unwrap_or(self.default_agent());
                 if task.session.is_none() && self.agent(name).runner.is_none() {
-                    let named = match &task.agent {
+                    let named = match filed {
                         Some(agent) => format!("@{agent}"),
-                        None => format!("default_agent {:?}", self.default_agent()),
+                        None => format!("default_agent {name:?}"),
                     };
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
@@ -20185,8 +20187,9 @@ mod tests {
         assert_eq!((m.picker_default(), m.update(Action::ComposeDefault)), (None, vec![]));
         assert!(!m.compose_status().unwrap_or_default().contains("⌥↵"));
         // Once its file names a runner, it may be the default.
-        let saved = vec![crate::agents::Saved::new("ana".into(), Some("claude"), None, "")];
+        let saved = vec![crate::agents::Saved::new("Ana".into(), Some("claude"), None, "")];
         m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        // In small letters, as the settings take it.
         assert_eq!(m.picker_default().as_deref(), Some("ana"));
     }
 

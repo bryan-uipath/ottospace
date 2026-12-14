@@ -91,11 +91,13 @@ impl Model {
         personas
     }
 
-    /// Files `assign` on task `id`, and the saved agent its `@agent` names as its persona.
+    /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
+    /// default if that is one: a resume, or a new default, keeps who it was filed for.
     pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
         self.tasks.assign(id, assign);
         // The tag as kept: one too long to keep names no persona either.
-        if let Some(name) = self.tasks.get(id).and_then(|task| task.agent.clone()) {
+        let tag = self.tasks.get(id).map(|task| task.agent.clone());
+        if let Some(name) = tag.map(|tag| tag.unwrap_or_else(|| self.default_agent().to_string())) {
             self.file_persona(id, name);
         }
     }
@@ -186,11 +188,21 @@ mod tests {
             ),
             other => panic!("a new session, not {other:?}"),
         }
-        assert_eq!(m.personas()[0].detail, "bob · codex gpt-6-astra");
-        // Its file gone: nothing starts, and the drawer says why.
+        // Filed for Bob: its resume is told Bob's instructions, and its row is Bob's.
+        assert_eq!(m.task_instructions(1).as_deref(), Some("Be Bob."));
+        let rows: Vec<_> = m.personas().into_iter().map(|p| (p.name, p.detail, p.tasks)).collect();
+        assert_eq!(rows[0], ("worker".into(), "bob · codex gpt-6-astra".into(), vec![]));
+        assert_eq!(rows[2], ("bob".into(), "codex gpt-6-astra".into(), vec![1]));
+        // A bare `@codex` takes the default's model, as a runner's tag does.
+        let codex = agents::launch(Some("codex"), "bob", &m.models, &m.saved_agents, String::new());
+        assert_eq!(codex.and_then(|launch| launch.model).as_deref(), Some("gpt-6-astra"));
+        // A default with no file: a task filed then starts nothing, and the drawer says why; the
+        // task filed for Bob is still Bob's.
         settings(&mut m, r#"{"default_agent": "ghost"}"#);
-        assert_eq!(m.agent_start(&one), None);
-        m.update(Action::TaskTalk { id: 1 });
+        add(&mut m, "later", None);
+        assert_eq!(m.agent_start(&Subject::Task(2)), None);
+        assert!(matches!(m.agent_start(&one), Some((agents::Start::New(_), _))));
+        m.update(Action::TaskTalk { id: 2 });
         let note = m.talk_note().unwrap_or_default();
         assert!(note.starts_with(r#"default_agent "ghost" names no runner"#), "{note}");
     }

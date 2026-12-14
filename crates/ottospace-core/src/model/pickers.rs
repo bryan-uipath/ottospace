@@ -188,8 +188,12 @@ impl Model {
         let name = &menu.rows.get(menu.selected?)?.name;
         // A saved agent too, once its file names a runner: a default must start something.
         let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some();
+        if built_in {
+            return Some(name.clone());
+        }
+        // In small letters, as the settings take it: `Bob.md` is the default `bob`.
         let saved = self.is_saved(name) && self.agent(name).runner.is_some();
-        (built_in || saved).then(|| name.clone())
+        Some(name.to_ascii_lowercase()).filter(|name| saved && agents::default_name(name))
     }
 
     /// ⌥↵ in the agent list: the highlighted agent becomes `default_agent`, written to the settings

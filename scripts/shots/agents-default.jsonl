@@ -1,5 +1,4 @@
-# `default_agent` names a saved agent (made-up `bob`, Codex): the worker's row says so, and a task
-# with no `@agent` is the worker's, started as Bob.
+# `default_agent` names a saved agent (made-up `bob`, Codex): the worker's row says so.
 {"env":{"OTTOSPACE_FEATURES":"agents"}}
 {"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
 {"write":"home/settings.json","text":"{\"default_agent\": \"bob\"}"}

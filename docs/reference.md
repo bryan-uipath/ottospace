@@ -1711,8 +1711,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 - `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
   state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
   the secretary and each saved agent, each with its runner and model (the secretary's refusal in red),
-  then the undone tasks it works: a task's `@agent` naming a saved agent is that agent's, any other the
-  worker's. A task's click opens its conversation.
+  then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
+  is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 

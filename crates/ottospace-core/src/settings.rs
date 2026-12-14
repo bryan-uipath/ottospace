@@ -428,7 +428,8 @@ impl Settings {
         // A runner, a runner and a model, or a saved agent's name (`bob`: its file is read later),
         // in small letters. Whatever `agent_models` lists: each key is read by itself (`read`).
         if let Some(name) = settings.default_agent.as_deref() {
-            if !crate::agents::is_name(name) || name.chars().any(|c| c.is_ascii_uppercase()) {
+            let built_in = crate::runner::RunnerId::named(name).is_some() || crate::agents::typed(name).is_some();
+            if !built_in && !crate::agents::default_name(name) {
                 return Err(format!(
                     "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
                 ));
