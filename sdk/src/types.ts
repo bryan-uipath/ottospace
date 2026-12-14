@@ -563,10 +563,10 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task's time to start (`later` flag): `when.at` in milliseconds since 1970; a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
-  then: "start";
+  then: "start" | "back";
   worktree?: { repo: string; seed: number };
   missed?: boolean;
 }
@@ -577,9 +577,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Milliseconds since 1970, or null. */
-  snoozed_until: number | null;
-  /** It starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;

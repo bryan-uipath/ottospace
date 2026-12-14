@@ -1100,10 +1100,10 @@ mod tests {
         });
         m.update(Action::TaskHold { id: 2 });
         m.update(snooze.sent_by(device));
-        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until()), Some(5_000));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(2).map(|task| task.state), Some(State::Triaged), "the hold taken back");
-        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until()), Some(5_000));
         for state in [State::Done, State::Cleaned] {
             m.tasks.list[0].state = state;
             assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
