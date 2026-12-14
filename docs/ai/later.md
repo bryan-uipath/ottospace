@@ -2,8 +2,16 @@
 
 One Later for every task off the person's plate: it always says when it comes back, and what
 happens then. Replaces Snooze, Captured and On hold, and adds tasks that start themselves later
-(at a time, or when usage is spare) and turns that go on after a usage limit. A plan: nothing here
-is built.
+(at a time, or when usage is spare) and turns that go on after a usage limit. A plan, being built
+behind the `later` flag:
+
+- 1a (#978): snoozed tasks wait under one Later heading, each saying when it is back.
+- 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`
+  holds `When::At` and `Then::Start` (and the box's worktree choice); the arm is a copy of what
+  will run (`later::Runs`), compared whole, in `<home>/later.json`: a task file alone, or one
+  changed since, starts nothing. A time passed while ottospace was closed, or unarmed, is
+  `missed` and waits for the person. Snoozes keep `snoozed_until` and `Finishing::snoozed` until
+  they move into `When`. Nothing files a time yet: the clock in the new-task box is slice 2.
 
 Source (Bryan, 2026-12-11):
 
@@ -154,7 +162,7 @@ running dot.
     field; the core matches it.
 
   `repo` and `mine` runs each get a new worktree (the owner, 2026-12-12), made from the
-  repository's main as it is then, as a Later task's default: a fire and a manual run alike; a
+  repository's main as it is then: a fire and a manual run alike; a
   resume goes on in its run's worktree. A Global routine runs in the routines folder, as today.
   - The run is at work from the worktree's asking (`routine_at_work` counts it), so a second fire
     while git makes it starts nothing. Git failing to make it fails the run, saying why; it never
@@ -277,8 +285,9 @@ not a second one.
   2026-12-11): at most `later.at_once` (default 1) at work on each runner, whatever its account: tasks a
   When started, a limit's resumes and spare usage's resumes share it (a routine's fire does not).
   The core takes the slot as it sends the start or resume; the rest wait their turn, by priority. It starts where the person
-  chose when filing it: the repository and worktree choice the box showed (a new worktree from
-  the repository's main as it is then, by default), or its folder with no repository. No tab
+  chose when filing it: the repository and worktree choice the box showed (a new worktree made
+  as a new task's is, from the repository's checkout as it is then; the owner, 2026-12-13), or its
+  folder with no repository. No tab
   opens, nothing takes focus.
 - **Return** (an agent ran): the task leaves Later for its state's group: Running if its agent is
   still at work, Needs you only if it needs the person. Never Needs you for a timer alone.

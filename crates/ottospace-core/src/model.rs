@@ -2628,8 +2628,13 @@ pub enum Action {
     RoutineRun {
         name: String,
     },
-    /// Show the conversation of the routine `name`'s latest run, if it has one. Only the user's.
-    RoutineOpen {
+    /// Open the routine run `task` (a click on its row): a run not done, its conversation; a done
+    /// one, its report if it wrote one, else its row in Tasks' Done (nothing resumes it). Only the user's.
+    RoutineRunOpen {
+        task: TaskId,
+    },
+    /// Show the routine `name`'s last runs under its row (`routines::RUNS_SHOWN`), or fold them away.
+    RoutineRuns {
         name: String,
     },
     /// Unfold the open runs of the routine `name` past `crate::routines::OPEN_CAP`, or fold them again.
@@ -2667,6 +2672,10 @@ pub enum Action {
     /// `routines.json` read at start: the routines armed, and whether all are paused. The shell's alone.
     SetRoutineArms {
         kept: crate::routines::Kept,
+    },
+    /// `later.json` read at start: the person's consent to start tasks at their time (`later`). The shell's alone.
+    SetLaterArms {
+        arms: Vec<crate::later::Arm>,
     },
     /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
     /// time, not the last tick's): times passed while paused are not made up. Only the user's.
@@ -3245,7 +3254,7 @@ impl Action {
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
-                | Action::RoutineOpen { .. }
+                | Action::RoutineRunOpen { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -3483,6 +3492,7 @@ impl Action {
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3619,6 +3629,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
+            | Action::SetLaterArms { .. }
             | Action::RoutineArmsChanged
             | Action::RoutineVerdict { .. }
             | Action::RestoreProjects { .. }
@@ -3719,7 +3730,7 @@ impl Action {
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -3844,12 +3855,13 @@ impl Action {
             }
             Action::ToggleSection { section: Section::Routines }
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -4345,7 +4357,8 @@ impl Action {
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
-            | Action::BugRepo { .. } => None,
+            | Action::BugRepo { .. }
+            | Action::SetLaterArms { .. } => None,
         }
     }
 }
@@ -4661,6 +4674,10 @@ pub enum Effect {
     /// Write the armed routines and the pause to `routines.json`, replacing it.
     SaveRoutineArms {
         kept: crate::routines::Kept,
+    },
+    /// Write the tasks armed to start at their time to `later.json` (0600), replacing it.
+    SaveLaterArms {
+        arms: Vec<crate::later::Arm>,
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
@@ -5132,6 +5149,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+mod later_start;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -5665,6 +5683,10 @@ pub struct Model {
     /// The Routines section's list. Not in the state: names and files are the user's (`routines_bar`).
     #[serde(skip)]
     pub routines: crate::routines::Routines,
+    /// Tasks armed to start at their time, and those started so (`later`). Not in the state:
+    /// what a task runs is the user's.
+    #[serde(skip)]
+    pub later: crate::later::Arms,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -5981,6 +6003,7 @@ impl Default for Model {
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
+            later: crate::later::Arms::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6372,7 +6395,7 @@ impl Model {
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -6385,6 +6408,7 @@ impl Model {
             {
                 Some(crate::routines::SHELLS_ALONE)
             }
+            Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
@@ -7496,9 +7520,10 @@ impl Model {
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ => self.act(action, &mut effects),
         }
-        // Only ottospace's own clock fires a routine.
+        // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
+            self.later_fires(&mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -8524,6 +8549,17 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
+            // List mode's selection stays on its row, or goes to the routine whose runs folded away.
+            Action::RoutineRuns { name } => {
+                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+                self.routines.toggle_runs(&name);
+                if let Some(row) = selected {
+                    let rows = self.list_rows();
+                    let head =
+                        |r: &ListRow| matches!(r, ListRow::Routine(n) if n.to_lowercase() == name.to_lowercase());
+                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(head));
+                }
+            }
             // List mode's selection stays on its row, or goes to the heading that folded it away.
             Action::RoutineGroupFold { repo } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
@@ -8630,8 +8666,9 @@ impl Model {
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
-                // ↵ on a routine shows its latest run, as a click does.
-                Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
+                // ↵ on a routine folds its runs, as a click does; on a run opens it.
+                Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
+                Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -9762,6 +9799,9 @@ impl Model {
                 }
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
+            // The shell's read of `later.json`; a user's is no read, and arms nothing.
+            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -9791,13 +9831,8 @@ impl Model {
             Action::RoutineVerdict { task, text, report } => {
                 self.routine_verdict(task, text.as_deref(), report, effects)
             }
-            // Shows a run not done: opening a done one would take it up again (`revive`), which
-            // Tasks' Done list is for.
-            Action::RoutineOpen { name } => {
-                if let Some(id) = self.routine_last(&name).filter(|task| task.undone()).map(|task| task.id) {
-                    self.talk_to(Subject::Task(id), false, effects);
-                }
-            }
+            // A done run is never opened here: that would take it up again (`revive`).
+            Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
             // Written where the saved agents are read: none known, no box.
@@ -9815,17 +9850,11 @@ impl Model {
             }
             // A done run's too: reading its report takes nothing up again.
             // A viewer of it in the focused tab already: focused, not a second one.
-            Action::RoutineReport { name } => match self.routine_report(&name) {
-                Some((task, report)) => match self.report_viewer(task, report) {
-                    // Its page takes the keyboard from the list, as when it opened.
-                    Some(_) if report == crate::routines::Report::Html => {
-                        self.page_open(web::Page::Report { task }, effects)
-                    }
-                    Some(id) => self.focus(id, effects),
-                    None => effects.push(Effect::OpenReport { task, report }),
-                },
-                None => {}
-            },
+            Action::RoutineReport { name } => {
+                if let Some((task, report)) = self.routine_report(&name) {
+                    self.report_open(task, report, effects);
+                }
+            }
             Action::SetCalendar { on, notify, links_only, hide_free, colors } => {
                 (self.calendar.on, self.calendar.notify, self.calendar.links_only) = (on, notify, links_only);
                 self.calendar.options(hide_free, colors);
@@ -10533,6 +10562,10 @@ impl Model {
             }
             _ => None,
         };
+        // Any start of a task takes its time back: it never starts twice.
+        if let Some(id) = subject.task() {
+            self.later_drop(id, effects);
+        }
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
@@ -11733,6 +11766,58 @@ impl Model {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).max_by_key(|task| task.id)
     }
 
+    /// The routine `name`'s last runs, newest first: at most `routines::RUNS_SHOWN`. Only runs a click
+    /// opens something of (`routine_run_open`): one dismissed or cleaned with no report is none.
+    pub fn routine_runs(&self, name: &str) -> Vec<&Task> {
+        let opens = |t: &&Task| t.undone() || t.report.is_some() || t.group().is_some();
+        let mut runs: Vec<&Task> = self.tasks.list.iter().filter(|task| routine_of(task, name)).filter(opens).collect();
+        runs.sort_by_key(|task| std::cmp::Reverse(task.id));
+        runs.truncate(crate::routines::RUNS_SHOWN);
+        runs
+    }
+
+    /// Run `task` opened from its row: not done, its conversation; done (or dismissed), its report if it
+    /// wrote one, else its row in Tasks' Done, selected (nothing resumes it). No routine's run: nothing.
+    fn routine_run_open(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        let Some(run) = self.tasks.get(task).filter(|t| t.routine.is_some()) else { return };
+        match (run.undone(), run.report) {
+            (true, _) => self.talk_to(Subject::Task(task), false, effects),
+            (false, Some(report)) => self.report_open(task, report, effects),
+            (false, None) => self.reveal_done(task, effects),
+        }
+    }
+
+    /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
+    fn report_open(&mut self, task: TaskId, report: crate::routines::Report, effects: &mut Vec<Effect>) {
+        match self.report_viewer(task, report) {
+            // Its page takes the keyboard from the list, as when it opened.
+            Some(_) if report == crate::routines::Report::Html => self.page_open(web::Page::Report { task }, effects),
+            Some(id) => self.focus(id, effects),
+            None => effects.push(Effect::OpenReport { task, report }),
+        }
+    }
+
+    /// Done task `id` shown where it is listed: the Tasks section open, its Done heading (or its
+    /// project's Done line) unfolded, its row selected.
+    /// None listed (dismissed, cleaned): nothing.
+    fn reveal_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // Its group as the Project view files it: its repository's with no `#project`.
+        let Some(project) = self.tasks.get(id).filter(|t| t.group().is_some()).map(|t| self.task_project(t)) else {
+            return;
+        };
+        if self.sidebar != Some(Section::Tasks) {
+            self.act(Action::ToggleSection { section: Section::Tasks }, effects);
+        }
+        self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday));
+        self.folded_projects.retain(|p| *p != project);
+        if !self.open_done.contains(&project) {
+            self.open_done.push(project);
+        }
+        if let Some(at) = self.list_rows().iter().position(|row| *row == ListRow::Task(id)) {
+            self.list = Some(at);
+        }
+    }
+
     /// The routine `name`'s latest run that wrote a report, and which: one at work hides none.
     pub fn routine_report(&self, name: &str) -> Option<(TaskId, crate::routines::Report)> {
         let runs = self.tasks.list.iter().filter(|task| routine_of(task, name));
@@ -11811,6 +11896,7 @@ impl Model {
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
     }
@@ -11835,6 +11921,7 @@ impl Model {
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let later = self.later_next();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [
@@ -11848,6 +11935,7 @@ impl Model {
             filed,
             hold,
             routine,
+            later,
             names,
         ]
         .into_iter()
@@ -12016,6 +12104,7 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 self.join_space(id, shares);
             }
@@ -13166,8 +13255,18 @@ impl Model {
                 let mut rows = Vec::new();
                 for (repo, entries) in self.routines.grouped() {
                     rows.push(ListRow::RoutineGroup(repo.map(str::to_string)));
-                    if !self.routines.is_folded(repo) {
-                        rows.extend(entries.into_iter().map(row));
+                    if self.routines.is_folded(repo) {
+                        continue;
+                    }
+                    for entry in entries {
+                        let runs = match entry {
+                            crate::routines::Entry::Routine(r) if self.routines.runs_open(&r.name) => {
+                                self.routine_runs(&r.name).iter().map(|t| ListRow::RoutineRun(t.id)).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        rows.push(row(entry));
+                        rows.extend(runs);
                     }
                 }
                 rows
@@ -14792,17 +14891,19 @@ mod tests {
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
-        Action::RoutineOpen { .. },
+        Action::RoutineRunOpen { .. },
         Action::RoutineNew,
         Action::AgentDraft { .. },
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
+        Action::RoutineRuns { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
         Action::SetRoutineArms { .. },
+        Action::SetLaterArms { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15317,7 +15418,8 @@ mod tests {
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
-            Action::RoutineOpen { name: "ci".into() },
+            Action::RoutineRunOpen { task: 1 },
+            Action::RoutineRuns { name: "ci".into() },
             Action::RoutineNew,
             Action::AgentDraft { name: None },
             Action::RoutineReport { name: "ci".into() },
@@ -15328,6 +15430,7 @@ mod tests {
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
+            Action::SetLaterArms { arms: Vec::new() },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -16086,7 +16189,7 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
-                    | Action::RoutineOpen { .. }
+                    | Action::RoutineRunOpen { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -16156,6 +16259,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -25288,7 +25392,7 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
-                    | Action::RoutineOpen { .. }
+                    | Action::RoutineRunOpen { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -25358,6 +25462,7 @@ mod tests {
                     {
                         Some(crate::routines::SHELLS_ALONE)
                     }
+                    Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

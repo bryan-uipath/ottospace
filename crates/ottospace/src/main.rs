@@ -2070,6 +2070,9 @@ impl Workspace {
         conversation::clean_images(&kept.tasks);
         config::tidy_shared();
         model.update(Action::RestoreTasks { tasks: kept.tasks, floor: kept.highest }.sent_by(Origin::System));
+        if let Some(arms) = config::read_later_arms() {
+            model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
+        }
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());
@@ -2859,6 +2862,11 @@ impl Workspace {
                             drop(ottospace_mac::meeting::open_in_browser(&path))
                         }
                         (None, _) => self.error = Some("the run's report is gone".into()),
+                    }
+                }
+                Effect::SaveLaterArms { arms } => {
+                    if let Err(err) = config::save_later_arms(arms) {
+                        self.error = Some(format!("later.json: {err}"));
                     }
                 }
                 Effect::SaveRoutineArms { kept } => {
