@@ -578,7 +578,7 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of

@@ -11,7 +11,7 @@ use ottospace_core::features::Feature;
 use ottospace_core::{Action, Effect, Origin};
 
 use crate::Workspace;
-use crate::dictate_card::{answer, no_tools_answer};
+use crate::dictate_card::{answer, one_shot_answer};
 use ottospace_core::agents::OneShot;
 
 /// `input` to the secretary `by` told `system` (`summarize::claude`, `needs` or `brief`): its raw
@@ -28,7 +28,7 @@ fn summarize(
         return answer(stand_in_for(stand_in, &by), input);
     }
     let argv = system(&by.model).ok_or("the secretary's model is no model")?;
-    no_tools_answer(argv, input, "ottospace-summarize")
+    one_shot_answer(argv, input, "ottospace-summarize")
 }
 
 /// A test run's stand-in for the secretary, told its model (`OTTOSPACE_SECRETARY_MODEL`).

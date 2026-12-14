@@ -1,8 +1,8 @@
 //! Dictation's command card (`ottospace_core::dictation::Card`): words kept at a shell prompt go
 //! to the translator, once the user said they may, and come back as one command to insert with ↵
 //! (a red one on a second ↵) or drop with Esc. Never run: inserted at the prompt, as typed. The
-//! translator is `claude -p` with no tools (`ottospace_agents::translate`); in a test run, the
-//! stand-in `OTTOSPACE_TRANSLATE` names, or none.
+//! translator is the assistant's `claude -p`, under the user's permission rules
+//! (`ottospace_agents::translate`); in a test run, the stand-in `OTTOSPACE_TRANSLATE` names, or none.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -69,30 +69,55 @@ pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String
 
 /// `words` said in `folder` at `shell`'s prompt, to the translator: its raw answer. Waits: off the
 /// main thread.
-fn translate(words: &str, folder: &str, shell: &str, by: Result<OneShot, String>) -> Result<String, String> {
+fn translate(
+    words: &str,
+    folder: &str,
+    shell: &str,
+    by: Result<OneShot, String>,
+    mode: Option<&str>,
+) -> Result<String, String> {
     let by = by?;
     let input = ottospace_agents::translate::input(words, folder, shell);
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
-    let argv = ottospace_agents::translate::claude(&by.model).ok_or("the assistant's model is no model")?;
+    let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the assistant's model is no model")?;
     // The pane's folder goes as a fact in the input.
-    no_tools_answer(argv, &input, "ottospace-translate")
+    one_shot_answer(argv, &input, "ottospace-translate")
 }
 
-/// `argv` (a `claude -p` with no tools), told `input`: its raw answer. Waits: off the main thread.
-/// Also the summarizer's (`task_names`).
-pub(crate) fn no_tools_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
+/// `argv` (a `claude -p`: the secretary's with no tools, the assistant's under the user's rules),
+/// told `input`: its raw answer. Waits: off the main thread. Also the summarizer's (`task_names`).
+pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
-    // an empty folder of its own (`name`), never a pane's: no repository's `.claude` (its hooks) or
-    // `CLAUDE.md` loads.
-    let empty = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&empty).map_err(|why| format!("{name}'s folder: {why}"))?;
+    // an empty folder of its own, new each call and removed after, never a pane's: no repository's
+    // `.claude` (its hooks) or `CLAUDE.md` loads, and no call finds what an earlier one wrote.
+    let empty = Fresh::new(name)?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(empty);
+    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(&empty.0);
     answer(command, input)
+}
+
+/// A private folder of one call (`<tmp>/<name>-<pid>-<n>`, 0700), removed when dropped.
+struct Fresh(std::path::PathBuf);
+
+impl Fresh {
+    fn new(name: &str) -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{name}-{}-{n}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|why| format!("{name}'s folder: {why}"))?;
+        Ok(Fresh(dir))
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The badge's colour and word.
@@ -136,9 +161,10 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
-        let by = self.model.assistant(true);
+        let (by, mode) = (self.model.assistant(true), self.model.assistant_mode().flag());
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by) }).await;
+            let answer =
+                cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by, mode) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();
@@ -199,8 +225,9 @@ impl Workspace {
                 .gap_1()
                 .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Turn spoken requests into commands?"))
                 .child(muted(format!(
-                    "Your words, this folder's path and your shell go to Claude Code ({}), with no tools \
-                     and your own Claude Code settings. Nothing runs until you press ↵ at the prompt.",
+                    "Your words, this folder's path and your shell go to Claude Code ({}), under your own \
+                     Claude Code settings: what they allow it may run, what they would ask about is \
+                     refused. Its command runs only when you press ↵ at the prompt.",
                     self.model.assistant(true).map_or_else(|why| why, |by| by.model)
                 )))
                 .child(keys("↵ yes · esc type as said")),

@@ -71,6 +71,13 @@ impl Model {
         {
             assistant.detail = format!("{} · dictation {}", assistant.detail, dictation.model);
         }
+        // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
+        use crate::settings::PermissionMode;
+        match self.assistant_mode {
+            PermissionMode::Default => {}
+            PermissionMode::AcceptEdits => assistant.detail.push_str(" · acceptEdits"),
+            PermissionMode::Inherit => assistant.detail.push_str(" · your Claude mode"),
+        }
         let secretary = one_shot(SECRETARY, Kind::Secretary, self.secretary());
         // `assistant.md` and `secretary.md` are theirs; a `worker.md` is a saved agent of its own.
         let builtin = |name: &str| agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
@@ -192,6 +199,9 @@ mod tests {
         let file = vec![Saved::new("assistant".into(), Some("claude"), Some("opus"), "")];
         m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
         assert_eq!(detail(&m).as_deref(), Some("claude opus"));
+        // A looser permission mode is said.
+        m.assistant_mode = crate::settings::PermissionMode::Inherit;
+        assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its

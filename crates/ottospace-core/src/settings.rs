@@ -148,6 +148,10 @@ pub struct Settings {
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
+    /// The assistant (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
+    /// never in `assistant.md`, which an agent may write.
+    #[serde(default)]
+    pub assistant: Option<Assistant>,
     /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
@@ -761,6 +765,44 @@ pub struct Dictation {
     /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
     #[serde(default)]
     pub translate_model: Option<String>,
+    /// `translate` was said yes to with the translator under the user's permission rules (agents
+    /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
+    #[serde(default)]
+    pub translate_tools: Option<bool>,
+}
+
+/// The assistant's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assistant {
+    /// Its permission mode: `default` (your allow and deny lists, anything else refused),
+    /// `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent). Default: `default`.
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+}
+
+/// `assistant.permission_mode`. No `bypassPermissions` of its own: `inherit` reaches it only where
+/// your Claude settings already chose it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum PermissionMode {
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "acceptEdits")]
+    AcceptEdits,
+    #[serde(rename = "inherit")]
+    Inherit,
+}
+
+impl PermissionMode {
+    /// Its `--permission-mode`: none for `inherit` (the user's `defaultMode` decides).
+    pub fn flag(self) -> Option<&'static str> {
+        match self {
+            PermissionMode::Default => Some("default"),
+            PermissionMode::AcceptEdits => Some("acceptEdits"),
+            PermissionMode::Inherit => None,
+        }
+    }
 }
 
 /// Remote devices' dev transport (`remote` flag; `docs/ai/remote-devices/plan.md`, "Dev transport").
@@ -812,6 +854,14 @@ impl Summarize {
 }
 
 impl Dictation {
+    /// The card's answer as it stands: a yes given before the translator had tools is none yet.
+    pub fn translate_now(&self) -> Option<bool> {
+        match self.translate {
+            Some(true) if self.translate_tools != Some(true) => None,
+            answer => answer,
+        }
+    }
+
     /// The model to translate with.
     pub fn model(&self) -> &str {
         self.translate_model.as_deref().unwrap_or("haiku")
@@ -850,6 +900,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         speech: _,
         // Read each time a task is named.
         summarize: _,
+        // Told to the core again on each good read.
+        assistant: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
@@ -978,6 +1030,10 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
         Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
     };
     keys.insert("translate".into(), on.into());
+    // A yes is to the card as it reads now: the translator under the user's rules.
+    if on {
+        keys.insert("translate_tools".into(), true.into());
+    }
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
@@ -1541,6 +1597,26 @@ mod tests {
         assert!(with_items("{ not json", "repos", &items(&["~/a"])).unwrap_err().starts_with("not valid JSON"));
         assert!(with_items("[1]", "repos", &items(&["~/a"])).unwrap_err().contains("JSON object"));
         assert!(with_items("{\"repos\": [\"A\"],}", "repos", &[]).is_err());
+    }
+
+    #[test]
+    fn a_yes_to_translate_from_before_its_tools_asks_again() {
+        let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
+        assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
+        assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
+        let said = with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true).unwrap();
+        assert_eq!(now(&said), Some(true));
+    }
+
+    #[test]
+    fn the_assistants_permission_mode_is_default_unless_set_and_never_bypass() {
+        let read = |text: &str| Settings::read(text).0.assistant.and_then(|a| a.permission_mode);
+        assert_eq!(read("{}"), None);
+        assert_eq!(read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
+        assert_eq!(read(r#"{"assistant": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
+        assert_eq!(PermissionMode::default().flag(), Some("default"));
+        let (_, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "bypassPermissions"}}"#);
+        assert!(!wrong.is_empty());
     }
 
     #[test]
