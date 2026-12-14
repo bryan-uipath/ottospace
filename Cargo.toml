@@ -19,9 +19,9 @@ unused = { level = "warn", priority = -1 }
 # a surface may be BGRA (premultiplied, made straight before the blend: a see-through page); and its
 # `displayLayer:` leaves the display link running (stopped and started on each page paint, it could
 # stay stopped); and
-# `Window::wants_frame`, for the stall watcher (`stall.rs`).
+# `Window::wants_frame`, for the stall watcher (`stall.rs`); and `Window::frame_facts`, for `resized`.
 [patch.crates-io]
-gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "93832f8f4af98eaf99603030c550fc456632e4fd" }
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "8266c56162d8ceeda21d1dd19bc3e576c66ef4cd" }
 
 # Smaller build folders: several worktrees build at once. Line numbers in backtraces stay for
 # our crates; dependencies carry no debug info.
