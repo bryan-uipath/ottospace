@@ -5363,6 +5363,7 @@ impl Run {
         let beside = (m.compose_modal() && m.mode() == Mode::Compose && !m.keys && gated.is_none())
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
+        let kept_any = m.compose_kept.as_ref().map(|kept| kept.line.line().clone());
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
@@ -6606,9 +6607,10 @@ impl Run {
                     "a line with no title filed a task, or closed the box"
                 );
             } else {
-                // Closed, or `place_box`'s fresh box at the empty place it arrived at.
-                let closed =
-                    m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(|l| l.is_empty()));
+                // Closed, or `place_box`'s box at the empty place it arrived at: fresh, or with the
+                // line put aside before, a client's too (seed 1522).
+                let placed = |l: &String| l.is_empty() || kept_any.as_ref() == Some(l);
+                let closed = m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(placed));
                 ensure!(filed.len() == 1 && closed, "{line:?} filed {} tasks; the box is {:?}", filed.len(), m.compose);
                 ensure!(!filed[0].title_generated, "a title that was typed is marked as made up");
                 let task = filed[0];
@@ -12905,6 +12907,37 @@ fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
             .sent_by(Origin::System),
         set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
             .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's line put aside, the view moved, a client's box filed by the user: the empty place
+/// reopens its box with the line put aside, not empty.
+#[test]
+fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
+    replay(&[
+        Action::OpenCompose { text: "#canvas  @codex".into() }.sent_by(Origin::Socket),
+        Action::TalkCycle { delta: 1 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "P9 x".into() }.sent_by(Origin::Socket),
+        Action::SetAgents {
+            claude: vec!["claude".into()],
+            codex: vec![],
+            default: Some("ap1p1".into()),
+            shows: View::Terminal,
+        }
+        .sent_by(Origin::System),
+        set_features(&[
+            "place_box",
+            "comment_anywhere",
+            "task_summaries",
+            "skills",
+            "changes",
+            "diff_comments",
+            "remote",
+            "agents",
+        ])
+        .sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
 }
