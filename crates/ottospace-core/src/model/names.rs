@@ -412,7 +412,7 @@ fn tail(text: &str, most: usize) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::model) mod tests {
     use crate::agents::Saved;
     use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
@@ -836,7 +836,7 @@ mod tests {
         r#"{"status":"Dialog closes","choices":["Close it on focus","Both, focus first","Keep it"],"recommended":0}"#;
 
     /// Task `id`'s shown composer after a reply, briefed with `answer`.
-    fn briefed(m: &mut Model, id: u32, answer: &str) -> Vec<Effect> {
+    pub(in crate::model) fn briefed(m: &mut Model, id: u32, answer: &str) -> Vec<Effect> {
         said(m, id, "Should I merge #712, or wait for your review?");
         let effects = m.update(Action::Tick { now: 6 });
         let (_, item, _) = brief_asked(&effects).into_iter().find(|(t, _, _)| *t == id).unwrap();

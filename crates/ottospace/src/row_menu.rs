@@ -32,6 +32,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
@@ -268,6 +269,7 @@ impl Workspace {
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .when(why.is_some(), |d| d.text_color(rgb(theme::MUTED)))
+                .when(self.model.menu_faded(items[index]), |d| d.opacity(0.45))
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))

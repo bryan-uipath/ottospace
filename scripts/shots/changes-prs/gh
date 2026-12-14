@@ -1,0 +1,6 @@
+#!/bin/sh
+# A stand-in for gh: logged in; #5 is the checked-out branch's, #6 the `docs` branch's, at its commit.
+[ "$1" = auth ] && exit 0
+oid=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git rev-parse docs 2>/dev/null)
+pr() { printf '{"number":%s,"title":"Made-up %s","headRefName":"%s","baseRefName":"main","headRefOid":"%s","headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,"url":"https://github.com/o/notes/pull/%s"}' "$1" "$1" "$2" "$3" "$1"; }
+echo "[$(pr 5 store-take "") ,$(pr 6 docs "$oid")]"

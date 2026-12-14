@@ -149,8 +149,13 @@ impl DiffComment {
     }
 }
 
+/// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
+/// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
-    view.base.as_ref().map(|base| base.base.clone())
+    view.base.as_ref().map(|base| match base.head.as_deref() {
+        Some(head) => format!("{} at {}, not checked out", base.base, &head[..head.len().min(7)]),
+        None => base.base.clone(),
+    })
 }
 
 fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
@@ -526,6 +531,21 @@ mod tests {
     fn write(m: &mut Model, words: &str) {
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
         m.update(Action::MarkSubmit);
+    }
+
+    /// Another pull request's diff is its own: its comment says the commit, not the checkout's rows.
+    #[test]
+    fn another_commits_diff_keeps_and_says_its_commit() {
+        let (mut m, pane) = diff();
+        let head = Some("0123456789abcdef0123456789abcdef01234567".to_string());
+        if let Some(view) = m.viewers.get_mut(&pane) {
+            view.base = Some(crate::review::Base { root: "/r".into(), base: "main".into(), from: None, head });
+        }
+        keys(&mut m, &["V", "c"]);
+        write(&mut m, "why");
+        let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
+        assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
+        assert!(message(&[c]).contains("(diff vs main at 0123456, not checked out)"));
     }
 
     #[test]
