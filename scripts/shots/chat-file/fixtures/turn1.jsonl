@@ -1,6 +1,6 @@
 {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "Meanwhile, the after-picture from the shot run:"}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
-{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {"file_path": "{ROOT}/shot.jpeg"}}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {"file_path": "{REPO}/scripts/shots/chat-image/shot.jpeg"}}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_r", "content": "image", "is_error": false}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "The after picture is right."}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "result", "subtype": "success", "is_error": false}
