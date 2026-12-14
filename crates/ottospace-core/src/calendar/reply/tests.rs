@@ -176,7 +176,7 @@ fn meetings_are_cleaned_capped_and_carry_no_link() {
     };
     let link_only = Event {
         title: "www.example.com/x".into(),
-        location: "https://meet.google.com/abc".into(),
+        location: "https://meet.google.com/abc //zoom.us/j/7?pwd=s3cret sip:7@zoom.example".into(),
         link: Some("https://docs.example.com/agenda".into()),
         ..event(2, day + 10 * H, 30)
     };
@@ -190,7 +190,7 @@ fn meetings_are_cleaned_capped_and_carry_no_link() {
     assert_eq!((m[1].has_call_link, m[1].status), (false, None), "a link, but no call's");
     assert_eq!(m[2].title.chars().count(), MAX_TITLE + 1, "cut, with an ellipsis");
     let json = serde_json::to_string(&a).unwrap();
-    for never in ["s3cret", "zoom.us", "docs.example.com", "meet.google", "https", "pwd"] {
+    for never in ["s3cret", "zoom.us", "docs.example.com", "meet.google", "https", "pwd", "sip:", "zoom.example"] {
         assert!(!json.contains(never), "{never} in {json}");
     }
     assert!(!json.contains("\"status\":null"), "no status when none is known");

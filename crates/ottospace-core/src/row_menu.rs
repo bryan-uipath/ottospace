@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
@@ -77,6 +77,9 @@ pub enum Item {
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
     TranscriptShow,
+    /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
+    RoutineFile,
+    DeleteRoutine,
 }
 
 impl Serialize for Item {
@@ -120,6 +123,8 @@ impl Item {
             Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
             Item::TranscriptShow => "transcript",
+            Item::RoutineFile => "routine_file",
+            Item::DeleteRoutine => "delete_routine",
         }
     }
 
@@ -157,6 +162,8 @@ impl Item {
             Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
             Item::TranscriptShow => "Transcript",
+            Item::RoutineFile => "Open file",
+            Item::DeleteRoutine => "Delete routine…",
         }
     }
 }
@@ -259,6 +266,9 @@ impl Model {
             // A web page: open or copy; a file: its path copied (its click reveals it).
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
+            MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
+                &[Item::RoutineFile, Item::DeleteRoutine]
+            }
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -492,6 +502,11 @@ impl Model {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
+            // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
+            // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
+            (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
+                return Some(Action::RowMenuClose);
+            }
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -512,6 +527,11 @@ impl Model {
                 self.explorer_act(pane, &path, *item, effects);
             }
             return;
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
+            && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.routine_delete_ask(name.clone(), effects);
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))

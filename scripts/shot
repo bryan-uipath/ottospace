@@ -36,6 +36,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               (a task agent's pass, the stand-in's `FAKE_SAY_PASS`: a request as that agent's)
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file)
+                              "executable":true: its mode 755 (a change of mode alone)
   {"remove":"repos/app/old.md"} a file in the instance's own folder removed (a rename: remove, write, commit)
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
   {"commit":"repos/app"}      a git repository there (made if none), all of it committed: what a diff is from
@@ -782,6 +783,8 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 with open(path + ".new", "w") as f:
                     f.write(step["text"] * step.get("repeat", 1))
                 os.replace(path + ".new", path)
+                if step.get("executable"):
+                    os.chmod(path, 0o755)
             elif "remove" in step:
                 # Only inside the instance's own folder, as "write".
                 path = os.path.join(inst.root, step["remove"])

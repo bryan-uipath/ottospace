@@ -5,7 +5,7 @@
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::features::Feature;
 use crate::layout::Axis;
-use crate::viewer::{self, Lines, Read, Shows, Viewer};
+use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 
 /// Why a client's report of what was read or drawn of a file is refused.
@@ -30,6 +30,7 @@ impl Model {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
         view.is_some_and(|view| {
             key == "ctrl-g"
+                || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
@@ -185,6 +186,62 @@ impl Model {
         effects.push(Effect::ViewFile { pane: id });
     }
 
+    /// `RoutineView`: the routine `name`'s viewer in the focused pane's tab, on the tab asked; else
+    /// one opened beside, as a file's. A routine not listed: nothing.
+    pub(super) fn routine_view(&mut self, name: &str, notes: String, memory: bool, effects: &mut Vec<Effect>) {
+        let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) else { return };
+        let tab = self.focused.and_then(|id| self.tab_of(id));
+        let mine = |id: &PaneId| {
+            self.tab_of(*id) == tab && self.viewers[id].routine.as_ref().is_some_and(|tabs| tabs.name == name)
+        };
+        if let Some(id) = self.viewers.keys().copied().find(mine) {
+            self.viewer_tab(Some(id), Some(memory), effects);
+            return self.focus(id, effects);
+        }
+        let tabs = RoutineTabs { name: name.to_string(), file, notes, memory };
+        let path = tabs.path().to_string();
+        self.open_file(path.clone(), Axis::Right, None, false, None, effects);
+        let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
+        if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
+            view.routine = Some(tabs);
+            if memory {
+                self.notes_seen(name, effects);
+            }
+        }
+    }
+
+    /// `ViewerTab`: a routine's viewer `pane` (default: the focused one) on its notes (`memory`) or
+    /// its file; `None`, the other. Its notes shown are seen.
+    pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
+        let Some(id) = pane.or(self.focused) else { return };
+        let Some(view) = self.viewers.get(&id) else { return };
+        let Some(mut tabs) = view.routine.clone() else { return };
+        let memory = memory.unwrap_or(!tabs.memory);
+        if memory != tabs.memory {
+            tabs.memory = memory;
+            let path = tabs.path().to_string();
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.kind = Kind::File { path: path.clone() };
+            }
+            self.marks.forget_pane(id);
+            let mut next = Viewer::at(&path, None, view.opener);
+            next.routine = Some(tabs.clone());
+            self.viewers.insert(id, next);
+            effects.push(Effect::ViewFile { pane: id });
+        }
+        if memory {
+            self.notes_seen(&tabs.name, effects);
+        }
+    }
+
+    /// The routine `name`'s notes as last read are seen (kept in `routines.json`).
+    pub(super) fn notes_seen(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some(modified) = self.routine_notes(name).map(|notes| notes.modified) else { return };
+        if self.routines.seen.insert(name.to_string(), modified) != Some(modified) {
+            effects.push(self.save_routines());
+        }
+    }
+
     /// `OpenDiff`: `path`'s change since the last commit (or from a review's `base`) in the viewer
     /// `beside` opened before, else in a new one beside it, which takes the keyboard (its `]c` reads on).
     pub(super) fn open_diff(
@@ -230,6 +287,10 @@ impl Model {
         let Some(id) = self.keyboard_viewer() else { return };
         let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        // A routine's viewer: Tab, its other tab.
+        if key == "tab" && view.routine.is_some() {
+            return self.viewer_tab(Some(id), None, effects);
+        }
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         if view.diff || (comments && view.selectable()) {
@@ -326,6 +387,10 @@ impl Model {
             // Read again as anything else (another size, no picture): fitted again.
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
+            }
+            // A diff's rows become the file's lines (no line changed now), or back: from the top.
+            if matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. }) {
+                view.top = 0;
             }
             view.read = read;
         }
@@ -711,6 +776,15 @@ mod tests {
         // `]` then another key: the `]` is dropped, the key moves as itself.
         keys(&mut m, &["]", "j"]);
         assert_eq!((top(&m), m.viewer_pending()), (Some(21), None));
+        // Staged meanwhile: no line changed, its file from the top; changed again, its diff from the top.
+        let read_as = |m: &mut Model, read: Read| {
+            m.update(Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System))
+        };
+        read_as(&mut m, Read::NoChange);
+        assert_eq!(top(&m), Some(0));
+        m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
+        read_as(&mut m, Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false });
+        assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.
         let effects = open(&mut m, SRC, Some(from), true);
         assert_eq!((effects, m.viewer(id).map(|v| v.diff)), (vec![Effect::ViewFile { pane: id }], Some(false)));

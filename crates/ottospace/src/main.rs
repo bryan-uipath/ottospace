@@ -1901,6 +1901,10 @@ impl Workspace {
                             // A snoozed task returns when its time comes, and the offer to undo goes.
                             // A dispatch also carries out what a tick with no window held.
                             let now = now_ms();
+                            // The box's clock says local times: a zone change (travel, summer time) follows.
+                            if let Some(zone) = calendar::zone_changed(now, this.model.zone) {
+                                this.dispatch(Action::SetZone { zone }, Origin::System, window, cx);
+                            }
                             if this.model.due(now) || !this.held_effects.is_empty() {
                                 this.dispatch(Action::Tick { now }, Origin::System, window, cx);
                                 cx.notify();
@@ -2076,6 +2080,7 @@ impl Workspace {
         if let Some(arms) = config::read_later_arms() {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
+        model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());
@@ -2092,7 +2097,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
         }
-        // Before the first tick: a job asked at start must follow `secretary.md`.
+        // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
@@ -2776,6 +2781,18 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::TrashRoutine { file } => {
+                    let done = match std::env::var_os("OTTOSPACE_E2E") {
+                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
+                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
+                    };
+                    match done {
+                        Ok(()) => self.routines.read_now(),
+                        // No path in the toast: its words reach socket replies.
+                        Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
+                    }
+                }
                 Effect::Clone { id, provider, remote, staging, dest, make_dir } => {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
@@ -5463,6 +5480,7 @@ impl Workspace {
                     "picker:#",
                     "picker:>",
                     "picker:@",
+                    "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -8020,9 +8038,11 @@ impl Workspace {
             // A window with no title says whose it is.
             Kind::App { title, name, .. } if title.is_empty() => name.clone(),
             Kind::App { title, .. } => title.clone(),
-            // A diff view says so: `main.rs · diff`.
+            // A diff view says so: `main.rs · diff`, or `main.rs · no change` showing the file.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
-                format!("{} · diff", viewer::name_and_dir(path).0)
+                let same =
+                    self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
+                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
@@ -9228,6 +9248,8 @@ impl Workspace {
                 }
                 None => div().child("waiting for frames…").into_any_element(),
             }
+        } else if let Some(tabs) = self.model.viewer(id).and_then(|view| view.routine.clone()) {
+            self.routine_viewer(id, &tabs, cx)
         } else if let Kind::File { path } = &pane.kind {
             self.viewer_body(id, path, cx)
         } else if let Kind::Explorer { root } = &pane.kind {

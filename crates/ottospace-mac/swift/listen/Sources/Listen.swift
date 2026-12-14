@@ -145,6 +145,13 @@ public func ottospace_listen_install(
                 if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                     try await request.downloadAndInstall()
                 }
+                // A process up for hours can be told "done" yet still read `.supported`, while a new
+                // one reads `.installed` (seen Dec 3 and 14): only a restart clears it. Text: `speech::UNREACHABLE`.
+                if await AssetInventory.status(forModules: [module]) != .installed, await settled(module) != 0 {
+                    return say("ottospace cannot reach macOS's speech service: quit and reopen ottospace") {
+                        done(context, false, $0)
+                    }
+                }
                 done(context, true, nil)
             } catch {
                 say(error.localizedDescription) { done(context, false, $0) }

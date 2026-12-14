@@ -17,6 +17,22 @@ enum Due {
 }
 
 impl Model {
+    /// The person's ↵ with a time on the clock: task `id` starts by itself then, armed as it is
+    /// now. Theirs alone.
+    pub(crate) fn later_file(&mut self, id: TaskId, later: Later, effects: &mut Vec<Effect>) {
+        if !self.features.on(Feature::Later) || !self.by_user {
+            return;
+        }
+        let default = self.default_agent().to_string();
+        let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
+        task.later = Some(later);
+        // Who runs it is said now: a default changed before its time does not change it.
+        task.agent.get_or_insert(default);
+        let task = task.clone();
+        self.later.arm(&task, self.now);
+        effects.push(self.save_later());
+    }
+
     /// Task `id`'s time is taken back: the person started it. Its arm goes.
     pub(crate) fn later_drop(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
@@ -47,7 +63,11 @@ impl Model {
                 due.push((task.id, Due::Missed));
                 continue;
             }
-            let Some(runner) = self.later_runner(task.id) else { continue };
+            // An agent it cannot start (a saved agent's, a draft untold how): missed, never silent.
+            let Some(runner) = self.later_runner(task.id) else {
+                due.push((task.id, Due::Missed));
+                continue;
+            };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
             if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
             {
@@ -236,6 +256,94 @@ mod tests {
         m.by_user = true;
         m.start_sharing(id, true, true, &mut Vec::new());
         assert!(m.later.arms.is_empty() && m.tasks.get(id).is_some_and(|t| t.later.is_none()));
+    }
+
+    #[test]
+    fn a_time_on_the_boxs_clock_files_the_task_armed_and_starts_it_then() {
+        let mut m = Model::default();
+        m.later.read = true;
+        // 14:40 in a zone 8 hours behind UTC.
+        let (hour, now) = (3_600_000, 22 * 3_600_000 + 40 * 60_000);
+        let zone = crate::later::Zone { offset: -8 * 3_600, next: None };
+        m.update(Action::SetZone { zone }.sent_by(Origin::System));
+        tick(&mut m, now);
+        m.update(Action::OpenCompose { text: "tidy the e2e helpers".into() });
+        let when = |m: &Model| m.compose_choices().and_then(|c| c.when);
+        assert_eq!(when(&m).as_deref(), Some("now"));
+        m.update(Action::ComposePicker { mark: Some('~') });
+        let rows: Vec<_> = m.picker_menu().unwrap().rows.into_iter().map(|r| (r.name, r.detail)).collect();
+        let row = |name: &str, at: &str| (name.to_string(), at.to_string());
+        assert_eq!(
+            rows,
+            [row("now", ""), row("in 1 hour", "15:40"), row("tonight", "22:00"), row("tomorrow", "09:00")]
+        );
+        m.update(Action::ComposePick { mark: '~', name: Some("tonight".into()) });
+        assert_eq!(when(&m).as_deref(), Some("at 22:00"));
+        let effects = m.update(Action::ComposeEnter);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: "Later · at 22:00".into() }), "{effects:?}");
+        let at = now + 7 * hour + 20 * 60_000;
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!(task.later, Some(Later::start_at(at, None)));
+        assert!(m.later.armed(task) && m.compose.is_none());
+        assert!(starts(&tick(&mut m, at), 1));
+    }
+
+    #[test]
+    fn an_instance_that_does_not_keep_later_json_offers_no_clock() {
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        assert!(!m.compose_pickers().contains(&'~'), "another ottospace keeps the times");
+    }
+
+    #[test]
+    fn a_time_picked_that_has_passed_starts_nothing_and_says_so() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 21 * 3_600_000 + 59 * 60_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("tonight".into()) });
+        tick(&mut m, 22 * 3_600_000 + 60_000);
+        let effects = m.update(Action::ComposeEnter);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: "tonight has passed · pick another time".into() }));
+        assert!(m.tasks.list.is_empty() && m.compose.is_some(), "nothing filed; the box stays");
+    }
+
+    #[test]
+    fn who_runs_it_is_fixed_when_it_is_filed() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 1_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeEnter);
+        assert_eq!(m.tasks.get(1).and_then(|t| t.agent.as_deref()), Some("claude"));
+        assert!(m.later.armed(m.tasks.get(1).unwrap()));
+    }
+
+    #[test]
+    fn filing_without_starting_keeps_the_time() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 1_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::User));
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!(task.later.as_ref().and_then(Later::at), Some(1_000 + 3_600_000));
+        assert!(m.later.armed(task));
+    }
+
+    #[test]
+    fn a_clients_enter_with_a_time_arms_nothing() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 1_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
+        assert!(m.later.arms.is_empty() && m.tasks.get(1).is_none_or(|t| t.later.is_none()));
     }
 
     #[test]

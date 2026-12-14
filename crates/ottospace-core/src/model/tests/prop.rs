@@ -29,7 +29,7 @@ use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -308,6 +308,11 @@ impl Gen<'_> {
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
+            3 => {
+                let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
+                let name = if names.is_empty() { "made-up".into() } else { self.rng.pick(&names).clone() };
+                ListRow::Routine(name).into()
+            }
             _ => MenuOf::Space(self.workbook()),
         }
     }
@@ -1553,7 +1558,7 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('/')]) },
+    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('~'), Some('/')]) },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1577,8 +1582,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#']);
-        let name = g.rng.coin().then(|| g.name(&["app", "claude", "codex-gpt-6-astra", "ana", "--yolo"]));
+        let mark = g.rng.pick(&['>', '@', '#', '~']);
+        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour"];
+        let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
     |g| {
@@ -2546,6 +2552,19 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
+    |g| {
+        let name = format!("routine-{}", g.rng.below(4));
+        Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
+    },
+    |g| {
+        let notes = (0..g.rng.below(4)).map(|n| Notes {
+            name: format!("routine-{n}"),
+            modified: g.rng.below(1000) as u64,
+            bytes: g.rng.below(5000) as u64,
+        });
+        Action::SetRoutineNotes { notes: notes.collect() }
+    },
+    |g| Action::ViewerTab { pane: g.rng.coin().then(|| g.file_pane()), memory: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
@@ -2562,7 +2581,9 @@ const MAKERS: &[Make] = &[
             file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
-        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
+        Action::SetRoutineArms {
+            kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time(), seen: Default::default() },
+        }
     },
     |g| {
         // Arms of tasks as made up, some for a task as the model may hold it.
@@ -2571,6 +2592,12 @@ const MAKERS: &[Make] = &[
             crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
+    },
+    |g| {
+        let offset = g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]);
+        let change = g.time();
+        let next = g.rng.pick(&[None, Some((change, offset + 3_600))]);
+        Action::SetZone { zone: crate::later::Zone { offset, next } }
     },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
@@ -4210,6 +4237,8 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
+            // "Delete this routine?" of the listed one, read from the file it asked about.
+            None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -5143,6 +5172,7 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let later_before = m.later.arms.clone();
+        let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
@@ -5875,8 +5905,23 @@ impl Run {
         ensure!(!selects || !effects.iter().any(acts), "{origin:?}'s {action:?} started an agent: {effects:?}");
         // A card's row brings its card to the front (`card_first`, and Deny's message goes): an
         // order, not what the transcript holds.
+        // A preview (`settle_preview`) is no transcript: made and dropped as the shown task changes.
+        let previews: Vec<Subject> = (m.chats.iter().chain(&chats_before))
+            .filter(|chat| chat.transcript.preview)
+            .map(|chat| chat.subject.clone())
+            .collect();
         let ordered = |chats: &[crate::model::chat::Chat]| {
             let mut chats = chats.to_vec();
+            for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
+                (chat.transcript, chat.asked) = (Default::default(), None);
+            }
+            let blank = |c: &crate::model::chat::Chat| {
+                c.transcript == Default::default()
+                    && c.draft.text().is_empty()
+                    && c.images.is_empty()
+                    && c.queued.is_none()
+            };
+            chats.retain(|chat| !(previews.contains(&chat.subject) && blank(chat)));
             for chat in chats.iter_mut().filter(|_| matches!(action, Action::TaskCard { .. })) {
                 chat.transcript.cards.make_contiguous().sort_by_key(|card| card.ticket);
                 chat.deny = false;
@@ -7231,8 +7276,10 @@ impl Run {
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && task.task().is_some_and(|id| queued_before.contains(&id));
+                        && (task.task().is_some_and(|id| queued_before.contains(&id))
+                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
                     ensure!(
                         (user && (shown || decided) || device || held) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
@@ -7298,7 +7345,13 @@ impl Run {
                     let spent = arms.len() < later_before.len();
                     ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    ensure!(arms.len() <= later_before.len(), "{origin:?}'s {action:?} armed a task");
+                    // Only the user's own ↵ with a time on the clock arms one more.
+                    let files =
+                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
+                    ensure!(
+                        arms.len() <= later_before.len() + usize::from(files),
+                        "{origin:?}'s {action:?} armed a task"
+                    );
                 }
                 Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User
@@ -7306,7 +7359,15 @@ impl Run {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
-                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or a routine's notes shown, seen: its arms and pause as they were.
+                    let shown = matches!(
+                        action,
+                        Action::RoutineView { .. }
+                            | Action::ViewerTab { .. }
+                            | Action::ViewerKey { .. }
+                            | Action::SetRoutineNotes { .. }
+                    ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
+                    ensure!(armed || fired || back || shown, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // A verdict is read for a routine run whose turn just ended, needing the user.
@@ -7316,7 +7377,8 @@ impl Run {
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {
-                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let asked = origin == Origin::User
+                        && matches!(action, Action::RoutineReport { .. } | Action::RoutineRunOpen { .. });
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
@@ -7343,6 +7405,10 @@ impl Run {
                         user && matches!(action, Action::RepoPickFolder | Action::RowMenuChoose { .. }),
                         "{origin:?}'s {action:?} picks a folder"
                     )
+                }
+                // A routine's file to the Trash: only the user's yes to "Delete this routine?".
+                Effect::TrashRoutine { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
                 }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
@@ -7667,7 +7733,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -7686,7 +7752,7 @@ impl Run {
                     // A brief: the user's Copy, its links only those it keeps checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
-                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
                     ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
@@ -8279,6 +8345,7 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Notes",
         "Skill",
         "SkillName",
         "Saved",

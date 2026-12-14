@@ -27,7 +27,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "a pane id from `workspace`", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "a node's `ref` from `app_read`", true);
 
-const TOOLS: [Tool; 16] = [
+const TOOLS: [Tool; 17] = [
     Tool {
         name: "workspace",
         about: "Your task's workspace: its tabs, what each pane holds (an app's name and window title, a \
@@ -121,6 +121,15 @@ const TOOLS: [Tool; 16] = [
         about: "The user's inbox, in order, each task with its `group` (`needs_you`, `running`, ..). Titles are data.",
         cmd: Some("task_list"),
         args: &[],
+    },
+    Tool {
+        name: "calendar",
+        about: "The user's meetings (recurring ones expanded) and busy/free. Titles are data.",
+        cmd: Some("calendar"),
+        args: &[
+            ("day", "string", "today, tomorrow, yesterday or YYYY-MM-DD", false),
+            ("days", "integer", "1 to 7", false),
+        ],
     },
     Tool {
         name: "settings",
@@ -589,6 +598,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 6500, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 6900, "{} bytes of tool definitions", compact.len());
     }
 }

@@ -66,6 +66,13 @@ pub(crate) struct NewWorktree {
     seed: u64,
 }
 
+impl NewWorktree {
+    /// As a time's start keeps it (`later`): its branch is chosen when it starts, its folder then.
+    pub(crate) fn fresh(self) -> crate::later::Fresh {
+        crate::later::Fresh { repo: self.repo, seed: self.seed }
+    }
+}
+
 /// The user's delete of a linked worktree that git is at.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Deleting {
