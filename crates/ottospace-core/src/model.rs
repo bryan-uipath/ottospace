@@ -7987,7 +7987,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
-            Action::TaskUndo => self.tasks.undo(),
+            Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
@@ -9425,7 +9425,7 @@ impl Model {
                     self.sidebar,
                     Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
                 ) => {}
-            Action::ListUndo => self.tasks.undo(),
+            Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
                     self.mark_remove(id);

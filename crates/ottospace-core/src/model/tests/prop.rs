@@ -854,6 +854,7 @@ impl Gen<'_> {
                 let start = self.rng.one_in(3).then(|| self.later());
                 snoozed.map(crate::later::Later::back_at).or(start)
             },
+            old_snooze: None,
             dismissed: self.rng.one_in(4),
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),

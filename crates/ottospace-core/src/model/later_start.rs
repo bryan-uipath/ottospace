@@ -33,6 +33,18 @@ impl Model {
         effects.push(self.save_later());
     }
 
+    /// The user's Undo. A time to start it puts back that has passed meanwhile is missed: never
+    /// a start late, unasked.
+    pub(crate) fn later_undo(&mut self) {
+        let Some(id) = self.tasks.undo() else { return };
+        let now = self.now;
+        let task = self.tasks.list.iter_mut().find(|task| task.id == id);
+        let passed = |later: &&mut Later| later.then == Then::Start && later.at().is_some_and(|at| at <= now);
+        if let Some(later) = task.and_then(|task| task.later.as_mut()).filter(passed) {
+            later.missed = true;
+        }
+    }
+
     /// Task `id`'s time is taken back: the person started it. Its arm goes; a snooze stays.
     pub(crate) fn later_drop(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
@@ -275,9 +287,15 @@ mod tests {
         let effects = tick(&mut m, 5_000);
         assert!(!starts(&effects, id) && m.later.arms == arms, "{effects:?}");
         assert!(m.tasks.get(id).is_some_and(|t| t.later == Some(Later::back_at(8_000))), "not missed: a snooze");
-        // Undo puts its time to start back, still armed as it was: past, it is missed.
+        // Undo puts its time to start back: passed meanwhile, it is missed, never started late.
         m.update(Action::TaskUndo.sent_by(Origin::User));
-        assert!(m.later.armed(m.tasks.get(id).unwrap()));
+        assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+        assert!(!starts(&tick(&mut m, 5_100), id));
+        // Undone before its time: still armed as it was, it starts then.
+        let early = filed(&mut m, "early", 7_000, true);
+        m.update(Action::TaskSnooze { id: early, until: 8_000 }.sent_by(Origin::User));
+        m.update(Action::TaskUndo.sent_by(Origin::User));
+        assert!(m.later.armed(m.tasks.get(early).unwrap()) && starts(&tick(&mut m, 7_000), early));
         // A snooze back at its time: in view, nothing started, no arm needed.
         let other = m.tasks.add("look again".into(), 3, State::Running);
         m.update(Action::TaskSnooze { id: other, until: 9_000 }.sent_by(Origin::User));

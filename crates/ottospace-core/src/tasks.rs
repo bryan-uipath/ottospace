@@ -401,6 +401,10 @@ pub struct Task {
     /// (`Then::Start`, `later` flag). See `later`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<crate::later::Later>,
+    /// A file's snooze from before snoozes were a Later, read once (`restore`), never written. Not
+    /// a time: the file is unread, as before.
+    #[serde(default, rename = "snoozed_until", skip_serializing)]
+    pub(crate) old_snooze: Option<u64>,
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
@@ -907,9 +911,10 @@ impl Tasks {
         tasks.dedup_by_key(|task| task.id);
         for task in &mut tasks {
             task.priority = task.priority.clamp(1, 9);
-            // A file from before snoozes were a Later: its `snoozed_until` comes back as one.
-            if let Some(old) = task.extra.remove("snoozed_until") {
-                if let Some(until) = old.as_u64() {
+            // A file from before snoozes were a Later: its `snoozed_until` comes back as one. Beside
+            // a time to start (the build before kept both), the start stays, as it did there.
+            if let Some(until) = task.old_snooze.take() {
+                if task.later.as_ref().is_none_or(|later| later.then != Then::Start) {
                     task.later = Some(Later::back_at(until));
                 }
             }
@@ -945,6 +950,7 @@ impl Tasks {
             state,
             priority,
             later: None,
+            old_snooze: None,
             dismissed,
             project,
             repo,
@@ -1258,7 +1264,8 @@ impl Tasks {
         }
     }
 
-    /// A device's snooze: no move of the user's, so their Undo stays theirs.
+    /// A device's snooze: no move of the user's, so their Undo stays theirs. Never of a task filed
+    /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.later = Some(Later::back_at(until));
@@ -1285,16 +1292,17 @@ impl Tasks {
         self.undo.is_some()
     }
 
-    /// Takes back the last snooze, hold or dismiss. One step only.
-    pub fn undo(&mut self) {
-        let Some(undo) = self.undo.take() else { return };
+    /// Takes back the last snooze, hold or dismiss. One step only. The task it changed back.
+    pub fn undo(&mut self) -> Option<TaskId> {
+        let undo = self.undo.take()?;
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
-        let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
+        let task = self.list.iter_mut().find(|t| t.id == id)?;
         match undo {
             Undo::Snooze { before, .. } => task.later = before,
             Undo::Hold { before, .. } => task.state = before,
             Undo::Dismiss { .. } => task.dismissed = false,
         }
+        Some(id)
     }
 
     /// True if a snoozed task's time has come, so `tick` would change the inbox.
@@ -1311,7 +1319,7 @@ impl Tasks {
     pub fn tick(&mut self, now: u64) {
         for task in &mut self.list {
             if task.snoozed_until().is_some_and(|until| until <= now) {
-                task.later = None;
+                task.unsnooze();
             }
         }
     }
@@ -1529,6 +1537,7 @@ mod tests {
             state: State::NeedsYou,
             priority: 2,
             later: None,
+            old_snooze: None,
             dismissed: false,
             project: None,
             repo: None,
@@ -1622,9 +1631,12 @@ mod tests {
         // A null one, beside a time to start (the build before wrote both): the start stays.
         tasks.restore(vec![file(&format!(r#","snoozed_until":null{start}"#))], 0);
         assert_eq!((tasks.list[0].later.as_ref().map(|l| l.then), tasks.list[0].extra.len()), (Some(Then::Start), 0));
-        // A time and a time to start: the snooze, as snoozing it now would.
+        // A time and a time to start: the start, as that build would have started it.
         tasks.restore(vec![file(&format!(r#","snoozed_until":9{start}"#))], 0);
-        assert_eq!(tasks.list[0].later, Some(Later::back_at(9)));
+        assert_eq!(tasks.list[0].later, Some(Later::start_at(7, None)));
+        // Not a time: unread, as before.
+        let text = r#"{"id":1,"title":"old","state":"running","snoozed_until":"tomorrow"}"#;
+        assert!(serde_json::from_str::<Task>(text).is_err());
     }
 
     #[test]

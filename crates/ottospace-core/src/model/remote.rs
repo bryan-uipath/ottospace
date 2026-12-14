@@ -89,6 +89,8 @@ pub enum Refused {
     Full,
     /// The task is done: only the user opens it again.
     Done,
+    /// The task is filed to start at a time: only the user changes it.
+    Timed,
     /// No turn runs: nothing to stop.
     Idle,
     /// Nothing to send now: no queue, a card waits, or its agent does not run.
@@ -622,7 +624,11 @@ impl Model {
 
     /// Whether a device's snooze of task `task` would be taken: an open task.
     pub fn remote_snooze_check(&self, task: TaskId) -> Result<(), Refused> {
-        if self.tasks.live(task).ok_or(Refused::NotFound)?.undone() { Ok(()) } else { Err(Refused::Done) }
+        let task = self.tasks.live(task).ok_or(Refused::NotFound)?;
+        if task.later.as_ref().is_some_and(|later| later.then == crate::later::Then::Start) {
+            return Err(Refused::Timed);
+        }
+        if task.undone() { Ok(()) } else { Err(Refused::Done) }
     }
 
     /// Task `task`'s agent asks nothing: it runs in `bypassPermissions`, or would start so.
@@ -1109,6 +1115,10 @@ mod tests {
             assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
         }
         assert_eq!(m.remote_snooze_check(9), Err(Refused::NotFound));
+        // A task filed to start at a time: the user's alone to change.
+        m.tasks.list[0].state = State::Captured;
+        m.tasks.list[0].later = Some(crate::later::Later::start_at(9_000, None));
+        assert_eq!(m.remote_snooze_check(1), Err(Refused::Timed));
     }
 
     #[test]

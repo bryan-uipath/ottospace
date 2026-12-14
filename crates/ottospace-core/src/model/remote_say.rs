@@ -218,6 +218,7 @@ fn said(why: Refused) -> &'static str {
         Refused::Stopping => "its agent is stopping",
         Refused::Full => "its queue is full",
         Refused::Done => "the task is done",
+        Refused::Timed => "the task starts at its time",
         Refused::Unasked => "its agent asks nothing: only a device with control tells it what to do",
         Refused::Idle => "no turn runs",
         Refused::Unqueued => "nothing to send now",

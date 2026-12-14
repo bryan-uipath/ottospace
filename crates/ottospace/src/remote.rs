@@ -323,6 +323,7 @@ fn refused(why: Refused) -> Reply {
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),
+        Refused::Timed => said(409, "the task starts at its time: change it on the Mac"),
         Refused::Idle => said(409, "no turn runs"),
         Refused::Unqueued => said(409, "nothing to send now: no queue, a card waits, or its agent does not run"),
         Refused::Unasked => {
