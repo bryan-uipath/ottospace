@@ -124,8 +124,15 @@ impl Saved {
     }
 }
 
-/// The persona that runs ottospace's own short jobs (names, needs lines, briefs, dictation).
+/// The persona that runs ottospace's own unattended jobs (names, needs lines, briefs).
 pub const SECRETARY: &str = "secretary";
+
+/// The persona that runs what the user asks of ottospace itself (a remote device's say, dictation's
+/// commands): `assistant.md`, else the secretary as it would run the job.
+pub const ASSISTANT: &str = "assistant";
+
+/// The built-ins a file of the same name replaces: read past the cap, kept off the saved agents' rows.
+pub const BUILTIN: [&str; 2] = [ASSISTANT, SECRETARY];
 
 /// A one-shot job's agent: its runner and model, as the CLI takes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,13 +148,29 @@ pub(crate) fn secretary(saved: &[Saved], legacy: &str) -> Result<OneShot, String
     let Some(file) = find(SECRETARY, saved) else {
         return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
     };
+    one_shot(file, legacy)
+}
+
+/// Who runs a job the user asked for: `assistant.md` if there is one, else the secretary
+/// (`secretary(saved, legacy)`). As the secretary's, only with no tools for now: Claude alone.
+pub(crate) fn assistant(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+    match find(ASSISTANT, saved) {
+        Some(file) => one_shot(file, legacy),
+        None => secretary(saved, legacy),
+    }
+}
+
+/// `file`'s runner and model for a job with no tools: Claude's, a file with no model `legacy`'s.
+fn one_shot(file: &Saved, legacy: &str) -> Result<OneShot, String> {
     match file.runner {
         Some(RunnerId::Claude) => {
             let model = file.model.clone().unwrap_or_else(|| legacy.to_string());
             Ok(OneShot { runner: RunnerId::Claude, model })
         }
-        Some(runner) => Err(format!("secretary.md: {} cannot run with no tools yet; only claude can", runner.name())),
-        None => Err("secretary.md names no runner".into()),
+        Some(runner) => {
+            Err(format!("{}.md: {} cannot run with no tools yet; only claude can", file.name, runner.name()))
+        }
+        None => Err(format!("{}.md names no runner", file.name)),
     }
 }
 
@@ -285,17 +308,23 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
                   claude-opus-5-5; Codex: an id such as gpt-6-astra); else leave it out for the runner's \
                   default. Its body: the instructions the agent follows on every task tagged with its name, \
                   in the second person. Write nothing else: never settings, routines or another agent's file.";
-    let secretary = "The secretary names and briefs tasks and translates dictation from untrusted text, so it \
-                     runs only on `runner: claude` (with no tools); its body is used only when a task is tagged \
-                     @secretary.";
-    let secretary = if name.eq_ignore_ascii_case(SECRETARY) { secretary } else { "" };
+    let secretary = "The secretary names and briefs tasks from untrusted text, so it runs only on `runner: \
+                     claude` (with no tools); its body is used only when a task is tagged @secretary.";
+    let assistant = "The assistant routes what the user says from a remote device and turns dictation into \
+                     commands; for now it runs only on `runner: claude` (with no tools); its body is used only \
+                     when a task is tagged @assistant.";
+    let secretary = match name {
+        _ if name.eq_ignore_ascii_case(SECRETARY) => secretary,
+        _ if name.eq_ignore_ascii_case(ASSISTANT) => assistant,
+        _ => "",
+    };
     match (name, file) {
         ("", _) => {
             let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
             format!(
                 "Your task is to write a new ottospace saved agent from the user's request: a Markdown file \
                  {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
-                 {taken}, nor claude, codex, worker or secretary, nor starting claude- or codex- (a tag reads those as a \
+                 {taken}, nor claude, codex, worker, assistant or secretary, nor starting claude- or codex- (a tag reads those as a \
                  model). Check that no file has that path first: never \
                  overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
             )
@@ -1134,6 +1163,19 @@ mod tests {
         let codex = secretary(&file(Some("codex"), Some("gpt-6-luna")), "haiku");
         assert!(codex.is_err_and(|why| why.contains("codex")));
         assert!(secretary(&file(None, None), "haiku").is_err());
+    }
+
+    #[test]
+    fn the_assistant_is_its_file_else_the_secretary_and_only_a_runner_with_no_tools() {
+        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
+        let secretary = Saved::new("secretary".into(), Some("claude"), Some("sonnet"), "");
+        assert_eq!(assistant(&[], "haiku"), one("haiku"));
+        assert_eq!(assistant(std::slice::from_ref(&secretary), "haiku"), one("sonnet"));
+        let mine = Saved::new("Assistant".into(), Some("claude"), Some("opus"), "");
+        assert_eq!(assistant(&[secretary.clone(), mine], "haiku"), one("opus"));
+        // Its own refusal, never the secretary in its place.
+        let codex = Saved::new("assistant".into(), Some("codex"), None, "");
+        assert!(assistant(&[secretary, codex], "haiku").is_err_and(|why| why.starts_with("assistant.md: codex")));
     }
 
     #[test]

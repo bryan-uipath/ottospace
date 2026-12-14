@@ -5,6 +5,6 @@
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Fix the retry loop"}
 {"cmd":"section","section":"agents"}
-{"until":"agents_bar.rows","len":3}
+{"until":"agents_bar.rows.2","exists":true}
 {"settle":800}
 {"shot":"list"}

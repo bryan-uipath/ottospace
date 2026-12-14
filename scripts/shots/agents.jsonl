@@ -1,4 +1,4 @@
-# Agents (`agents` flag): the worker, the secretary (made-up: sonnet) and a saved agent, made-up
+# Agents (`agents` flag): the worker, the assistant, the secretary (made-up: sonnet) and a saved agent, made-up
 # `bob` on Codex, each with what it runs and the tasks it works. The rail's Agents cell opens it.
 {"env":{"OTTOSPACE_FEATURES":"agents"}}
 {"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
@@ -9,6 +9,6 @@
 {"cmd":"task_new","line":"Write the release notes"}
 {"cmd":"task_set_state","id":2,"state":"running"}
 {"cmd":"section","section":"agents"}
-{"until":"agents_bar.rows","len":3}
+{"until":"agents_bar.rows.2","exists":true}
 {"settle":500}
 {"shot":"list"}
