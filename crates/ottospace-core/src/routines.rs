@@ -459,6 +459,10 @@ impl Routines {
 
     /// Which heading `routine` is under.
     fn group_of(&self, routine: &Routine) -> Group {
+        // An event trigger is never armed, though an arm of its name may be kept.
+        if !matches!(routine.trigger, Trigger::Cron { .. }) {
+            return Group::Off;
+        }
         match self.armed(routine) {
             Armed::Off => Group::Off,
             Armed::On | Armed::Changed => Group::Armed,
@@ -822,13 +826,21 @@ mod tests {
         let (soon, late) = (ListRow::Routine("soon".into()), ListRow::Routine("late".into()));
         // Armed first, though it fires later.
         assert_eq!(m.list_rows(), [armed.clone(), late.clone(), off.clone(), soon.clone()]);
-        // ↵ on a heading folds it, a click too; again unfolds.
-        m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [armed.clone(), off.clone(), soon.clone()]);
-        m.update(Action::RoutineGroupFold { group: Group::Off });
-        assert_eq!(m.list_rows(), [armed.clone(), off.clone()]);
+        // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
+        assert_eq!(m.list, Some(1));
         m.update(Action::RoutineGroupFold { group: Group::Armed });
-        assert_eq!(m.list_rows(), [armed, late, off]);
+        assert_eq!((m.list_rows(), m.list), (vec![armed.clone(), off.clone(), soon.clone()], Some(0)));
+        // ↵ on a heading unfolds it, and folds it again.
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        assert_eq!(m.list_rows(), [armed.clone(), late.clone(), off.clone(), soon.clone()]);
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        assert_eq!(m.list_rows(), [armed, off.clone(), soon.clone()]);
+        // An event of an armed routine's name (its file changed to one) is not armed.
+        let event = Routine { trigger: Trigger::Event { watch: true, every_ms: 60_000 }, ..cron("late", None) };
+        m.routines.listed[1] = event;
+        assert_eq!(m.list_rows(), [off.clone(), soon, late]);
+        m.update(Action::RoutineGroupFold { group: Group::Off });
+        assert_eq!(m.list_rows(), [off]);
     }
 
     #[test]

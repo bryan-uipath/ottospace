@@ -8296,7 +8296,16 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
-            Action::RoutineGroupFold { group } => self.routines.fold(group),
+            // List mode's selection stays on its row, or goes to the heading that folded it away.
+            Action::RoutineGroupFold { group } => {
+                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+                self.routines.fold(group);
+                if let Some(row) = selected {
+                    let rows = self.list_rows();
+                    let head = ListRow::RoutineGroup(group);
+                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
+                }
+            }
             // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
                 let key = name.to_lowercase();
@@ -11491,7 +11500,9 @@ impl Model {
         if self.sidebar == Some(Section::Calendar) {
             return self.calendar.first_row(self.now);
         }
-        let heading = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::RepoHead(_) | ListRow::RepoGroup(_));
+        let heading = |row: &ListRow| {
+            matches!(row, ListRow::Heading(_) | ListRow::RepoHead(_) | ListRow::RepoGroup(_) | ListRow::RoutineGroup(_))
+        };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
     }
 
