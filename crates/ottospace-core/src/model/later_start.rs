@@ -23,8 +23,11 @@ impl Model {
         if !self.features.on(Feature::Later) || !self.by_user {
             return;
         }
+        let default = self.default_agent().to_string();
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
         task.later = Some(later);
+        // Who runs it is said now: a default changed before its time does not change it.
+        task.agent.get_or_insert(default);
         let task = task.clone();
         self.later.arm(&task, self.now);
         effects.push(self.save_later());
@@ -60,7 +63,11 @@ impl Model {
                 due.push((task.id, Due::Missed));
                 continue;
             }
-            let Some(runner) = self.later_runner(task.id) else { continue };
+            // An agent it cannot start (a saved agent's, a draft untold how): missed, never silent.
+            let Some(runner) = self.later_runner(task.id) else {
+                due.push((task.id, Due::Missed));
+                continue;
+            };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
             if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
             {
@@ -257,7 +264,8 @@ mod tests {
         m.later.read = true;
         // 14:40 in a zone 8 hours behind UTC.
         let (hour, now) = (3_600_000, 22 * 3_600_000 + 40 * 60_000);
-        m.update(Action::SetZone { offset: -8 * 3_600 }.sent_by(Origin::System));
+        let zone = crate::later::Zone { offset: -8 * 3_600, next: None };
+        m.update(Action::SetZone { zone }.sent_by(Origin::System));
         tick(&mut m, now);
         m.update(Action::OpenCompose { text: "tidy the e2e helpers".into() });
         let when = |m: &Model| m.compose_choices().and_then(|c| c.when);
@@ -286,6 +294,32 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: "tidy".into() });
         assert!(!m.compose_pickers().contains(&'~'), "another ottospace keeps the times");
+    }
+
+    #[test]
+    fn a_time_picked_that_has_passed_starts_nothing_and_says_so() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 21 * 3_600_000 + 59 * 60_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("tonight".into()) });
+        tick(&mut m, 22 * 3_600_000 + 60_000);
+        let effects = m.update(Action::ComposeEnter);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: "tonight has passed · pick another time".into() }));
+        assert!(m.tasks.list.is_empty() && m.compose.is_some(), "nothing filed; the box stays");
+    }
+
+    #[test]
+    fn who_runs_it_is_fixed_when_it_is_filed() {
+        let mut m = Model::default();
+        m.later.read = true;
+        tick(&mut m, 1_000);
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeEnter);
+        assert_eq!(m.tasks.get(1).and_then(|t| t.agent.as_deref()), Some("claude"));
+        assert!(m.later.armed(m.tasks.get(1).unwrap()));
     }
 
     #[test]

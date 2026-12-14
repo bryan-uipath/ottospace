@@ -1902,9 +1902,8 @@ impl Workspace {
                             // A dispatch also carries out what a tick with no window held.
                             let now = now_ms();
                             // The box's clock says local times: a zone change (travel, summer time) follows.
-                            let zone = calendar::zone_offset(now);
-                            if this.model.zone != zone {
-                                this.dispatch(Action::SetZone { offset: zone }, Origin::System, window, cx);
+                            if let Some(zone) = calendar::zone_changed(now, this.model.zone) {
+                                this.dispatch(Action::SetZone { zone }, Origin::System, window, cx);
                             }
                             if this.model.due(now) || !this.held_effects.is_empty() {
                                 this.dispatch(Action::Tick { now }, Origin::System, window, cx);
@@ -2081,7 +2080,7 @@ impl Workspace {
         if let Some(arms) = config::read_later_arms() {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
-        model.update(Action::SetZone { offset: calendar::zone_offset(now_ms()) }.sent_by(Origin::System));
+        model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());

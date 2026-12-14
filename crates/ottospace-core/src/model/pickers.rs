@@ -57,7 +57,7 @@ impl Model {
             None => dir,
         });
         let default = plan.agent.eq_ignore_ascii_case(self.default_agent());
-        let when = self.compose_pickers().contains(&'~').then(|| self.compose_picked.when.label(self.now, self.zone));
+        let when = self.compose_pickers().contains(&'~').then(|| self.compose_picked.when.label(self.now, &self.zone));
         Some(Choices { project: draft.project, place, agent: plan.agent, default, when })
     }
 
@@ -101,7 +101,7 @@ impl Model {
             // Now, then each time still ahead with its local time.
             '~' => {
                 let (now, zone) = (self.now, self.zone);
-                let at = |clock: Clock| clock.at(now, zone).map(|at| crate::calendar::clock(at, zone));
+                let at = |clock: Clock| clock.at(now, &zone).map(|at| crate::calendar::clock(at, zone.at(at)));
                 let times = CLOCKS.into_iter().filter_map(|clock| Some(row("time", clock.name().into(), at(clock)?)));
                 std::iter::once(none(Clock::Now.name())).chain(times).collect()
             }

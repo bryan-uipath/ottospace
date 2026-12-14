@@ -109,8 +109,9 @@ impl Workspace {
         let lines = self.box_says();
         // Where, who, when (`later`), and a project once some task has one: each what ↵ uses, as the
         // native pickers.
-        let when = m.compose_choices().and_then(|c| c.when);
-        let picks = m.compose_choices().map_or_else(Vec::new, |c| {
+        let choices = m.compose_choices();
+        let when = choices.as_ref().and_then(|c| c.when.clone());
+        let picks = choices.map_or_else(Vec::new, |c| {
             let project = m.compose_offers_project().then(|| c.project.unwrap_or_else(|| "no project".into()));
             let place = Some(c.place.unwrap_or_else(|| "no repository".into()));
             [('>', place), ('@', Some(c.agent)), ('~', c.when), ('#', project)]

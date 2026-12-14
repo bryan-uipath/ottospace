@@ -2686,9 +2686,9 @@ pub enum Action {
     SetLaterArms {
         arms: Vec<crate::later::Arm>,
     },
-    /// The system's time zone, `offset` seconds east of UTC: the box's clock says local times. The shell's alone.
+    /// The system's time zone (`later::Zone`): the box's clock says local times. The shell's alone.
     SetZone {
-        offset: i64,
+        zone: crate::later::Zone,
     },
     /// Pause all routines (`on`): none fires, runs at work go on. Or resume at `now` (the click's
     /// time, not the last tick's): times passed while paused are not made up. Only the user's.
@@ -5706,9 +5706,9 @@ pub struct Model {
     /// what a task runs is the user's.
     #[serde(skip)]
     pub later: crate::later::Arms,
-    /// The system's time zone, seconds east of UTC (`SetZone`).
+    /// The system's time zone (`SetZone`).
     #[serde(skip)]
-    pub zone: i64,
+    pub zone: crate::later::Zone,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6027,7 +6027,7 @@ impl Default for Model {
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
-            zone: 0,
+            zone: crate::later::Zone::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -8329,8 +8329,14 @@ impl Model {
                 // A time on the clock (`later`): filed, armed as it is, and started then by itself.
                 let when = self.compose_picked.when;
                 let at = when
-                    .at(self.now, self.zone)
+                    .at(self.now, &self.zone)
                     .filter(|_| open && self.by_user && self.compose_pickers().contains(&'~'));
+                // A time picked that has passed since (tonight, after 22:00): never a start now.
+                if when != crate::later::Clock::Now && at.is_none() && open && self.by_user {
+                    self.compose_picked.when = crate::later::Clock::Now;
+                    effects.push(Effect::Notice { text: format!("{} has passed · pick another time", when.name()) });
+                    return;
+                }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
                 // "no repository" chosen: the task does not take the workspace's checkout.
@@ -8352,7 +8358,7 @@ impl Model {
                             }
                             let fresh = new.map(worktrees::NewWorktree::fresh);
                             self.later_file(id, crate::later::Later::start_at(at, fresh), effects);
-                            let text = format!("Later · {}", when.label(self.now, self.zone));
+                            let text = format!("Later · {}", when.label(self.now, &self.zone));
                             effects.push(Effect::Notice { text });
                         }
                         (None, Some(new)) => self.start_in_worktree(id, new, effects),
@@ -9844,7 +9850,7 @@ impl Model {
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
             Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
             Action::SetLaterArms { .. } => {}
-            Action::SetZone { offset } if !self.by_user => self.zone = offset,
+            Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -11181,6 +11187,10 @@ impl Model {
                 }
                 Enter::Add => {}
             }
+        }
+        // A time on the clock: ↵ files it for then.
+        if let Some(when) = self.compose_choices().and_then(|c| c.when).filter(|when| when != "now") {
+            return Some(format!("↵ files it · {when} · Esc"));
         }
         // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
@@ -15495,7 +15505,7 @@ mod tests {
             Action::RoutineStop { name: "ci".into() },
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
-            Action::SetZone { offset: 0 },
+            Action::SetZone { zone: crate::later::Zone::default() },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },

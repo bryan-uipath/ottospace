@@ -2568,7 +2568,12 @@ const MAKERS: &[Make] = &[
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
-    |g| Action::SetZone { offset: g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]) },
+    |g| {
+        let offset = g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]);
+        let change = g.time();
+        let next = g.rng.pick(&[None, Some((change, offset + 3_600))]);
+        Action::SetZone { zone: crate::later::Zone { offset, next } }
+    },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineArmsChanged,

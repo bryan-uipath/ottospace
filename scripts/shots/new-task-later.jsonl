@@ -1,5 +1,5 @@
 # The new-task box as a page with the clock (`later` flag; the web bundle): ⌘N's box typed, the
-# clock's dropdown open, tonight taken. Made-up lines and repositories.
+# clock's dropdown open, tomorrow taken. Made-up lines and repositories.
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"later"}}
 {"write":"repos/app/README.md","text":"app\n"}
 {"commit":"repos/app"}
@@ -14,6 +14,6 @@
 {"click":{"rect":"compose_rects.picker:~"}}
 {"settle":1000}
 {"shot":"clock"}
-{"cmd":"key","keys":"down down enter","as":"user"}
+{"cmd":"key","keys":"down down down enter","as":"user"}
 {"settle":1000}
-{"shot":"tonight"}
+{"shot":"tomorrow"}

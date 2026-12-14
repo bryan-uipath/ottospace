@@ -89,26 +89,52 @@ impl Clock {
         }
     }
 
-    /// Its time from `now` in a zone `offset` seconds east of UTC: in an hour, 22:00 today, 09:00
-    /// tomorrow. None: now, or tonight once 22:00 is past.
-    pub fn at(self, now: u64, offset: i64) -> Option<u64> {
-        let shift = offset * 1_000;
-        let local = now as i64 + shift;
-        let midnight = (local - local.rem_euclid(24 * HOUR as i64) - shift).max(0) as u64;
+    /// Its time from `now` in `zone`: in an hour, 22:00 today, 09:00 tomorrow, by the wall clock
+    /// (summer time starting tonight keeps 09:00 at 09:00). None: now, tonight once 22:00 is past,
+    /// or a time past the clock's end.
+    pub fn at(self, now: u64, zone: &Zone) -> Option<u64> {
+        let (day, hour) = (24 * HOUR as i128, HOUR as i128);
+        let ms = |offset: i64| i128::from(offset) * 1_000;
+        let local = i128::from(now) + ms(zone.at(now));
+        let date = local - local.rem_euclid(day);
+        // The wall time `hours` after today's midnight, by the offset in force then.
+        let wall = |hours: i128| {
+            let naive = date + hours * hour;
+            let guess = u64::try_from(naive - ms(zone.at(now))).ok()?;
+            u64::try_from(naive - ms(zone.at(guess))).ok()
+        };
         match self {
             Clock::Now => None,
-            Clock::InHour => Some(now + HOUR),
-            Clock::Tonight => Some(midnight + 22 * HOUR).filter(|at| *at > now),
-            Clock::Tomorrow => Some(midnight + 33 * HOUR),
+            Clock::InHour => now.checked_add(HOUR),
+            Clock::Tonight => wall(22).filter(|at| *at > now),
+            Clock::Tomorrow => wall(33),
         }
     }
 
     /// What its pick says: `now`, `starts 22:00`, `starts tomorrow 09:00`.
-    pub fn label(self, now: u64, offset: i64) -> String {
-        match (self, self.at(now, offset)) {
-            (Clock::Tomorrow, Some(at)) => format!("starts tomorrow {}", crate::calendar::clock(at, offset)),
-            (_, Some(at)) => format!("starts {}", crate::calendar::clock(at, offset)),
+    pub fn label(self, now: u64, zone: &Zone) -> String {
+        match (self, self.at(now, zone)) {
+            (Clock::Tomorrow, Some(at)) => format!("starts tomorrow {}", crate::calendar::clock(at, zone.at(at))),
+            (_, Some(at)) => format!("starts {}", crate::calendar::clock(at, zone.at(at))),
             (_, None) => "now".into(),
+        }
+    }
+}
+
+/// The system's time zone, as the shell reads it: its offset now, seconds east of UTC, and its
+/// next change (summer time) within two days: when (ms), and the offset after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zone {
+    pub offset: i64,
+    pub next: Option<(u64, i64)>,
+}
+
+impl Zone {
+    /// The offset in force at `t`.
+    pub fn at(&self, t: u64) -> i64 {
+        match self.next {
+            Some((change, after)) if t >= change => after,
+            _ => self.offset,
         }
     }
 }
@@ -245,14 +271,20 @@ mod tests {
     #[test]
     fn the_clock_says_its_local_time() {
         // 14:40 in a zone 8 hours behind UTC (22:40 UTC).
-        let (offset, now) = (-8 * 3_600, 22 * HOUR + 40 * 60_000);
-        let said: Vec<String> = CLOCKS.iter().map(|c| c.label(now, offset)).collect();
+        let (zone, now) = (Zone { offset: -8 * 3_600, next: None }, 22 * HOUR + 40 * 60_000);
+        let said: Vec<String> = CLOCKS.iter().map(|c| c.label(now, &zone)).collect();
         assert_eq!(said, ["now", "starts 15:40", "starts 22:00", "starts tomorrow 09:00"]);
-        assert_eq!(Clock::Tonight.at(now, offset), Some(now + 7 * HOUR + 20 * 60_000));
+        assert_eq!(Clock::Tonight.at(now, &zone), Some(now + 7 * HOUR + 20 * 60_000));
         // Past 22:00 there: tonight is gone, tomorrow is the next day's 09:00.
         let late = now + 8 * HOUR;
-        assert_eq!(Clock::Tonight.at(late, offset), None);
-        assert_eq!(Clock::Tomorrow.label(late, offset), "starts tomorrow 09:00");
+        assert_eq!(Clock::Tonight.at(late, &zone), None);
+        assert_eq!(Clock::Tomorrow.label(late, &zone), "starts tomorrow 09:00");
+        // Summer time starts at 02:00 tonight (10:00 UTC): tomorrow's 09:00 is 16:00 UTC, not 17:00.
+        let spring = Zone { offset: -8 * 3_600, next: Some((34 * HOUR, -7 * 3_600)) };
+        assert_eq!(Clock::Tomorrow.at(now, &spring), Some(40 * HOUR));
+        assert_eq!(Clock::Tomorrow.label(now, &spring), "starts tomorrow 09:00");
+        // The clock's end: no time, no wrap.
+        assert_eq!(CLOCKS.map(|c| c.at(u64::MAX, &zone)), [None; 4]);
     }
 
     #[test]
