@@ -6947,6 +6947,11 @@ impl Workspace {
                 let Some(path) = self.model.selected_repo() else { return };
                 Action::RepoFold { path, fold: Some(side < 0) }
             }
+            // In Agents, the same for the selected row's agent.
+            Some(ListKey::Side(side)) if self.model.sidebar == Some(Section::Agents) => {
+                let Some(name) = self.model.selected_agent() else { return };
+                Action::AgentFold { name, fold: Some(side < 0) }
+            }
             Some(ListKey::Today) if self.model.sidebar == Some(Section::Calendar) => {
                 Action::CalendarDay { step: DayStep::Today }
             }
