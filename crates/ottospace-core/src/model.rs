@@ -6439,7 +6439,10 @@ impl Model {
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
             Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
-            Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+            Action::SetRoutineArms { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::RoutineArmsChanged
+            | Action::RoutineVerdict { .. }
                 if origin == Origin::Socket =>
             {
                 Some(crate::routines::SHELLS_ALONE)
@@ -16342,7 +16345,10 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+                    Action::SetRoutineArms { .. }
+                    | Action::SetRoutineNotes { .. }
+                    | Action::RoutineArmsChanged
+                    | Action::RoutineVerdict { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::routines::SHELLS_ALONE)
@@ -25545,7 +25551,10 @@ mod tests {
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads its files")
                     }
-                    Action::SetRoutineArms { .. } | Action::RoutineArmsChanged | Action::RoutineVerdict { .. }
+                    Action::SetRoutineArms { .. }
+                    | Action::SetRoutineNotes { .. }
+                    | Action::RoutineArmsChanged
+                    | Action::RoutineVerdict { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(crate::routines::SHELLS_ALONE)
