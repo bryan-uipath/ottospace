@@ -168,8 +168,19 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "window_display" => &["display", "size"],
         "window_state" => &["visible", "key"],
         "hidden_wait" => &["key", "n"],
-        // The tick before a resize: ages in ms, flags 1 or 0 (`stall::Resizes`).
-        "resized" => &["render_ms", "present_ms", "gpui_input_ms", "app_input_ms", "wants", "link", "visible", "key"],
+        // At a resize (`Workspace::note_resize`): ages in ms, flags 1 or 0.
+        "resized" => &[
+            "render_ms",
+            "present_ms",
+            "key_ms",
+            "app_key_ms",
+            "press_ms",
+            "app_press_ms",
+            "wants",
+            "link",
+            "visible",
+            "key",
+        ],
         "stall" => &["stalled_ms", "n"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
         // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
@@ -445,8 +456,8 @@ mod tests {
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
             (
                 "resized",
-                json!({ "render_ms": 40, "present_ms": 9000, "gpui_input_ms": 3000, "app_input_ms": 200,
-                    "wants": 1, "link": 0, "visible": 1, "key": 1 }),
+                json!({ "render_ms": 40, "present_ms": 9000, "key_ms": 3000, "app_key_ms": 200, "press_ms": null,
+                    "app_press_ms": 5, "wants": 1, "link": 0, "visible": 1, "key": 1 }),
             ),
             ("stall", json!({ "stalled_ms": 1500, "n": 1 })),
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),

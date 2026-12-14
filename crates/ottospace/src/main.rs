@@ -1664,6 +1664,7 @@ impl Workspace {
         let this = cx.weak_entity();
         let subscriptions = vec![
             cx.observe_window_bounds(window, Self::fill_holds),
+            cx.observe_window_bounds(window, Self::note_resize),
             // Clicking ottospace itself (title bar, empty space) raises it over the live window,
             // so hand that pane back to its stream. Ignore the activation that the swap click
             // itself delivers late (the race that used to bounce windows straight back).
@@ -3315,6 +3316,32 @@ impl Workspace {
         }
     }
 
+    /// A resize is how the user mends a frozen window: what the window did last, as of the resize,
+    /// tells one that stopped drawing (keys came, nothing presented) from one whose keys never
+    /// reached GPUI (the app's key is later than GPUI's).
+    fn note_resize(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        let now = Instant::now();
+        let size = window.viewport_size();
+        if !self.resizes.resized(now, (f32::from(size.width) as i32, f32::from(size.height) as i32)) {
+            return;
+        }
+        let facts = window.frame_facts();
+        let (app_key, app_press) = ottospace_mac::app_input::last();
+        let ago = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at).as_millis() as u64);
+        // SAFETY: GPUI's own view, on the main thread.
+        let shown = ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        event_log::event(
+            "resized",
+            serde_json::json!({
+                "render_ms": ago(self.rendered_at), "present_ms": ago(facts.presented),
+                "key_ms": ago(facts.key_down), "app_key_ms": ago(app_key),
+                "press_ms": ago(facts.mouse_down), "app_press_ms": ago(app_press),
+                "wants": u8::from(window.wants_frame()), "link": facts.link.map(u8::from),
+                "visible": u8::from(shown), "key": u8::from(window.is_window_active()),
+            }),
+        );
+    }
+
     /// Each tick: after a change of the displays, or while the shown window has something to draw
     /// and draws nothing, GPUI is kicked to draw again (`stall`). The tick is a timer, not a
     /// frame: it goes on when frames stop.
@@ -3347,30 +3374,12 @@ impl Workspace {
             event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
             watchdog::shown(shown);
         }
-        // The tick before a resize, the user's way out of a freeze: did input come, was anything presented.
-        let (gpui_input, drawn) = window.frame_facts();
-        let ms = |age: Duration| age.as_millis() as u64;
-        let facts = stall::Facts {
-            render_ms: self.rendered_at.map(|at| ms(now.saturating_duration_since(at))),
-            present_ms: self.resizes.present_age(now, drawn.map(|(n, _)| n)).map(ms),
-            gpui_input_ms: ms(gpui_input),
-            app_input_ms: ottospace_mac::app_input::since().map(ms),
-            wants,
-            link: drawn.map(|(_, link)| link),
-            visible: shown,
-            key,
-        };
         let size = window.viewport_size();
-        if let Some(f) = self.resizes.check(now, (f32::from(size.width) as i32, f32::from(size.height) as i32), facts) {
-            let (render_ms, present_ms, gpui_input_ms, app_input_ms) =
-                (f.render_ms, f.present_ms, f.gpui_input_ms, f.app_input_ms);
-            let (wants, link, visible, key) =
-                (u8::from(f.wants), f.link.map(u8::from), u8::from(f.visible), u8::from(f.key));
-            event_log::event(
-                "resized",
-                serde_json::json!({ "render_ms": render_ms, "present_ms": present_ms, "gpui_input_ms": gpui_input_ms,
-                    "app_input_ms": app_input_ms, "wants": wants, "link": link, "visible": visible, "key": key }),
-            );
+        self.resizes.seed((f32::from(size.width) as i32, f32::from(size.height) as i32));
+        // Only the workspace window's keys and presses count for `resized`.
+        // SAFETY: GPUI's own view, on the main thread.
+        if let Some(view) = ns_view(window) {
+            ottospace_mac::app_input::watch(unsafe { ottospace_mac::window::number(view) });
         }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
@@ -11278,8 +11287,9 @@ impl Render for Workspace {
         // This frame draws every action so far: the replies held for it can go (`settle`).
         self.drawn_seq = self.seq;
         self.output = false;
-        self.frame_start.set(Some(Instant::now()));
-        self.rendered_at = Some(Instant::now());
+        let rendered = Instant::now();
+        self.frame_start.set(Some(rendered));
+        self.rendered_at = Some(rendered);
         self.city_spin_frames(window, cx);
         // `cut_texts` lists this frame's texts only.
         CUT_TEXTS.with_borrow_mut(Vec::clear);
@@ -11803,7 +11813,7 @@ fn main() {
             if let Err(err) = ottospace_mac::magnify::listen() {
                 eprintln!("pinch is off: {err}");
             }
-            // Keys and clicks the app received, for `resized`: input that never reached GPUI.
+            // Keys and presses the workspace window received, for `resized`: input that never reached GPUI.
             if let Err(err) = ottospace_mac::app_input::listen() {
                 eprintln!("input watch is off: {err}");
             }
