@@ -55,7 +55,7 @@ impl Workspace {
             };
             self.icon_word(format!("agent-edit:{}", persona.name), ("icons/pen.svg", "Customize"), click, cx)
         });
-        let name = persona.name.clone();
+        let key = persona.key();
         let open = !persona.folded;
         let state = ui::State::focus(selected);
         ui::section_heading(("agent-head", at), open, persona.name.clone(), persona.tasks.len(), Some(detail), state)
@@ -64,9 +64,9 @@ impl Workspace {
             .mb_1()
             .child(words::words("agent-name", selected).top_0().bottom_0().items_center().children(edit))
             .child(mark(&self.marks, Mark::AgentRow(at)))
-            .child(self.controls.mark(format!("agent-fold:{}", persona.name)))
+            .child(self.controls.mark(format!("agent-fold:{key}")))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::AgentFold { name: name.clone(), fold: None }, this.input, window, cx);
+                this.dispatch(Action::AgentFold { name: key.clone(), fold: None }, this.input, window, cx);
             }))
     }
 

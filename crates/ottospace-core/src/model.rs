@@ -2694,6 +2694,7 @@ pub enum Action {
         name: Option<String>,
     },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
+    /// `name`: its `Persona::key`, `worker` or `@bob`.
     AgentFold {
         name: String,
         fold: Option<bool>,
@@ -8790,7 +8791,7 @@ impl Model {
                         self.changes_open(row, effects);
                     }
                 }
-                Some(ListRow::Agent(name)) => self.agent_fold(&name, None),
+                Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {

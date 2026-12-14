@@ -2545,7 +2545,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::AgentFold {
-        name: g.rng.pick(&["worker", "Briefer", "bob", ""]).into(),
+        name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },

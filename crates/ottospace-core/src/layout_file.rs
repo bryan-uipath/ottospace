@@ -332,9 +332,9 @@ pub fn write(layout: &Layout) -> String {
 
 /// A mark's id for good as the file may name it: short and one line.
 /// A folded repository's path as kept: absolute, one line, not huge.
-/// An agent's name as a fold keeps it: `worker`, `bob`, a saved agent's file name in lowercase.
+/// An agent as a fold keeps it (`Persona::key`): `worker`, `@bob`, as long as a file name may be.
 fn folded_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && !name.chars().any(|c| c.is_control() || c == '/')
+    !name.is_empty() && name.len() <= 256 && !name.chars().any(|c| c.is_control() || c == '/')
 }
 
 fn folded_path(path: &str) -> bool {
