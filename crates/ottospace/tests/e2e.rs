@@ -25675,7 +25675,6 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
         link(6)
     );
     script(format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n"), &brief);
-    let app = app.canonicalize().unwrap();
     for (key, value) in [
         ("OTTOSPACE_FEATURES", "changes,task_summaries"),
         ("OTTOSPACE_TASK_SUMMARY", brief.to_str().unwrap()),
@@ -25687,7 +25686,7 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     }
     let otto = launch_env("changes-prs", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "task_new", "line": format!("fix login /{}", app.display())}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the brief", |o| {
