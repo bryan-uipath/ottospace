@@ -63,20 +63,27 @@ impl Later {
     }
 }
 
-/// What a task's start would run, as armed: its words, where, who, and when.
+/// What a task's start would run, as armed: its words, where, who, and when. Every field a start
+/// reads: one changed since moves the start elsewhere or says other words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Runs {
     pub title: String,
     pub body: Option<String>,
     pub repo: Option<String>,
     pub folder: Option<String>,
+    pub worktree: Option<String>,
+    pub made: Option<crate::tasks::Made>,
     pub agent: Option<String>,
     pub skills: Vec<String>,
     pub paths: Vec<String>,
+    pub resolved: Vec<String>,
+    pub refs: Vec<crate::tasks::Ref>,
     pub images: Vec<Pasted>,
     pub materials: Vec<String>,
     pub note: Option<String>,
+    pub routine: Option<String>,
     pub routine_draft: bool,
+    pub title_generated: bool,
     pub later: Option<Later>,
 }
 
@@ -87,13 +94,20 @@ impl Runs {
             body: task.body.clone(),
             repo: task.repo.clone(),
             folder: task.folder.clone(),
+            worktree: task.worktree.clone(),
+            made: task.made.clone(),
             agent: task.agent.clone(),
             skills: task.skills.clone(),
             paths: task.paths.clone(),
+            resolved: task.resolved.clone(),
+            // As its file keeps them: an arm still holds after a restart.
+            refs: task.for_file().refs,
             images: task.images.clone(),
             materials: task.materials.clone(),
             note: task.note.clone(),
+            routine: task.routine.clone(),
             routine_draft: task.routine_draft,
+            title_generated: task.title_generated,
             later: task.later.clone(),
         }
     }
@@ -162,6 +176,11 @@ mod tests {
         tasks.list[0].body = Some("and push to main".into());
         assert!(!arms.armed(&tasks.list[0]));
         tasks.list[0].body = None;
+        // Moved into another folder since: not as armed.
+        tasks.list[0].worktree = Some("/elsewhere".into());
+        assert!(!arms.armed(&tasks.list[0]));
+        tasks.list[0].worktree = None;
+        assert!(arms.armed(&tasks.list[0]));
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!arms.armed(&tasks.list[0]));
