@@ -310,11 +310,12 @@ pub fn trees(rows: &[Row]) -> Vec<(Area, Vec<Tree>)> {
     out
 }
 
-/// `path` in at most `max` chars, cut as a person reads one: whole folders out of the middle, the
-/// first and those nearest the file kept (`crates/…/model/old.rs`); then the first too
-/// (`…/old.rs`); a name still too long loses its middle, its end kept (`very_lo…name.rs`).
+/// `path` in at most `max` letters (graphemes), cut as a person reads one: whole folders out of the
+/// middle, the first and those nearest the file kept (`crates/…/model/old.rs`); then the first too
+/// (`…/old.rs`); then the name alone, whole if it fits, else its middle out (`very_lo…name.rs`).
 pub fn short_path(path: &str, max: usize) -> String {
-    let len = |s: &str| s.chars().count();
+    use unicode_segmentation::UnicodeSegmentation;
+    let len = |s: &str| s.graphemes(true).count();
     if len(path) <= max {
         return path.to_string();
     }
@@ -334,13 +335,7 @@ pub fn short_path(path: &str, max: usize) -> String {
     if len(&bare) <= max {
         return bare;
     }
-    // The name alone, its middle out: its start and its end (the extension) kept.
-    let chars: Vec<char> = name.chars().collect();
-    let room = max.saturating_sub(1);
-    let tail = room / 2;
-    let head = room - tail;
-    let tail_from = chars.len().saturating_sub(tail);
-    chars[..head.min(chars.len())].iter().chain(['…'].iter()).chain(chars[tail_from..].iter()).collect()
+    crate::talk::cut_middle(name, max)
 }
 
 #[cfg(test)]
@@ -357,8 +352,10 @@ mod tests {
         assert_eq!(short_path(path, 10), "…/old.rs");
         let long = "a/a_very_long_file_name_indeed.rs";
         assert_eq!(short_path(long, 11), "a_ver…ed.rs");
-        assert!(short_path(long, 11).chars().count() <= 11);
-        assert_eq!(short_path("old.rs", 4), "ol…s", "no folder: the name's middle");
+        assert_eq!(short_path("old.rs", 4), "o…rs", "no folder: the name's middle");
+        assert_eq!(short_path("src/abcdefghijk", 12), "abcdefghijk", "a name that fits stays whole");
+        assert_eq!(short_path("old.rs", 0), "", "no room: nothing");
+        assert_eq!(short_path("a/ab\u{301}cdef\u{301}gh.rs", 6), "ab\u{301}….rs", "letters, not chars");
     }
 
     #[test]

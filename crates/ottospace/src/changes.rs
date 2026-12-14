@@ -170,7 +170,7 @@ impl Workspace {
                     .child(mark(&self.marks, Mark::Change(at)))
                     .when_some(from, |row, from| {
                         row.tooltip(move |window, cx| {
-                            let tip = format!("Renamed from {}", short_path(&from, tip_chars(window)));
+                            let tip = format!("Renamed from {}", fit_path(&from, window));
                             gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
                         })
                     })
@@ -396,11 +396,30 @@ fn heading(label: &str, count: usize) -> gpui::Div {
         .child(muted(format!("· {count}")))
 }
 
-/// How many chars of a path a tooltip may hold: the window's width, less its edges and "Renamed
-/// from ", at a wide char of `TEXT_XS` (7 points), so it never runs off the window.
-fn tip_chars(window: &gpui::Window) -> usize {
-    let width = f32::from(window.viewport_size().width) - 2. * theme::SPACE_4;
-    ((width / 7.) as usize).saturating_sub("Renamed from ".len()).max(12)
+/// `path` cut (`short_path`) to the most letters whose tooltip, measured as drawn, fits the window.
+fn fit_path(path: &str, window: &mut gpui::Window) -> String {
+    // The window, less a margin each side and the tooltip's padding and border.
+    let room = window.viewport_size().width - px(2. * theme::SPACE_4 + 2. * theme::SPACE_2 + 2.);
+    let font = window.text_style().font();
+    let mut fits = |text: String| {
+        let tip = format!("Renamed from {text}");
+        let run = gpui::TextRun {
+            len: tip.len(),
+            font: font.clone(),
+            color: rgb(theme::TEXT).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window.text_system().shape_line(tip.into(), px(theme::TEXT_XS), &[run], None).width <= room
+    };
+    // The most letters that fit: a binary search, a shorter cut never wider. Chars bound the letters.
+    let (mut lo, mut hi): (usize, usize) = (0, path.chars().count());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(short_path(path, mid)) { lo = mid } else { hi = mid - 1 }
+    }
+    short_path(path, lo)
 }
 
 /// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
