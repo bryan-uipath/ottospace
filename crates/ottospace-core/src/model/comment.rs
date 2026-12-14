@@ -34,6 +34,10 @@ pub struct ScreenWindow {
     /// (`crate::ax_mode`).
     #[serde(default)]
     pub family: Family,
+    /// Its tree changes as it is drawn (ottospace's own, built by the shell): read again at each
+    /// look, not only when another window comes under the pointer.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// The block outlined, for the state and the overlay: where and what, never its text.
@@ -128,12 +132,18 @@ impl Model {
                         }
                     }
                 }
+                // A live window, still under: read again, its last tree held meanwhile.
+                else if let Some(w) = window.as_ref().filter(|w| w.live && !w.ignored) {
+                    comment.read += 1;
+                    effects.push(Effect::CommentRead { window: w.id, pid: w.pid, read: comment.read });
+                }
                 comment.under = window;
                 comment.repick();
             }
             Action::CommentTree { window, read, root, truncated } => {
                 let Some(comment) = &mut self.comment else { return };
-                let asked = comment.reading && comment.read == read;
+                let live = comment.under.as_ref().is_some_and(|under| under.live);
+                let asked = (comment.reading || live) && comment.read == read;
                 if asked && comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored) {
                     (comment.tree, comment.reading) = (Some((root, truncated)), false);
                     comment.repick();
@@ -215,6 +225,7 @@ mod tests {
             source,
             ignored,
             family: Family::AppKit,
+            live: false,
         }
     }
 
@@ -257,6 +268,24 @@ mod tests {
         assert_eq!(outlined(&m).map(|o| o.1), Some("AXList".into()));
         m.update(Action::CommentNarrow);
         assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()));
+    }
+
+    #[test]
+    fn a_live_window_is_read_again_at_each_look_its_last_tree_held_meanwhile() {
+        let mut m = start();
+        let live = ScreenWindow { live: true, ..window(7, false) };
+        point(&mut m, [150., 120.], Some(live.clone()));
+        tree_of(&mut m, 7);
+        assert_eq!(outlined(&m).map(|o| o.2.y), Some(110.));
+        // Still under: asked again, the outline kept until the answer.
+        assert_eq!(point(&mut m, [150., 160.], Some(live)), [Effect::CommentRead { window: 7, pid: 501, read: 2 }]);
+        assert_eq!(outlined(&m).map(|o| o.2.y), Some(150.));
+        let stale = Action::CommentTree { window: 7, read: 1, root: Node::default(), truncated: false };
+        m.update(stale.sent_by(Origin::System));
+        assert_eq!(outlined(&m).map(|o| o.2.y), Some(150.), "an older answer is dropped");
+        let fresh = Action::CommentTree { window: 7, read: 2, root: Node::default(), truncated: false };
+        m.update(fresh.sent_by(Origin::System));
+        assert_eq!(outlined(&m), None, "the new tree, empty, picked");
     }
 
     #[test]

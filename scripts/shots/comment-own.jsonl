@@ -1,0 +1,15 @@
+# Comment anywhere over ottospace's own window (flag `comment_anywhere`): a markdown file viewed in
+# a pane; the pointer over its paragraph and a click take that block as the new-task box's pill.
+# Before: ottospace's own window was never picked, so the click took nothing and the mode stayed on.
+# A test run opens no overlay: `comment_input` stands for the pointer (window points) and click.
+{"env":{"OTTOSPACE_FEATURES":"comment_anywhere"}}
+{"cmd":"split"}
+{"cmd":"open_file","path":"{ROOT}/notes.md"}
+{"until":"viewers.2.body","is":"markdown"}
+{"settle":300}
+{"click":"status:comment"}
+{"cmd":"comment_input","input":{"at":[800,140]}}
+{"settle":500}
+{"cmd":"comment_input","input":{"click":"left"}}
+{"settle":800}
+{"shot":"taken"}

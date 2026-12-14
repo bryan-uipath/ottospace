@@ -3137,7 +3137,7 @@ fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow 
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
     let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
     let family = crate::ax_mode::Family::Electron;
-    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family }
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false }
 }
 
 /// Its tree: a list of two messages and a button.
