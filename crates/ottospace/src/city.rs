@@ -1417,6 +1417,8 @@ fn make(
                 _ => (rgba(theme::MUTED, 0.9), true),
             };
             let dim = if on_top && city_walls::hidden(&scene, s) { DIMMED } else { 1. };
+            // Rising, only plinths' names, which appear with their districts (delay 0).
+            let dim = dim * scene::appeared(f32::from(key.rise) / 1000., 0.);
             let colour = [colour[0], colour[1], colour[2], colour[3] * dim];
             let backing = on_top.then(|| rgba(theme::BACKGROUND, 0.78 * dim));
             Some(Label { text: name(s.place)?, origin, across, up, em, colour, on_top, backing })

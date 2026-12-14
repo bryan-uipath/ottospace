@@ -51,6 +51,8 @@ struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: 
 @group(0) @binding(0) var<uniform> frame: Frame;
 // `scene::STAGGER`, written in at start.
 const STAGGER: f32 = {STAGGER};
+// `scene::APPEAR`, written in at start.
+const APPEAR: f32 = {APPEAR};
 
 struct Out {
     @builtin(position) at: vec4<f32>,
@@ -65,6 +67,7 @@ struct Out {
     @location(7) @interpolate(flat) sides: f32,
     @location(8) @interpolate(flat) alpha: f32,
     @location(9) @interpolate(flat) cap: vec4<f32>,
+    @location(10) @interpolate(flat) appear: f32,
 };
 
 // A cube's 36 corners (two triangles a face) and each face's normal: -x, +x, -y, +y, -z, +z.
@@ -111,6 +114,8 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     out.alpha = alpha;
     // Its cap grows with it.
     out.cap = vec4(cap.rgb * light, cap.w * grown);
+    // `scene::appeared`: from the background's colour to its own as it starts.
+    out.appear = select(smoothstep(0., APPEAR, frame.light.w - delay), 1., delay < 0.);
     return out;
 }
 
@@ -138,7 +143,8 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
     // Glass: the faces see-through, the edges whole.
-    return vec4(mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit)), max(in.alpha, line));
+    let fogged = mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit));
+    return vec4(mix(frame.background.rgb, fogged, in.appear), max(in.alpha, line));
 }
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
@@ -429,6 +435,7 @@ impl Gpu {
             source: wgpu::ShaderSource::Wgsl(
                 SHADER
                     .replace("{STAGGER}", &format!("{:?}", ottospace_core::scene::STAGGER))
+                    .replace("{APPEAR}", &format!("{:?}", ottospace_core::scene::APPEAR))
                     .replace("{CELL}", &format!("{CELL:?}"))
                     .replace("{GRID}", &{
                         let [r, g, b] = rgb(theme::PRIMARY);

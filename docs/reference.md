@@ -1924,7 +1924,7 @@ closes), its space's (a task's checkout, a workspace's default worktree). Only a
 in Repos; Home has none and keeps its lattice, and so does a pane under 320 × 220 points. Places
 of one folder and size share one picture, and a folder's files are read once for all of them.
 The city stands on a grid drawn on its ground. Before its folder is read the grid shows alone, faded in;
-the city then rises out of it, its districts and buildings growing and the camera easing back if
+the city then rises out of it, its districts and buildings fading up from the dark as they grow, and the camera easing back if
 towers need the room, with no swap in between (at once under Reduce Motion).
 In the city a folder is a district, a plinth standing on its parent's, its top edge lit,
 a street apart from its neighbours and a shade lighter per tier (a folder with one
