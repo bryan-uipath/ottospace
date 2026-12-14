@@ -5,6 +5,8 @@
 //! (`Model::routine_run`). A cron routine the user armed fires by itself while its file is as armed
 //! (`Routines::due`, `Model::routine_fires`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
@@ -107,6 +109,20 @@ pub struct Kept {
     #[serde(default)]
     pub resumed: u64,
     pub arms: Vec<Arm>,
+    /// Each routine's notes as the user last saw them (`Notes::modified`), by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen: BTreeMap<String, u64>,
+}
+
+/// The most a routine's notes should be, as its run is told.
+pub const NOTES_MOST: u64 = 4 << 10;
+
+/// A routine's notes file (`$OTTO_MEMORY`) as last read: when it changed (ms) and its size.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notes {
+    pub name: String,
+    pub modified: u64,
+    pub bytes: u64,
 }
 
 impl Kept {
@@ -166,6 +182,10 @@ pub struct Routines {
     pub folded: Vec<Option<String>>,
     /// The routines whose runs show under their rows, by name in lower case. Not kept.
     pub runs_shown: Vec<String>,
+    /// Each routine's notes file as the shell last read them: none, no notes yet.
+    pub notes: Vec<Notes>,
+    /// Each routine's notes as the user last saw them, by name. Kept in `routines.json`.
+    pub seen: BTreeMap<String, u64>,
 }
 
 /// A row of the section, in its order.
@@ -655,13 +675,13 @@ impl Routines {
 
     /// `routines.json` as held.
     pub fn kept(&self) -> Kept {
-        Kept { paused: self.paused, resumed: self.resumed, arms: self.arms.clone() }
+        Kept { paused: self.paused, resumed: self.resumed, arms: self.arms.clone(), seen: self.seen.clone() }
     }
 
     /// `routines.json` as read at start.
     pub fn restore(&mut self, kept: Kept) {
         self.set_arms(kept.arms);
-        (self.paused, self.resumed) = (kept.paused, kept.resumed);
+        (self.paused, self.resumed, self.seen) = (kept.paused, kept.resumed, kept.seen);
     }
 
     /// Pause every fire (`on`), or resume them from `now`. Whether it changed.
@@ -1319,6 +1339,60 @@ mod tests {
         let long = format!("/{}/ci", "r".repeat(300));
         assert!(memory_folder(&long).len() <= MEMORY_SLUG + 17);
         assert_ne!(memory_folder(&long), memory_folder(&format!("{long}2")));
+    }
+
+    #[test]
+    fn a_routines_viewer_has_its_file_and_its_notes_a_tab_each_and_notes_seen_are_kept() {
+        use crate::model::{Action, Effect, Model, Origin};
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let notes = |modified| vec![Notes { name: "ci".into(), modified, bytes: 40 }];
+        // A run started at 100, another at 300; the notes written at 200: the first wrote them.
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let first = m.routine_last("ci").map(|t| t.id).unwrap_or_default();
+        m.update(Action::SetRoutineNotes { notes: notes(200) }.sent_by(Origin::System));
+        m.tasks.list.iter_mut().for_each(|t| t.started_at = Some(100));
+        m.update(Action::AgentExited { task: crate::talk::Subject::Task(first) }.sent_by(Origin::System));
+        m.tasks.set_state(first, crate::tasks::State::Done);
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let second = m.routine_last("ci").map(|t| t.id).unwrap_or_default();
+        m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.started_at = Some(300));
+        assert_eq!(m.routine_notes_writer("ci"), Some(first));
+        assert!(m.routine_notes_unseen("ci"));
+        // ≡: the file's tab; Tab, the notes', seen and kept.
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: false });
+        let pane = m.focused.unwrap_or_default();
+        let path = |m: &Model| m.pane(pane).map(|p| p.kind.clone());
+        assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/ci.md".into() }));
+        assert!(m.viewer_takes("tab"));
+        let fx = m.update(Action::ViewerKey { key: "tab".into() });
+        assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/m/ci/notes.md".into() }));
+        assert!(fx.iter().any(|e| matches!(e, Effect::SaveRoutineArms { kept } if kept.seen.get("ci") == Some(&200))));
+        assert!(!m.routine_notes_unseen("ci"));
+        // Rewritten while shown: seen at once. Shown no more, rewritten: not seen.
+        m.update(Action::SetRoutineNotes { notes: notes(250) }.sent_by(Origin::System));
+        assert!(!m.routine_notes_unseen("ci"));
+        m.update(Action::ViewerTab { pane: None, memory: Some(false) });
+        m.update(Action::SetRoutineNotes { notes: notes(400) }.sent_by(Origin::System));
+        assert!(m.routine_notes_unseen("ci"));
+        // `notes` on the row again: the same viewer, on its notes, no second one.
+        let panes = m.panes.len();
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: true });
+        assert_eq!((m.panes.len(), m.focused), (panes, Some(pane)));
+        assert!(!m.routine_notes_unseen("ci"));
+        // Kept and read back.
+        let kept = Kept::read(&serde_json::to_vec(&m.routines.kept()).unwrap_or_default());
+        assert_eq!(kept.seen.get("ci"), Some(&400));
+        // Another file in the pane: no tabs, Tab is not the viewer's.
+        m.update(Action::OpenFile {
+            path: "/r/other.md".into(),
+            axis: crate::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+        });
+        assert!(!m.viewer_takes("tab"));
     }
 
     #[test]
