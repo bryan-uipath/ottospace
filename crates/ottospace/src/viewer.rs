@@ -912,6 +912,36 @@ impl Workspace {
         }
     }
 
+    /// Viewer `id`'s scrolled list and the rows or markdown blocks on show in it, in window points,
+    /// each with its text: what comment mode picks over ottospace's own window.
+    pub(crate) fn viewer_parts(&self, id: PaneId) -> Vec<(&'static str, Bounds<Pixels>, String)> {
+        let Some(view) = self.viewers.get(&id) else { return Vec::new() };
+        let handle = view.handle();
+        let (shown, offset) = (handle.bounds(), handle.offset());
+        let on_show = |b: Bounds<Pixels>| Some(b.intersect(&shown)).filter(|b| b.size.height > px(1.));
+        let mut parts = vec![("AXList", shown, String::new())];
+        match &view.body {
+            // A block's bounds are laid out unscrolled.
+            Body::Markdown(blocks) => parts.extend(blocks.iter().enumerate().filter_map(|(n, block)| {
+                let b = handle.bounds_for_item(n)?;
+                let at = on_show(Bounds::new(b.origin + point(px(0.), offset.y), b.size))?;
+                Some(("AXGroup", at, markdown::plain(std::slice::from_ref(block))))
+            })),
+            Body::Lines(..) | Body::Diff(..) => {
+                let texts = self.row_texts(id, None).unwrap_or_default();
+                let first = (-f32::from(offset.y) / LINE).floor().max(0.) as usize;
+                let rows = (f32::from(shown.size.height) / LINE).ceil() as usize + 1;
+                parts.extend(texts.into_iter().enumerate().skip(first).take(rows).filter_map(|(row, text)| {
+                    let y = shown.origin.y + offset.y + px(row as f32 * LINE);
+                    let at = on_show(Bounds::new(point(shown.origin.x, y), gpui::size(shown.size.width, px(LINE))))?;
+                    Some(("AXRow", at, text))
+                }));
+            }
+            _ => return Vec::new(),
+        }
+        parts
+    }
+
     /// The file's line viewer `id`'s `row` is, from 1: a diff's by its numbers (the new side's,
     /// else the old's); none for a hunk's header.
     fn row_line(&self, id: PaneId, row: u32) -> Option<u32> {

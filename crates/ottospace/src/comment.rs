@@ -5,19 +5,20 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Context, MouseButton, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba, svg,
+    AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
+    rgb, rgba, svg,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
-use ottospace_core::{Action, Origin, rules, theme};
+use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Tooltip, Workspace, ax_debug, collect, config, float_panel};
+use crate::{Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -205,20 +206,27 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The frontmost ordinary window under `at`, unless it is ottospace's, with its app, title
-    /// and whether the window rules leave it alone. Its facts are read once while the pointer
-    /// stays on it, off this thread: none meanwhile.
+    /// The frontmost ordinary window under `at` (ottospace's own main window too, never another
+    /// of its own), with its app, title and whether the window rules leave it alone. Another app's
+    /// facts are read once while the pointer stays on it, off this thread: none meanwhile.
     fn window_under(&mut self, at: [f64; 2], window: &Window, cx: &mut Context<Self>) -> Option<ScreenWindow> {
         let own = std::process::id() as i32;
+        let main = own_window(window);
+        // A test run lists no screen: its own window behind the made-up ones, from 0, 0.
+        let test = main.map(|id| {
+            let size = window.viewport_size();
+            let frame = Frame::new(0., 0., f64::from(f32::from(size.width)), f64::from(f32::from(size.height)));
+            Listed { id, pid: own, layer: 0, frame }
+        });
         let listed: Vec<Listed> = match &self.comments.fixture {
             Some(windows) => {
                 let listed = |w: &FixtureWindow| Listed { id: w.id, pid: FIXTURE_PID, layer: 0, frame: w.frame };
-                windows.iter().map(listed).collect()
+                windows.iter().map(listed).chain(test).collect()
             }
-            None if std::env::var_os("OTTOSPACE_E2E").is_some() => Vec::new(),
+            None if std::env::var_os("OTTOSPACE_E2E").is_some() => test.into_iter().collect(),
             None => screen::windows(),
         };
-        let found = block::front_at(&listed, at, own);
+        let found = block::front_at(&listed, at, own, main);
         let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
         // Off it, its facts are read again on the way back: its title may have changed.
         if !self.comments.known.as_ref().is_some_and(same) {
@@ -227,6 +235,20 @@ impl Workspace {
         let found = found?;
         if let Some(known) = &self.comments.known {
             return Some(known.clone());
+        }
+        // ottospace's own: its tree is what it drew (`own_tree`), never read through accessibility.
+        if found.pid == own {
+            let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
+            let under = ScreenWindow {
+                id: found.id,
+                pid: own,
+                frame: found.frame,
+                source,
+                ignored: false,
+                family: Family::AppKit,
+            };
+            self.comments.known = Some(under.clone());
+            return Some(under);
         }
         if let Some(windows) = &self.comments.fixture {
             let w = windows.iter().find(|w| w.id == found.id)?;
@@ -267,10 +289,14 @@ impl Workspace {
     pub(crate) fn comment_read(&mut self, id: u32, pid: i32, read: u64, window: &Window, cx: &mut Context<Self>) {
         // A made-up window's filled tree once its made-up mode filled.
         let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
-        let fixture = self.comments.fixture.as_ref().map(|windows| {
-            let w = windows.iter().find(|w| w.id == id)?;
-            Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
-        });
+        let own = self.comments.known.as_ref().filter(|k| k.id == id && k.pid == std::process::id() as i32);
+        let fixture = match own {
+            Some(known) => Some(Some(self.own_tree(known.frame, window))),
+            None => self.comments.fixture.as_ref().map(|windows| {
+                let w = windows.iter().find(|w| w.id == id)?;
+                Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
+            }),
+        };
         let session = self.comments.session;
         let work = cx.background_executor().spawn(async move {
             let started = std::time::Instant::now();
@@ -303,6 +329,59 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// ottospace's own window's tree, from what it drew last: each pane (not an app's: that window
+    /// is its app's), a viewed file's rows or blocks on show and a terminal's rows, each with its
+    /// text, and the controls by id. `frame`: the window's, global points.
+    fn own_tree(&self, frame: Frame, window: &Window) -> Node {
+        // Window points from the content's top left; the window's frame may hold a title bar above.
+        let top = frame.h - f64::from(f32::from(window.viewport_size().height));
+        let part = |role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>| {
+            let [x, y, w, h] = rect(b).map(f64::from);
+            // Rows stacked edge to edge would each touch the next: a row's take would hold three.
+            let inset = if role == "AXRow" { 0.5 } else { 0. };
+            let frame = Some(Frame::new(frame.x + x, frame.y + top + y + inset, w, h - 2. * inset));
+            Node {
+                role: role.into(),
+                value: value.filter(|v| !v.trim().is_empty()),
+                description,
+                frame,
+                ..Node::default()
+            }
+        };
+        // Panes, then controls, then what panes show: of two the same size, the one listed first holds
+        // the other (a pane's own control round its rows).
+        let (mut parts, mut inside) = (Vec::new(), Vec::new());
+        for id in self.model.shown_panes() {
+            let (Some(pane), Some(cell)) = (self.model.pane(id), self.cells.get(&id)) else { continue };
+            let bounds = cell.get();
+            let name = match &pane.kind {
+                Kind::App { .. } => continue,
+                Kind::File { path } => Some(viewer::name_and_dir(path).0),
+                _ => None,
+            };
+            let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
+            group.title = name;
+            parts.push(group);
+            inside.extend(self.viewer_parts(id).into_iter().map(|(role, b, text)| part(role, b, Some(text), None)));
+            if let Some(terminal) = self.terminals.get(&id) {
+                inside.push(part("AXList", bounds, None, None));
+                let row = self.cell.height;
+                for (n, line) in terminal.lines().into_iter().enumerate() {
+                    let at = Bounds::new(
+                        bounds.origin + gpui::point(px(0.), row * n as f32),
+                        gpui::size(bounds.size.width, row),
+                    );
+                    inside.push(part("AXRow", at.intersect(&bounds), Some(line), None));
+                }
+            }
+        }
+        for (id, b) in self.controls.drawn_with("") {
+            parts.push(part("AXButton", b, None, Some(format!("control {}", bug::control_id(&id)))));
+        }
+        parts.extend(inside);
+        block::nest(Node { role: "AXWindow".into(), frame: Some(frame), ..Node::default() }, parts)
     }
 
     /// `Effect::CommentShot`: one picture of window `id` (ScreenCaptureKit, that window alone),
@@ -461,6 +540,12 @@ impl Workspace {
             .children(pill)
             .into_any_element()
     }
+}
+
+/// ottospace's own main window, by its window-server id.
+fn own_window(window: &Window) -> Option<u32> {
+    let id = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) })?;
+    u32::try_from(id).ok().filter(|id| *id > 0)
 }
 
 /// A real window found under the pointer: its app's name, bundle and family, its title (asked with
