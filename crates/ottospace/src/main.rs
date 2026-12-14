@@ -5460,6 +5460,7 @@ impl Workspace {
                     "picker:#",
                     "picker:>",
                     "picker:@",
+                    "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
