@@ -7568,6 +7568,18 @@ impl Model {
         // While the user types in the drawer, no one else moves what their keys go to.
         let typing = !user && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing());
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone()));
+        // A task's first start that failed with nothing written shows Not running, no composer (#1016):
+        // the keyboard leaves the conversation, whatever kept it through this step.
+        let failed = match &action {
+            Action::AgentExited { task } if !self.agents.contains(task) => {
+                let empty = |chat: &chat::Chat| chat.draft.text().is_empty() && chat.queued.is_none();
+                let unstarted = task.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.session.is_none());
+                self.talk.as_ref().is_some_and(|talk| talk.task == *task)
+                    && unstarted
+                    && self.chat(task).is_none_or(empty)
+            }
+            _ => false,
+        };
         // A client's × is a hide: only the user is asked, and closes one.
         let action = match action {
             Action::SpaceHideAsked { index, .. } if !user => Action::SpaceHide { index },
@@ -7608,6 +7620,9 @@ impl Model {
                 now.keys = true;
                 (self.list, self.rail_focus) = (None, None);
             }
+        }
+        if let Some(talk) = self.talk.as_mut().filter(|_| failed) {
+            talk.keys = false;
         }
         let view = self.drawer_view();
         // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
