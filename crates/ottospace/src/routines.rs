@@ -21,6 +21,8 @@ pub struct Read {
     repos: Vec<String>,
     listed: Vec<Routine>,
     broken: Vec<Broken>,
+    /// The memory folders holding notes (`noted_folders`).
+    memories: Vec<String>,
 }
 
 /// The reader thread, and when the folder was last asked for.
@@ -42,6 +44,8 @@ pub struct Reader {
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
+    /// The memory folders the last read found notes in (`routines::memory_folder`): their rows offer them.
+    memories: Vec<String>,
 }
 
 impl Reader {
@@ -56,7 +60,8 @@ impl Reader {
                 }
                 let (dir, repos) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
-                if done.send(Read { dir, repos, listed, broken }).is_err() {
+                let memories = noted_folders();
+                if done.send(Read { dir, repos, listed, broken, memories }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -73,6 +78,7 @@ impl Reader {
             written,
             changed,
             drawn: Default::default(),
+            memories: Vec::new(),
         }
     }
 }
@@ -116,6 +122,7 @@ impl Workspace {
         let fresh = |read: &Read| Some(&read.dir) == dir.as_ref() && read.repos == repos;
         let reads: Vec<Read> = reads.into_iter().filter(fresh).collect();
         for read in reads {
+            self.routines.memories = read.memories;
             let set = Action::SetRoutines { dir: Some(named(&read.dir)), listed: read.listed, broken: read.broken };
             self.dispatch(set, Origin::System, window, cx);
             cx.notify();
@@ -290,11 +297,43 @@ impl Workspace {
                                 this.dispatch(Action::RoutineReport { name: name.clone() }, this.input, window, cx);
                             }))
                     });
-                    let row = row.child(meta).child(read).children(report).child(play).on_click(cx.listener(
-                        move |this, _, window, cx| {
+                    // `notes` on hover, once a run kept some: its memory in the viewer.
+                    let notes = self
+                        .routines
+                        .memories
+                        .contains(&routines::memory_folder(&routine.name))
+                        .then(|| config::memory_file(&routine.name))
+                        .flatten()
+                        .map(|path| {
+                            div()
+                                .id(("routine-notes", at))
+                                .relative()
+                                .flex_none()
+                                .px_1()
+                                .rounded_sm()
+                                .text_xs()
+                                .text_color(rgb(theme::MUTED))
+                                .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
+                                .when(self.model.sneak.is_none(), |b| {
+                                    b.invisible().group_hover("routine-row", |s| s.visible())
+                                })
+                                .child("notes")
+                                .child(self.controls.mark(format!("routine-notes:{at}")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.dispatch(
+                                        open_file(path.to_string_lossy().into_owned()),
+                                        this.input,
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                        });
+                    let row = row.child(meta).children(notes).child(read).children(report).child(play).on_click(
+                        cx.listener(move |this, _, window, cx| {
                             this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
-                        },
-                    ));
+                        }),
+                    );
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     (row, tip(routine, armed, paused, last, &home), runs)
                 }
@@ -483,6 +522,18 @@ impl Reader {
     }
 }
 
+/// The memory folders under `config::memory_dir` holding notes: each a folder itself and its
+/// `notes.md` a plain file, neither a link. One read of the folder, not one per routine.
+fn noted_folders() -> Vec<String> {
+    let Some(root) = config::memory_dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
+    let plain = |path: &std::path::Path, dir: bool| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() })
+    };
+    let noted = |path: &std::path::Path| plain(path, true) && plain(&path.join("notes.md"), false);
+    entries.flatten().filter(|e| noted(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+}
+
 /// What a routine run writes, in its folder (`config::run_dir`): its verdict, and its report as HTML
 /// or markdown, each with the variable ottobot names it by.
 const RUN_FILES: [(&str, &str); 3] =
@@ -494,22 +545,34 @@ impl Workspace {
     /// so the verdict read at its turn's end is its own. None: no run, or no folder.
     pub(crate) fn run_vars(&self, id: Option<TaskId>, fresh: bool) -> Vec<(&'static str, String)> {
         use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::PermissionsExt;
         let run = id.and_then(|id| self.model.tasks.get(id)).filter(|task| task.routine.is_some());
-        let Some(dir) = run.and_then(config::run_dir) else { return Vec::new() };
         // Its folder itself, never a link to another one (whose files a fresh start would remove).
-        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).is_ok();
-        if !made || !plain_dir(&dir) {
-            return Vec::new();
-        }
-        let files = RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file)));
-        files
+        let made = |dir: &std::path::Path| {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).is_ok() && plain_dir(dir)
+        };
+        let dir = run.and_then(config::run_dir).filter(|dir| made(dir));
+        let files = dir.iter().flat_map(|dir| RUN_FILES.iter().map(|(var, file)| (*var, dir.join(file))));
+        let mut vars: Vec<_> = files
             .map(|(var, path)| {
                 if fresh {
                     let _ = std::fs::remove_file(&path);
                 }
                 (var, path.to_string_lossy().into_owned())
             })
-            .collect()
+            .collect();
+        // Its notes, kept between runs (never removed), apart from the run's files: its folder made
+        // and kept 0700 (one made before keeps its mode otherwise), itself, not a link.
+        let memory = run.and_then(|task| task.routine.as_deref()).and_then(config::memory_file);
+        let kept = memory.as_ref().and_then(|file| file.parent()).is_some_and(|folder| {
+            made(folder) && std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).is_ok()
+        });
+        // Its notes a plain file or none yet: never written through a link to another.
+        let plain = |file: &PathBuf| std::fs::symlink_metadata(file).map_or(true, |meta| meta.is_file());
+        if let Some(file) = memory.filter(|file| kept && plain(file)) {
+            vars.push(("OTTO_MEMORY", file.to_string_lossy().into_owned()));
+        }
+        vars
     }
 }
 

@@ -1,0 +1,15 @@
+# A routine's memory: made-up notes its runs kept (routines-runs' fixtures and a notes file). Its
+# row's hover shows `notes`; a click opens them in the viewer.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":800}
+{"hover":"routine-notes:0"}
+{"settle":100}
+{"shot":"row"}
+{"click":"routine-notes:0"}
+{"settle":500}
+{"click":"pane:1"}
+{"settle":600}
+{"shot":"notes"}

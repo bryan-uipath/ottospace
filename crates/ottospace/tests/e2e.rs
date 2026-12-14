@@ -27301,6 +27301,87 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
+    // A made-up routine whose stand-in agent adds a made-up line to `$OTTO_MEMORY`: the file is in
+    // the test's home, kept for the next run; once read, the row's `notes` opens it in a viewer.
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130006""#;
+    let root = support::temp(&format!("ottospace-e2e-routine-memory-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), [init, done.to_string()].join("\n") + "\n").unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-memory", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("FAKE_MEMORY", "made-up note"),
+        ROUTINES,
+    ];
+    let otto = Otto::launch_with("routine-memory", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    assert!(otto.control_opt("routine-notes:0").is_none(), "no notes before a run");
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    let given = otto.wait_for("its memory given", |_| {
+        std::fs::read_to_string(record.join("otto_memory")).ok().map(|p| PathBuf::from(p.trim()))
+    });
+    // Its own folder, by its name made safe and a hash of it.
+    let folder = std::fs::read_dir(home.join("routine-memory")).ok().and_then(|mut d| d.next()).and_then(Result::ok);
+    let folder = folder.map(|entry| entry.file_name().to_string_lossy().into_owned()).unwrap_or_default();
+    assert!(folder.starts_with("made-up-ci-") && folder.len() == "made-up-ci-".len() + 16, "{folder}");
+    let kept = home.join("routine-memory").join(&folder).join("notes.md");
+    assert_eq!(given.canonicalize().ok(), kept.canonicalize().ok(), "{given:?}");
+    otto.wait_for("its notes written", |_| std::fs::read_to_string(&kept).ok().filter(|t| t.contains("made-up note")));
+    // Read again (the section shown anew): `notes` on its row opens them.
+    let show = || {
+        if otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "routines"}));
+        }
+    };
+    if !otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    show();
+    let notes = steady("routine-notes:0");
+    // Hovered first: it shows on its row's hover.
+    let p = at(notes, 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+    otto.user_click(p);
+    let viewed = otto.wait_for("its notes in a viewer", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        let file =
+            panes.as_array()?.iter().find_map(|p| (p["kind"]["type"] == "file").then(|| p["kind"]["path"].clone()));
+        file.and_then(|path| path.as_str().map(PathBuf::from))
+    });
+    assert_eq!(viewed.canonicalize().ok(), kept.canonicalize().ok(), "{viewed:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     // A made-up routine whose stand-in agent writes a made-up verdict to `$OTTO_VERDICT` and ends
     // its turn: `normal` is done, out of the inbox; `critical` needs the user, at P2. Its report's
