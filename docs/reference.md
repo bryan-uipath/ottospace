@@ -1923,7 +1923,7 @@ requests (its brief names them, open in the same repository), each with its titl
 checked, a stack's not the task's faded: taking another reads its change instead, from its base to
 its head commit, without checking it out (only if this checkout has that commit: nothing is
 fetched); its rows open their diffs to it. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
-naming the file it was renamed from, removed red, its name struck out; untracked its own). A click or ↵ opens its
+naming the file it was renamed from (a long path cut to fit, whole folders from its middle), removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
