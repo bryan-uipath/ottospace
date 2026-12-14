@@ -130,6 +130,8 @@ pub struct Arms {
     pub started: Vec<(TaskId, crate::runner::RunnerId)>,
     /// The first tick's time: a time before it passed while ottospace was closed (missed).
     pub since: Option<u64>,
+    /// `later.json` was read: this instance keeps it (one a home). Unread, no time fires.
+    pub read: bool,
 }
 
 /// Tasks a When started that may be at work on one runner at once.

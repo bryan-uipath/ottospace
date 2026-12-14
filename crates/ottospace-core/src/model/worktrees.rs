@@ -326,14 +326,18 @@ impl Model {
     /// as `start_in_worktree`, never shown. False: it cannot start now.
     pub(crate) fn start_fresh(&mut self, id: TaskId, fresh: &crate::later::Fresh, effects: &mut Vec<Effect>) -> bool {
         let Some(root) = self.repo_dirs.worktrees.clone() else { return false };
-        let listed = self.repos.iter().any(|repo| repo.path == fresh.repo);
-        if !listed || self.agent_start(&super::Subject::Task(id)).is_none() {
+        if !self.fresh_ok(fresh) || self.agent_start(&super::Subject::Task(id)).is_none() {
             return false;
         }
         let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
         let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
         self.make_worktree_for(id, new, effects);
         true
+    }
+
+    /// `fresh`'s worktree can be made now: a worktrees folder, its repository listed.
+    pub(crate) fn fresh_ok(&self, fresh: &crate::later::Fresh) -> bool {
+        self.repo_dirs.worktrees.is_some() && self.repos.iter().any(|repo| repo.path == fresh.repo)
     }
 
     /// Asks git for task `id`'s new worktree; its agent starts there once made (`worktree_made`).

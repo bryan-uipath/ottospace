@@ -7275,7 +7275,9 @@ impl Run {
                 // The arms are spent by ottospace's clock, or by the user's own start.
                 Effect::SaveLaterArms { arms } => {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
-                    ensure!(fired || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    // Or any start of an armed task, which spends its arm.
+                    let spent = arms.len() < later_before.len();
+                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     ensure!(arms.len() <= later_before.len(), "{origin:?}'s {action:?} armed a task");
                 }

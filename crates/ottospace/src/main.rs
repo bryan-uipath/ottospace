@@ -2060,7 +2060,9 @@ impl Workspace {
         conversation::clean_images(&kept.tasks);
         config::tidy_shared();
         model.update(Action::RestoreTasks { tasks: kept.tasks, floor: kept.highest }.sent_by(Origin::System));
-        model.update(Action::SetLaterArms { arms: config::read_later_arms() }.sent_by(Origin::System));
+        if let Some(arms) = config::read_later_arms() {
+            model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
+        }
         // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());

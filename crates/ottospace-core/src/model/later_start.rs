@@ -33,18 +33,27 @@ impl Model {
 
     /// The tasks whose time has come, and what each does now.
     fn later_now(&self, now: u64) -> Vec<(TaskId, Due)> {
-        if !self.features.on(Feature::Later) {
+        if !self.features.on(Feature::Later) || !self.later.read {
             return Vec::new();
         }
         let mut busy = self.later_at_work();
         let mut due = Vec::new();
-        for task in self.tasks.list.iter().filter(|task| waits(task, now)) {
+        // By priority, then oldest: a runner's slot goes to the most urgent.
+        let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
+        waiting.sort_by_key(|task| (task.priority, task.id));
+        for task in waiting {
             let passed = self.later.since.is_none_or(|since| task.later.as_ref().and_then(Later::at) < Some(since));
             if passed || !self.later.armed(task) {
                 due.push((task.id, Due::Missed));
                 continue;
             }
             let Some(runner) = self.later_runner(task.id) else { continue };
+            // A fresh worktree it cannot have now: missed, never dropped unsaid.
+            if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
+            {
+                due.push((task.id, Due::Missed));
+                continue;
+            }
             if busy.iter().filter(|r| **r == runner).count() < AT_ONCE {
                 busy.push(runner);
                 due.push((task.id, Due::Start(runner)));
@@ -58,16 +67,21 @@ impl Model {
         !self.later_now(now).is_empty()
     }
 
-    /// The soonest time of a task waiting to start.
+    /// The soonest time of a task waiting to start. One past, held for its runner, is not: a
+    /// tick for another reason looks again.
     pub(crate) fn later_next(&self) -> Option<u64> {
         let waiting = self.tasks.list.iter().filter(|task| waits(task, u64::MAX));
-        waiting.filter_map(|task| task.later.as_ref()?.at()).min().filter(|_| self.features.on(Feature::Later))
+        let ahead = waiting.filter_map(|task| task.later.as_ref()?.at()).filter(|at| *at > self.now).min();
+        let now = Some(self.now).filter(|now| self.later_due(*now));
+        now.or(ahead).filter(|_| self.features.on(Feature::Later) && self.later.read)
     }
 
     /// On ottospace's clock: each task whose time has come starts, armed as it is and its runner
     /// free (`AT_ONCE`), where it was filed for; or, missed, waits for the person. Never shown.
     pub(crate) fn later_fires(&mut self, effects: &mut Vec<Effect>) {
+        // Off, times pass unseen: on again, they are missed.
         if !self.features.on(Feature::Later) {
+            self.later.since = None;
             return;
         }
         self.later.since.get_or_insert(self.now);
@@ -110,7 +124,8 @@ impl Model {
     fn later_at_work(&self) -> Vec<RunnerId> {
         let at_work = |id: &TaskId| {
             let subject = Subject::Task(*id);
-            let turn = self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some());
+            // A terminal's agent (no transcript) is at work while it runs.
+            let turn = self.chat(&subject).is_none_or(|chat| chat.transcript.turn.is_some());
             self.starting.iter().any(|(of, _)| *of == subject)
                 || self.making.iter().any(|making| making.task == *id)
                 || (self.agents.contains(&subject) && turn)
@@ -120,10 +135,7 @@ impl Model {
 
     /// The runner task `id`'s agent would start on.
     fn later_runner(&self, id: TaskId) -> Option<RunnerId> {
-        match self.agent_start(&Subject::Task(id))?.0 {
-            crate::agents::Start::New(launch) => Some(launch.runner),
-            crate::agents::Start::Resume { runner, .. } => Some(runner),
-        }
+        Some(self.agent_start(&Subject::Task(id))?.0.runner())
     }
 }
 
@@ -149,6 +161,7 @@ mod tests {
 
     /// A task filed to start at `at`, in `/r/app`, armed or not.
     fn filed(m: &mut Model, title: &str, at: u64, armed: bool) -> TaskId {
+        m.later.read = true;
         let id = m.tasks.add(title.into(), 3, State::Captured);
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         (task.repo, task.later) = (Some("/r/app".into()), Some(Later::start_at(at, None)));
@@ -223,6 +236,76 @@ mod tests {
         m.by_user = true;
         m.start_sharing(id, true, true, &mut Vec::new());
         assert!(m.later.arms.is_empty() && m.tasks.get(id).is_some_and(|t| t.later.is_none()));
+    }
+
+    #[test]
+    fn a_start_from_the_drawer_spends_the_time_too() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
+        m.update(Action::TaskTalk { id }.sent_by(Origin::User));
+        let effects = m.update(Action::TalkStart.sent_by(Origin::User));
+        assert!(starts(&effects, id) && m.later.arms.is_empty(), "{effects:?}");
+        assert!(!starts(&tick(&mut m, 5_000), id), "never twice");
+    }
+
+    #[test]
+    fn a_started_agent_holds_its_runner_until_its_work_ends() {
+        let mut m = Model::default();
+        // In a terminal: no transcript says its turn.
+        let shows = crate::transcript::View::Terminal;
+        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows });
+        tick(&mut m, 1_000);
+        let first = filed(&mut m, "first", 5_000, true);
+        let second = filed(&mut m, "second", 5_000, true);
+        tick(&mut m, 5_000);
+        let started =
+            Action::AgentStarted { task: crate::talk::Subject::Task(first), session: Some("s".into()), at: 5_100 };
+        m.update(started.sent_by(Origin::System));
+        assert!(!starts(&tick(&mut m, 5_200), second), "the first still runs");
+        assert_eq!(m.later_next(), None, "no frame-by-frame wait for it");
+    }
+
+    #[test]
+    fn the_most_urgent_gets_the_runner_first() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        let low = filed(&mut m, "low", 5_000, true);
+        let urgent = filed(&mut m, "urgent", 5_000, true);
+        m.tasks.list.iter_mut().find(|t| t.id == urgent).unwrap().priority = 1;
+        let effects = tick(&mut m, 5_000);
+        assert!(starts(&effects, urgent) && !starts(&effects, low), "{effects:?}");
+    }
+
+    #[test]
+    fn a_worktree_it_cannot_have_is_missed_not_dropped() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        let id = filed(&mut m, "in a fresh tree", 5_000, false);
+        let fresh = crate::later::Fresh { repo: "/r/gone".into(), seed: 1 };
+        let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+        task.later = Some(Later::start_at(5_000, Some(fresh)));
+        let task = task.clone();
+        m.later.arm(&task, 0);
+        tick(&mut m, 5_000);
+        assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+    }
+
+    #[test]
+    fn only_the_instance_that_read_the_arms_fires_and_times_passed_while_off_are_missed() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
+        m.later.read = false;
+        assert!(!starts(&tick(&mut m, 5_000), id) && !m.due(5_000), "another instance keeps later.json");
+        m.later.read = true;
+        let features =
+            |on| crate::features::Features::from_settings(&[("later".to_string(), on)].into_iter().collect());
+        m.update(Action::SetFeatures { features: features(false) }.sent_by(Origin::System));
+        tick(&mut m, 5_000);
+        m.update(Action::SetFeatures { features: features(true) }.sent_by(Origin::System));
+        assert!(!starts(&tick(&mut m, 6_000), id), "its time passed while the flag was off");
+        assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
     }
 
     #[test]

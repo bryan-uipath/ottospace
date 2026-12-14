@@ -3821,7 +3821,6 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::SetLaterArms { .. } => Some(Feature::Later),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4335,7 +4334,8 @@ impl Action {
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
-            | Action::BugRepo { .. } => None,
+            | Action::BugRepo { .. }
+            | Action::SetLaterArms { .. } => None,
         }
     }
 }
@@ -9724,7 +9724,7 @@ impl Model {
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
-            Action::SetLaterArms { arms } if !self.by_user => self.later.arms = arms,
+            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
             Action::SetLaterArms { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -10450,6 +10450,10 @@ impl Model {
             }
             _ => None,
         };
+        // Any start of a task takes its time back: it never starts twice.
+        if let Some(id) = subject.task() {
+            self.later_drop(id, effects);
+        }
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
