@@ -238,8 +238,9 @@ body.box .tools + .cfoot { background: rgba(0,0,0,.22); border-radius: 0 0 9px 9
 /* Short of room, where's name cuts first; then who's and project's, never below 6 characters. */
 .tools .pick.where { min-width: 64px; flex-shrink: 1000; }
 .tools .pick:not(.where) .l { min-width: 6ch; max-width: 16ch; }
-/* The clock's time is never cut: `starts tomorrow 09:00`. */
-.tools .pick.when .l { max-width: none; }
+/* The clock's time is never cut: `tomorrow 09:00`. */
+.tools .pick.when { flex: none; max-width: none; }
+.tools .pick.when .l { max-width: none; overflow: visible; }
 .tools .pick.wt { flex: none; min-width: 0; }
 /* The clock: muted at now; lit once a time is picked, what ↵ will do. */
 .tools .pick.when .m { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; }

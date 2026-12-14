@@ -111,11 +111,11 @@ impl Clock {
         }
     }
 
-    /// What its pick says: `now`, `starts 22:00`, `starts tomorrow 09:00`.
+    /// What its pick says: `now`, `at 22:00`, `tomorrow 09:00`.
     pub fn label(self, now: u64, zone: &Zone) -> String {
         match (self, self.at(now, zone)) {
-            (Clock::Tomorrow, Some(at)) => format!("starts tomorrow {}", crate::calendar::clock(at, zone.at(at))),
-            (_, Some(at)) => format!("starts {}", crate::calendar::clock(at, zone.at(at))),
+            (Clock::Tomorrow, Some(at)) => format!("tomorrow {}", crate::calendar::clock(at, zone.at(at))),
+            (_, Some(at)) => format!("at {}", crate::calendar::clock(at, zone.at(at))),
             (_, None) => "now".into(),
         }
     }
@@ -273,16 +273,16 @@ mod tests {
         // 14:40 in a zone 8 hours behind UTC (22:40 UTC).
         let (zone, now) = (Zone { offset: -8 * 3_600, next: None }, 22 * HOUR + 40 * 60_000);
         let said: Vec<String> = CLOCKS.iter().map(|c| c.label(now, &zone)).collect();
-        assert_eq!(said, ["now", "starts 15:40", "starts 22:00", "starts tomorrow 09:00"]);
+        assert_eq!(said, ["now", "at 15:40", "at 22:00", "tomorrow 09:00"]);
         assert_eq!(Clock::Tonight.at(now, &zone), Some(now + 7 * HOUR + 20 * 60_000));
         // Past 22:00 there: tonight is gone, tomorrow is the next day's 09:00.
         let late = now + 8 * HOUR;
         assert_eq!(Clock::Tonight.at(late, &zone), None);
-        assert_eq!(Clock::Tomorrow.label(late, &zone), "starts tomorrow 09:00");
+        assert_eq!(Clock::Tomorrow.label(late, &zone), "tomorrow 09:00");
         // Summer time starts at 02:00 tonight (10:00 UTC): tomorrow's 09:00 is 16:00 UTC, not 17:00.
         let spring = Zone { offset: -8 * 3_600, next: Some((34 * HOUR, -7 * 3_600)) };
         assert_eq!(Clock::Tomorrow.at(now, &spring), Some(40 * HOUR));
-        assert_eq!(Clock::Tomorrow.label(now, &spring), "starts tomorrow 09:00");
+        assert_eq!(Clock::Tomorrow.label(now, &spring), "tomorrow 09:00");
         // The clock's end: no time, no wrap.
         assert_eq!(CLOCKS.map(|c| c.at(u64::MAX, &zone)), [None; 4]);
     }

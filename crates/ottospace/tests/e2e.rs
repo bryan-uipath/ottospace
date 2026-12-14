@@ -3338,7 +3338,7 @@ fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
     });
     let taken = otto.user_key("enter");
     let when = taken["compose_choices"]["when"].as_str().unwrap_or_default().to_string();
-    assert!(when.starts_with("starts "), "{}", taken["compose_choices"]);
+    assert!(when.starts_with("tomorrow "), "{}", taken["compose_choices"]);
     let filed = otto.user_key("enter");
     assert_eq!(filed["notice"], format!("Later · {when}"));
     let task = &filed["state"]["tasks"]["list"][0];

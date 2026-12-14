@@ -278,10 +278,10 @@ mod tests {
             [row("now", ""), row("in 1 hour", "15:40"), row("tonight", "22:00"), row("tomorrow", "09:00")]
         );
         m.update(Action::ComposePick { mark: '~', name: Some("tonight".into()) });
-        assert_eq!(when(&m).as_deref(), Some("starts 22:00"));
+        assert_eq!(when(&m).as_deref(), Some("at 22:00"));
         let effects = m.update(Action::ComposeEnter);
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
-        assert!(effects.contains(&Effect::Notice { text: "Later · starts 22:00".into() }), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: "Later · at 22:00".into() }), "{effects:?}");
         let at = now + 7 * hour + 20 * 60_000;
         let task = m.tasks.get(1).unwrap();
         assert_eq!(task.later, Some(Later::start_at(at, None)));
