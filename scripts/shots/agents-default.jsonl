@@ -1,0 +1,10 @@
+# `default_agent` names a saved agent (made-up `bob`, Codex): the worker's row says so.
+{"env":{"OTTOSPACE_FEATURES":"agents"}}
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
+{"write":"home/settings.json","text":"{\"default_agent\": \"bob\"}"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the retry loop"}
+{"cmd":"section","section":"agents"}
+{"until":"agents_bar.rows","len":3}
+{"settle":800}
+{"shot":"list"}

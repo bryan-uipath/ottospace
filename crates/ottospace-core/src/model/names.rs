@@ -44,7 +44,8 @@ impl Model {
             self.naming.retain(|id| tasks.get(*id).is_some_and(|task| task.name.is_some()));
             return;
         }
-        if !ticked {
+        // A refused secretary: nothing asked, so a fixed file asks at the next tick.
+        if !ticked || self.secretary(false).is_err() {
             return;
         }
         for (id, title) in self.names_wanted().collect::<Vec<_>>() {
@@ -131,7 +132,7 @@ impl Model {
             (self.needs_asked, self.needs_lines) = (Vec::new(), Vec::new());
             return;
         }
-        if !ticked {
+        if !ticked || self.secretary(false).is_err() {
             return;
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
@@ -156,6 +157,16 @@ impl Model {
         }
     }
 
+    /// Task `id`'s messages, newest first: the user's, and the agent's finished replies.
+    pub(super) fn exchanges(&self, id: TaskId) -> impl Iterator<Item = (&'static str, &str)> {
+        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
+        items.into_iter().flatten().filter_map(|item| match &item.entry {
+            Entry::User { text, .. } => Some(("user", text.text())),
+            Entry::Assistant { text, streaming: false } => Some(("agent", text.text())),
+            _ => None,
+        })
+    }
+
     /// What a brief of task `id` reads, each part fenced as data (`summary::fence`): its title
     /// (cut to `TITLE_MOST`), its last exchanges (at most `BRIEF_TURNS` messages, `BRIEF_MOST`
     /// bytes in all once escaped, the newest kept), and its checkout's pull request. And the URLs
@@ -165,13 +176,7 @@ impl Model {
         let title = title.char_indices().nth(TITLE_MOST).map_or(title, |(at, _)| &title[..at]);
         let mut parts: Vec<(&str, &str)> = Vec::new();
         let mut room = BRIEF_MOST;
-        let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
-        for item in items.into_iter().flatten() {
-            let (tag, text) = match &item.entry {
-                Entry::User { text, .. } => ("user", text.text()),
-                Entry::Assistant { text, streaming: false } => ("agent", text.text()),
-                _ => continue,
-            };
+        for (tag, text) in self.exchanges(id) {
             let kept = tail_escaped(text, REPLY_MOST.min(room));
             room -= escaped_len(kept);
             parts.push((tag, kept));
@@ -408,6 +413,7 @@ fn tail(text: &str, most: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use crate::agents::Saved;
     use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
     use crate::tasks::{Assign, State};
@@ -428,6 +434,26 @@ mod tests {
 
     fn tick(m: &mut Model) -> Vec<u32> {
         asked(&m.update(Action::Tick { now: 5 }))
+    }
+
+    #[test]
+    fn the_secretarys_file_picks_its_model_over_the_setting_and_a_refused_one_asks_nothing() {
+        let model = |m: &Model| m.secretary(false).ok().map(|one| one.model);
+        let mut m = Model::default();
+        let text = r#"{"summarize": {"model": "sonnet"}}"#.into();
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        assert_eq!(model(&m), Some("sonnet".into()));
+        let secretary = |runner: &str, model: &str| Saved::new("secretary".into(), Some(runner), Some(model), "");
+        let set =
+            |m: &mut Model, saved| m.update(Action::SetSavedAgents { saved: vec![saved] }.sent_by(Origin::System));
+        set(&mut m, secretary("claude", "claude-opus-5-5"));
+        assert_eq!(model(&m), Some("claude-opus-5-5".into()));
+        // A runner that can read files: no title goes out, and none is marked asked.
+        set(&mut m, secretary("codex", "gpt-6-luna"));
+        add(&mut m, LONG, State::NeedsYou);
+        assert!(tick(&mut m).is_empty());
+        set(&mut m, secretary("claude", "haiku"));
+        assert_eq!(tick(&mut m), [1]);
     }
 
     #[test]
@@ -455,7 +481,7 @@ mod tests {
         add(&mut m, "Fix login", State::NeedsYou);
         add(&mut m, LONG, State::Done);
         assert!(tick(&mut m).is_empty());
-        m.update(Action::SetFeatures { features: Features::default() });
+        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
         add(&mut m, LONG, State::Running);
         assert!(!m.due(5) && tick(&mut m).is_empty());
         // On again: the running one is asked for, the done one still not.
@@ -469,7 +495,7 @@ mod tests {
         let mut m = Model::default();
         add(&mut m, LONG, State::NeedsYou);
         assert_eq!(tick(&mut m), [1]);
-        m.update(Action::SetFeatures { features: Features::default() });
+        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
         // Its answer while off is dropped (the flag's action).
         named(&mut m, 1, Ok("Snooze loses focus".into()));
         m.update(Action::SetFeatures { features: Features::all() });
@@ -544,7 +570,9 @@ mod tests {
     #[test]
     fn a_running_task_or_a_flag_off_asks_for_no_line() {
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures { features: Features::default() });
+        m.update(Action::SetFeatures {
+            features: Features::default().with(Feature::TaskNames, false).with(Feature::TaskSummaries, false),
+        });
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Shall I merge?");
         assert!(needs_asked(&m.update(Action::Tick { now: 6 })).is_empty());

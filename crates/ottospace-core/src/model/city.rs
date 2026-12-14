@@ -340,7 +340,7 @@ impl Model {
         if behind { self.see_through(id) } else { 1. }
     }
 
-    fn city_of(&self, at: At) -> Option<City<'_>> {
+    pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
         let dir = self.empty_folder(at)?;
         let space = match at {
             At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
@@ -542,7 +542,7 @@ impl Model {
 
     /// A session's agent on the city of `dir`: as a chat's from its file's transcript while a
     /// city follows it (`follows`), else from its last reading (`Found`).
-    fn session_agent<'a>(
+    pub(super) fn session_agent<'a>(
         &'a self,
         s: &'a crate::sessions::Found,
         who: Who<'a>,
@@ -990,8 +990,8 @@ mod tests {
         assert_eq!(labels(&m), Some(vec![]));
     }
 
-    /// The owner's case: a Repos row (a checkout, or its worktree) opens a terminal there;
-    /// closed, the tab is that checkout's city, as is an empty pane in it. Home never is.
+    /// The owner's case: a Repos row (a checkout, or its worktree) opens its empty workspace, that
+    /// checkout's city; a terminal there covers it; closed, the city again, as is an empty pane in it. Home never is.
     #[test]
     fn a_repository_tab_is_its_checkouts_city_after_its_terminal_closes() {
         for path in ["/code/app", "/code/app-fix"] {
@@ -999,6 +999,8 @@ mod tests {
             assert_eq!(m.empty_places(), [At::Tab(crate::model::HOME_TAB)]);
             assert_eq!(dir(&m), None, "Home has no folder");
             m.update(Action::RepoClick { path: path.into(), axis: Axis::Right });
+            assert_eq!(dir(&m), Some(path), "its empty workspace");
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
             assert_eq!(city(&m), None, "a terminal covers it");
             m.update(Action::Close { pane: None });
             assert_eq!(dir(&m), Some(path));
@@ -1383,6 +1385,7 @@ mod tests {
     fn an_agent_cli_in_a_pane_shows_by_its_process() {
         let mut m = listed();
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let pane = m.focus_terminal(true).unwrap();
         m.update(Action::NewTab);
         let found = |cwd: &str| crate::sessions::PaneAgent { pane, runner: "claude".into(), cwd: cwd.into() };

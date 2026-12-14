@@ -1,0 +1,7 @@
+# An agent's `open_file` of an HTML file (the web bundle): drawn as a page right of the focused
+# pane, the keyboard left in it. Before: its source in a viewer.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split"}
+{"cmd":"open_file","path":"{ROOT}/brief.html"}
+{"settle":2500}
+{"shot":"page"}

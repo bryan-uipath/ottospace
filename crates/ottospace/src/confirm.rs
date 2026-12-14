@@ -129,6 +129,24 @@ impl Workspace {
                 "Its folder goes for good. The branch stays, and git refuses if it has changes.",
                 Some(div().child(path)),
             )
+        } else if !confirm.delete_all.is_empty() {
+            // "Delete N done worktrees?": each one's branch, at most 8.
+            let branch = |path: &String| {
+                let tree = self.model.linked_worktree(path).map(|(_, w)| w.label().to_string());
+                div().child(tree.unwrap_or_else(|| path.clone()))
+            };
+            let more = confirm.delete_all.len().saturating_sub(8);
+            let rows = confirm.delete_all.iter().take(8).map(branch);
+            let body = muted()
+                .font_family(crate::terminal::font_family())
+                .children(rows)
+                .children((more > 0).then(|| div().child(format!("and {more} more"))));
+            (
+                confirm.title(),
+                "Each one's pull request merged at its commit, or its task is done. Their folders go for good; \
+                 the branches stay, and git keeps any with changes.",
+                Some(body),
+            )
         } else if let Some(discard) = &confirm.discard {
             // "Remove the <branch> worktree?": its changes go with it, for good.
             let made = self.model.tasks.get(discard.task).and_then(|task| task.made.as_ref());

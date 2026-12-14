@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn the_section_is_behind_its_flag() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: crate::features::Features::default() });
+        m.update(Action::SetFeatures { features: crate::features::Features::default().with(Feature::Changes, false) });
         assert!(!m.sections().contains(&Section::Changes));
         m.update(Action::ToggleSection { section: Section::Changes });
         assert_eq!(m.sidebar, None);
