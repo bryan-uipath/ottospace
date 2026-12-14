@@ -34,7 +34,7 @@ pub fn tag_color(mark: char) -> u32 {
 }
 
 /// Over a new routine's line (the Routines section's +).
-pub(crate) const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
+const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
@@ -755,12 +755,24 @@ impl Workspace {
             .children(sheet)
     }
 
-    /// The line's placeholder: a quick note's, a new routine's (when, and what), or a task's.
+    /// The line's placeholder: a quick note's, a new routine's (when, and what), an agent's, or a task's.
     pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
-        match (quick, self.model.compose_routine) {
-            (true, _) => "Jot it down",
-            (_, true) => "When, and what? e.g. weekdays 9am: check CI on main",
+        match (quick, self.model.compose_routine, self.model.compose_agent.as_deref()) {
+            (true, ..) => "Jot it down",
+            (_, true, _) => "When, and what? e.g. weekdays 9am: check CI on main",
+            (_, _, Some("")) => "Who, and on what? e.g. reviews pull requests in depth, on sonnet",
+            (_, _, Some(_)) => "What should change? e.g. terser replies, on sonnet",
             _ => "What needs doing?",
+        }
+    }
+
+    /// The line over an open box that is not a task's: who writes the routine's or agent's file.
+    pub(crate) fn box_says(&self) -> Option<String> {
+        match self.model.compose_agent.as_deref() {
+            _ if self.model.compose_routine => Some(ROUTINE_SAYS.into()),
+            Some("") => Some("New agent: an agent writes its file.".into()),
+            Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
+            None => None,
         }
     }
 
@@ -793,10 +805,13 @@ impl Workspace {
             .justify_between()
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(match self.model.compose_routine {
-                true => "NEW ROUTINE",
-                false => "NEW TASK",
-            }))
+            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(
+                match (self.model.compose_routine, &self.model.compose_agent) {
+                    (true, _) => "NEW ROUTINE",
+                    (_, Some(_)) => "AGENT",
+                    _ => "NEW TASK",
+                },
+            ))
             .children(open.then_some(close));
         div()
             .id("new-task-drawer")
@@ -885,9 +900,11 @@ impl Workspace {
                 .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
-        // A routine's line: who writes its file, and that nothing fires until the user arms it.
-        let routine = (open && self.model.compose_routine)
-            .then(|| div().text_xs().text_color(rgb(theme::COMPOSE)).child(ROUTINE_SAYS));
+        // A routine's or agent's line: who writes its file (a routine's: nothing fires until armed).
+        let routine = open
+            .then(|| self.box_says())
+            .flatten()
+            .map(|says| div().text_xs().text_color(rgb(theme::COMPOSE)).child(says));
         div()
             .flex()
             .flex_col()
