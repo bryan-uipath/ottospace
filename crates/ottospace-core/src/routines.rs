@@ -142,28 +142,6 @@ pub fn repo_folder(repo: &str) -> String {
     repo.trim_end_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-/// A heading of the Routines section, in its order: what its routines do by themselves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Group {
-    /// Files that did not read: they need the user.
-    Broken,
-    /// Fire by themselves (◐ too: armed, its file changed since).
-    Armed,
-    /// Run only by ▶: never armed, or an event trigger.
-    Off,
-}
-
-impl Group {
-    pub fn title(self) -> &'static str {
-        match self {
-            Group::Broken => "Can't read",
-            Group::Armed => "Armed",
-            Group::Off => "Not armed",
-        }
-    }
-}
-
 /// The section's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
@@ -181,8 +159,6 @@ pub struct Routines {
     pub paused: bool,
     /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
     pub resumed: u64,
-    /// The headings the user folded, as Repos' names fold. Not kept.
-    pub folded: Vec<Group>,
 }
 
 /// A row of the section, in its order.
@@ -510,44 +486,6 @@ impl Routines {
     /// Where `routine`'s run works: its repository, else the routines folder.
     pub fn run_dir(&self, routine: &Routine) -> Option<String> {
         routine.repo.clone().or_else(|| self.dir.clone())
-    }
-
-    /// Which heading `routine` is under.
-    fn group_of(&self, routine: &Routine) -> Group {
-        // An event trigger is never armed, though an arm of its name may be kept.
-        if !matches!(routine.trigger, Trigger::Cron { .. }) {
-            return Group::Off;
-        }
-        match self.armed(routine) {
-            Armed::Off => Group::Off,
-            Armed::On | Armed::Changed => Group::Armed,
-        }
-    }
-
-    /// `ordered`, under its headings: each heading with any, and its entries (folded or not).
-    pub fn grouped(&self) -> Vec<(Group, Vec<Entry<'_>>)> {
-        let mut groups: Vec<(Group, Vec<Entry>)> = Vec::new();
-        for entry in self.ordered() {
-            let group = match &entry {
-                Entry::Broken(_) => Group::Broken,
-                Entry::Routine(r) => self.group_of(r),
-            };
-            match groups.last_mut() {
-                Some((last, entries)) if *last == group => entries.push(entry),
-                _ => groups.push((group, vec![entry])),
-            }
-        }
-        groups
-    }
-
-    /// Fold `group`'s heading, or unfold it.
-    pub fn fold(&mut self, group: Group) {
-        match self.folded.iter().position(|g| *g == group) {
-            Some(at) => {
-                self.folded.remove(at);
-            }
-            None => self.folded.push(group),
-        }
     }
 
     /// The rows, each routine's latest run as `run` says it.
@@ -889,17 +827,11 @@ mod tests {
         m.update(set(vec![cron("late", Some(9)), cron("soon", Some(1))], broken));
         m.update(open.clone());
         assert_eq!(m.sidebar, Some(Section::Routines));
-        let (broken, off) = (ListRow::RoutineGroup(Group::Broken), ListRow::RoutineGroup(Group::Off));
-        let rows = [
-            broken,
-            ListRow::RoutineFile("x.md".into()),
-            off.clone(),
-            ListRow::Routine("soon".into()),
-            ListRow::Routine("late".into()),
-        ];
+        let rows =
+            [ListRow::RoutineFile("x.md".into()), ListRow::Routine("soon".into()), ListRow::Routine("late".into())];
         assert_eq!(m.list_rows(), rows);
         // ↵ on a routine with no run shows nothing.
-        m.update(Action::ListMove { delta: 3 });
+        m.update(Action::ListMove { delta: 1 });
         assert_eq!(m.update(Action::ListChoose { axis: crate::Axis::Right }), []);
         // The folder gone: the section closes.
         m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
@@ -910,38 +842,6 @@ mod tests {
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         m.update(open);
         assert!(!m.sections().contains(&Section::Routines) && m.sidebar.is_none());
-    }
-
-    #[test]
-    fn routines_list_under_headings_as_armed_or_not_and_a_heading_folds_as_a_repositorys_name() {
-        use crate::list::ListRow;
-        use crate::model::{Action, Model, Origin, Section};
-        let mut m = Model::default();
-        let (soon, late) = (cron("soon", Some(1)), cron("late", Some(9)));
-        let arm = Arm { name: "late".into(), hash: late.hash.clone(), at: 0, fired: None, missed: false };
-        m.routines.arms.push(arm);
-        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![soon, late], broken: Vec::new() };
-        m.update(set.sent_by(Origin::System));
-        m.update(Action::ToggleSection { section: Section::Routines });
-        let (armed, off) = (ListRow::RoutineGroup(Group::Armed), ListRow::RoutineGroup(Group::Off));
-        let (soon, late) = (ListRow::Routine("soon".into()), ListRow::Routine("late".into()));
-        // Armed first, though it fires later.
-        assert_eq!(m.list_rows(), [armed.clone(), late.clone(), off.clone(), soon.clone()]);
-        // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
-        assert_eq!(m.list, Some(1));
-        m.update(Action::RoutineGroupFold { group: Group::Armed });
-        assert_eq!((m.list_rows(), m.list), (vec![armed.clone(), off.clone(), soon.clone()], Some(0)));
-        // ↵ on a heading unfolds it, and folds it again.
-        m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [armed.clone(), late.clone(), off.clone(), soon.clone()]);
-        m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [armed, off.clone(), soon.clone()]);
-        // An event of an armed routine's name (its file changed to one) is not armed.
-        let event = Routine { trigger: Trigger::Event { watch: true, every_ms: 60_000 }, ..cron("late", None) };
-        m.routines.listed[1] = event;
-        assert_eq!(m.list_rows(), [off.clone(), soon, late]);
-        m.update(Action::RoutineGroupFold { group: Group::Off });
-        assert_eq!(m.list_rows(), [off]);
     }
 
     #[test]

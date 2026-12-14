@@ -11273,13 +11273,12 @@ impl Render for Workspace {
         let fly = self.render_fly(window, cx);
         self.bars.begin();
         self.move_toast(window);
-        // The Repos and Routines lists, the tabs and spaces, and ⌘/'s Known are noted again only while drawn.
+        // The Repos list, the tabs and spaces, and ⌘/'s Known are noted again only while drawn.
         let drawn_anew = |mark: &Mark| {
             matches!(
                 mark,
                 Mark::Repo(_)
                     | Mark::Checkout(_)
-                    | Mark::Routine(_)
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)

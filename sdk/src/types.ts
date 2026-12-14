@@ -1223,7 +1223,7 @@ export interface RoutinesBar {
   on: boolean;
   /** Pause all: no routine fires; runs at work go on. */
   paused: boolean;
-  /** In the section's order: under its headings (can't read, armed, not armed), each the soonest to fire first. */
+  /** In the section's order: files that did not read first, then the soonest to fire. */
   rows: RoutineRow[];
 }
 

@@ -8,11 +8,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::features::Feature;
-use ottospace_core::routines::{Armed, Broken, Entry, Group, Kept, Level, Report, Routine, Trigger, Verdict};
+use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Report, Routine, Trigger, Verdict};
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
-use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
 
 /// What one read of the folders found.
 pub struct Read {
@@ -137,7 +137,7 @@ impl Workspace {
                 .child(self.controls.mark("routines-empty:add"))
                 .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
         });
-        let (mut children, mut rows) = (Vec::new(), Vec::new());
+        let mut children = Vec::new();
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
             Entry::Broken(_) => None,
@@ -200,9 +200,7 @@ impl Workspace {
                             .id(("routine-arm", at))
                             .relative()
                             .flex_none()
-                            .w(px(16.))
-                            .flex()
-                            .justify_center()
+                            .px_1()
                             .rounded_sm()
                             .text_xs()
                             .text_color(rgb(color))
@@ -216,9 +214,7 @@ impl Workspace {
                                 this.dispatch(arm, this.input, window, cx);
                             }))
                     });
-                    // No arm (an event trigger): its column, empty.
-                    let arm = arm.map(IntoElement::into_any_element).unwrap_or_else(|| slot().into_any_element());
-                    let row = row.child(arm).child(cut_text(routine.name.clone()).flex_1()).children(bypass);
+                    let row = row.children(arm);
                     let (open, run) = (routine.name.clone(), routine.name.clone());
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
@@ -274,27 +270,11 @@ impl Workspace {
             let row = row
                 .child(mark(&self.marks, Mark::Routine(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
-            rows.push(row.into_any_element());
+            children.push(row.into_any_element());
         }
-        children.extend(well(rows, 0.));
-        let list = div().id("routines").flex_1().flex().flex_col().p_2().overflow_y_scroll();
+        let list = div().id("routines").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
         self.bars.tracked("routines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
-    }
-
-    /// A heading of the section: a chevron, its name and how many; a click folds it.
-    /// `listed`: its place among the list's rows.
-    fn routine_heading(&self, group: Group, count: usize, listed: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let (open, selected) = (!self.model.routines.folded.contains(&group), self.model.list == Some(listed));
-        let name = serde_json::json!(group).as_str().unwrap_or_default().to_string();
-        let id = gpui::ElementId::Name(format!("routine-group:{name}").into());
-        ui::section_heading(id, open, group.title(), count, None, ui::State::focus(selected))
-            .when(listed > 0, |d| d.mt_1())
-            .mb_1()
-            .child(self.controls.mark(format!("routine-group:{name}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::RoutineGroupFold { group }, this.input, window, cx);
-            }))
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and

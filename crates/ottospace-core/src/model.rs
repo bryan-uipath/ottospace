@@ -2632,10 +2632,6 @@ pub enum Action {
     RoutineFold {
         name: String,
     },
-    /// Fold a heading of the Routines section, or unfold it.
-    RoutineGroupFold {
-        group: crate::routines::Group,
-    },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, in a build that draws pages).
     PageOpen {
@@ -3472,7 +3468,6 @@ impl Action {
             | Action::ComposeSubmit { .. }
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
             | Action::SessionWork { .. }
@@ -3839,7 +3834,6 @@ impl Action {
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
@@ -8494,16 +8488,6 @@ impl Model {
                 }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
-            // List mode's selection stays on its row, or goes to the heading that folded it away.
-            Action::RoutineGroupFold { group } => {
-                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
-                self.routines.fold(group);
-                if let Some(row) = selected {
-                    let rows = self.list_rows();
-                    let head = ListRow::RoutineGroup(group);
-                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
-                }
-            }
             // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
                 let key = name.to_lowercase();
@@ -8602,7 +8586,6 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine shows its latest run, as a click does.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineOpen { name }, effects),
-                Some(ListRow::RoutineGroup(group)) => self.act(Action::RoutineGroupFold { group }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
@@ -11762,9 +11745,7 @@ impl Model {
         if self.sidebar == Some(Section::Calendar) {
             return self.calendar.first_row(self.now);
         }
-        let heading = |row: &ListRow| {
-            matches!(row, ListRow::Heading(_) | ListRow::RepoHead(_) | ListRow::RepoGroup(_) | ListRow::RoutineGroup(_))
-        };
+        let heading = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::RepoHead(_) | ListRow::RepoGroup(_));
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
     }
 
@@ -13051,20 +13032,12 @@ impl Model {
             Some(Section::Projects) => {
                 self.projects.ordered().into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())).collect()
             }
-            // Each heading, then its routines unless it is folded.
             Some(Section::Routines) => {
                 let row = |entry| match entry {
                     crate::routines::Entry::Broken(b) => ListRow::RoutineFile(b.file.clone()),
                     crate::routines::Entry::Routine(r) => ListRow::Routine(r.name.clone()),
                 };
-                let mut rows = Vec::new();
-                for (group, entries) in self.routines.grouped() {
-                    rows.push(ListRow::RoutineGroup(group));
-                    if !self.routines.folded.contains(&group) {
-                        rows.extend(entries.into_iter().map(row));
-                    }
-                }
-                rows
+                self.routines.ordered().into_iter().map(row).collect()
             }
             Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
             Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
@@ -14691,7 +14664,6 @@ mod tests {
         Action::RoutineReport { .. },
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
-        Action::RoutineGroupFold { .. },
         Action::RoutineArm { .. },
         Action::RoutinesPause { .. },
         Action::RoutineStop { .. },
@@ -15215,7 +15187,6 @@ mod tests {
             Action::RoutineReport { name: "ci".into() },
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
-            Action::RoutineGroupFold { group: crate::routines::Group::Armed },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
