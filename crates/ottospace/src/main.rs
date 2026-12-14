@@ -115,6 +115,7 @@ mod field;
 mod finish;
 mod float_panel;
 mod fly;
+mod freeze;
 mod give_back;
 mod goto;
 mod highlight;
@@ -1259,6 +1260,8 @@ struct Workspace {
     resizes: stall::Resizes,
     /// When our view last rendered, for `resized`.
     rendered_at: Option<Instant>,
+    /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
+    origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
     /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
@@ -2156,6 +2159,7 @@ impl Workspace {
             stall: stall::Stall::new(),
             resizes: stall::Resizes::default(),
             rendered_at: None,
+            origin: None,
             redraws: 0,
             cmd_taps: Default::default(),
             double_cmds: 0,
@@ -3322,9 +3326,20 @@ impl Workspace {
     fn note_resize(&mut self, window: &mut Window, _: &mut Context<Self>) {
         let now = Instant::now();
         let size = window.viewport_size();
+        let origin = window.bounds().origin;
+        let origin = (f32::from(origin.x), f32::from(origin.y), f32::from(size.width), f32::from(size.height));
+        // Moved, its size the same: a resize from the left or top edge moves its origin too.
+        let moved = self
+            .origin
+            .replace(origin)
+            .is_some_and(|was| (was.0, was.1) != (origin.0, origin.1) && (was.2, was.3) == (origin.2, origin.3));
         if !self.resizes.resized(now, (f32::from(size.width), f32::from(size.height))) {
+            if moved {
+                freeze::mended(freeze::Why::Moved, self.freeze_sample(window, now));
+            }
             return;
         }
+        freeze::mended(freeze::Why::Resized, self.freeze_sample(window, now));
         let facts = window.frame_facts();
         let ago = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at).as_millis() as u64);
         // SAFETY: GPUI's own view, on the main thread.
@@ -3338,6 +3353,41 @@ impl Workspace {
                 "visible": u8::from(shown), "key": u8::from(window.is_window_active()),
             }),
         );
+    }
+
+    /// The window now, for the freeze history (`freeze`).
+    fn freeze_sample(&self, window: &Window, now: Instant) -> freeze::Sample {
+        let facts = window.frame_facts().unwrap_or_default();
+        let view = ns_view(window);
+        // SAFETY: GPUI's own view, on the main thread.
+        let visible = view.is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        let responder = view.is_some_and(|view| unsafe { ottospace_mac::window::first_responder(view) });
+        let wants = self.seq > self.drawn_seq || !self.settling.is_empty() || self.output || window.wants_frame();
+        let age = |at| freeze::age(at, now);
+        let mut sample = freeze::Sample {
+            t: freeze::now(),
+            renders: self.renders,
+            steps: facts.steps,
+            handed: facts.handed,
+            shown: facts.shown,
+            dropped: facts.dropped,
+            no_drawable: facts.no_drawable,
+            drawable_wait_us: facts.drawable_wait_us,
+            shown_ms: age(facts.shown_at),
+            step_ms: age(facts.stepped),
+            key_ms: age(facts.key_down),
+            app_key_ms: age(ottospace_mac::app_input::last()),
+            app_click_ms: age(ottospace_mac::app_input::last_click()),
+            wants: u8::from(wants),
+            visible: u8::from(visible),
+            key: u8::from(window.is_window_active()),
+            responder: u8::from(responder),
+            link: u8::from(facts.link),
+            mode: freeze::main_mode(),
+            ..freeze::Sample::default()
+        };
+        freeze::page_ages(&mut sample);
+        sample
     }
 
     /// Each tick: after a change of the displays, or while the shown window has something to draw
@@ -3367,6 +3417,9 @@ impl Workspace {
         // 1 or 0: a bug report keeps a line's numbers only.
         let key = window.is_window_active();
         if self.window_seen != Some((shown, key)) {
+            if key && self.window_seen.is_some_and(|(_, was)| !was) {
+                freeze::mended(freeze::Why::Key, self.freeze_sample(window, now));
+            }
             self.window_seen = Some((shown, key));
             let (visible, key) = (u8::from(shown), u8::from(key));
             event_log::event("window_state", serde_json::json!({ "visible": visible, "key": key }));
@@ -3378,6 +3431,9 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         if let Some(view) = ns_view(window) {
             ottospace_mac::app_input::watch(unsafe { ottospace_mac::window::number(view) });
+        }
+        if freeze::due(freeze::now()) {
+            freeze::record(self.freeze_sample(window, now));
         }
         match self.stall.check(now, self.renders, wants, shown) {
             stall::Verdict::Nothing => {}
@@ -11689,11 +11745,15 @@ fn main() {
         println!("{}", version_line(env!("CARGO_PKG_VERSION"), commit, date));
         return;
     }
+    // Saves what a frozen window did, samples it, and with `--picture` pictures it (`freeze`).
+    if args.get(1).is_some_and(|a| a == "freeze") {
+        freeze::command(&args[2..]);
+    }
     // Anything else is a mistake (`ottospace skills`, `--help`). Starting the app for it would
     // open a second window and restore the running instance's hosted windows.
     if let Some(unknown) = args.get(1) {
         eprintln!(
-            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | rescue | --version]"
+            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | rescue | freeze [--picture] | --version]"
         );
         std::process::exit(2);
     }

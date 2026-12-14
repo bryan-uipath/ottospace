@@ -679,7 +679,10 @@ mod cef_pages {
                 let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
+                    (false, _) => {
+                        (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
+                        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+                    }
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
@@ -1674,6 +1677,7 @@ mod cef_pages {
         (f.begun, f.sent) = (now, now);
         drop(f);
         crate::chat_trace::mark("bf", || serde_json::json!({}));
+        crate::freeze::stamp(&crate::freeze::PAGE_BEGIN);
         host.send_external_begin_frame();
     }
 
@@ -2088,6 +2092,7 @@ mod cef_pages {
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             PUMPING.set(true);
+            crate::freeze::stamp(&crate::freeze::PAGE_PUMP);
             do_message_loop_work();
             PUMPING.set(false);
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
