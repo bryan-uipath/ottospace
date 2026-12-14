@@ -25707,7 +25707,13 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     };
     let state = otto.wait_for("the checkout's own: f.rs", |o| read(o, 1, 0));
     assert!(!state.to_string().contains("Secret") && !state.to_string().contains(&oid), "no title or commit");
-    otto.user_click(at(rect(&state["changes_bar"]["prs"][1]["rect"]), 0.5, 0.5));
+    // The chip at rest: the sidebar slides in.
+    let last = std::cell::Cell::new(None);
+    let chip = otto.wait_for("#6's chip at rest", |o| {
+        let now = rect(&read(o, 1, 0)?["changes_bar"]["prs"][1]["rect"]);
+        (last.replace(Some(now)) == Some(now)).then_some(now)
+    });
+    otto.user_click(at(chip, 0.5, 0.5));
     let state = otto.wait_for("#6's, not checked out: o1.rs and o2.rs", |o| read(o, 2, 1));
     assert_eq!(state["changes_bar"]["pr"], true);
     otto.user_click(at(rect(&state["changes_bar"]["prs"][0]["rect"]), 0.5, 0.5));
