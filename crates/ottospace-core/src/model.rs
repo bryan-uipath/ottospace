@@ -2697,6 +2697,13 @@ pub enum Action {
     AgentDraft {
         name: Option<String>,
     },
+    /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
+    /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
+    /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
+    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    AgentOpen {
+        name: String,
+    },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
     AgentFold {
@@ -3494,6 +3501,7 @@ impl Action {
             | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
+            | Action::AgentOpen { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
@@ -3931,7 +3939,10 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } | Action::AgentFold { .. } => {
+            Action::ToggleSection { section: Section::Agents }
+            | Action::AgentDraft { .. }
+            | Action::AgentOpen { .. }
+            | Action::AgentFold { .. } => {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
@@ -4701,6 +4712,12 @@ pub enum Effect {
     ChooseFile {
         axis: Axis,
         new_tab: bool,
+    },
+    /// Write `text` to `path`, a built-in agent's file in the agents folder, unless a file is there
+    /// already (`AgentOpen`): its folder made first.
+    AgentSeed {
+        path: String,
+        text: String,
     },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
@@ -6490,7 +6507,7 @@ impl Model {
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-            Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+            Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
             Action::SetRoutineArms { .. }
             | Action::SetRoutineNotes { .. }
             | Action::RoutineArmsChanged
@@ -7142,6 +7159,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
+        let sent = self.agent_open_route(sent);
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -7837,6 +7855,8 @@ impl Model {
             Action::RepoRemove { path } => self.repo_remove(&path, effects),
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
+            Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
+            Action::AgentOpen { name } => self.agent_open(&name, effects),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
@@ -14882,6 +14902,7 @@ mod tests {
         Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
+        Action::AgentOpen { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
         Action::WorktreeFailed { .. },
@@ -15404,6 +15425,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
+            Action::AgentOpen { name: text() },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
@@ -16447,7 +16469,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -25808,7 +25830,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),

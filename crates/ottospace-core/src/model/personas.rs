@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use super::Model;
+use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
 use crate::list::ListRow;
 use crate::tasks::TaskId;
@@ -145,6 +145,76 @@ impl Model {
             let head = ListRow::Agent(key);
             self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
         }
+    }
+
+    /// The agent `name`'s file: a saved agent's own, the worker's a saved default's; else a
+    /// built-in's as it would be written (`builtin_file`, `seed`). `None`: it has none.
+    fn agent_file(&self, name: &str) -> Option<(String, Option<String>)> {
+        let default = self.default_agent();
+        let name = match name {
+            WORKER if self.is_saved(default) => default,
+            _ => name,
+        };
+        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        match saved {
+            Some(saved) if name != WORKER => Some((saved.name.clone(), None)),
+            _ => self.builtin_file(name).map(|text| (name.to_string(), Some(text))),
+        }
+    }
+
+    /// The user's ✎ on an agent with no file (the worker with no saved default) is its draft's box
+    /// (`AgentDraft`), as if sent so: every rule about the box applies.
+    pub(super) fn agent_open_route(&self, sent: super::Envelope) -> super::Envelope {
+        match &sent.action {
+            Action::AgentOpen { name } if self.agents_dir.is_some() && self.agent_file(name).is_none() => {
+                Action::AgentDraft { name: Some(name.clone()) }.sent_by(sent.origin)
+            }
+            _ => sent,
+        }
+    }
+
+    /// `AgentOpen`: the agent `name`'s file in a viewer, as its source; a built-in with no file has
+    /// one written first.
+    pub(super) fn agent_open(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some(dir) = self.agents_dir.clone() else { return };
+        let Some((file, seed)) = self.agent_file(name) else { return };
+        if let Some(text) = seed {
+            effects.push(Effect::AgentSeed { path: format!("{dir}/{file}.md"), text });
+        }
+        if !agents::is_name(&file.to_lowercase()) {
+            return;
+        }
+        let path = format!("{dir}/{file}.md");
+        let axis = crate::layout::Axis::Right;
+        self.act(
+            Action::OpenFile { path: path.clone(), axis, beside: None, reuse: false, at: None, owner: None },
+            effects,
+        );
+        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
+        let shown = self.panes.iter().filter(|pane| pane.kind == crate::Kind::File { path: path.clone() });
+        let ids: Vec<_> = shown.map(|pane| pane.id).collect();
+        for id in ids {
+            if let Some(view) = self.viewers.get_mut(&id) {
+                view.shows = crate::viewer::Shows::Code;
+            }
+        }
+    }
+
+    /// A built-in's file as it runs now, for `AgentOpen` to write: the dispatcher's and the briefer's.
+    fn builtin_file(&self, name: &str) -> Option<String> {
+        let one = match name {
+            BRIEFER => self.briefer().ok()?,
+            DISPATCHER => {
+                let (say, dictation) = (self.dispatcher(false).ok()?, self.dispatcher(true).ok()?);
+                // Two jobs on two models: no `model:`, so each keeps its own.
+                if say.model != dictation.model {
+                    return Some(format!("---\nrunner: {}\n---\n", say.runner.name()));
+                }
+                say
+            }
+            _ => return None,
+        };
+        Some(format!("---\nrunner: {}\nmodel: {}\n---\n", one.runner.name(), one.model))
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
@@ -425,5 +495,46 @@ mod tests {
             [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
         );
         assert_eq!(m.agents_folded, ["@worker"]);
+    }
+
+    #[test]
+    fn the_pen_opens_an_agents_file_as_its_source_and_comments_on_it_open_its_draft() {
+        use crate::edit::Edit;
+        use crate::viewer::{Read, Shows};
+        let mut m = Model::default();
+        let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        // A client's ✎ opens nothing: it may write a file.
+        m.update(Action::AgentOpen { name: "bob".into() }.sent_by(Origin::Socket));
+        assert!(m.viewers.is_empty());
+        // Bob's file, its source: the frontmatter shows, and lines take comments.
+        m.update(Action::AgentOpen { name: "bob".into() });
+        let pane = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(crate::Kind::File { path: "/h/agents/bob.md".into() }));
+        assert_eq!(m.viewers[&pane].shows, Shows::Code);
+        // Its lines commented on, ⌘↵: the box for Bob's draft, the comments its line.
+        let read = Read::Shown { lines: 5 };
+        m.update(Action::ViewerRead { pane, path: "/h/agents/bob.md".into(), read }.sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane, top: 0, most: 0, page: 10 }.sent_by(Origin::System));
+        for key in ["V", "c"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        m.update(Action::FieldEdit { edit: Edit::Insert("terser".into()) });
+        m.update(Action::MarkSubmit);
+        m.update(Action::DiffCommentsSend);
+        assert_eq!(m.compose_agent.as_deref(), Some("bob"));
+        assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("terser")));
+        m.update(Action::CloseCompose);
+
+        // The briefer has no file: one is written as it runs now, then opened.
+        let effects = m.update(Action::AgentOpen { name: "briefer".into() });
+        let seed = Effect::AgentSeed {
+            path: "/h/agents/briefer.md".into(),
+            text: "---\nrunner: claude\nmodel: haiku\n---\n".into(),
+        };
+        assert!(effects.contains(&seed), "{effects:?}");
+        // The worker with no saved default has no file: the box for its draft.
+        m.update(Action::AgentOpen { name: "worker".into() });
+        assert_eq!(m.compose_agent.as_deref(), Some("worker"));
     }
 }

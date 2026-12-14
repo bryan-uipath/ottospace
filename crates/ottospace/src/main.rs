@@ -2971,6 +2971,13 @@ impl Workspace {
                 Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                // A built-in's file as it runs now: never over one already there.
+                Effect::AgentSeed { path, text } => {
+                    let path = Path::new(path);
+                    let _ = path.parent().map(std::fs::create_dir_all);
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
+                }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -7766,7 +7773,7 @@ impl Workspace {
                 }
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
-            Section::Agents => self.agent_draft(None, window, cx),
+            Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
             _ => {}
         }
     }

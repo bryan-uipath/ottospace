@@ -391,7 +391,9 @@ impl Model {
         }
         let (text, n) = (message(&comments), comments.len());
         let space = self.space().clone();
-        match self.comments_agent() {
+        // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
+        let draft = self.comments_agent_file(&comments);
+        match self.comments_agent().filter(|_| draft.is_none()) {
             Some(subject) => {
                 if !self.send_message(&subject, text, effects) {
                     return;
@@ -407,9 +409,25 @@ impl Model {
             None if text.chars().count() > crate::tasks::MAX_PROMPT => {
                 return effects.push(Effect::Notice { text: TOO_LONG.into() });
             }
-            None => self.open_box(text, false, effects),
+            None => {
+                self.open_box(text, false, effects);
+                if draft.is_some() {
+                    self.compose_agent = draft;
+                }
+            }
         }
         self.diff_comments.retain(|c| c.space != space);
+    }
+
+    /// The agent whose file in the agents folder every comment is on: its name, as its file's.
+    fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
+        let dir = self.agents_dir.as_deref()?;
+        let name = |c: &DiffComment| {
+            let stem = c.path.strip_prefix(dir)?.strip_prefix('/')?.strip_suffix(".md")?;
+            (!c.diff && crate::agents::is_name(&stem.to_lowercase())).then(|| stem.to_string())
+        };
+        let first = name(comments.first()?)?;
+        comments.iter().all(|c| name(c).as_deref() == Some(first.as_str())).then_some(first)
     }
 
     /// The tray's ×: the workspace's comments gone, Undo offered for a toast's while.
