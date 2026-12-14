@@ -425,12 +425,14 @@ impl Settings {
         if settings.tasks.as_deref().is_some_and(|dir| matches!(dir.trim().trim_end_matches('/'), "" | "~" | ".")) {
             return Err("\"tasks\" must name a folder of its own, e.g. \"~/notes/tasks\"".into());
         }
-        // Only a runner, or a runner and a model, in small letters: a saved agent starts nothing
-        // yet. Whatever `agent_models` lists: each key is read by itself (`read`).
+        // A runner, a runner and a model, or a saved agent's name (`bob`: its file is read later),
+        // in small letters. Whatever `agent_models` lists: each key is read by itself (`read`).
         if let Some(name) = settings.default_agent.as_deref() {
             let built_in = crate::runner::RunnerId::named(name).is_some() || crate::agents::typed(name).is_some();
-            if !built_in {
-                return Err(format!("{name:?} is not `claude`, `codex` or one with a model, as `codex-gpt-6-astra`"));
+            if !built_in && !crate::agents::default_name(name) {
+                return Err(format!(
+                    "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
+                ));
             }
         }
         // Only a runner whose tools can be turned off translates; its model, a name.
@@ -1237,9 +1239,12 @@ mod tests {
         assert_eq!((wrong.len(), settings.sessions), (2, Some(false)));
         assert!(wrong[0].starts_with(r#"agent_models: "--yolo" is not a model name"#), "{wrong:?}");
         assert!(Settings::parse(text).is_err());
-        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana", "sessions": false }"#);
+        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana bob", "sessions": false }"#);
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
-        assert!(wrong[0].starts_with(r#"default_agent: "ana" is not `claude`"#), "{wrong:?}");
+        assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
+        // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
+        assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("codex-gpt-6-astra"), 0));
         // The same answer with a list of models beside it, and from the file read whole.
@@ -1664,7 +1669,7 @@ mod tests {
         assert_eq!(watch.errors(), 1);
         // Several: the first (by key, or in the file's order with serde_json's `preserve_order`),
         // and how many more.
-        assert_eq!(watch.read(r#"{"calendar_refresh_minutes": 0, "colour": 1, "default_agent": "x"}"#, false), None);
+        assert_eq!(watch.read(r#"{"calendar_refresh_minutes": 0, "colour": 1, "default_agent": "x y"}"#, false), None);
         let first = "settings.json: calendar_refresh_minutes: calendar_refresh_minutes must be at least 1 (+2 more)";
         assert_eq!(watch.line().as_deref(), Some(first));
         assert_eq!(watch.errors(), 3);

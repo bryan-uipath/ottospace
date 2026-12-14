@@ -9982,8 +9982,9 @@ impl Model {
                     }
                     None => {
                         let default = self.default_agent();
+                        // Its tag, else the saved default it was filed for, though the default changed.
                         let launch = agents::launch(
-                            task.agent.as_deref(),
+                            task.agent.as_deref().or(task.persona.as_deref()),
                             default,
                             &self.models,
                             &self.saved_agents,
@@ -10095,9 +10096,16 @@ impl Model {
             Subject::Session { runner, id } => found(runner, id).is_some_and(|s| self.in_use(s)),
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
-                if let (Some(agent), None) = (&task.agent, &task.session) {
+                // A tag, or the default it falls back on, that starts nothing.
+                let filed = task.agent.as_deref().or(task.persona.as_deref());
+                let name = filed.unwrap_or(self.default_agent());
+                if task.session.is_none() && self.agent(name).runner.is_none() {
+                    let named = match filed {
+                        Some(agent) => format!("@{agent}"),
+                        None => format!("default_agent {name:?}"),
+                    };
                     return Some(format!(
-                        "@{agent} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
                     ));
                 }
                 task.session.as_ref().is_some_and(|link| {
@@ -20159,7 +20167,7 @@ mod tests {
         // The default needs no tag: it leaves the line, and the picker still shows it.
         let c = m.compose_choices().expect("pickers");
         assert_eq!((line(&m), c.agent.as_str(), c.default), ("fix ", "codex", true));
-        // A saved agent: ⌥↵ does nothing, and the line does not offer it.
+        // A name no saved file starts: ⌥↵ does nothing, and the line does not offer it.
         let names = compose::Names { agents: vec!["claude".into(), "codex".into(), "ana".into()], skills: vec![] };
         m.update(Action::SetKnown {
             line: String::new(),
@@ -20178,6 +20186,11 @@ mod tests {
         );
         assert_eq!((m.picker_default(), m.update(Action::ComposeDefault)), (None, vec![]));
         assert!(!m.compose_status().unwrap_or_default().contains("⌥↵"));
+        // Once its file names a runner, it may be the default.
+        let saved = vec![crate::agents::Saved::new("Ana".into(), Some("claude"), None, "")];
+        m.update(Action::SetSavedAgents { saved }.sent_by(Origin::System));
+        // In small letters, as the settings take it.
+        assert_eq!(m.picker_default().as_deref(), Some("ana"));
     }
 
     #[test]

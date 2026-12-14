@@ -51,6 +51,11 @@ pub fn is_name(id: &str) -> bool {
     id.len() <= MAX_MODEL && parts().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
+/// `name` may be `default_agent`: a name in small letters (a saved agent's is matched whatever its case).
+pub fn default_name(name: &str) -> bool {
+    is_name(name) && !name.chars().any(|c| c.is_ascii_uppercase())
+}
+
 /// The tag's name for a runner's model: `gpt-6-astra` → `codex-gpt-6-astra`. An id that
 /// starts with the runner's name is the tag: `claude-opus-5-5`.
 pub fn tag(runner: RunnerId, id: &str) -> String {
@@ -278,8 +283,8 @@ pub fn launch(tag: Option<&str>, default: &str, models: &Models, saved: &[Saved]
     let Agent { runner, model } = resolve(name, models, saved);
     let instructions = instructions(name, models, saved).map(str::to_string);
     // A bare runner takes the default's model when the default is that runner's: `@claude` with
-    // `default_agent` `claude-opus-5-5` starts Opus, not the CLI's own default.
-    let fallback = read(default, models);
+    // `default_agent` `claude-opus-5-5` starts Opus, not the CLI's own default; a saved default's too.
+    let fallback = resolve(default, models, saved);
     let model = model.or(fallback.model.filter(|_| fallback.runner == runner));
     // A listed id came from the settings, which keep only names; checked again where it is used.
     let model = model.filter(|id| is_name(id));
