@@ -1315,6 +1315,8 @@ struct Workspace {
     input: Origin,
     /// `Model::badges` as of this frame.
     badges: std::cell::RefCell<Vec<(ottospace_core::talk::Subject, String)>>,
+    /// `Model::badges_of` when `badges` was worked out.
+    badges_of: Option<u64>,
     apps: Vec<capture::App>,
     /// Apps started from the list, and where each one's window goes once it has one.
     launching: Vec<Launch>,
@@ -2178,6 +2180,7 @@ impl Workspace {
             wheel: app_wheel::Wheel::default(),
             input: Origin::User,
             badges: Default::default(),
+            badges_of: None,
             apps: Vec::new(),
             launching: Vec::new(),
             installed: apps::Scan::default(),
@@ -11242,8 +11245,12 @@ impl Render for Workspace {
         self.tell_focus(cx);
         // A frame: the tick runs each frame for a while, to take what follows it.
         ottospace_mac::wake::post();
-        // Every task's letters, worked out once a frame for each badge drawn (`task_badge`).
-        *self.badges.borrow_mut() = self.model.badges();
+        // Every task's letters for each badge drawn (`task_badge`): again only when they can change.
+        let badges_of = Some(self.model.badges_of());
+        if badges_of != self.badges_of {
+            self.badges_of = badges_of;
+            *self.badges.borrow_mut() = self.model.badges();
+        }
         // This frame draws every action so far: the replies held for it can go (`settle`).
         self.drawn_seq = self.seq;
         self.output = false;

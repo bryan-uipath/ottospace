@@ -10312,9 +10312,24 @@ impl Model {
     /// Each live (not dismissed) task's badge letters, by `talk::monograms`, oldest task first
     /// so a new task's letters give way. The same letters on the top row, the rows and the drawer.
     pub fn badges(&self) -> Vec<(Subject, String)> {
-        let live: Vec<&Task> = self.tasks.list.iter().filter(|task| !task.dismissed).collect();
-        let titles: Vec<&str> = live.iter().map(|task| task.title.as_str()).collect();
-        live.iter().map(|task| Subject::Task(task.id)).zip(talk::monograms(&titles)).collect()
+        let (ids, titles): (Vec<TaskId>, Vec<&str>) = self.badged().unzip();
+        ids.into_iter().map(Subject::Task).zip(talk::monograms(&titles)).collect()
+    }
+
+    /// What `badges` reads: each live task's id and title, in order. `badges_of` hashes the same.
+    fn badged(&self) -> impl Iterator<Item = (TaskId, &str)> {
+        self.tasks.list.iter().filter(|task| !task.dismissed).map(|task| (task.id, task.title.as_str()))
+    }
+
+    /// What `badges` reads, hashed: the same number, the same badges. The shell works them out
+    /// again only when it changes (hundreds of tasks' letters each frame held the main thread).
+    pub fn badges_of(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for badged in self.badged() {
+            badged.hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Opens a conversation's space and the drawer on it, with the keyboard if its agent runs.
@@ -14049,6 +14064,21 @@ mod tests {
 
     fn typed(m: &Model) -> Option<&str> {
         m.sneak.as_ref().map(|s| s.typed.as_str())
+    }
+
+    #[test]
+    fn badges_are_worked_out_again_only_when_a_live_tasks_title_or_the_list_changes() {
+        let mut m = Model::default();
+        let a = m.tasks.add("fix the login".into(), 1, State::Running);
+        m.tasks.add("fix the logout".into(), 1, State::Done);
+        let before = m.badges_of();
+        m.tasks.list[0].state = State::Done;
+        assert_eq!(m.badges_of(), before, "a state is no badge's");
+        m.tasks.list[0].title = "tidy up".into();
+        let renamed = m.badges_of();
+        assert_ne!(renamed, before);
+        m.tasks.dismiss(a);
+        assert_ne!(m.badges_of(), renamed);
     }
 
     #[test]
