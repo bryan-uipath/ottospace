@@ -119,8 +119,8 @@ impl Model {
         self.changes_bar.own = Some(std::sync::Arc::new(change));
     }
 
-    /// The section's files, in order: staged, unstaged, untracked (each by name), then the branch's
-    /// in reading order (`review::order`), its generated files last.
+    /// The section's files, in order: staged, unstaged, untracked, then the branch's, each area as
+    /// its tree (`changes::tree`) lists it.
     pub fn changes_files(&self) -> Vec<(Row, Status)> {
         let locals = match &self.changes_bar.locals {
             Locals::Read(files) if self.changes_bar.root.as_deref() == self.changes_root() => files.as_slice(),
@@ -128,10 +128,16 @@ impl Model {
         };
         let local = locals.iter().map(|f| ((f.area, f.path.clone()), f.status));
         let files = self.changes_branch().map(crate::review::Change::files).unwrap_or_default();
-        let (groups, made) = crate::review::order(files);
-        let order = groups.into_iter().flat_map(|(_, ats)| ats).chain(made);
-        let branch = order.map(|at| ((Area::Branch, files[at].path.clone()), files[at].status));
-        local.chain(branch).collect()
+        let branch = files.iter().map(|f| ((Area::Branch, f.path.clone()), f.status));
+        let all: Vec<(Row, Status)> = local.chain(branch).collect();
+        let rows: Vec<Row> = all.iter().map(|(row, _)| row.clone()).collect();
+        // Each area in its tree's order, as drawn.
+        (crate::changes::trees(&rows).into_iter().flat_map(|(_, lines)| lines))
+            .filter_map(|line| match line {
+                crate::changes::Tree::File { at, .. } => Some(all[at].clone()),
+                crate::changes::Tree::Folder { .. } => None,
+            })
+            .collect()
     }
 
     /// The section's rows as the state gives them.

@@ -495,7 +495,7 @@ impl Workspace {
 }
 
 /// A row's Codicon by what it is: a folder (open or not), a link, else the kind of file its name says.
-fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
+pub(crate) fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static str {
     match (link, dir, open) {
         (true, ..) => "icons/codicons/file-symlink-file.svg",
         (_, true, true) => "icons/codicons/folder-opened.svg",
