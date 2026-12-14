@@ -1,0 +1,14 @@
+# The Repos sidebar open over a checkout's empty tab; the File Explorer fills that tab and the
+# sidebar closes, its rows in view.
+{"tree": "repos/notes", "files": 120}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-t", "as": "user"}
+{"cmd": "section", "section": "repos"}
+{"until": "state.sidebar", "is": "repos"}
+{"settle": 1000}
+{"cmd": "key", "keys": "cmd-shift-x", "as": "user"}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 1000}
+{"shot": "filled"}
