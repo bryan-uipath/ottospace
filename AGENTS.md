@@ -598,9 +598,10 @@ Design note: `docs/ai/attention/plan.md`.
   4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
      calls) listed in the body.
 
-  Only a pull request the agent opened for the user; never another author's, never a force-push or
-  a push to `main`. It stays a draft until it may land: all four hold, or 2 to 4 and it carries
-  `ready-to-land`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  Only a pull request the agent opened for the user; never another author's, never a push to
+  `main`. It may force-push its own pull request's branch (`--force-with-lease`), e.g. a rebase onto
+  `main` after its base was squash-merged; never another's branch. It stays a draft until it may
+  land: all four hold, or 2 to 4 and it carries `ready-to-land`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
 - **`ready-to-land`** (a label) says the author's part is done on the latest commit: 2 to 4 above
   hold, no judgment call waits for the person, and the e2e tests the change adds or changes pass.
