@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn the_assistant_is_its_file_else_the_secretary_and_only_a_runner_with_no_tools() {
+    fn the_assistant_is_its_file_else_the_secretary_and_claude_alone() {
         let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
         let secretary = Saved::new("secretary".into(), Some("claude"), Some("sonnet"), "");
         assert_eq!(assistant(&[], "haiku"), one("haiku"));

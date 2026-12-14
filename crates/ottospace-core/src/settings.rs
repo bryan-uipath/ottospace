@@ -765,6 +765,10 @@ pub struct Dictation {
     /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
     #[serde(default)]
     pub translate_model: Option<String>,
+    /// `translate` was said yes to with the translator under the user's permission rules (agents
+    /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
+    #[serde(default)]
+    pub translate_tools: Option<bool>,
 }
 
 /// The assistant's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
@@ -850,6 +854,14 @@ impl Summarize {
 }
 
 impl Dictation {
+    /// The card's answer as it stands: a yes given before the translator had tools is none yet.
+    pub fn translate_now(&self) -> Option<bool> {
+        match self.translate {
+            Some(true) if self.translate_tools != Some(true) => None,
+            answer => answer,
+        }
+    }
+
     /// The model to translate with.
     pub fn model(&self) -> &str {
         self.translate_model.as_deref().unwrap_or("haiku")
@@ -1018,6 +1030,10 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
         Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
     };
     keys.insert("translate".into(), on.into());
+    // A yes is to the card as it reads now: the translator under the user's rules.
+    if on {
+        keys.insert("translate_tools".into(), true.into());
+    }
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
@@ -1581,6 +1597,15 @@ mod tests {
         assert!(with_items("{ not json", "repos", &items(&["~/a"])).unwrap_err().starts_with("not valid JSON"));
         assert!(with_items("[1]", "repos", &items(&["~/a"])).unwrap_err().contains("JSON object"));
         assert!(with_items("{\"repos\": [\"A\"],}", "repos", &[]).is_err());
+    }
+
+    #[test]
+    fn a_yes_to_translate_from_before_its_tools_asks_again() {
+        let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
+        assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
+        assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
+        let said = with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true).unwrap();
+        assert_eq!(now(&said), Some(true));
     }
 
     #[test]

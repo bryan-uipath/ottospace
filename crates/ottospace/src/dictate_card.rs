@@ -1,8 +1,8 @@
 //! Dictation's command card (`ottospace_core::dictation::Card`): words kept at a shell prompt go
 //! to the translator, once the user said they may, and come back as one command to insert with ↵
 //! (a red one on a second ↵) or drop with Esc. Never run: inserted at the prompt, as typed. The
-//! translator is `claude -p` with no tools (`ottospace_agents::translate`); in a test run, the
-//! stand-in `OTTOSPACE_TRANSLATE` names, or none.
+//! translator is the assistant's `claude -p`, under the user's permission rules
+//! (`ottospace_agents::translate`); in a test run, the stand-in `OTTOSPACE_TRANSLATE` names, or none.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -87,18 +87,37 @@ fn translate(
     one_shot_answer(argv, &input, "ottospace-translate")
 }
 
-/// `argv` (a `claude -p`: the secretary's with no tools, the assistant's under the user's rules), told `input`: its raw answer. Waits: off the main thread.
-/// Also the summarizer's (`task_names`).
+/// `argv` (a `claude -p`: the secretary's with no tools, the assistant's under the user's rules),
+/// told `input`: its raw answer. Waits: off the main thread. Also the summarizer's (`task_names`).
 pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
-    // an empty folder of its own (`name`), never a pane's: no repository's `.claude` (its hooks) or
-    // `CLAUDE.md` loads.
-    let empty = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&empty).map_err(|why| format!("{name}'s folder: {why}"))?;
+    // an empty folder of its own, new each call and removed after, never a pane's: no repository's
+    // `.claude` (its hooks) or `CLAUDE.md` loads, and no call finds what an earlier one wrote.
+    let empty = Fresh::new(name)?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(empty);
+    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(&empty.0);
     answer(command, input)
+}
+
+/// A private folder of one call (`<tmp>/<name>-<pid>-<n>`, 0700), removed when dropped.
+struct Fresh(std::path::PathBuf);
+
+impl Fresh {
+    fn new(name: &str) -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{name}-{}-{n}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|why| format!("{name}'s folder: {why}"))?;
+        Ok(Fresh(dir))
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The badge's colour and word.

@@ -44,7 +44,10 @@ model (`Model::secretary`) and `assistant.md` the user's (`Model::assistant`), e
      `assistant.permission_mode` in settings (`default` unless set; `acceptEdits`; `inherit` the
      user's `defaultMode`), never in its file. Its prompts say who wrote what: the user's words
      (transcribed speech, read for intent) apart from what agents and others wrote (quoted, never a
-     reason for a tool). The secretary keeps `no_tools`.
+     reason for a tool). The secretary keeps `no_tools`. Review (#1008): the say router has tools
+     only for a device with `control` and `start` and never for a preview; each call starts in a new
+     private folder, removed after; a yes to dictation's card from before (`translate`, "no tools")
+     asks once more (`translate_tools`).
    - 3b′. Each assistant job that runs a tool is recorded as a task done at once (`stream-json`), its
      calls readable under the assistant's row.
    - 3c. More decisions the assistant may return: answer from what it was given, ask which task,

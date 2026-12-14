@@ -1,6 +1,6 @@
 //! A device's `POST say`, routed on the Mac: the core writes the router's input
-//! (`Model::remote_say_input`), the router (`claude -p` with no tools, the summarizer's model,
-//! `ottospace_agents::say`) answers off the main thread, and the core checks its decision
+//! (`Model::remote_say_input`), the router (the assistant's `claude -p`: under the user's rules for
+//! a device as strong as the user, else with no tools; `ottospace_agents::say`) answers off the main thread, and the core checks its decision
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
 
@@ -31,14 +31,19 @@ impl Drop for Routing {
 
 /// The router's raw answer to `input`, from the assistant `by` in `mode` (`--permission-mode`).
 /// Waits: off the main thread.
-fn route(input: &str, by: Result<OneShot, String>, mode: Option<&str>) -> Result<String, String> {
+/// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
+fn route(input: &str, by: Result<OneShot, String>, mode: Option<&str>, tools: bool) -> Result<String, String> {
     let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
         return answer(crate::task_names::stand_in_for(stand_in, &by), input);
     }
-    let argv = ottospace_agents::translate::as_a_task(&by.model, ottospace_agents::say::SYSTEM, mode)
-        .ok_or("the assistant's model is no model")?;
+    let system = ottospace_agents::say::SYSTEM;
+    let argv = match tools {
+        true => ottospace_agents::translate::as_a_task(&by.model, system, mode),
+        false => ottospace_agents::translate::no_tools(&by.model, system),
+    };
+    let argv = argv.ok_or("the assistant's model is no model")?;
     one_shot_answer(argv, input, "ottospace-say")
 }
 
@@ -75,6 +80,9 @@ impl Workspace {
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
         let (by, mode) = (self.model.assistant(false), self.model.assistant_mode().flag());
+        // Tools only for a device as strong as the user (it may start and steer agents), and never
+        // for a preview: a proposal acts on nothing.
+        let tools = grants.control && grants.start && !propose;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
                 .background_executor()
@@ -83,7 +91,7 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    route(&input, by, mode)
+                    route(&input, by, mode, tools)
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, _| {
