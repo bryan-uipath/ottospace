@@ -233,7 +233,7 @@ impl Feature {
                 "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
             }
             Feature::SayWarm => {
-                "With remote on, the router of a say from a device without control is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
+                "With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
             }
         }
     }

@@ -331,6 +331,11 @@ fn refused(why: Refused) -> Reply {
     }
 }
 
+/// At quit: the kept router (`say_warm`) ends with the app.
+pub(crate) fn quit() {
+    say::quit();
+}
+
 impl Workspace {
     /// Each frame: the listener kept to the flag and settings, and the devices' requests answered.
     pub(crate) fn serve_remote(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -17,7 +17,7 @@ use ottospace_core::{Action, Origin, theme};
 use crate::{Mark, Workspace, config, mark};
 
 /// The translator gets this long to answer.
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// What is read of its answer.
 const ANSWER_MAX: u64 = 16 * 1024;
 /// What is read of a dispatcher job's events: its tools' output too.

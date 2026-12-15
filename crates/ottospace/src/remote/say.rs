@@ -44,8 +44,6 @@ const KEPT_SAYS: u32 = 20;
 /// A kept router nobody asked for this long is ended.
 const KEPT_IDLE: Duration = Duration::from_secs(600);
 
-/// The longest a say waits for the kept router: the rest of its time is a router's started for it.
-const KEPT_WAIT: Duration = Duration::from_secs(12);
 /// Counts each time the kept router was unwanted (`sweep`): one started before is never kept on.
 static UNWANTED: AtomicU64 = AtomicU64::new(0);
 
@@ -112,8 +110,13 @@ impl Kept {
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
-    fn fits(&mut self, key: &str) -> bool {
-        let alive = matches!(self.child.try_wait(), Ok(None));
+    fn fits(&self, key: &str) -> bool {
+        // Asked without reaping it: until `Drop` reaps it, its id names no other group.
+        let id = self.child.id() as libc::id_t;
+        // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        let alive = waited == 0 && info.si_pid == 0;
         let wanted = self.unwanted == UNWANTED.load(SeqCst);
         alive && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
     }
@@ -122,6 +125,10 @@ impl Kept {
     fn ask(&mut self, input: &str, gives_up: Instant) -> Result<String, String> {
         self.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
         loop {
+            // Checked each line: a router that writes without end still gives up on time.
+            if Instant::now() >= gives_up {
+                return Err("the router took too long".into());
+            }
             let left = gives_up.saturating_duration_since(Instant::now());
             let line = self.lines.recv_timeout(left).map_err(|_| "the router took too long, or ended")?;
             if let Some(answer) = ottospace_agents::say::answered(&line) {
@@ -135,17 +142,25 @@ impl Kept {
 /// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
 fn route_kept(input: &str, key: &str, by: &Result<OneShot, String>, gives_up: Instant) -> Result<String, String> {
     let by = by.as_ref().map_err(Clone::clone)?;
+    // What a router started for the say needs is left over: one this fails still answers in time.
+    let until = gives_up.checked_sub(crate::dictate_card::TIMEOUT).filter(|until| *until > Instant::now());
+    let until = until.ok_or("no time left for the kept router")?;
     let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut router = match kept.take().map(|mut router| (router.fits(key), router)) {
+    let mut router = match kept.take().map(|router| (router.fits(key), router)) {
         Some((true, router)) => router,
         _ => Kept::start(key, by)?,
     };
-    let answer = router.ask(input, gives_up.min(Instant::now() + KEPT_WAIT));
+    let answer = router.ask(input, until);
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
     if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
     answer
+}
+
+/// Ends the kept router at quit: its process and folder do not outlive the app.
+pub(super) fn quit() {
+    sweep(false);
 }
 
 /// Ends the kept router when it is no longer wanted (`on`: the flags and a listener) or idle.
