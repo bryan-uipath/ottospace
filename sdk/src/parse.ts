@@ -821,7 +821,6 @@ function task(value: unknown, at: string): Task {
     title: str(o.title, `${at}.title`),
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
-    snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
     ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
@@ -2445,11 +2444,11 @@ function unsent(value: unknown, at: string): Unsent {
 function later(value: unknown, at: string): Later {
   const o = fields(value, at);
   const when = fields(o.when, `${at}.when`);
-  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  if (o.then !== "start" && o.then !== "back") throw new Error(`${at}.then: not "start" or "back"`);
   const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
   return {
     when: { at: num(when.at, `${at}.when.at`) },
-    then: "start",
+    then: o.then,
     ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
     ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
   };

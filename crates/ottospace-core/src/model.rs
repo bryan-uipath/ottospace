@@ -7987,7 +7987,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
-            Action::TaskUndo => self.tasks.undo(),
+            Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
@@ -9425,7 +9425,7 @@ impl Model {
                     self.sidebar,
                     Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
                 ) => {}
-            Action::ListUndo => self.tasks.undo(),
+            Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
                     self.mark_remove(id);
@@ -12645,15 +12645,15 @@ impl Model {
         }
         // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
         let mut timed: Vec<&Task> =
-            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
-        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+            self.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
             places.push(TaskPlace { heading: snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until {
+        let when = |place: &TaskPlace| match place.task.snoozed_until() {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12807,13 +12807,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                    row.fact = Some(tasks::back(task.snoozed_until(), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
-                    && (task.snoozed_until.is_some() || self.snoozed(task.id))
+                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until, now));
+                    row.fact = Some(tasks::when(task.snoozed_until(), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
@@ -12923,12 +12923,12 @@ impl Model {
             // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
             state: if self.features.on(Feature::Later)
                 && task.state.group().is_some_and(|g| g != tasks::Group::Done)
-                && (task.snoozed_until.is_some()
+                && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
             {
                 "Later"
-            } else if task.snoozed_until.is_some() {
+            } else if task.snoozed_until().is_some() {
                 "Snoozed"
             } else {
                 task.group().map_or("Not listed", tasks::Group::title)
@@ -19925,9 +19925,9 @@ mod tests {
         m.update(Action::ListSnooze { until: 9 });
         let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Later), task(3)];
         assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
-        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until), Some(9));
+        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until()), Some(9));
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
+        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until())), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
         m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
@@ -23770,7 +23770,7 @@ mod tests {
         for task in &mut m.tasks.list {
             task.finished_at = Some(if task.title == "recent" { now - 6 * day } else { now - 8 * day });
         }
-        m.tasks.list[4].snoozed_until = Some(now + day);
+        m.tasks.list[4].later = Some(crate::later::Later::back_at(now + day));
         m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
         // The first tick: none clears in the minute after it, a restored layout's tabs not back yet.
         m.update(Action::Tick { now: now - tasks::CLEAR_AFTER_START_MS }.sent_by(Origin::System));
@@ -23817,7 +23817,7 @@ mod tests {
         m.update(Action::TaskSnooze { id: 1, until: 9_000 });
         m.update(Action::TaskHold { id: 2 });
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until), None);
+        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until()), None);
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskUndo);

@@ -3275,7 +3275,7 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
     // A snooze that has run out returns by itself.
     otto.call(json!({"cmd": "task_snooze", "id": 3, "seconds": 0}));
     otto.wait_for("the snoozed task to return", |o| {
-        (o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][2]["snoozed_until"].is_null()).then_some(())
+        (o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][2]["later"].is_null()).then_some(())
     });
 
     // Hold and dismiss; a state report from the agent moves the task.
@@ -4162,7 +4162,7 @@ esac
     println!("POST say (go on with it)\n{asked}\nPOST say (snooze this for an hour)\n{put}");
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let row = list.as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap_or_default();
-    assert!(row["snoozed_until"].as_u64().is_some(), "snoozed: {row}");
+    assert_eq!(row["later"]["then"], "back", "snoozed: {row}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -4431,7 +4431,7 @@ fn list_mode_drives_the_bar_with_the_keyboard() {
     assert_eq!(reply["state"]["tasks"]["list"][1]["state"], "parked");
     key("u");
     let reply = key("k s");
-    assert!(reply["state"]["tasks"]["list"][0]["snoozed_until"].as_u64().is_some(), "the first task is snoozed");
+    assert_eq!(reply["state"]["tasks"]["list"][0]["later"]["then"], "back", "the first task is snoozed");
     assert_eq!(titles(&reply), ["second", "third"]);
     // A heading is a row: space folds it, ↵ unfolds it, and the selection stays on it.
     let reply = key("k space");
@@ -15078,9 +15078,8 @@ fn decisions_skip_and_later_send_nothing() {
     otto.wait_for("Decisions closed", |o| decisions(o).is_null().then_some(()));
     assert_eq!(ask_reply(&record), None, "nothing answered");
     let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
-    let snoozed =
-        |id: &Value| tasks.as_array().unwrap().iter().find(|t| t["id"] == *id).unwrap()["snoozed_until"].clone();
-    assert!(snoozed(&next["task"]).is_number() && snoozed(&open["task"]).is_null(), "{tasks}");
+    let snoozed = |id: &Value| tasks.as_array().unwrap().iter().find(|t| t["id"] == *id).unwrap()["later"].clone();
+    assert!(snoozed(&next["task"])["then"] == "back" && snoozed(&open["task"]).is_null(), "{tasks}");
     // Next time: the skipped card, alone.
     otto.user_key("cmd-j");
     let again = otto.wait_for("Decisions again", |o| Some(decisions(o)).filter(|d| d.is_object()));
