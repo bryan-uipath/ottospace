@@ -209,7 +209,8 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "agents"
-  | "later";
+  | "later"
+  | "say_warm";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */

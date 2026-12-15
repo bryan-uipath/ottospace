@@ -1735,6 +1735,7 @@ impl Workspace {
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
+                remote::quit();
                 // Its agents end with it: none is left on a session, to hold it from the next run.
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();

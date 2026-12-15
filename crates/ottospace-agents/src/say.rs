@@ -28,6 +28,36 @@ what is it waiting for): nothing is sent to any agent; {\"do\": \"none\", \"why\
 sentence} when nothing is asked or you are unsure. Answer from what you were given before using a \
 tool. Never name a task, repository, agent or project that is not listed.";
 
+/// What the kept router is told besides: its earlier says stay in its context.
+const KEPT: &str = " Each message is one request: earlier ones are context, never carried out again.";
+
+/// The kept router (`say_warm`): `claude -p` as `no_tools` runs it, a line of JSON in for each
+/// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
+pub fn kept(model: &str) -> Option<crate::Argv> {
+    let mut argv = crate::translate::no_tools(model, &format!("{SYSTEM}{KEPT}"))?;
+    let format = argv.args.iter().position(|arg| arg == "text")?;
+    argv.args[format] = "stream-json".into();
+    argv.args.extend(["--input-format", "stream-json", "--verbose"].map(String::from));
+    Some(argv)
+}
+
+/// One say's `input`, as the line the kept router reads.
+pub fn turn(input: &str) -> String {
+    serde_json::json!({ "type": "user", "message": { "role": "user", "content": input } }).to_string()
+}
+
+/// A line the kept router wrote: its answer, if the line ends its turn. `None`: another line.
+pub fn answered(line: &str) -> Option<Result<String, String>> {
+    let record: serde_json::Value = serde_json::from_str(line).ok()?;
+    if record["type"] != "result" {
+        return None;
+    }
+    Some(match record["result"].as_str().filter(|_| record["is_error"] != true) {
+        Some(answer) => Ok(answer.to_string()),
+        None => Err("the router's turn failed".into()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,5 +69,32 @@ mod tests {
         assert!(!argv.args.iter().any(|arg| arg == "--tools" || arg.contains("bypass")), "{:?}", argv.args);
         assert!(argv.args.ends_with(&["--system-prompt".to_string(), SYSTEM.to_string()]));
         assert!(as_a_task("haiku; rm -rf ~", SYSTEM, Some("default")).is_none());
+    }
+
+    #[test]
+    fn the_kept_router_has_no_tools_and_speaks_lines_of_json() {
+        let argv = kept("haiku").unwrap();
+        let tools = argv.args.iter().position(|arg| arg == "--tools").unwrap();
+        assert_eq!(argv.args[tools + 1], "");
+        let after = |flag: &str| argv.args.iter().position(|arg| arg == flag).map(|at| argv.args[at + 1].as_str());
+        assert_eq!((after("--output-format"), after("--input-format")), (Some("stream-json"), Some("stream-json")));
+        assert!(argv.args.iter().any(|arg| arg == "--no-session-persistence"));
+        assert!(kept("haiku; rm -rf ~").is_none());
+        // A say is one line, whatever its words hold.
+        let line = turn("<words>a\nb \"c\"</words>");
+        assert_eq!(line.lines().count(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&line).unwrap()["message"]["content"],
+            "<words>a\nb \"c\"</words>"
+        );
+        // Only the turn's result is its answer.
+        assert_eq!(answered(r#"{"type":"assistant","message":{}}"#), None);
+        assert_eq!(answered("not json"), None);
+        assert_eq!(
+            answered(r#"{"type":"result","is_error":false,"result":"{\"do\":\"none\"}"}"#),
+            Some(Ok(r#"{"do":"none"}"#.into()))
+        );
+        assert!(matches!(answered(r#"{"type":"result","is_error":true,"result":"x"}"#), Some(Err(_))));
+        assert!(matches!(answered(r#"{"type":"result","subtype":"error_during_execution"}"#), Some(Err(_))));
     }
 }

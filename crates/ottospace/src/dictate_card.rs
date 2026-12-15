@@ -17,7 +17,7 @@ use ottospace_core::{Action, Origin, theme};
 use crate::{Mark, Workspace, config, mark};
 
 /// The translator gets this long to answer.
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// What is read of its answer.
 const ANSWER_MAX: u64 = 16 * 1024;
 /// What is read of a dispatcher job's events: its tools' output too.
@@ -179,7 +179,11 @@ pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &
 
 /// `argv` as an agent runs, from `folder`, never a pane's: the user's login shell finds `claude`,
 /// the arguments positional; no repository's `.claude` (its hooks) or `CLAUDE.md` loads.
-fn in_folder(argv: &ottospace_agents::Argv, name: &str, folder: &std::path::Path) -> Result<Command, String> {
+pub(crate) fn in_folder(
+    argv: &ottospace_agents::Argv,
+    name: &str,
+    folder: &std::path::Path,
+) -> Result<Command, String> {
     let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     let mut command = Command::new(crate::terminal::login_shell());
     command.args(["-lic", script, name]).args(&args).envs(path).current_dir(folder);
@@ -187,10 +191,10 @@ fn in_folder(argv: &ottospace_agents::Argv, name: &str, folder: &std::path::Path
 }
 
 /// A private folder of one call (`<tmp>/<name>-<pid>-<n>`, 0700), removed when dropped.
-struct Fresh(std::path::PathBuf);
+pub(crate) struct Fresh(pub(crate) std::path::PathBuf);
 
 impl Fresh {
-    fn new(name: &str) -> Result<Self, String> {
+    pub(crate) fn new(name: &str) -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

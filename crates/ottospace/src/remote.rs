@@ -332,12 +332,18 @@ fn refused(why: Refused) -> Reply {
     }
 }
 
+/// At quit: the kept router (`say_warm`) ends with the app.
+pub(crate) fn quit() {
+    say::quit();
+}
+
 impl Workspace {
     /// Each frame: the listener kept to the flag and settings, and the devices' requests answered.
     pub(crate) fn serve_remote(&mut self, window: &Window, cx: &mut Context<Self>) {
         let settings = config::live();
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
+        say::sweep(self.remote.running.is_some() && self.on(Feature::SayWarm));
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {
