@@ -3,9 +3,7 @@
 //! own desktop actions; the rest go to the dispatcher (`Effect::AskDispatch`).
 //! Design: `docs/ai/desktop-tools.md`, "The front door: Ask".
 
-use serde::Serialize;
-
-use super::desktop::{Region, Window};
+use super::desktop::{self, Region, Window};
 use super::{Action, Effect, Model, Origin};
 use crate::features::Feature;
 
@@ -13,7 +11,7 @@ use crate::features::Feature;
 pub const USERS_ALONE: &str = "only the user asks";
 
 /// The open panel.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AskBar {
     /// What the last ask did, for the panel's line: `Opened Slack`. Never the words asked.
     pub said: Option<String>,
@@ -54,7 +52,7 @@ fn region_at_end(words: &str) -> (&str, Option<Region>) {
 /// The words as an intent, if a local match knows them: `open slack on the left`,
 /// `tile slack and zoom`, `put zoom right`, `zoom full`, `undo`. Case and a trailing `.` ignored.
 /// Apps are names as typed; `Model::ask_bar_submit` finds their windows.
-pub fn intent(words: &str) -> Option<Intent> {
+pub(crate) fn intent(words: &str) -> Option<Intent> {
     let words = words.trim().trim_end_matches(['.', '!']).to_lowercase();
     let words = words.as_str();
     if words == "undo" || words == "undo that" {
@@ -85,7 +83,7 @@ pub fn intent(words: &str) -> Option<Intent> {
 
 /// The window an app's name stands for: its front window, else its first.
 fn window_of<'a>(windows: &'a [Window], app: &str) -> Option<&'a Window> {
-    let of = |w: &&Window| w.name.eq_ignore_ascii_case(app) || w.app.eq_ignore_ascii_case(app);
+    let of = |w: &&Window| desktop::names(w, app);
     windows.iter().filter(of).find(|w| w.front).or_else(|| windows.iter().find(of))
 }
 
@@ -113,17 +111,20 @@ impl Model {
         }
         let local = self.features.on(Feature::DesktopTools).then(|| intent(&text)).flatten();
         let done = local.and_then(|intent| self.ask_bar_action(intent));
-        let bar = self.ask_bar.get_or_insert_with(AskBar::default);
-        match done {
+        let bar = match done {
             Some((action, said)) => {
-                *bar = AskBar { said: Some(said), dispatched: false };
-                self.desktop_act(action, effects);
+                let before = effects.len();
+                self.desktop_act(action, Origin::User, effects);
+                // Nothing moved (no undo left, already there): it says so, never that it did.
+                let said = if effects.len() > before { said } else { "Nothing to move".into() };
+                AskBar { said: Some(said), dispatched: false }
             }
             None => {
-                *bar = AskBar { said: None, dispatched: true };
                 effects.push(Effect::AskDispatch { text });
+                AskBar { said: None, dispatched: true }
             }
-        }
+        };
+        self.ask_bar = Some(bar);
     }
 
     /// The desktop action an intent is, and what the panel says of it; none when a window it
@@ -133,9 +134,15 @@ impl Model {
         let named = |app: &str| window_of(windows, app).map(|w| w.name.clone()).unwrap_or_else(|| app.to_string());
         match intent {
             Intent::Undo => Some((Action::LayoutUndo, "Undid the last move".into())),
+            // Only an app ottospace knows: installed, running or with a window. Else the words are
+            // the dispatcher's ("open the PR Sam sent").
             Intent::Open { app, region } => {
+                let (installed, running) = &self.installed;
+                let known = installed.iter().any(|i| i.name.eq_ignore_ascii_case(&app))
+                    || running.iter().any(|name| name.eq_ignore_ascii_case(&app))
+                    || window_of(windows, &app).is_some();
                 let said = format!("Opened {}", named(&app));
-                Some((Action::AppOpen { app, region }, said))
+                known.then_some((Action::AppOpen { app, region }, said))
             }
             Intent::Place { app, region } => {
                 let window = window_of(windows, &app)?;
@@ -144,6 +151,10 @@ impl Model {
             }
             Intent::Tile { apps } => {
                 let found: Vec<&Window> = apps.iter().map(|app| window_of(windows, app)).collect::<Option<_>>()?;
+                // One window named twice ("slack and slack") is no tile.
+                if found.iter().enumerate().any(|(i, w)| found[..i].iter().any(|v| v.id == w.id)) {
+                    return None;
+                }
                 let names: Vec<&str> = found.iter().map(|w| w.name.as_str()).collect();
                 let said = format!("Tiled {}", names.join(" and "));
                 Some((Action::WindowTile { windows: found.iter().map(|w| w.id).collect(), display: None }, said))
@@ -211,6 +222,31 @@ mod tests {
         assert!(matches!(&submit(&mut m, "undo")[..], [Effect::MoveWindows { .. }]));
         assert_eq!(submit(&mut m, "open slack"), [Effect::OpenApp { app: "slack".into() }]);
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Slack"));
+        // Nothing left to undo: it says so.
+        assert_eq!(submit(&mut m, "undo"), []);
+        assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Nothing to move"));
+    }
+
+    #[test]
+    fn an_app_it_does_not_know_and_one_window_named_twice_are_the_dispatchers() {
+        let mut m = model();
+        let asked = "open the PR Sam sent";
+        assert_eq!(submit(&mut m, asked), [Effect::AskDispatch { text: asked.into() }]);
+        assert_eq!(
+            submit(&mut m, "tile slack and slack"),
+            [Effect::AskDispatch { text: "tile slack and slack".into() }]
+        );
+        // Installed and not running: known.
+        m.installed.0.push(crate::settings::Installed { name: "Notes".into(), path: "/Applications/Notes.app".into() });
+        assert_eq!(submit(&mut m, "open notes"), [Effect::OpenApp { app: "notes".into() }]);
+    }
+
+    #[test]
+    fn turning_ask_off_closes_its_panel() {
+        let mut m = model();
+        let features = Features::all().with(Feature::Ask, false);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        assert_eq!(m.ask_bar, None);
     }
 
     #[test]

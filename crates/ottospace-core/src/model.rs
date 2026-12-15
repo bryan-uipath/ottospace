@@ -10541,6 +10541,9 @@ impl Model {
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);
         }
+        if !self.features.on(Feature::Ask) {
+            self.ask_bar = None;
+        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
