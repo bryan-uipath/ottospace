@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Ask, Reply, Shared, heard, is_wav, new_task, said, stamped};
+use super::{Ask, Reply, Shared, heard, is_wav, new_task, said, snooze, stamped};
 use crate::http;
 
 /// The longest a device waits for the router: past it, the shell runs none for that call.
@@ -127,10 +127,9 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
             task.map(|task| Ask::Message { task, text: text.clone() })
         }
         Some("new_task") => line.and_then(|line| new_task(&json!({ "text": line, "repo": decision["repo"] }))),
+        // As the device's own snooze: its range checked again.
         Some("snooze") => {
-            let task = decision["task"].as_u64().and_then(|t| u32::try_from(t).ok());
-            let minutes = decision["minutes"].as_u64().and_then(|m| u32::try_from(m).ok());
-            task.zip(minutes).map(|(task, minutes)| Ask::Snooze { task, minutes })
+            decision["task"].as_u64().and_then(|t| u32::try_from(t).ok()).and_then(|t| snooze(t, &decision))
         }
         _ => None,
     };

@@ -325,7 +325,9 @@ impl Model {
                     return nothing("no title or no text");
                 }
                 // A tag in the title would outrank the checked field: `>web` after `>app`.
+                // `p1,` and `(p1)` are tags too: what compose reads past the punctuation.
                 let tagged = |word: &str| {
+                    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '>' | '@' | '#'));
                     word.starts_with(['>', '@', '#'])
                         || (word.len() == 2
                             && word.starts_with(['p', 'P'])
@@ -483,21 +485,67 @@ impl Model {
         let apply = match &decision {
             Decision::Message { task, text } => context.task == Some(*task) && text == words,
             // Its title enters the agent's prompt: the user's own words too.
-            Decision::NewTask { title, text, .. } => text == words && of_words(title, words),
-            // The task looked at, when the user's own words ask to put it off: a title or a
-            // conversation that asks for it is a proposal.
-            Decision::Snooze { task, .. } => context.task == Some(*task) && puts_off(words),
+            // A project only when the words name it: one the router chose (a title may steer it) is
+            // a proposal.
+            Decision::NewTask { title, text, project, .. } => {
+                text == words && of_words(title, words) && project.as_deref().is_none_or(|p| of_words(p, words))
+            }
+            // The task looked at, for as long as the user's own words say: a length the router
+            // chose (a title or a conversation may steer it) is a proposal.
+            Decision::Snooze { task, minutes } => {
+                context.task == Some(*task) && puts_off(words) && said_minutes(words) == Some(*minutes)
+            }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
         (decision, apply)
     }
 }
 
-/// The words ask to put something off: `snooze`, `later`, `put … off`, `remind`, `tomorrow`.
+/// The words ask to put something off (`snooze`, `later`, `remind`, `postpone`, `put … off`), and
+/// say no `don't`, `not` or `no`.
 fn puts_off(words: &str) -> bool {
-    let words = words.to_lowercase();
-    let said = |word: &str| words.split(|c: char| !c.is_alphanumeric()).any(|w| w == word);
-    ["snooze", "later", "remind", "tomorrow", "postpone"].into_iter().any(said) || (said("put") && said("off"))
+    let words = lower_words(words);
+    let said = |word: &str| words.iter().any(|w| w == word);
+    let asked = ["snooze", "later", "remind", "postpone"].into_iter().any(said) || (said("put") && said("off"));
+    asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
+}
+
+/// The words, lowercase, split at anything but letters, digits and `'`.
+fn lower_words(words: &str) -> Vec<String> {
+    words.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').map(str::to_string).collect()
+}
+
+/// The one length the words say, in minutes: `an hour`, `30 minutes`, `two days`, `half an hour`.
+fn said_minutes(words: &str) -> Option<u32> {
+    let words = lower_words(words);
+    let unit = |word: &str| match word.trim_end_matches('s') {
+        "min" | "minute" => Some(1),
+        "hour" | "hr" => Some(60),
+        "day" => Some(24 * 60),
+        "week" => Some(7 * 24 * 60),
+        _ => None,
+    };
+    let number = |word: &str| match word {
+        "a" | "an" | "one" => Some(1),
+        "two" => Some(2),
+        "three" => Some(3),
+        "five" => Some(5),
+        "ten" => Some(10),
+        "fifteen" => Some(15),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        word => word.parse::<u32>().ok(),
+    };
+    let half =
+        words.windows(3).any(|w| w[0] == "half" && matches!(w[1].as_str(), "a" | "an") && unit(&w[2]) == Some(60));
+    let lengths: Vec<u32> = words.windows(2).filter_map(|pair| Some(number(&pair[0])? * unit(&pair[1])?)).collect();
+    // Exactly one length said: two, or one the router may have read another way, is none.
+    match (lengths.as_slice(), half) {
+        ([60], true) => Some(30),
+        ([length], false) => Some(*length),
+        _ => None,
+    }
 }
 
 /// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
@@ -845,9 +893,20 @@ mod tests {
         );
         // Another task: the device's to confirm.
         assert_eq!(m.remote_say_decide(&snooze(2, 90), "snooze the export", &looking, ALL).1, false);
-        // Words that ask for no snooze (a conversation steered the router): the device's to confirm.
-        assert_eq!(m.remote_say_decide(&snooze(1, 60), "what is it doing", &looking, ALL).1, false);
+        // Words that ask for no snooze, or a length the words do not say (a conversation steered
+        // the router): the device's to confirm.
+        let applied = |answer: &str, words: &str| m.remote_say_decide(answer, words, &looking, ALL).1;
+        assert!(!applied(&snooze(1, 60), "what is it doing"));
+        assert!(!applied(&snooze(1, 60), "what is due in an hour"));
+        assert!(!applied(&snooze(1, 10080), "snooze this for an hour"));
+        assert!(!applied(&snooze(1, 60), "don't snooze it, go on for an hour"));
+        assert!(!applied(&snooze(1, 60), "remind me later"));
+        assert!(applied(&snooze(1, 30), "snooze it for 30 minutes"));
+        assert!(applied(&snooze(1, 2880), "put it off two days"));
         assert!(puts_off("put it off till Monday") && puts_off("Remind me later") && !puts_off("offload it"));
+        assert_eq!(said_minutes("snooze for half an hour"), Some(30));
+        assert_eq!(said_minutes("an hour or 2 days"), None);
+        assert_eq!(said_minutes("snooze a week"), Some(10080));
         // Past a week, none, or no such task: none.
         let none = |answer: &str| m.remote_say_decide(answer, "snooze", &looking, ALL).0;
         assert!(matches!(none(&snooze(1, 0)), Decision::Nothing { .. }));
@@ -909,6 +968,16 @@ mod tests {
         let decision = filed("Launch");
         assert_eq!(decision.line().as_deref(), Some("Fix the login #launch\nfix the login"));
         assert_eq!(filed("secret"), nothing("no project of that name"));
+        // Filed at once only when the words name it.
+        let answer =
+            r#"{"do":"new_task","title":"Fix the login","text":"fix the login for launch","project":"launch"}"#;
+        assert!(m.remote_say_decide(answer, "fix the login for launch", &Context::default(), ALL).1);
+        let chosen = r#"{"do":"new_task","title":"Fix the login","text":"fix the login","project":"launch"}"#;
+        assert!(!m.remote_say_decide(chosen, "fix the login", &Context::default(), ALL).1);
+        // A tag behind punctuation is a tag: its body's own `#secret` would win otherwise.
+        let sneaked = r#"{"do":"new_task","title":"p1,","text":"p1, fix login #secret","project":"launch"}"#;
+        let decided = m.remote_say_decide(sneaked, "p1, fix login #secret", &Context::default(), ALL).0;
+        assert_eq!(decided, nothing("the title holds a tag"));
         // A device that may not read is told none, and learns none by asking.
         let blind = Grants { read: false, ..ALL };
         assert!(m.remote_say_input("x", &Context::default(), blind, &plain).contains("projects: \n"));
