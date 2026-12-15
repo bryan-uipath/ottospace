@@ -286,7 +286,9 @@ impl Model {
         input.push_str(&format!("repos: {}\n", self.remote_repos().join(", ")));
         let agents: Vec<&str> = self.saved_agents.iter().map(|saved| saved.name.as_str()).collect();
         input.push_str(&format!("agents: {}\n", agents.join(", ")));
-        input.push_str(&format!("projects: {}\n", self.remote_say_projects().join(", ")));
+        // Names the user's tasks hold: only for a device that may read them.
+        let projects = if grants.read { self.remote_say_projects() } else { Vec::new() };
+        input.push_str(&format!("projects: {}\n", projects.join(", ")));
         input
     }
 
@@ -353,9 +355,9 @@ impl Model {
                     Some(known) => known,
                     None => None,
                 };
-                let project = match project.map(|name| {
-                    self.remote_say_projects().into_iter().find(|listed| listed.eq_ignore_ascii_case(&name))
-                }) {
+                // A device that may not read is told no project, and learns none by asking.
+                let listed = if grants.read { self.remote_say_projects() } else { Vec::new() };
+                let project = match project.map(|name| listed.into_iter().find(|p| p.eq_ignore_ascii_case(&name))) {
                     Some(None) => return nothing("no project of that name"),
                     Some(listed) => listed,
                     None => None,
@@ -482,12 +484,20 @@ impl Model {
             Decision::Message { task, text } => context.task == Some(*task) && text == words,
             // Its title enters the agent's prompt: the user's own words too.
             Decision::NewTask { title, text, .. } => text == words && of_words(title, words),
-            // The task looked at, snoozed as asked: undone with its own row.
-            Decision::Snooze { task, .. } => context.task == Some(*task),
+            // The task looked at, when the user's own words ask to put it off: a title or a
+            // conversation that asks for it is a proposal.
+            Decision::Snooze { task, .. } => context.task == Some(*task) && puts_off(words),
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
         (decision, apply)
     }
+}
+
+/// The words ask to put something off: `snooze`, `later`, `put … off`, `remind`, `tomorrow`.
+fn puts_off(words: &str) -> bool {
+    let words = words.to_lowercase();
+    let said = |word: &str| words.split(|c: char| !c.is_alphanumeric()).any(|w| w == word);
+    ["snooze", "later", "remind", "tomorrow", "postpone"].into_iter().any(said) || (said("put") && said("off"))
 }
 
 /// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
@@ -835,6 +845,9 @@ mod tests {
         );
         // Another task: the device's to confirm.
         assert_eq!(m.remote_say_decide(&snooze(2, 90), "snooze the export", &looking, ALL).1, false);
+        // Words that ask for no snooze (a conversation steered the router): the device's to confirm.
+        assert_eq!(m.remote_say_decide(&snooze(1, 60), "what is it doing", &looking, ALL).1, false);
+        assert!(puts_off("put it off till Monday") && puts_off("Remind me later") && !puts_off("offload it"));
         // Past a week, none, or no such task: none.
         let none = |answer: &str| m.remote_say_decide(answer, "snooze", &looking, ALL).0;
         assert!(matches!(none(&snooze(1, 0)), Decision::Nothing { .. }));
@@ -896,5 +909,13 @@ mod tests {
         let decision = filed("Launch");
         assert_eq!(decision.line().as_deref(), Some("Fix the login #launch\nfix the login"));
         assert_eq!(filed("secret"), nothing("no project of that name"));
+        // A device that may not read is told none, and learns none by asking.
+        let blind = Grants { read: false, ..ALL };
+        assert!(m.remote_say_input("x", &Context::default(), blind, &plain).contains("projects: \n"));
+        let answer = r#"{"do":"new_task","title":"Fix the login","text":"fix the login","project":"launch"}"#;
+        assert_eq!(
+            m.remote_say_decide(answer, "fix the login", &Context::default(), blind).0,
+            nothing("no project of that name")
+        );
     }
 }

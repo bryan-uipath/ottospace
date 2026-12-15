@@ -361,7 +361,7 @@ The decision, by `do`:
 | `do` | Fields | Meaning |
 |---|---|---|
 | `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, or what they asked the router to pass on |
-| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null), `project` (string or null: one a task already names) | A new task, as `POST tasks` with its line `<title> @<agent> #<project> p<priority>` then `<text>`. Needs `start`. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
+| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null), `project` (string or null: one a task already names; only with `read`) | A new task, as `POST tasks` with its line `<title> @<agent> #<project> p<priority>` then `<text>`. Needs `start`. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
 | `reply` | `task` (number or null), `text` (string, 400 characters at most) | Words for the user (a summary, what a task waits for): shown or said, nothing done. Needs `read` |
 | `snooze` | `task` (number), `minutes` (number, 1 to 10,080) | That task put off, as `POST tasks/<id>/snooze`. Needs `answer` |
 | `ask` | `text` (string, 400 characters at most), `tasks` (2 to 5 open tasks' ids) | Which task the words go on with: `show.choices` lists them; a pick says the words again with that task as `context.task`. Nothing done. Needs `read` |
@@ -369,7 +369,7 @@ The decision, by `do`:
 
 **Carried out at once** only when the text is the user's own words (case, spacing and a
 sentence's punctuation aside; then sent exactly as said): a message to `context.task`, or a new
-task whose title is of their words too; a snooze of `context.task`. Words
+task whose title is of their words too; a snooze of `context.task` their words ask for (`snooze`, `later`, `remind`, `tomorrow`, `postpone`, `put … off`). Words
 the router wrote, and a message to any other task, are a proposal: `did: "none"`, for the device
 to show, hold, and send by `show.route`. The router reads titles and the looked-at conversation,
 which can steer it: what it wrote is never sent unseen.
