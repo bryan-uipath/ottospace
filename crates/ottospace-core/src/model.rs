@@ -10023,12 +10023,13 @@ impl Model {
             Action::FillDisplay => self.fill_window(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
-            action @ (Action::DesktopWindows { .. }
+            // Carried out in `update`, with its origin.
+            Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
-            | Action::LayoutUndo) => {} // Carried out in `update`, with its origin.
+            | Action::LayoutUndo => {}
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
