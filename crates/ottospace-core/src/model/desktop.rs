@@ -22,9 +22,14 @@ pub const FRONTMOST: &str = "that is the window the user is in: only the user mo
 pub const NO_WINDOW: &str = "no such window";
 /// Why a place or tile names a display that is not there.
 pub const NO_DISPLAY: &str = "no such display";
+/// Why an agent may not undo the user's own arrangement.
+pub const USERS_UNDO: &str = "the last arrangement was the user's: only the user undoes it";
 
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
+/// How many reads of the windows an opened app's placement waits for its new window: an app
+/// already open may make none.
+const PENDING_READS: u8 = 20;
 
 /// A window on the desktop, as the shell read it. Its title is the user's data: never in the state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,9 +72,16 @@ pub struct Desktop {
     /// Agents may arrange (`desktop_arrange`).
     pub(crate) arrange: bool,
     /// Each arrangement's windows as they were, the last at the end.
-    undo: Vec<Vec<Move>>,
-    /// An app opened to go in a region: its first new window goes there.
-    pending: Option<Pending>,
+    undo: Vec<Undone>,
+    /// Apps opened to go in a region: each one's first new window goes there.
+    pending: Vec<Pending>,
+}
+
+/// An arrangement's windows as they were, and whether the user made it.
+#[derive(Clone, Debug)]
+struct Undone {
+    by_user: bool,
+    moves: Vec<Move>,
 }
 
 #[derive(Clone, Debug)]
@@ -78,21 +90,24 @@ struct Pending {
     region: Region,
     /// The app's windows when it was asked for: a new one is not among them.
     seen: Vec<u32>,
+    by_user: bool,
+    /// Reads of the windows since.
+    reads: u8,
 }
 
 impl Default for Desktop {
     fn default() -> Self {
-        Desktop { windows: Vec::new(), grants: BTreeMap::new(), arrange: true, undo: Vec::new(), pending: None }
+        Desktop { windows: Vec::new(), grants: BTreeMap::new(), arrange: true, undo: Vec::new(), pending: Vec::new() }
     }
 }
 
 /// Whether `app` names `window`'s app: its bundle id or its name, in any case.
-fn names(window: &Window, app: &str) -> bool {
+pub(super) fn names(window: &Window, app: &str) -> bool {
     window.app.eq_ignore_ascii_case(app) || window.name.eq_ignore_ascii_case(app)
 }
 
 /// `region` of `display`.
-pub fn region_frame(display: Frame, region: Region) -> Frame {
+pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
     let half = (display.w / 2.).floor();
     match region {
         Region::Left => Frame::new(display.x, display.y, half, display.h),
@@ -102,7 +117,7 @@ pub fn region_frame(display: Frame, region: Region) -> Frame {
 }
 
 /// `n` columns of `display`, left to right, the last taking what rounding left.
-pub fn columns(display: Frame, n: usize) -> Vec<Frame> {
+pub(crate) fn columns(display: Frame, n: usize) -> Vec<Frame> {
     let w = (display.w / n.max(1) as f64).floor();
     (0..n)
         .map(|i| {
@@ -133,7 +148,11 @@ impl Model {
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
             Action::WindowPlace { window, .. } => vec![*window],
             Action::WindowTile { windows, .. } => windows.clone(),
-            Action::AppOpen { .. } | Action::LayoutUndo => Vec::new(),
+            // What an undo would move back.
+            Action::LayoutUndo => {
+                self.desktop.undo.last().map(|u| u.moves.iter().map(|m| m.window).collect()).unwrap_or_default()
+            }
+            Action::AppOpen { .. } => Vec::new(),
             _ => return None,
         };
         // The user's own: a window or display gone meanwhile is a step that does nothing.
@@ -145,18 +164,23 @@ impl Model {
         {
             return Some(NO_DISPLAY);
         }
+        let undo = matches!(action, Action::LayoutUndo);
         let window = |id: &u32| self.desktop.windows.iter().find(|w| w.id == *id);
-        if moved.iter().any(|id| window(id).is_none()) {
+        if !undo && moved.iter().any(|id| window(id).is_none()) {
             return Some(NO_WINDOW);
         }
         if !self.desktop.arrange {
             return Some(ARRANGE_OFF);
         }
+        if undo && self.desktop.undo.last().is_some_and(|u| u.by_user) {
+            return Some(USERS_UNDO);
+        }
         moved.iter().filter_map(window).any(|w| w.front).then_some(FRONTMOST)
     }
 
-    /// Carries out a desktop action, once `desktop_refusal` let it.
-    pub(super) fn desktop_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    /// Carries out a desktop action of `origin`, once `desktop_refusal` let it.
+    pub(super) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
+        let by_user = origin == Origin::User;
         match action {
             Action::DesktopWindows { windows } => {
                 self.desktop.windows = windows;
@@ -171,10 +195,14 @@ impl Model {
             }
             Action::WindowPlace { window, display, region } => {
                 if let Some(at) = self.display_of(window, display) {
-                    self.arrange(vec![(window, region_frame(at, region))], effects);
+                    self.arrange(vec![(window, region_frame(at, region))], by_user, effects);
                 }
             }
             Action::WindowTile { windows, display } => {
+                // A window gone meanwhile: no tile with a hole in it.
+                if windows.iter().any(|id| !self.desktop.windows.iter().any(|w| w.id == *id)) {
+                    return;
+                }
                 let Some(at) = windows.first().and_then(|first| self.display_of(*first, display)) else { return };
                 let mut ids: Vec<u32> = Vec::new();
                 for id in windows {
@@ -183,17 +211,21 @@ impl Model {
                     }
                 }
                 let frames = columns(at, ids.len());
-                self.arrange(ids.into_iter().zip(frames).collect(), effects);
+                self.arrange(ids.into_iter().zip(frames).collect(), by_user, effects);
             }
             Action::AppOpen { app, region } => {
-                let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
-                self.desktop.pending = region.map(|region| Pending { app: app.clone(), region, seen });
+                if let Some(region) = region {
+                    let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
+                    self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
+                    self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });
+                }
                 effects.push(Effect::OpenApp { app });
             }
             Action::LayoutUndo => {
                 let Some(back) = self.desktop.undo.pop() else { return };
-                let back: Vec<Move> =
-                    back.into_iter().filter(|m| self.desktop.windows.iter().any(|w| w.id == m.window)).collect();
+                // Only a window still there, of the same process: an id may be another's by now.
+                let there = |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid);
+                let back: Vec<Move> = back.moves.into_iter().filter(there).collect();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
                     effects.push(Effect::MoveWindows { moves: back });
@@ -219,7 +251,7 @@ impl Model {
     }
 
     /// Moves each window to its frame, keeping where they were for Undo.
-    fn arrange(&mut self, to: Vec<(u32, Frame)>, effects: &mut Vec<Effect>) {
+    fn arrange(&mut self, to: Vec<(u32, Frame)>, by_user: bool, effects: &mut Vec<Effect>) {
         let mut before = Vec::new();
         let mut moves = Vec::new();
         for (id, frame) in to {
@@ -232,7 +264,7 @@ impl Model {
         if moves.is_empty() {
             return;
         }
-        self.desktop.undo.push(before);
+        self.desktop.undo.push(Undone { by_user, moves: before });
         if self.desktop.undo.len() > UNDO_DEPTH {
             self.desktop.undo.remove(0);
         }
@@ -249,16 +281,29 @@ impl Model {
         }
     }
 
-    /// An app opened for a region: its first new window goes there, then it is done.
+    /// Each app opened for a region: its first new window goes there, then it is done; with none
+    /// after `PENDING_READS` reads, it is given up. An agent's is held to the rules again: not
+    /// with arrange off, nor the window the user went to.
     fn place_pending(&mut self, effects: &mut Vec<Effect>) {
-        let Some(pending) = &self.desktop.pending else { return };
-        let new = self.desktop.windows.iter().find(|w| names(w, &pending.app) && !pending.seen.contains(&w.id));
-        let Some(id) = new.map(|w| w.id) else { return };
-        let region = pending.region;
-        self.desktop.pending = None;
-        if let Some(at) = self.display_of(id, None) {
-            self.arrange(vec![(id, region_frame(at, region))], effects);
+        for mut pending in std::mem::take(&mut self.desktop.pending) {
+            let new = self.desktop.windows.iter().find(|w| names(w, &pending.app) && !pending.seen.contains(&w.id));
+            let Some((id, front)) = new.map(|w| (w.id, w.front)) else {
+                pending.reads += 1;
+                if pending.reads < PENDING_READS {
+                    self.desktop.pending.push(pending);
+                }
+                continue;
+            };
+            let allowed = pending.by_user || (self.desktop.arrange && !front);
+            if let Some(at) = self.display_of(id, None).filter(|_| allowed) {
+                self.arrange(vec![(id, region_frame(at, pending.region))], pending.by_user, effects);
+            }
         }
+    }
+
+    /// The flag went off: no placement waits to come back with it.
+    pub(super) fn desktop_off(&mut self) {
+        self.desktop.pending.clear();
     }
 }
 
@@ -401,6 +446,84 @@ mod tests {
         let place = Action::WindowPlace { window: 1, display: None, region: Region::Left };
         assert_eq!(m.disabled(&place), Some(Feature::DesktopTools));
         assert_eq!(m.update(place.sent_by(Origin::User)), []);
+    }
+
+    #[test]
+    fn an_agent_never_undoes_the_users_arrangement_nor_moves_the_front_window_back() {
+        let mut m = model();
+        // The user's tile: only the user undoes it.
+        m.update(Action::WindowTile { windows: vec![1, 2], display: None }.sent_by(Origin::User));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(USERS_UNDO));
+        assert!(matches!(&m.update(Action::LayoutUndo.sent_by(Origin::User))[..], [Effect::MoveWindows { .. }]));
+        // An agent's place of a window the user then went to: its undo would move it.
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
+        let windows = vec![window(1, "Slack", 800., true), window(2, "Zoom", 700., false)];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(FRONTMOST));
+    }
+
+    #[test]
+    fn undo_moves_back_only_the_same_window_of_the_same_process() {
+        let mut m = model();
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
+        let mut other = window(1, "Notes", 0., false);
+        other.pid = 99;
+        m.update(Action::DesktopWindows { windows: vec![other.clone()] }.sent_by(Origin::System));
+        assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::User)), []);
+        assert_eq!(frame(&m, 1), other.frame);
+    }
+
+    #[test]
+    fn a_tile_with_a_window_gone_moves_nothing() {
+        let mut m = model();
+        assert_eq!(m.update(Action::WindowTile { windows: vec![1, 9, 2], display: None }.sent_by(Origin::User)), []);
+    }
+
+    #[test]
+    fn an_agents_opened_app_is_held_to_the_rules_when_its_window_comes() {
+        let open = |app: &str| Action::AppOpen { app: app.into(), region: Some(Region::Left) };
+        let grown = |m: &mut Model, front| {
+            let mut windows = m.desktop().windows.clone();
+            windows.push(window(7, "Notes", 300., front));
+            m.update(Action::DesktopWindows { windows }.sent_by(Origin::System))
+        };
+        // The user went to it: not moved.
+        let mut m = model();
+        m.update(open("notes").sent_by(Origin::Socket));
+        assert_eq!(grown(&mut m, true), []);
+        // Arrange went off meanwhile: not moved.
+        let mut m = model();
+        m.update(open("notes").sent_by(Origin::Socket));
+        m.desktop.arrange = false;
+        assert_eq!(grown(&mut m, false), []);
+        // The user's own: moved, in front or not.
+        let mut m = model();
+        m.update(open("notes").sent_by(Origin::User));
+        assert!(matches!(&grown(&mut m, true)[..], [Effect::MoveWindows { .. }]));
+        // Another open meanwhile does not cancel it.
+        let mut m = model();
+        m.update(open("notes").sent_by(Origin::Socket));
+        m.update(Action::AppOpen { app: "zoom".into(), region: None }.sent_by(Origin::Socket));
+        assert!(matches!(&grown(&mut m, false)[..], [Effect::MoveWindows { .. }]));
+    }
+
+    #[test]
+    fn an_open_whose_window_never_comes_is_given_up() {
+        let mut m = model();
+        m.update(Action::AppOpen { app: "slack".into(), region: Some(Region::Left) }.sent_by(Origin::Socket));
+        let windows = m.desktop().windows.clone();
+        for _ in 0..PENDING_READS {
+            m.update(Action::DesktopWindows { windows: windows.clone() }.sent_by(Origin::System));
+        }
+        assert!(m.desktop().pending.is_empty());
+    }
+
+    #[test]
+    fn arrange_off_holds_at_start_when_another_key_is_wrong() {
+        let mut m = model();
+        let text = r#"{"desktop_arrange": false, "opacity": "bad"}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        assert!(!m.desktop().arrange);
     }
 
     #[test]

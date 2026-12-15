@@ -7719,6 +7719,7 @@ impl Model {
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ if action.feature() == Some(Feature::DesktopTools) => self.desktop_act(action, origin, &mut effects),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -10027,7 +10028,7 @@ impl Model {
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
-            | Action::LayoutUndo) => self.desktop_act(action, effects),
+            | Action::LayoutUndo) => {} // Carried out in `update`, with its origin.
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -10254,6 +10255,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::DesktopTools) {
+            self.desktop_off();
+        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
@@ -13964,6 +13968,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
