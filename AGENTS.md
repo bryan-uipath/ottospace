@@ -268,7 +268,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) `read:<mark>:<n>` each readout option, `pick:worktree`). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
@@ -308,7 +308,7 @@ Design note: `docs/ai/attention/plan.md`.
     `shown_p99`, each picture's render `render_p50`, `render_p95`, `live`, the pictures made for its place `made`, its place's paints `paints`, the new
     pictures seen there (painted, or presented) `new`, `boxes`). `counts.city_reads`: the reads, a city on show or not;
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
-    `counts.city_fade_frames`: the frames a first picture's fade-in over the lattice asked for, and
+    `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
     `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none
@@ -401,7 +401,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
   routes nothing: never the user's `claude`. `OTTOSPACE_SAY_WARM=<program>` stands for the router
   kept between says (`say_warm` flag): each line it reads (a say, as JSON) it answers with a
-  `{"type":"result","result":"<the decision>"}` line. With none, a test run keeps no router.
+  `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -488,7 +488,7 @@ Design note: `docs/ai/attention/plan.md`.
   nothing. Not a required check.
 - `.github/workflows/e2e-web.yml`, on a pull request by the label `pr-e2e-web`: builds the web bundle
   (`scripts/web-bundle`) and runs the e2e tests that need it (`OTTOSPACE_E2E_WEB_BIN`: the
-  conversation's page), which `cargo e2e`'s lite build skips. Without the label it skips before a
+  conversation's page, a web pane's file), which `cargo e2e`'s lite build skips. Without the label it skips before a
   runner is taken. Not a required check.
 - Unused code is deleted, or its `cfg`/visibility fixed. A library's `pub` item that no crate uses
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
@@ -600,9 +600,10 @@ Design note: `docs/ai/attention/plan.md`.
   4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
      calls) listed in the body.
 
-  Only a pull request the agent opened for the user; never another author's, never a force-push or
-  a push to `main`. It stays a draft until it may land: all four hold, or 2 to 4 and it carries
-  `ready-to-land`. A judgment call the person must make (a product choice, a tradeoff the xreview
+  Only a pull request the agent opened for the user; never another author's, never a push to
+  `main`. It may force-push its own pull request's branch (`--force-with-lease`), e.g. a rebase onto
+  `main` after its base was squash-merged; never another's branch. It stays a draft until it may
+  land: all four hold, or 2 to 4 and it carries `ready-to-land`. A judgment call the person must make (a product choice, a tradeoff the xreview
   left open) waits for them.
 - **`ready-to-land`** (a label) says the author's part is done on the latest commit: 2 to 4 above
   hold, no judgment call waits for the person, and the e2e tests the change adds or changes pass.

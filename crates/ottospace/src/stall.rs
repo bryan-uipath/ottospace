@@ -68,8 +68,8 @@ impl Stall {
         self.planned = AFTER_CHANGE.iter().map(|after| now + *after).collect();
     }
 
-    /// Each tick. `renders`: frames drawn so far; `wants`: something asked for a frame not yet
-    /// drawn (an action, a held reply); `shown`: some of the window is on a screen.
+    /// Each tick. `renders`: frames presented so far (handed to Metal); `wants`: something asked for a frame not yet
+    /// drawn (an action, a held reply, GPUI's own); `shown`: some of the window is on a screen.
     pub(crate) fn check(&mut self, now: Instant, renders: u64, wants: bool, shown: bool) -> Verdict {
         if renders != self.renders || shown || !wants {
             self.hidden = None;
@@ -135,12 +135,57 @@ impl Stall {
     }
 }
 
+/// How long the window's size must hold before a change counts as a resize of its own.
+const STEADY: Duration = Duration::from_secs(1);
+
+/// A resize is how the user mends a frozen window: the first change of the window's size after
+/// it held `STEADY`, not each step of a drag.
+#[derive(Default)]
+pub(crate) struct Resizes {
+    size: Option<(f32, f32)>,
+    since: Option<Instant>,
+}
+
+impl Resizes {
+    /// The window's size at `now`, before any change seen: the tick's, once.
+    pub(crate) fn seed(&mut self, now: Instant, size: (f32, f32)) {
+        if self.size.is_none() {
+            (self.size, self.since) = (Some(size), Some(now));
+        }
+    }
+
+    /// The window's bounds changed at `now` to `size`: a resize of its own.
+    pub(crate) fn resized(&mut self, now: Instant, size: (f32, f32)) -> bool {
+        if self.size == Some(size) {
+            return false;
+        }
+        let steady = self.since.is_none_or(|since| now - since >= STEADY);
+        let resized = self.size.is_some() && steady;
+        (self.size, self.since) = (Some(size), Some(now));
+        resized
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_resize_is_the_first_size_change_after_a_steady_second() {
+        let (start, mut r) = (Instant::now(), Resizes::default());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // A move (same size) is none; a change in the second after the first size seen is none.
+        r.seed(at(0), (800., 600.));
+        assert!(!r.resized(at(500), (800., 600.)));
+        assert!(!r.resized(at(999), (800.5, 600.)));
+        // A drag's first step is one; its next steps, close behind, are not.
+        assert!(r.resized(at(2000), (810., 600.)));
+        assert!(!r.resized(at(2100), (820., 600.)));
+        assert!(r.resized(at(3200), (830., 600.)));
     }
 
     #[test]

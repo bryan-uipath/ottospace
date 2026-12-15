@@ -1,16 +1,17 @@
 //! A device's `POST say`, routed on the Mac: the core writes the router's input
-//! (`Model::remote_say_input`), the router (`claude -p` with no tools, the summarizer's model,
-//! `ottospace_agents::say`) answers off the main thread, and the core checks its decision
+//! (`Model::remote_say_input`), the router (the dispatcher's `claude -p`: under the user's rules for
+//! a device as strong as the user, else with no tools; `ottospace_agents::say`) answers off the main thread, and the core checks its decision
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
 //!
-//! With `say_warm` on the router is one process kept between says (`Kept`): each say a line in,
+//! With `say_warm` on, a say with no tools goes to one process kept between says (`Kept`), the
+//! dispatcher's model with no tools; one with tools starts its own, to keep its job. Each say a line in,
 //! its answer a line out, the says before it still in its context. Started again after
 //! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
 //! router started for it, as with the flag off. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender};
@@ -22,8 +23,9 @@ use ottospace_core::{Action, Origin};
 use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
-use crate::dictate_card::{answer, no_tools_answer, no_tools_command};
-use crate::{Workspace, config};
+use crate::Workspace;
+use crate::dictate_card::{Fresh, Job, answer, dispatcher_answer, in_folder, one_shot_answer, stand_in_answer};
+use ottospace_core::agents::OneShot;
 
 /// A router runs: another `say` is refused at once, never queued.
 static ROUTING: AtomicBool = AtomicBool::new(false);
@@ -59,6 +61,8 @@ struct Kept {
     key: String,
     says: u32,
     asked: Instant,
+    /// The empty folder it runs from, removed after it ends (`Drop` runs before the fields').
+    _folder: Option<Fresh>,
 }
 
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
@@ -72,14 +76,17 @@ impl Drop for Kept {
 }
 
 impl Kept {
-    fn start(key: &str, model: &str) -> Result<Kept, String> {
+    /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
+    fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
         use std::os::unix::process::CommandExt;
         let unwanted = UNWANTED.load(SeqCst);
-        let mut command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
-            Command::new(std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?)
+        let (mut command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
+            (crate::task_names::stand_in_for(stand_in, by), None)
         } else {
-            let argv = ottospace_agents::say::kept(model).ok_or("summarize.model is no model")?;
-            no_tools_command(argv, "ottospace-say")?
+            let argv = ottospace_agents::say::kept(&by.model).ok_or("the dispatcher's model is no model")?;
+            let empty = Fresh::new("ottospace-say")?;
+            (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
         };
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         let mut child = command.spawn().map_err(|why| format!("the router did not start: {why}"))?;
@@ -101,7 +108,7 @@ impl Kept {
                 }
             }
         });
-        Ok(Kept { child, asks, lines, unwanted, key: key.into(), says: 0, asked: Instant::now() })
+        Ok(Kept { child, asks, lines, unwanted, key: key.into(), says: 0, asked: Instant::now(), _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -126,11 +133,12 @@ impl Kept {
 }
 
 /// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
-fn route_kept(input: &str, key: &str, model: &str, gives_up: Instant) -> Result<String, String> {
+fn route_kept(input: &str, key: &str, by: &Result<OneShot, String>, gives_up: Instant) -> Result<String, String> {
+    let by = by.as_ref().map_err(Clone::clone)?;
     let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut router = match kept.take().map(|mut router| (router.fits(key), router)) {
         Some((true, router)) => router,
-        _ => Kept::start(key, model)?,
+        _ => Kept::start(key, by)?,
     };
     let answer = router.ask(input, gives_up.min(Instant::now() + KEPT_WAIT));
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
@@ -153,16 +161,34 @@ pub(super) fn sweep(on: bool) {
     }
 }
 
-/// The router's raw answer to `input`. Waits: off the main thread.
-fn route(input: &str) -> Result<String, String> {
+/// The router's raw answer to `input`, from the dispatcher `by` in `mode` (`--permission-mode`).
+/// Waits: off the main thread.
+/// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
+/// With tools, its job too when one ran (`dispatcher_answer`).
+fn route(
+    input: &str,
+    by: Result<OneShot, String>,
+    mode: Option<&str>,
+    tools: bool,
+) -> Result<(String, Option<Job>), String> {
+    let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
-        return answer(Command::new(stand_in), input);
+        let command = crate::task_names::stand_in_for(stand_in, &by);
+        return if tools { stand_in_answer(command, input) } else { answer(command, input).map(|out| (out, None)) };
     }
-    let settings = config::live().summarize.clone().unwrap_or_default();
-    let argv = ottospace_agents::translate::no_tools(settings.model(), ottospace_agents::say::SYSTEM)
-        .ok_or("summarize.model is no model")?;
-    no_tools_answer(argv, input, "ottospace-say")
+    let system = ottospace_agents::say::SYSTEM;
+    match tools {
+        true => {
+            let argv = ottospace_agents::translate::as_a_task(&by.model, system, mode);
+            dispatcher_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+        }
+        false => {
+            let argv = ottospace_agents::translate::no_tools(&by.model, system);
+            one_shot_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+                .map(|out| (out, None))
+        }
+    }
 }
 
 /// `reply` with the words beside it, so the device keeps them: added before the gate, never after.
@@ -196,11 +222,13 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
-        // The kept router's key: what its context was gathered under.
-        let model = config::live().summarize.clone().unwrap_or_default().model().to_string();
-        let warm =
-            self.on(ottospace_core::features::Feature::SayWarm).then(|| (format!("{model} {grants:?} {token}"), model));
         let reply = call.reply;
+        let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
+        // The kept router's key: what its context was gathered under.
+        let warm = self.on(ottospace_core::features::Feature::SayWarm).then(|| format!("{by:?} {grants:?} {token}"));
+        // Tools only for a device as strong as the user (it may start and steer agents), and never
+        // for a preview: a proposal acts on nothing.
+        let tools = grants.control && grants.start && !propose;
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
                 .background_executor()
@@ -209,15 +237,27 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    // A say the kept router fails goes to one started for it.
-                    match warm.map(|(key, model)| route_kept(&input, &key, &model, gives_up)) {
-                        Some(Ok(answer)) => Ok(answer),
+                    // A say with no tools goes to the kept router; one it fails, to one started for it.
+                    match warm.filter(|_| !tools).map(|key| route_kept(&input, &key, &by, gives_up)) {
+                        Some(Ok(answer)) => Ok((answer, None)),
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
-                        _ => route(&input),
+                        _ => route(&input, by, mode, tools),
                     }
                 })
                 .await;
-            let _ = this.update_in(cx, |this, _, _| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (answer, job) = match answer {
+                    Ok((answer, job)) => (Ok(answer), job),
+                    Err(why) => (Err(why), None),
+                };
+                // Words or a note holding the device's pass are kept nowhere: neither title nor session.
+                let token = this.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
+                match job {
+                    Some(job) if super::hidden(&said, token) != said => job.dropped(),
+                    Some(job) => drop(this.dispatch(job.filed(&text), Origin::System, window, cx)),
+                    None => {}
+                }
                 // Through the replies' one gate: the words may hold a live pass.
                 let routed = this.remote_routed(answer, &text, &context, propose);
                 this.remote.answer(&reply, with_words(routed, &text));

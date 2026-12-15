@@ -70,6 +70,10 @@ const PARTS: [&str; 8] = [
     "talk:chat-ask",
 ];
 
+/// How long a conversation's page has to paint it before the native drawer covers it (a page
+/// stuck or slow).
+const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What the page was last sent, and what it said back.
 #[derive(Default)]
 pub(crate) struct Sent {
@@ -112,6 +116,9 @@ pub(crate) struct Sent {
     painted: u64,
     /// It painted this conversation at its size once: a resize after keeps its last frame, not the cover.
     fitted: bool,
+    /// The view (`began`) the page has not shown yet, and since when: its ground covers it, then
+    /// the native drawer.
+    unshown: Option<(u64, std::time::Instant)>,
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
     copy: Option<u64>,
@@ -135,12 +142,31 @@ pub(crate) struct Sent {
     clicks: u64,
     /// A push is asked for once this update is done (`chat_page_soon`).
     due: bool,
+    /// The new-task box's page: its last push was the box open (not its idle line).
+    box_open: bool,
 }
 
 impl Sent {
     /// Where the page drew `name` (`Ask::Controls`), from its top-left.
     pub(crate) fn rect(&self, name: &str) -> Option<[f32; 4]> {
         self.rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at)
+    }
+
+    /// Not shown yet: whether the native drawer covers the page, and, as the wait begins, how long
+    /// it lasts. The page is waited for first (`COVER_WAIT`), on its ground: never the native drawer
+    /// flashing before it.
+    pub(crate) fn cover(&mut self, shown: bool) -> (bool, Option<std::time::Duration>) {
+        if shown {
+            self.unshown = None;
+            return (false, None);
+        }
+        match self.unshown {
+            Some((began, since)) if began == self.began => (since.elapsed() >= COVER_WAIT, None),
+            _ => {
+                self.unshown = Some((self.began, std::time::Instant::now()));
+                (false, Some(COVER_WAIT))
+            }
+        }
     }
 
     /// The page drew this conversation's view.
@@ -752,12 +778,12 @@ impl Workspace {
         // What the top row already says (repository, worktree, pull request) is not said again, as natively.
         let said = self.header_says_where(subject);
         let checkout = self.chat_checkout(subject).filter(|_| !said);
-        let pr = checkout
-            .as_deref()
-            .and_then(|path| self.model.checkout_pr(path))
-            .map(|pr| format!("#{}", pr.summary().number));
+        // Its open pull request, else its merged one, drawn as merged.
+        let open = checkout.as_deref().and_then(|path| self.model.checkout_pr(path));
+        let merged = checkout.as_deref().and_then(|path| self.model.checkout_merged(path));
+        let pr = open.or(merged).map(|pr| format!("#{}", pr.number));
         let (repo, branch) = if said { (None, None) } else { (place.repo, place.worktree) };
-        Some(chat_page::Place { repo, path: place.path, pr, branch, full: place.full })
+        Some(chat_page::Place { repo, path: place.path, pr, pr_merged: merged.is_some(), branch, full: place.full })
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
@@ -928,26 +954,29 @@ impl Workspace {
         let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
-        let mut view = chat_page::view(
-            transcript,
-            &chat_page::Look {
-                group_open: &group_open,
-                row_open: &row_open,
-                drilled: drilled.as_deref(),
-                repo: repo.as_deref(),
-                now: crate::now_ms(),
-                calm: crate::dial::calm(),
-                still,
-            },
-        );
+        let seen = chat_page::Look {
+            group_open: &group_open,
+            row_open: &row_open,
+            drilled: drilled.as_deref(),
+            repo: repo.as_deref(),
+            now: crate::now_ms(),
+            calm: crate::dial::calm(),
+            still,
+        };
+        let key = crate::talk::key(subject);
+        let reset = sent.key != key;
+        // Rows unchanged (a key): the last push's, kept.
+        let rows = match sent.view.take() {
+            Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
+            _ => chat_page::rows(transcript, &seen),
+        };
+        let mut view = chat_page::around(transcript, &seen, rows);
         view.foot = foot;
         view.head = head;
         view.card = card;
         view.ask = ask;
         view.menu = menu;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
-        let key = crate::talk::key(subject);
-        let reset = sent.key != key;
         if reset {
             sent.rows.clear();
             sent.links.clear();
@@ -1109,7 +1138,7 @@ impl Workspace {
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
-        let page = self.web.chat_body(ChatHost::Talk)?;
+        let page = self.web.chat_body(ChatHost::Talk, true)?;
         // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
         // takes the pointer; else the native drawer alone.
         let shown = self.chat_page_shown();
@@ -1134,12 +1163,13 @@ impl Workspace {
                 };
                 body.child(canvas(|_, _, _| {}, paint).absolute().size_0())
             });
-        if !footed {
-            return Some(body.into_any_element());
-        }
         // The page draws the field; the keys and the input method stay the window's (`chat_key`),
         // so the input method asks here, at the field the page drew, its caret where it drew it.
         let input = self.page_input("talk", field, caret, false, cx);
+        if !footed {
+            // Not painted yet, under its ground (`Sent::cover`): it takes the keys meanwhile.
+            return Some(body.when(!shown, |body| body.child(input)).into_any_element());
+        }
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
         // Dictation as the native composer's, over the page: the ring round the field, the strip
         // floating above the composer.
@@ -1258,7 +1288,7 @@ impl Workspace {
         if let Some(stop) = self.web.chat_stopped(host) {
             return Some(self.page_stop_body(Some(pane), stop, cx));
         }
-        let Some(page) = self.web.chat_body(host).filter(|_| ready) else {
+        let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
         // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
@@ -1554,20 +1584,22 @@ impl Workspace {
             }
             // What the native Copy copies: the message as written or plain, a code block, a call's part as drawn.
             Ask::Copy { id, of, rev } => {
-                use ottospace_core::transcript::Entry;
+                use ottospace_core::{chat_page::settled, transcript::Entry};
                 // The entry as the page drew it: one changed since (a reply streamed on) copies nothing.
                 let entry = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
                 let Some(entry) = entry.filter(|item| item.rev <= rev) else { return };
                 // Parsed from its own text: a kept page's rows are its file's, not the chat's parse cache.
                 let text = match (of, &entry.entry) {
                     (CopyOf::Plain | CopyOf::Markdown, Entry::User { text, .. }) => Some(text.text().to_string()),
-                    (CopyOf::Markdown, Entry::Assistant { text, .. }) => Some(text.text().to_string()),
-                    (CopyOf::Plain, Entry::Assistant { text, .. }) => {
-                        Some(crate::markdown::plain(&crate::markdown::parse(text.text(), None)))
+                    (CopyOf::Markdown, Entry::Assistant { text, streaming }) => {
+                        Some(settled(text.text(), *streaming).to_string())
                     }
-                    (CopyOf::Code(n), Entry::Assistant { text, .. }) => {
+                    (CopyOf::Plain, Entry::Assistant { text, streaming }) => {
+                        Some(crate::markdown::plain(&crate::markdown::parse(settled(text.text(), *streaming), None)))
+                    }
+                    (CopyOf::Code(n), Entry::Assistant { text, streaming }) => {
                         let mut all = Vec::new();
-                        let blocks = crate::markdown::parse(text.text(), None);
+                        let blocks = crate::markdown::parse(settled(text.text(), *streaming), None);
                         crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
                         all.into_iter().nth(n)
                     }
@@ -1655,7 +1687,7 @@ impl Workspace {
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::Pick { .. } | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),

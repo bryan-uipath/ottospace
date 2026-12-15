@@ -20,7 +20,7 @@ pub enum Binding {
     SplitRight,
     SplitDown,
     PickPane,
-    /// ⌘⇧X: a file explorer of the checkout on show.
+    /// ⌘O: a file explorer of the checkout on show.
     FileExplorer,
     /// ⌘B, ⌘⇧B: a web page right or below, its address to type (`web_panes`). ⌘B was Mark Pane's:
     /// `mark_pane`'s count, of ⌘B and ⌘⇧B, is not read.

@@ -1,8 +1,8 @@
-# The quit question: an agent running natively, no draft (what the owner saw as "A draft is
+# The quit question: an agent running natively (a long title, cut to one line), no draft (what the owner saw as "A draft is
 # open" over an empty list); then a program running and a message unsent.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
-{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"task_new","line":"plan the week: go through each open pull request, queue it for e2e locally, and squash-merge the ones marked ready-to-land once main is green >app"}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}

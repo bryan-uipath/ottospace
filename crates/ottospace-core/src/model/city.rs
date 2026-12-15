@@ -316,7 +316,9 @@ impl Model {
                 crate::Kind::Terminal
                 | crate::Kind::Explorer { .. }
                 | crate::Kind::File { .. }
-                | crate::Kind::Conversation { .. },
+                | crate::Kind::Conversation { .. }
+                // A routine's report: one in its stylesheet (`routines::REPORT_CSS`) is drawn clear.
+                | crate::Kind::Page { page: crate::model::web::Page::Report { .. } },
             ) => self.opacity,
             _ => 1.,
         }
@@ -827,7 +829,7 @@ impl Model {
             At::Tab(_) => None,
         };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
-        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from }), effects);
+        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from, head: None }), effects);
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
@@ -990,8 +992,8 @@ mod tests {
         assert_eq!(labels(&m), Some(vec![]));
     }
 
-    /// The owner's case: a Repos row (a checkout, or its worktree) opens a terminal there;
-    /// closed, the tab is that checkout's city, as is an empty pane in it. Home never is.
+    /// The owner's case: a Repos row (a checkout, or its worktree) opens its empty workspace, that
+    /// checkout's city; a terminal there covers it; closed, the city again, as is an empty pane in it. Home never is.
     #[test]
     fn a_repository_tab_is_its_checkouts_city_after_its_terminal_closes() {
         for path in ["/code/app", "/code/app-fix"] {
@@ -999,6 +1001,8 @@ mod tests {
             assert_eq!(m.empty_places(), [At::Tab(crate::model::HOME_TAB)]);
             assert_eq!(dir(&m), None, "Home has no folder");
             m.update(Action::RepoClick { path: path.into(), axis: Axis::Right });
+            assert_eq!(dir(&m), Some(path), "its empty workspace");
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
             assert_eq!(city(&m), None, "a terminal covers it");
             m.update(Action::Close { pane: None });
             assert_eq!(dir(&m), Some(path));
@@ -1383,6 +1387,7 @@ mod tests {
     fn an_agent_cli_in_a_pane_shows_by_its_process() {
         let mut m = listed();
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let pane = m.focus_terminal(true).unwrap();
         m.update(Action::NewTab);
         let found = |cwd: &str| crate::sessions::PaneAgent { pane, runner: "claude".into(), cwd: cwd.into() };
@@ -1976,6 +1981,19 @@ src/main.rs:9:loop
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
     }
 
+    /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
+    #[test]
+    fn a_report_pane_lets_its_tabs_city_show() {
+        let mut m = task_in_app();
+        let page = Kind::Page { page: crate::model::web::Page::Report { task: 1 } };
+        let report = m.open(page, Axis::Right, None, &mut Vec::new());
+        m.update(Action::SettingsRead { text: r#"{"opacity": 0.7}"#.into(), written: true }.sent_by(Origin::System));
+        assert_eq!(m.pane_opacity(report), 0.7);
+        // Alone, it is enough for a city behind.
+        assert!(m.city_behind().is_some());
+        assert_eq!(m.see_through_panes(), [(report, 0.7)]);
+    }
+
     /// A spin is a full turn, in motion all the way (half-size pictures, as a drag), and leaves
     /// the camera where it was.
     #[test]
@@ -2044,6 +2062,7 @@ src/main.rs:9:loop
             base: Some("main".into()),
             files: Some(files),
             cut: false,
+            head: None,
         };
         m.update(read.sent_by(Origin::System));
         m

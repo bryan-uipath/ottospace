@@ -271,10 +271,14 @@ pub fn parse(line: &str, known: impl Fn(char, &str) -> bool) -> Draft {
         }
     }
     draft.title = title.join(" ");
-    // Its indentation kept: only blank lines around it go.
-    let body = rest.map(|at| line[at..].trim_start_matches(['\n', '\r']).trim_end().to_string());
-    draft.body = body.filter(|body| !body.trim().is_empty());
+    draft.body = rest.and_then(|at| body(&line[at..]));
     draft
+}
+
+/// A task's body as kept: its indentation kept, only blank lines around it go; none if blank.
+pub(crate) fn body(text: &str) -> Option<String> {
+    let body = text.trim_start_matches(['\n', '\r']).trim_end();
+    (!body.trim().is_empty()).then(|| body.to_string())
 }
 
 /// Where the body of `line` starts: after the first line that has a word other than a tag (the

@@ -365,8 +365,9 @@ impl Workspace {
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
-            ("changes-chip", _) => return self.click_changes_chip(number.unwrap_or(u32::MAX) as usize, window, cx),
-            ("bar", "close") => Some(Action::CloseSidebar),
+            ("changes", "pr") => {
+                return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
+            }
             ("bar", "pin") => Some(Action::SidebarPin),
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
@@ -431,6 +432,7 @@ impl Workspace {
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
+            ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None
@@ -465,6 +467,11 @@ impl Workspace {
                 }
                 None
             }
+            // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
+            ("agent-edit", _) => {
+                self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
+                None
+            }
             // A routine's ▶, by its row's place: Run now, the user's own act.
             ("routine-run", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
@@ -480,6 +487,28 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineReport { name })
             }
+            // Its ⋯, by its row's place: its menu, the keys on Open file.
+            ("routine-menu", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                if let Some(name) = drawn.flatten() {
+                    let row = ottospace_core::row_menu::MenuOf::Row(ottospace_core::list::ListRow::Routine(name));
+                    self.open_row_menu(row, true, window, cx);
+                }
+                None
+            }
+            // Its `notes`, by its row's place: its memory opens.
+            ("routine-notes", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().and_then(|name| crate::routines::view(&name, true))
+            }
+            // A routine's run's row, by its task: it opens.
+            ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // The run that last wrote a routine's notes, over its Memory tab: it opens.
+            ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // A routine viewer's File or Memory tab.
+            ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
+                Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
+            }),
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
                 let path = name
@@ -498,6 +527,10 @@ impl Workspace {
                 None
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
+            // A Routines group's heading, by its repository (none: global).
+            ("routine-group", _) => {
+                Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
+            }
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);

@@ -1,0 +1,10 @@
+# Routines grouped by repository (routines-repos' fixtures): Global's heading clicked folds its
+# rows under it, as a repository's name does.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows.1"}
+{"settle":800}
+{"click":"routine-group:"}
+{"settle":500}
+{"shot":"folded"}

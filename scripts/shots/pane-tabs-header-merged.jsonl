@@ -1,0 +1,11 @@
+# The repos-merged fixture. Tabs in panes, the top row as a task's header: its worktree's pull
+# request (canvas-app-4, #120) merged, so gone from the open list; the header shows the merged one.
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"cmd":"task_new","line":"Old scroll fix >canvas-app-4"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"header"}

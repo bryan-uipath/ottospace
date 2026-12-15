@@ -55,7 +55,7 @@ fn plain(text: &str) -> bool {
 }
 
 /// Percent-decoded, once. `None`: not UTF-8 once decoded.
-fn decode(raw: &str) -> Option<String> {
+pub fn decode(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;

@@ -319,7 +319,13 @@ mod tests {
     #[test]
     fn its_project_is_that_of_the_task_in_front_and_its_pill_takes_it_off() {
         let mut m = model();
-        m.update(Action::TaskFromLine { line: "ship it #canvas".into(), known: Default::default(), open: true });
+        m.update(Action::TaskFromLine {
+            line: "ship it #canvas".into(),
+            known: Default::default(),
+            open: true,
+            body: None,
+            by: None,
+        });
         // A line that ends in a backslash files as typed, under the project.
         open(&mut m, 600_000);
         type_line(&mut m, "check C:\\");
@@ -366,7 +372,13 @@ mod tests {
     fn its_project_is_that_of_the_task_in_front_of_a_shared_space() {
         let mut m = model();
         for line in ["first #alpha", "second #beta"] {
-            m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: true });
+            m.update(Action::TaskFromLine {
+                line: line.into(),
+                known: Default::default(),
+                open: true,
+                body: None,
+                by: None,
+            });
         }
         let second = m.tasks.list.last().map(|task| task.id);
         assert_eq!(m.front(m.space()), second, "the second in front");

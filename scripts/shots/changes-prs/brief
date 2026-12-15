@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in: a made-up brief naming the task's two pull requests.
+cat > /dev/null
+echo '{"status":"Two made-up fixes are up for review","next":"Review both","artifacts":[{"kind":"pr","ref":"#5","url":"https://github.com/o/notes/pull/5"},{"kind":"pr","ref":"#6","url":"https://github.com/o/notes/pull/6"}]}'

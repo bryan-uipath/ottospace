@@ -149,8 +149,13 @@ impl DiffComment {
     }
 }
 
+/// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
+/// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
-    view.base.as_ref().map(|base| base.base.clone())
+    view.base.as_ref().map(|base| match base.head.as_deref() {
+        Some(head) => format!("{} at {}, not checked out", base.base, &head[..head.len().min(7)]),
+        None => base.base.clone(),
+    })
 }
 
 fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
@@ -374,7 +379,7 @@ impl Model {
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.
     pub fn comments_reach_agent(&self) -> bool {
-        self.comments_agent().is_some()
+        self.comments_agent().is_some() && self.comments_agent_file(&self.space_comments()).is_none()
     }
 
     /// ⌘↵ or the tray's Send: the workspace's comments in one message to its agent, queued while
@@ -386,7 +391,9 @@ impl Model {
         }
         let (text, n) = (message(&comments), comments.len());
         let space = self.space().clone();
-        match self.comments_agent() {
+        // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
+        let draft = self.comments_agent_file(&comments);
+        match self.comments_agent().filter(|_| draft.is_none()) {
             Some(subject) => {
                 if !self.send_message(&subject, text, effects) {
                     return;
@@ -402,9 +409,25 @@ impl Model {
             None if text.chars().count() > crate::tasks::MAX_PROMPT => {
                 return effects.push(Effect::Notice { text: TOO_LONG.into() });
             }
-            None => self.open_box(text, false, effects),
+            None => {
+                self.open_box(text, false, effects);
+                if draft.is_some() {
+                    self.compose_agent = draft;
+                }
+            }
         }
         self.diff_comments.retain(|c| c.space != space);
+    }
+
+    /// The saved agent whose file every comment is on (the Agents flag on): its name, for its draft.
+    fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
+        let dir = self.agents_dir.as_deref().filter(|_| self.features.on(Feature::Agents))?;
+        let name = |c: &DiffComment| {
+            let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
+            self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())
+        };
+        let first = name(comments.first()?)?;
+        comments.iter().all(|c| name(c).as_deref() == Some(first.as_str())).then_some(first)
     }
 
     /// The tray's ×: the workspace's comments gone, Undo offered for a toast's while.
@@ -526,6 +549,21 @@ mod tests {
     fn write(m: &mut Model, words: &str) {
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
         m.update(Action::MarkSubmit);
+    }
+
+    /// Another pull request's diff is its own: its comment says the commit, not the checkout's rows.
+    #[test]
+    fn another_commits_diff_keeps_and_says_its_commit() {
+        let (mut m, pane) = diff();
+        let head = Some("0123456789abcdef0123456789abcdef01234567".to_string());
+        if let Some(view) = m.viewers.get_mut(&pane) {
+            view.base = Some(crate::review::Base { root: "/r".into(), base: "main".into(), from: None, head });
+        }
+        keys(&mut m, &["V", "c"]);
+        write(&mut m, "why");
+        let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
+        assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
+        assert!(message(&[c]).contains("(diff vs main at 0123456, not checked out)"));
     }
 
     #[test]

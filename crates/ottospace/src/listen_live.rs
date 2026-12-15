@@ -17,7 +17,7 @@ use ottospace_mac::app_audio::{self, AppAudio};
 use ottospace_mac::speech::{self, Status};
 
 use crate::ear::{Ear, Recogniser};
-use crate::{event_log, listen_meter, whisper};
+use crate::{event_log, listen_meter, speech_helper, whisper};
 
 /// How often the log counts what the stream gave; no sound in the first, from an app that was
 /// playing, is a `listen_quiet`.
@@ -104,7 +104,8 @@ pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
         }
         return Ok(present);
     }
-    let status = speech::status(None);
+    // A new process's answer: this one's can go stale (`speech_helper`).
+    let status = speech_helper::status()?;
     event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
     match status {
         Status::Installed => Ok(true),
@@ -126,11 +127,7 @@ pub(crate) fn install(ear: Ear) -> Result<(), String> {
     if let Ear::Whisper(model) = ear {
         return whisper::download(model);
     }
-    let (send, receive) = std::sync::mpsc::channel();
-    speech::install(None, move |done| {
-        let _ = send.send(done);
-    });
-    receive.recv().map_err(|_| "the download did not answer".to_string())?
+    speech_helper::install()
 }
 
 impl Live {
@@ -154,10 +151,10 @@ impl Live {
             }
         };
         let rate = f64::from(app_audio::RATE);
-        let log = |why: speech::NotStarted| {
-            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
+        let log = |why: String| {
+            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why })));
         };
-        let recogniser = Recogniser::new(ear, rate, heard, log)?;
+        let recogniser = Recogniser::apart(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();

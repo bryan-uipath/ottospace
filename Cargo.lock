@@ -2507,7 +2507,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/bryan-uipath/gpui?rev=bf8b079377e452b84e32f4002407ed292f9a8277#bf8b079377e452b84e32f4002407ed292f9a8277"
+source = "git+https://github.com/bryan-uipath/gpui?rev=5b3601ba2964464da312c65dd99470271be6fc4d#5b3601ba2964464da312c65dd99470271be6fc4d"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
@@ -4381,6 +4381,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "metal",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "ottospace-agents",

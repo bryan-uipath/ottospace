@@ -5,7 +5,7 @@
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::features::Feature;
 use crate::layout::Axis;
-use crate::viewer::{self, Lines, Read, Shows, Viewer};
+use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 
 /// Why a client's report of what was read or drawn of a file is refused.
@@ -30,6 +30,7 @@ impl Model {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
         view.is_some_and(|view| {
             key == "ctrl-g"
+                || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
@@ -78,7 +79,9 @@ impl Model {
     fn mark_lines(&mut self, id: PaneId, path: &str, at: Lines, effects: &mut Vec<Effect>) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         if view.shows == Shows::Markdown {
+            let routine = view.routine.take();
             *view = Viewer::at(path, Some(at), view.opener);
+            view.routine = routine;
             effects.push(Effect::ViewFile { pane: id });
         } else {
             view.mark(Some(at));
@@ -152,6 +155,113 @@ impl Model {
         }
     }
 
+    /// `OpenFile` of task `owner`'s agent: in its workspace (`owner_place`). Off screen, in its tab
+    /// behind: the tab on show and the keyboard stay.
+    pub(super) fn open_file_owned(
+        &mut self,
+        path: String,
+        axis: Axis,
+        beside: Option<PaneId>,
+        at: Option<Lines>,
+        owner: crate::tasks::TaskId,
+        effects: &mut Vec<Effect>,
+    ) {
+        if !viewer::sound(&path) {
+            return;
+        }
+        let (tab, from) = match self.owner_place(owner, beside) {
+            None => return,
+            Some(super::spaces::Place::Shown(from)) => return self.open_file(path, axis, from, false, at, effects),
+            Some(super::spaces::Place::Behind(tab, from)) => (tab, from),
+        };
+        self.recent_files.retain(|seen| *seen != path);
+        self.recent_files.insert(0, path.clone());
+        self.recent_files.truncate(crate::goto::MOST_RECENT);
+        let at = at.and_then(|at| Lines::new(at.first, at.last));
+        // A viewer of the file in that tab moves to the lines: found from its focused pane if none is named.
+        let anchor = from.or(self.tabs[tab].focused);
+        if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, anchor?)?, at))) {
+            return self.mark_lines(id, &path, at, effects);
+        }
+        let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, effects);
+        self.viewers.insert(id, Viewer::at(&path, at, None));
+        effects.push(Effect::ViewFile { pane: id });
+    }
+
+    /// `RoutineView`: the routine `name`'s viewer in the focused pane's tab, on the tab asked; else
+    /// one opened beside, as a file's. A routine not listed, or a path not sound: nothing.
+    pub(super) fn routine_view(&mut self, name: &str, notes: String, memory: bool, effects: &mut Vec<Effect>) {
+        let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) else { return };
+        if !(viewer::sound(&file) && viewer::sound(&notes)) {
+            return;
+        }
+        let tabs = RoutineTabs { name: name.to_string(), file, notes, memory };
+        let tab = self.focused.and_then(|id| self.tab_of(id));
+        let mine = |id: &PaneId| {
+            self.tab_of(*id) == tab && self.viewers[id].routine.as_ref().is_some_and(|tabs| tabs.name == name)
+        };
+        if let Some(id) = self.viewers.keys().copied().find(mine) {
+            self.routine_show(id, tabs, effects);
+            return self.focus(id, effects);
+        }
+        let path = tabs.path().to_string();
+        self.open_file(path.clone(), Axis::Right, None, false, None, effects);
+        let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
+        if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
+            view.routine = Some(tabs);
+            if memory {
+                self.notes_seen(&[name.to_string()], effects);
+            }
+        }
+    }
+
+    /// `ViewerTab`: a routine's viewer `pane` (default: the focused one) on its notes (`memory`) or
+    /// its file; `None`, the other.
+    pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
+        let Some(id) = pane.or(self.focused) else { return };
+        let Some(mut tabs) = self.viewers.get(&id).and_then(|view| view.routine.clone()) else { return };
+        tabs.memory = memory.unwrap_or(!tabs.memory);
+        self.routine_show(id, tabs, effects);
+    }
+
+    /// Routine viewer `id` shows `tabs`: read anew when its path changed. Its notes shown are seen.
+    fn routine_show(&mut self, id: PaneId, tabs: RoutineTabs, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let path = tabs.path().to_string();
+        let (name, memory) = (tabs.name.clone(), tabs.memory);
+        if self.panes.iter().any(|pane| pane.id == id && pane.kind == Kind::File { path: path.clone() }) {
+            view.routine = Some(tabs);
+        } else {
+            let mut next = Viewer::at(&path, None, view.opener);
+            next.routine = Some(tabs);
+            *view = next;
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.kind = Kind::File { path };
+            }
+            self.marks.forget_pane(id);
+            effects.push(Effect::ViewFile { pane: id });
+        }
+        if memory {
+            self.notes_seen(&[name], effects);
+        }
+    }
+
+    /// The routines `names`' notes as last read are seen, kept in `routines.json` (one write), with
+    /// those of routines no longer listed dropped.
+    pub(super) fn notes_seen(&mut self, names: &[String], effects: &mut Vec<Effect>) {
+        let mut changed = false;
+        for name in names {
+            if let Some(modified) = self.routine_notes(name).map(|notes| notes.modified) {
+                changed |= self.routines.seen.insert(name.clone(), modified) != Some(modified);
+            }
+        }
+        if changed {
+            let listed: Vec<String> = self.routines.listed.iter().map(|r| r.name.clone()).collect();
+            self.routines.seen.retain(|name, _| listed.contains(name));
+            effects.push(self.save_routines());
+        }
+    }
+
     /// `OpenDiff`: `path`'s change since the last commit (or from a review's `base`) in the viewer
     /// `beside` opened before, else in a new one beside it, which takes the keyboard (its `]c` reads on).
     pub(super) fn open_diff(
@@ -197,6 +307,10 @@ impl Model {
         let Some(id) = self.keyboard_viewer() else { return };
         let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        // A routine's viewer: Tab, its other tab.
+        if key == "tab" && view.routine.is_some() {
+            return self.viewer_tab(Some(id), None, effects);
+        }
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         if view.diff || (comments && view.selectable()) {
@@ -294,6 +408,10 @@ impl Model {
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
+            // A diff's rows become the file's lines (no line changed now), or back: from the top.
+            if matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. }) {
+                view.top = 0;
+            }
             view.read = read;
         }
     }
@@ -389,7 +507,7 @@ mod tests {
     const DOC: &str = "/w/app/README.md";
 
     fn open(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool) -> Vec<Effect> {
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at: None })
+        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at: None, owner: None })
     }
 
     fn file(m: &Model, pane: PaneId) -> Option<String> {
@@ -487,7 +605,7 @@ mod tests {
 
     fn open_at(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool, at: (u32, u32)) -> Vec<Effect> {
         let at = Some(Lines { first: at.0, last: at.1 });
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at })
+        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at, owner: None })
     }
 
     fn marked(m: &Model, pane: PaneId) -> Option<(u32, u32)> {
@@ -678,6 +796,15 @@ mod tests {
         // `]` then another key: the `]` is dropped, the key moves as itself.
         keys(&mut m, &["]", "j"]);
         assert_eq!((top(&m), m.viewer_pending()), (Some(21), None));
+        // Staged meanwhile: no line changed, its file from the top; changed again, its diff from the top.
+        let read_as = |m: &mut Model, read: Read| {
+            m.update(Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System))
+        };
+        read_as(&mut m, Read::NoChange);
+        assert_eq!(top(&m), Some(0));
+        m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
+        read_as(&mut m, Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false });
+        assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.
         let effects = open(&mut m, SRC, Some(from), true);
         assert_eq!((effects, m.viewer(id).map(|v| v.diff)), (vec![Effect::ViewFile { pane: id }], Some(false)));
@@ -692,6 +819,7 @@ mod tests {
             beside: Some(from),
             reuse: false,
             at: Lines::new(40, 40),
+            owner: None,
         });
         assert_eq!((m.panes.len(), m.viewer(id).map(|v| (v.diff, v.marked))), (panes + 1, Some((true, None))));
         // A diff view is kept as its file at the top.

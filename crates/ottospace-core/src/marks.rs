@@ -414,10 +414,10 @@ impl PaneRecord {
         self.extra.get("web_profile")?.as_str().and_then(crate::model::web::profile_name)
     }
 
-    /// An empty pane's web page, if it was one (`web`, a web address only).
+    /// An empty pane's web page, if it was one (`web`, a web address or a local file's only).
     pub(crate) fn web(&self) -> Option<String> {
         let url = self.extra.get("web")?.as_str()?;
-        crate::model::web::web_url(url).filter(|_| self.kind == RecordKind::Empty)
+        crate::model::web::page_url(url).filter(|_| self.kind == RecordKind::Empty)
     }
 
     pub(crate) fn needs(&self) -> Option<Need> {
@@ -999,7 +999,7 @@ impl Model {
         // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
         // build without web panes reads as an empty pane. None known (a new pane's): none.
         let (web, profile) = match &pane.kind {
-            Kind::Web { url, profile } => (crate::model::web::web_url(url), profile.clone()),
+            Kind::Web { url, profile } => (crate::model::web::page_url(url), profile.clone()),
             _ => (None, None),
         };
         let profile = profile.filter(|_| web.is_some()).map(|name| ("web_profile".to_string(), name.into()));

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ottospace_core::agents::Saved;
+use ottospace_core::agents::{BUILTIN, Saved};
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -21,19 +21,28 @@ struct Front {
 /// it starts nothing.
 pub fn read(dir: &Path) -> Vec<Saved> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut files: Vec<(String, PathBuf)> = entries
+    let mut files: Vec<(String, PathBuf, String)> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let stem = md_stem(&name).filter(|stem| !stem.is_empty() && !stem.starts_with('.'))?;
             // A link (to a dotfiles repo): the file it points to, which `plain` opens.
             let path = std::fs::canonicalize(entry.path()).ok().filter(|path| path.is_file())?;
-            Some((stem.to_string(), path))
+            Some((stem.to_string(), path, name))
         })
         .collect();
     files.sort();
-    files.truncate(MAX_AGENTS);
-    files.into_iter().map(|(name, path)| saved(name, &crate::plain(&path).unwrap_or_default())).collect()
+    // Past the cap, the built-ins still read: without them their jobs would run on another model.
+    let (builtins, mut files): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|(name, ..)| BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b)));
+    files.truncate(MAX_AGENTS.saturating_sub(builtins.len()));
+    files.extend(builtins);
+    files.sort();
+    let read = |(name, path, file): (String, PathBuf, String)| Saved {
+        file,
+        ..saved(name, &crate::plain(&path).unwrap_or_default())
+    };
+    files.into_iter().map(read).collect()
 }
 
 fn saved(name: String, text: &str) -> Saved {
@@ -47,6 +56,25 @@ fn saved(name: String, text: &str) -> Saved {
 mod tests {
     use super::*;
     use ottospace_core::runner::RunnerId;
+
+    #[test]
+    fn past_the_cap_the_briefer_still_reads() {
+        let temp = crate::tests::temp("agents-cap");
+        let dir = &temp.0;
+        for at in 0..MAX_AGENTS {
+            std::fs::write(dir.join(format!("a{at:03}.md")), "---\nrunner: claude\n---\n").unwrap();
+        }
+        std::fs::write(dir.join("briefer.md"), "---\nrunner: codex\n---\n").unwrap();
+        std::fs::write(dir.join("dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+        let read = read(dir);
+        assert_eq!(read.len(), MAX_AGENTS);
+        for builtin in BUILTIN {
+            assert!(
+                read.iter().any(|agent| agent.name == builtin && agent.runner == Some(RunnerId::Codex)),
+                "{builtin}"
+            );
+        }
+    }
 
     #[test]
     fn a_saved_agent_is_its_files_runner_model_and_body() {
@@ -74,11 +102,11 @@ mod tests {
         assert_eq!(
             read,
             [
-                // A model alone: a tag's id. An alias no tag names (`claude/opus`): the runner's default.
+                // A model alone: a tag's id. An alias no tag names (`claude/opus`): as written, for `--model`.
                 ("Cy".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Cy.".into()),
                 ("ana".into(), Some(RunnerId::Claude), some("claude-opus-5-5"), "Be Ana.".into()),
                 ("bob".into(), Some(RunnerId::Codex), some("gpt-6-astra"), "Be Bob.".into()),
-                ("dee".into(), Some(RunnerId::Claude), None, "Be Dee.".into()),
+                ("dee".into(), Some(RunnerId::Claude), some("opus"), "Be Dee.".into()),
                 // A link: the file it points to.
                 ("eve".into(), Some(RunnerId::Codex), None, "Be Eve.".into()),
                 // Frontmatter that does not read: no runner, nothing starts.

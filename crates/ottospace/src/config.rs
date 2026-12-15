@@ -190,6 +190,16 @@ pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {
     std::path::absolute(home.join("runs").join(ottospace_core::routines::run_folder(task))).ok()
 }
 
+/// Where routines' notes are kept: `<home>/routine-memory`, a folder each (`memory_file`).
+pub fn memory_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routine-memory")).ok()
+}
+
+/// Routine `name`'s notes, kept between its runs (`$OTTO_MEMORY`): `<home>/routine-memory/<folder>/notes.md`.
+pub fn memory_file(name: &str) -> Option<PathBuf> {
+    Some(memory_dir()?.join(ottospace_core::routines::memory_folder(name)).join("notes.md"))
+}
+
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
 /// until it starts again.
 fn routines_locked(home: &Path) -> bool {
@@ -566,6 +576,29 @@ pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Op
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
     Ok(Some(text.into_bytes()))
+}
+
+/// `later.json`: the person's consent to start tasks at their time (`ottospace_core::later`).
+/// Beside the tasks, never in their folder: a task file is not consent. None or unreadable: none.
+/// None too in an instance without `routines.lock`: one instance a home fires times, as routines.
+pub fn read_later_arms() -> Option<Vec<ottospace_core::later::Arm>> {
+    let home = get().home.as_ref().filter(|home| routines_locked(home))?;
+    let bytes = crate::collect::read_plain(&home.join("later.json"), LATER_MOST);
+    Some(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default())
+}
+
+/// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
+const LATER_MOST: u64 = 16 * 1024 * 1024;
+
+/// Writes `later.json` (0600), whole or not at all. Nothing in a test run that named no folder, or
+/// in an instance without `routines.lock`.
+pub fn save_later_arms(arms: &[ottospace_core::later::Arm]) -> io::Result<()> {
+    let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
+    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+    if text.len() as u64 > LATER_MOST {
+        return Err(io::Error::other("too large"));
+    }
+    write_mode(home, "later.json", text.as_bytes(), Some(0o600))
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.

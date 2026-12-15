@@ -359,6 +359,8 @@ pub enum Notice {
         here: bool,
         ended: Option<End>,
     },
+    /// Its task is not started yet: under its first message, drawn before it is sent (`Transcript::preview`).
+    Paused,
     /// A message was sent in the terminal that runs the watched session.
     MessageElsewhere,
     /// A message of before, as its session's file has it (`Transcript::past`).
@@ -889,6 +891,8 @@ pub struct Transcript {
     /// The time of the session file's record being folded (`Event::Recorded`; 0: none): its
     /// calls' times are its records'. `None`: a live stream's, timed as folded.
     recorded: Option<u64>,
+    /// Its items are a task's first message not yet sent, and Paused (`Transcript::preview`): no process's.
+    pub preview: bool,
 }
 
 /// The most sub-agent calls kept.
@@ -943,6 +947,14 @@ const MOST_SHELLS: usize = 8;
 pub const MAX_KINDS: usize = 8;
 
 impl Transcript {
+    /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
+    pub fn preview(text: &str, images: Vec<Pasted>) -> Self {
+        let mut t = Transcript { preview: true, ..Default::default() };
+        t.push(Entry::User { text: Text::new(text), images });
+        t.push(Entry::Notice(Notice::Paused));
+        t
+    }
+
     pub fn items(&self) -> impl DoubleEndedIterator<Item = &Item> + ExactSizeIterator {
         self.items.iter()
     }
@@ -1586,6 +1598,8 @@ impl Transcript {
             Event::Error { kind, retrying } => {
                 if !retrying {
                     self.activity.failed(&kind);
+                    // Nothing more comes for the reply: whole as it stands (a held table row shows).
+                    self.settle();
                 }
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }

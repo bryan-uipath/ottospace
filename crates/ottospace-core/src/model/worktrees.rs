@@ -66,12 +66,30 @@ pub(crate) struct NewWorktree {
     seed: u64,
 }
 
+impl NewWorktree {
+    /// As a time's start keeps it (`later`): its branch is chosen when it starts, its folder then.
+    pub(crate) fn fresh(self) -> crate::later::Fresh {
+        crate::later::Fresh { repo: self.repo, seed: self.seed }
+    }
+}
+
 /// The user's delete of a linked worktree that git is at.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Deleting {
     pub(crate) path: String,
     pub(crate) repo: String,
     pub(crate) branch: String,
+    /// One of Delete Done Worktrees…'s: told with the others, once (`Swept`).
+    pub(crate) swept: bool,
+}
+
+/// Delete Done Worktrees…'s results so far, told in one toast once git is done with all.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Swept {
+    pub(crate) gone: usize,
+    /// The branches of those git kept, and the first one's reason.
+    pub(crate) kept: Vec<String>,
+    pub(crate) why: Option<String>,
 }
 
 /// A repository's checkouts: its own folder, then its worktrees.
@@ -231,8 +249,12 @@ impl Model {
     /// the workspace's), not in a folder of its own, and there is a folder for worktrees.
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone()?;
-        // A routine's line is written in the routines folder: no worktree (`routine_draft`).
-        if self.compose_host() != Some(super::Host::Drawer) || self.compose_folder().is_some() || self.compose_routine {
+        // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
+        if self.compose_host() != Some(super::Host::Drawer)
+            || self.compose_folder().is_some()
+            || self.compose_routine
+            || self.compose_agent.is_some()
+        {
             return None;
         }
         let draft = self.compose_draft()?;
@@ -303,10 +325,34 @@ impl Model {
     /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
     /// agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
-        let subject = super::Subject::Task(id);
-        if self.agent_start(&subject).is_none() {
+        if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
         }
+        self.later_drop(id, effects);
+        self.make_worktree_for(id, new, effects);
+        self.talk_to(super::Subject::Task(id), true, effects);
+    }
+
+    /// A task's start at its time (`later`) in a new worktree of `fresh.repo`, a listed repository:
+    /// as `start_in_worktree`, never shown. False: it cannot start now.
+    pub(crate) fn start_fresh(&mut self, id: TaskId, fresh: &crate::later::Fresh, effects: &mut Vec<Effect>) -> bool {
+        let Some(root) = self.repo_dirs.worktrees.clone() else { return false };
+        if !self.fresh_ok(fresh) || self.agent_start(&super::Subject::Task(id)).is_none() {
+            return false;
+        }
+        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
+        let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
+        self.make_worktree_for(id, new, effects);
+        true
+    }
+
+    /// `fresh`'s worktree can be made now: a worktrees folder, its repository listed.
+    pub(crate) fn fresh_ok(&self, fresh: &crate::later::Fresh) -> bool {
+        self.repo_dirs.worktrees.is_some() && self.repos.iter().any(|repo| repo.path == fresh.repo)
+    }
+
+    /// Asks git for task `id`'s new worktree; its agent starts there once made (`worktree_made`).
+    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
         let NewWorktree { repo, branch, root, seed } = new;
@@ -333,7 +379,6 @@ impl Model {
         };
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
-        self.talk_to(subject, true, effects);
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
@@ -439,8 +484,8 @@ impl Model {
     }
 
     /// A Repos row's click: the workspace of that checkout (`repo_space`), else, the user's, a
-    /// new workspace for it (named by `checkout_title`, the checkout its default) with a
-    /// terminal there, selected. A client's opens a terminal as `OpenRepo` does.
+    /// new workspace for it (named by `checkout_title`, the checkout its default), empty,
+    /// selected: the user opens a terminal if they want one. A client's opens a terminal as `OpenRepo` does.
     pub(crate) fn repo_click(&mut self, path: String, axis: Axis, user: bool, effects: &mut Vec<Effect>) {
         // Only the user's own step changes the front: git's answer to their + opens as a click, front aside.
         let front = self.by_user;
@@ -459,25 +504,24 @@ impl Model {
                     self.set_front(task);
                 }
             }
-            None if user => self.repo_workspace(path, axis, effects),
+            None if user => self.repo_workspace(path, effects),
             None => self.act(super::Action::OpenRepo { path, axis }, effects),
         }
     }
 
-    /// A new workspace for a listed checkout, after the selected space, selected, with a
-    /// terminal there: the checkout is its default.
-    fn repo_workspace(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+    /// A new workspace for a listed checkout, after the selected space, selected, empty: the
+    /// checkout is its default, so its city shows and a terminal opened there starts in it.
+    fn repo_workspace(&mut self, path: String, effects: &mut Vec<Effect>) {
         let Some(name) = self.checkout_title(&path) else { return };
         let of = self.stray_workspace(Some(name));
         if let Owner::Workbook { id } = of {
-            self.workbooks.set_worktree(id, Some(path.clone()));
+            self.workbooks.set_worktree(id, Some(path));
         }
         // After the selected workspace; from Home, at the row's end, as what Home makes goes.
         let after = self.spaces.iter().position(|space| space.of == *self.space() && space.of != Owner::Home);
         self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), Space::new(of.clone()));
         self.list = None;
         self.open_space(of, effects);
-        self.open_terminal_at(axis, Some(path), effects);
     }
 
     /// The user's → on a repository: its workspace (`repo_click`), then the new-task box there
@@ -557,11 +601,12 @@ impl Model {
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
     }
 
-    /// A worktree the new-task box made for a task, ready to delete: listed on the branch it was
-    /// made on; each task it was made for done or dismissed, its agent stopped; nothing left to
-    /// merge by its branch's own read (`prs::nothing_to_merge`: unread is never "none"); no
-    /// session working there; deletable. Repos draws × in its dot's place. One the box did not
-    /// make (the user's own, an outside session's) is never marked.
+    /// A linked worktree ready to delete; Repos draws × in its dot's place. One the new-task box
+    /// made: listed on the branch it was made on, each task it was made for done or dismissed,
+    /// its agent stopped, nothing left to merge by its branch's own read (`prs::nothing_to_merge`:
+    /// unread is never "none"). Any other (the user's own, an outside session's): its own pull
+    /// request merged at its commit (`prs::merged_at_head`). Either: no session working there;
+    /// deletable (not locked, no terminal or live task in it).
     pub fn worktree_done(&self, path: &str) -> bool {
         let Some((repo, tree)) = self.linked_worktree(path) else { return false };
         let made = |t: &&crate::tasks::Task| {
@@ -570,17 +615,20 @@ impl Model {
             })
         };
         let mut owners = self.tasks.list.iter().filter(made).peekable();
-        if owners.peek().is_none() {
-            return false;
-        }
+        let branch = self.checkout_branch(path);
         let finished = |t: &crate::tasks::Task| {
             (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
         };
         // Any session at work there, adopted or not: a dismissed task's goes on.
         let session = self.at_work.iter().any(|s| s.repo == path);
-        owners.all(finished)
+        let ready = match owners.peek() {
+            Some(_) => owners.all(finished) && branch.is_some_and(crate::prs::nothing_to_merge),
+            None => branch.is_some_and(crate::prs::merged_at_head),
+        };
+        // The repository's open list knows one of its: not done (its own read keeps only 30).
+        ready
+            && self.checkout_pr(path).is_none()
             && !session
-            && self.checkout_branch(path).is_some_and(crate::prs::nothing_to_merge)
             && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
             && self.deletable(path)
     }
@@ -605,6 +653,37 @@ impl Model {
         self.confirm = Some(super::Confirm { delete: Some(path), ..super::Confirm::default() });
     }
 
+    /// Every listed worktree ready to delete (`worktree_done`), in the Repos list's order.
+    pub fn done_worktrees(&self) -> Vec<String> {
+        let linked = self.repos.iter().flat_map(|repo| repo.worktrees.iter().map(|w| w.path.as_str()));
+        linked.filter(|path| self.worktree_done(path)).map(str::to_string).collect()
+    }
+
+    /// Delete Done Worktrees…: one question for all of them. None: why not, and no question.
+    pub(crate) fn worktrees_delete_ask(&mut self, effects: &mut Vec<Effect>) {
+        let paths = self.done_worktrees();
+        if paths.is_empty() {
+            return effects.push(Effect::Notice { text: crate::repos::NONE_DONE.into() });
+        }
+        self.leave(effects);
+        self.confirm = Some(super::Confirm { delete_all: paths, ..super::Confirm::default() });
+    }
+
+    /// Yes to "Delete N done worktrees?": each still done, as Delete worktree…'s yes; one toast.
+    pub(crate) fn worktrees_delete(&mut self, paths: Vec<String>, effects: &mut Vec<Effect>) {
+        for path in paths {
+            if self.worktree_done(&path) && self.worktree_delete(path, effects) {
+                if let Some(d) = self.deleting.last_mut() {
+                    d.swept = true;
+                }
+            }
+        }
+        // A batch still on its way: this one's join its toast.
+        if self.deleting.iter().any(|d| d.swept) {
+            self.swept.get_or_insert_default();
+        }
+    }
+
     /// Lock worktree or Unlock worktree: git locks or unlocks a listed linked one, if not so already.
     pub(crate) fn worktree_lock(&mut self, path: String, lock: bool, effects: &mut Vec<Effect>) {
         let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
@@ -614,23 +693,38 @@ impl Model {
     }
 
     /// Yes to "Delete this worktree?": git removes it, without `--force`; its branch stays.
-    pub(crate) fn worktree_delete(&mut self, path: String, effects: &mut Vec<Effect>) {
+    /// False: not asked of git (not deletable now).
+    pub(crate) fn worktree_delete(&mut self, path: String, effects: &mut Vec<Effect>) -> bool {
         if !self.deletable(&path) {
-            return;
+            return false;
         }
-        let Some((repo, worktree)) = self.linked_worktree(&path) else { return };
+        let Some((repo, worktree)) = self.linked_worktree(&path) else { return false };
         let (repo, branch) = (repo.path.clone(), worktree.branch.clone().unwrap_or_else(|| "(no branch)".into()));
-        self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch });
+        self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch, swept: false });
         effects.push(Effect::RemoveWorktree { task: None, repo, path, force: None });
+        true
     }
 
     /// What git did with the user's delete: gone (the list is read again; a workspace whose
     /// default it was falls back to its repository), or kept, and git's reason.
     pub(crate) fn worktree_deleted(&mut self, path: &str, kept: Option<String>, effects: &mut Vec<Effect>) {
         let Some(at) = self.deleting.iter().position(|d| d.path == path) else { return };
-        let Deleting { repo, branch, .. } = self.deleting.remove(at);
+        let Deleting { repo, branch, swept, .. } = self.deleting.remove(at);
+        if swept {
+            let sweep = self.swept.get_or_insert_default();
+            match &kept {
+                Some(why) => {
+                    sweep.kept.push(branch.clone());
+                    sweep.why.get_or_insert_with(|| why.clone());
+                }
+                None => sweep.gone += 1,
+            }
+        }
         if let Some(why) = kept {
-            return effects.push(Effect::Notice { text: why });
+            if !swept {
+                effects.push(Effect::Notice { text: why });
+            }
+            return self.swept_told(effects);
         }
         self.workbooks.default_gone(path, &repo);
         // A done task's own: removed, as its Done would (Undo adds it back).
@@ -639,7 +733,29 @@ impl Model {
                 made.removed = true;
             }
         }
-        effects.push(Effect::Told { text: format!("Deleted the worktree of {branch} · its branch is kept") });
+        if !swept {
+            effects.push(Effect::Told { text: format!("Deleted the worktree of {branch} · its branch is kept") });
+        }
         effects.push(Effect::ReadRepos);
+        self.swept_told(effects);
+    }
+
+    /// Once git is done with all of Delete Done Worktrees…'s: one toast (a notice from git's
+    /// reply would be no one's). e.g. "Deleted 5 worktrees · their branches are kept",
+    /// "Deleted 1 worktree, kept 1 · fix/x: <git's reason>".
+    fn swept_told(&mut self, effects: &mut Vec<Effect>) {
+        if self.deleting.iter().any(|d| d.swept) {
+            return;
+        }
+        let Some(Swept { gone, kept, why }) = self.swept.take() else { return };
+        let text = match (gone, why) {
+            (1, None) => "Deleted 1 worktree · its branch is kept".into(),
+            (_, None) => format!("Deleted {gone} worktrees · their branches are kept"),
+            (_, Some(why)) => {
+                let s = if gone == 1 { "" } else { "s" };
+                format!("Deleted {gone} worktree{s}, kept {} · {}: {why}", kept.len(), kept.join(", "))
+            }
+        };
+        effects.push(Effect::Told { text });
     }
 }

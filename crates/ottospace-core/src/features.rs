@@ -43,11 +43,13 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
+    Agents,
+    Later,
     SayWarm,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
+pub const ALL: [Feature; 17] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -62,6 +64,8 @@ pub const ALL: [Feature; 15] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
+    Feature::Agents,
+    Feature::Later,
     Feature::SayWarm,
 ];
 
@@ -110,32 +114,37 @@ impl Feature {
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
             Feature::Skills => "skills",
+            Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
             Feature::Changes => "changes",
             Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
+            Feature::Later => "later",
             Feature::SayWarm => "say_warm",
         }
     }
 
     pub fn stage(self) -> Stage {
         match self {
+            Feature::SideQuestions
+            | Feature::Whisper
+            | Feature::Remote
+            | Feature::Agents
+            | Feature::Later
+            | Feature::SayWarm => Stage::Experimental,
             Feature::Routines
+            | Feature::PlaceBox
             | Feature::AxMode
-            | Feature::TaskNames
-            | Feature::TaskSummaries
             | Feature::CommentAnywhere
+            | Feature::TaskNames
+            | Feature::PaneTabs
+            | Feature::TaskSummaries
             | Feature::Skills
             | Feature::SuggestedReply
             | Feature::Changes
-            | Feature::DiffComments
-            | Feature::SideQuestions
-            | Feature::Whisper
-            | Feature::Remote
-            | Feature::SayWarm => Stage::Experimental,
-            Feature::PlaceBox | Feature::PaneTabs => Stage::Preview,
+            | Feature::DiffComments => Stage::Preview,
         }
     }
 
@@ -155,12 +164,14 @@ impl Feature {
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
             Feature::Skills => "Skills",
+            Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
             Feature::Changes => "Changes",
             Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
+            Feature::Later => "Later, with a When",
             Feature::SayWarm => "Say's router kept running",
         }
     }
@@ -186,13 +197,16 @@ impl Feature {
                 "Pick a block of any window on screen by its accessibility tree (the status bar's comment button), and file it as a task"
             }
             Feature::TaskNames => {
-                "A task whose title is too long for its row is named in a few words by your claude (summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
+                "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
             }
             Feature::PaneTabs => {
                 "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
             }
             Feature::TaskSummaries => {
-                "When a task's agent ends its turn and waits for you, your claude (summarize.model) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
+                "When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
+            }
+            Feature::Agents => {
+                "Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
             }
             Feature::Skills => {
                 "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
@@ -215,8 +229,11 @@ impl Feature {
             Feature::Remote => {
                 "A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
             }
+            Feature::Later => {
+                "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
+            }
             Feature::SayWarm => {
-                "With remote on, the router of a device's say is one Claude Code process kept between says, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
+                "With remote on, the router of a say from a device without control is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
             }
         }
     }
@@ -236,12 +253,14 @@ impl Feature {
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Skills => "feature off: skills",
+            Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::Changes => "feature off: changes",
             Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
+            Feature::Later => "feature off: later",
             Feature::SayWarm => "feature off: say_warm",
         }
     }
@@ -357,15 +376,23 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        assert_eq!(Features::default(), Features(vec![Feature::PlaceBox, Feature::PaneTabs]), "the previews today");
+        let experimental = [
+            Feature::SideQuestions,
+            Feature::Whisper,
+            Feature::Remote,
+            Feature::Agents,
+            Feature::Later,
+            Feature::SayWarm,
+        ];
+        assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
 
     #[test]
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
-            Features::from_settings(&set(&[("routines", true)])),
-            Features(vec![Feature::Routines, Feature::PlaceBox, Feature::PaneTabs])
+            Features::from_settings(&set(&[("whisper", true)])),
+            Features::default().with(Feature::Whisper, true)
         );
         assert_eq!(
             Features::from_settings(&set(&[
@@ -375,7 +402,16 @@ mod tests {
                 ("pane_tabs", false)
             ]))
             .0,
-            [Feature::AxMode]
+            [
+                Feature::AxMode,
+                Feature::CommentAnywhere,
+                Feature::TaskNames,
+                Feature::TaskSummaries,
+                Feature::Skills,
+                Feature::SuggestedReply,
+                Feature::Changes,
+                Feature::DiffComments
+            ]
         );
         assert_eq!(
             Features::all().with(Feature::Routines, false),
@@ -393,6 +429,8 @@ mod tests {
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Remote,
+                Feature::Agents,
+                Feature::Later,
                 Feature::SayWarm
             ])
         );
@@ -412,10 +450,12 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
+                .with(Feature::Agents, true)
+                .with(Feature::Later, true)
                 .with(Feature::SayWarm, true),
             Features::all()
         );
-        let list = " say_warm,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -453,20 +493,22 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("routines", false),
+                    ("routines", true),
                     ("place_box", true),
-                    ("ax_mode", false),
-                    ("comment_anywhere", false),
-                    ("task_names", false),
+                    ("ax_mode", true),
+                    ("comment_anywhere", true),
+                    ("task_names", true),
                     ("pane_tabs", true),
-                    ("task_summaries", false),
-                    ("skills", false),
-                    ("suggested_reply", false),
-                    ("changes", false),
-                    ("diff_comments", false),
+                    ("task_summaries", true),
+                    ("skills", true),
+                    ("suggested_reply", true),
+                    ("changes", true),
+                    ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
+                    ("agents", false),
+                    ("later", false),
                     ("say_warm", false)
                 ]
             );
@@ -481,7 +523,7 @@ mod tests {
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: true }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: false }]);
             assert!(m.palette.is_none());
         }
     }
@@ -492,7 +534,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, say_warm"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

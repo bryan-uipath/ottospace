@@ -61,6 +61,9 @@ pub struct Layout {
     /// The Repos section's repositories folded under their name, by path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos_folded: Vec<String>,
+    /// The Agents section's agents folded under their heading, by name in lowercase.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents_folded: Vec<String>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -329,6 +332,11 @@ pub fn write(layout: &Layout) -> String {
 
 /// A mark's id for good as the file may name it: short and one line.
 /// A folded repository's path as kept: absolute, one line, not huge.
+/// An agent as a fold keeps it (`Persona::key`): `worker`, `@bob`, as long as a file name may be.
+fn folded_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 256 && !name.chars().any(|c| c.is_control() || c == '/')
+}
+
 fn folded_path(path: &str) -> bool {
     path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control)
 }
@@ -351,6 +359,9 @@ impl Layout {
         }
         if self.repos_folded.len() > MAX_FOLDED || !self.repos_folded.iter().all(|p| folded_path(p)) {
             return Some("it folds too many repositories, or one by what is not a path");
+        }
+        if self.agents_folded.len() > MAX_FOLDED || !self.agents_folded.iter().all(|name| folded_name(name)) {
+            return Some("it folds too many agents, or one by what is not a name");
         }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
@@ -541,13 +552,23 @@ impl Model {
                 .collect(),
             running: self.running_tasks(),
         };
-        // Not the Calendar, Projects, Routines, Skills or Changes: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Skills or Changes: a build without it could not read the file back.
         let section = self.sidebar.filter(|s| {
-            !matches!(s, Section::Calendar | Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+            !matches!(
+                s,
+                Section::Calendar
+                    | Section::Agents
+                    | Section::Projects
+                    | Section::Routines
+                    | Section::Skills
+                    | Section::Changes
+            )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.
         let listed = |path: &&String| folded_path(path) && self.repos.iter().any(|repo| repo.path == **path);
         let repos_folded = self.repos_folded.iter().filter(listed).take(MAX_FOLDED).cloned().collect();
+        let agents_folded =
+            self.agents_folded.iter().filter(|name| folded_name(name)).take(MAX_FOLDED).cloned().collect();
         let home = *self.space() == Owner::Home;
         let (fill, extra) = (self.fill_display, Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
@@ -574,6 +595,7 @@ impl Model {
             tabs,
             spaces,
             repos_folded,
+            agents_folded,
             fill,
             cameras,
             extra,
@@ -633,6 +655,7 @@ impl Model {
             return;
         }
         self.repos_folded.clone_from(&layout.repos_folded);
+        self.agents_folded.clone_from(&layout.agents_folded);
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
             let view = crate::scene::View { yaw: c.yaw, pitch: c.pitch, zoom: c.zoom, pan: c.pan, lift: c.lift };
@@ -1084,6 +1107,13 @@ mod tests {
         let odd = written.replace("https://example.com/b?token=x", "javascript:alert(1)");
         let back = parse(&odd).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
         assert!(back.is_empty(), "{back:?}");
+        // A local file the user opened comes back too.
+        let file = written.replace("https://example.com/b?token=x", "file:///tmp/m/index.html");
+        let back = parse(&file).map(|file| webs(&shown(restored(&m, file, &[], false).0))).unwrap_or_default();
+        assert_eq!(back, ["file:///tmp/m/index.html"]);
+        m.update(Action::WebAt { pane: web, url: "file:///tmp/m/b.html".into() }.sent_by(Origin::System));
+        let written = write(&m.layout_file(&[], &[], 0));
+        assert!(written.contains("file:///tmp/m/b.html"), "{written}");
     }
 
     /// Tabs in panes: a tab kept behind a pane's shown one is kept, and comes back behind it, its
@@ -1188,7 +1218,13 @@ mod tests {
     #[test]
     fn a_space_made_for_its_task_is_kept_so_and_an_older_files_is_one_of_no_workspace() {
         let mut m = Model::default();
-        m.update(Action::TaskFromLine { line: "fix it".into(), known: Default::default(), open: false });
+        m.update(Action::TaskFromLine {
+            line: "fix it".into(),
+            known: Default::default(),
+            open: false,
+            body: None,
+            by: None,
+        });
         let of = Owner::Task { id: 1 };
         m.update(Action::SpaceOpen { space: of.clone() });
         let mut file = m.layout_file(&[], &[], 0);

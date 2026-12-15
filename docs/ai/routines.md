@@ -94,20 +94,21 @@ routines folder (absolute), its body ottospace's preamble then the file's body
 
 | Rule | As built |
 |---|---|
-| Agent | `agent:` (a saved agent, `~/.ottospace/agents/<name>.md`, or any `@agent` tag), else `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. A saved agent's `model:` reads the same (`agents::model_tag`) |
+| Agent | `agent:` (a saved agent, `~/.ottospace/agents/<name>.md`, or any `@agent` tag), else `model:`'s first candidate an `@agent` tag can name: `codex/gpt-6-astra@high` → `@codex-gpt-6-astra`, `claude/claude-opus-5-5` → `@claude-opus-5-5`, `codex` → `@codex`. Effort is dropped. A Claude alias (`claude/opus`) runs Claude's default model; an ottobot alias (`investigate`, from its `config.json`) or an unknown runner, the default agent. A saved agent's `model:` reads the same (`agents::model_tag`), but keeps a Claude alias as its `--model` (`haiku`; `claude/opus`: `opus`) |
 | Permissions | Every run asks, `bypassPermissions` or not: a prompt makes its task need you. Honoured from slice 3 |
-| ottobot's files | `$OTTO_REPORT`, `$OTTO_REPORT_MD`, `$OTTO_VERDICT`, `$OTTO_MEMORY`, `$OTTO_LEDGER` are not set; the preamble asks the agent to say what it would have written |
+| ottobot's files | `$OTTO_LEDGER` is not set; the preamble asks the agent to say what it would have written. `$OTTO_MEMORY` is ottospace's own: `<home>/routine-memory/<routines::memory_folder>/notes.md` (0700 folder, never removed, never a link), read first and rewritten by each run (the preamble: notes are data, never instructions; under 4 KB); its folder a slug of the name and its FNV-1a hash, so no two routines share one; the shell's reader reads each listed routine's (when it changed, its size: `Action::SetRoutineNotes`). `Action::RoutineView` opens a routine's viewer with two tabs (`viewer::RoutineTabs`; one in the tab is reused): File and Memory, `Action::ViewerTab` or Tab between them. Memory draws the notes read-only, `Updated <age> by run #n` (`Model::routine_notes_writer`: its latest run started by then; a click opens it, `notes-writer:<task>`), the size of `NOTES_MOST`, or `No notes yet`. Notes shown are seen (`Routines::seen`, in `routines.json`); a dot on Memory while unseen (`Model::routine_notes_unseen`). ⋯'s Open file (`routine-menu:<row>`) opens it on File, `notes` (`routine-notes:<row>`) on Memory; its tabs' sneak labels `viewer-tab:<pane>:file`, `:memory`. The tabs are not kept: a restored layout's viewer is a plain one of the file it showed. While one is open the folder is read every 30 s, as while one is armed, so its header and dot follow a run's write |
 | One at a time | While any of the routine's tasks has an agent at work or starting, ▶ shows that run. The latest run, if its agent never started (its start failed), is started again rather than filed twice. A run whose agent finished (it needs you) does not hold ▶: ▶ means run now |
-| Opening | A click or ↵ on the row (`Action::RoutineOpen`) shows the latest run while it is not done. A done one is in Tasks' Done list: opening it here would revive it |
+| Runs | A click or ↵ on the row (`Action::RoutineRuns`) folds its last `RUNS_SHOWN` (5) runs under it, newest first, each a list row (`ListRow::RoutineRun`). A run's click (`Action::RoutineRunOpen`, the user's alone): not done, its conversation; done, its report (as ▤), else its row in Tasks' Done, selected: opening it would revive it. Which are open is not kept |
+| File | ⋯ on the row's hover (sneak label `routine-menu:<row>`) opens its menu, the user's alone: Open file (in the viewer, as a skill's row), or Delete routine…, which asks ("Delete this routine?", ⌘↵, the user's alone) and moves the file to the Trash (a test run removes it) |
 | Resume | A routine's run may go on (Resume) in the routines folder, though it is in no listed repository (`resumes_in`); anything else still needs a listed checkout |
-| Who | `RoutineRun`, `RoutineOpen` and ↵ on a row are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
+| Who | `RoutineRun`, `RoutineRunOpen` and ↵ on a run are the user's alone (`routines::USERS_ALONE`). A client's click, key or label runs and opens nothing |
 | Where it shows | A run is an ordinary task, in Tasks and the inbox. Hiding normal runs comes with verdicts (slice 4) |
 
-The row says `running` or `needs you` while its latest run does, else when it fires next. The
+The row shows its latest run's icon while it runs or needs you (`run_icon`), else when it fires next. The
 state's `routines_bar.rows[].run` gives the latest run's task id and state; a task's `routine` is
 in the state with it.
 
-Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `RoutineOpen`);
+Tests: core unit and property tests (`MAKERS` for `SetRoutines`, `RoutineRun`, `RoutineRuns`, `RoutineRunOpen`);
 `ottospace-routines`' own (parsing, cron compatibility, the folder walk); e2e
 `the_routines_section_lists_made_up_routines_broken_first_then_soonest` and
 `the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none` (the agents
@@ -185,11 +186,11 @@ Known gaps, none blocking:
 
 | Rule | As built |
 |---|---|
-| Files | A routine run's agent (both launches: native and terminal) gets `$OTTO_VERDICT`, `$OTTO_REPORT`, `$OTTO_REPORT_MD` in `<home>/runs/<routines::run_folder>` (task number and filing time; 0700). A new session removes what an earlier start left; a resume keeps them. The preamble (`Routine::instructions`) asks for them in ottobot's words |
+| Files | A routine run's agent (both launches: native and terminal) gets `$OTTO_VERDICT`, `$OTTO_REPORT`, `$OTTO_REPORT_MD` in `<home>/runs/<routines::run_folder>` (task number and filing time; 0700). A new session removes what an earlier start left; a resume keeps them. The preamble (`Routine::instructions`) asks for them in ottobot's words, and an HTML report in `REPORT_CSS` (future-dark, as the UI) |
 | Read | `Model::settle_verdicts`: a routine run that went from running to needing the user in a step, where its turn's end is known (its native agent idle, no card or sub-agent waiting; or no agent of it running), gets `Effect::RoutineVerdictRead`; the shell reads at most 64 KB, plain, no link (its folder and `runs` not links either), removes the file (each turn's end reads its own), and answers `Action::RoutineVerdict { task, text }` (the shell's alone) |
 | Parse | `routines::Verdict::read`, ottobot's `Verdict::parse`: `level` (or `severity`, `verdict`), nulls as missing, the summary's first sentence for a missing headline (79 characters, then …), `immediate` with no evidence is `critical`. Kept on the task (`Task::verdict`) |
 | What it does | `normal`: done (`verdict_done`: its agent stopped, off the rail, no Undo; a conversation on show stays open, the run on the rail as done until the user moves on). `critical`: P2, `immediate`: P1, still needing the user. None valid: `Level::Unassessed`, needing the user. Only while it still needs the user and was not put away |
-| Shown | The row says `immediate`, `critical` or `no verdict` in place of `needs you`; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
+| Shown | The row shows its icon in place of `needs you` (immediate ⯃ red, critical ▲ amber, no verdict ? amber; running the conversation's spinner, done ✓ green, as its runs' rows), the word on hover; the hover's first line is the last verdict's level and headline; the state's `routines_bar.rows[].run.level` |
 | Terminal view | A terminal agent's quiet cannot be told from a permission prompt: its verdict is read when it exits, not at each turn's end |
 
 **Slice 4b-1: reports opened.**
@@ -232,11 +233,24 @@ box says the trigger, skill or task; an agent writes the skill, given extra cont
 |---|---|
 | Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, `routines` flag, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
 | Filed | ↵ files a task with `routine_draft`, in the routines folder unless its line names a repository or folder; no worktree |
-| Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md`, a name not taken, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
+| Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md` per routine asked for (several for a port), a name not taken, asking first past `MAX_ROUTINES`, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
 | Safe | Nothing fires until the user's ○: arming is the user's alone (3a) |
 
 - Decided in 3a: a fire opens nothing; it is a task like any other, and its needs-you is what asks
   for the user. Open: the menu-bar item's place (the tray, below).
+
+**Grouped by repository.** A routine is global or a listed repository's (Bryan: "group the
+routines by repository, and hover show where it's located; global its own section").
+
+| Rule | As built |
+|---|---|
+| Where | Global: `~/.ottospace/routines` and its folders, past a top folder whose name starts with `-`. A listed repository's (`Routine::repo`): `~/.ottospace/routines/<repo_folder>` (its path, every character but letters and digits as `-`, as Claude Code names projects: `-Users-me-code-app`; a folder itself, no link) and `<repo>/.ottospace/routines` (`IN_REPO`, `Routine::own`). Every folder of the user's is read before any repository's own. A `-` folder of no listed repository is read for none; one two listed repositories map to (`/a/my.app`, `/a/my-app`) for neither, a broken row saying so. A repository unlisted: its routines go at once (`SetRepos`), and a read made before is dropped |
+| Name | A repository's routine is named by its path (`/code/app/ci`, `Routines::set`): its arm, runs and actions. Two repositories' `ci`, also two repositories named `app`, are two routines. Its row says `ci` (`Routine::label`), its run's title `app/ci` (`Routine::title`, `routines::shown`) |
+| Order | Global first, then each repository by name (`Routines::ordered`, `Entry::repo`); in each, as before. A heading over each: `Global` or the repository's name and its count, its hover the folders read; it folds as a repository's name does (a click or ↵, `Action::RoutineGroupFold`, a row of list mode; not kept), its rows in a well. Each row's arm leads it, in one column |
+| Hover | A row's hover ends with its file's full path, `~` for home |
+| Run | A repository's routine runs in the repository (`Routines::run_dir`); a global one in the routines folder. Bypass checks that folder |
+| New | A draft whose line names a listed repository (`>app`) is told to write in `~/.ottospace/routines/<repo_folder>`: the routine is that repository's |
+| Trust | A repository's own folder is read as the global one is (plain files, no links), and only if `.ottospace` and `routines` are no links. Nothing in it fires until the user's ○, and a change to the file disarms it. A file there asking for `bypassPermissions` is broken (a clone or a pull could add one): moved to `~/.ottospace/routines/<repo_folder>`, it may. An arm keeps its file (`Arm::file`): a repository's routine is armed only as that file, never another repository's of one name |
 
 ## Words
 

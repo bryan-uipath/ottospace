@@ -1,0 +1,13 @@
+# A checkout's empty tab offers File explorer by its key (⌘O); ⌘O in its terminal's tab opens it.
+{"tree": "repos/notes", "files": 120}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-t"}
+{"settle": 2500}
+{"shot": "empty-tab"}
+{"cmd": "key", "keys": "cmd-{"}
+{"settle": 500}
+{"cmd": "key", "keys": "cmd-o", "as": "user"}
+{"settle": 3000}
+{"shot": "pressed"}

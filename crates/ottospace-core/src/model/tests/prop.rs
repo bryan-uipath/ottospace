@@ -29,7 +29,7 @@ use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
-use crate::routines::{Armed, Broken, MAX_ROUTINES, Report, Routine, Trigger};
+use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
@@ -308,6 +308,11 @@ impl Gen<'_> {
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 => MenuOf::Pane(self.pane()),
+            3 => {
+                let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
+                let name = if names.is_empty() { "made-up".into() } else { self.rng.pick(&names).clone() };
+                ListRow::Routine(name).into()
+            }
             _ => MenuOf::Space(self.workbook()),
         }
     }
@@ -829,6 +834,13 @@ impl Gen<'_> {
         Link { runner: self.runner(), id: self.name(SESSIONS), state: self.rng.coin().then(|| self.state()) }
     }
 
+    /// A time to start at, in a new worktree of a repository or not, missed or not.
+    fn later(&mut self) -> crate::later::Later {
+        let worktree =
+            self.rng.coin().then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.rng.below(4) as u64 });
+        crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
+    }
+
     fn kept_task(&mut self) -> Task {
         let id = self.task();
         Task {
@@ -837,6 +849,7 @@ impl Gen<'_> {
             state: self.state(),
             priority: self.rng.pick(&[0, 1, 3, 9, 200]),
             snoozed_until: self.rng.coin().then(|| self.time()),
+            later: self.rng.one_in(3).then(|| self.later()),
             dismissed: self.rng.one_in(4),
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
@@ -852,9 +865,11 @@ impl Gen<'_> {
                 tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed }
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
+            persona: self.rng.coin().then(|| self.name(AGENTS)),
             paths: self.names(DIRS, 2),
             resolved: self.names(DIRS, 2),
             skills: self.names(SKILLS, 2),
+            filed_by: self.rng.coin().then(|| self.task()),
             line: None,
             body: None,
             queued: Vec::new(),
@@ -871,6 +886,8 @@ impl Gen<'_> {
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
+            agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
+            dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
                     use crate::routines::Level as L;
@@ -1358,19 +1375,7 @@ const MAKERS: &[Make] = &[
     |_| Action::KeysKnown,
     |g| {
         use crate::notice::Kind::*;
-        let kinds = [
-            Failed,
-            Refused,
-            Unsaved,
-            Told,
-            SettingsProblem,
-            SettingsRetired,
-            SettingsRestart,
-            Start,
-            Keys,
-            Meeting,
-            Undo,
-        ];
+        let kinds = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
         let offered = g.m.workbooks.notice().map(|notice| notice.text);
         let said = g.m.settings_line().or(offered).filter(|_| g.rng.coin());
         Action::NoticeDismiss { notice: g.rng.pick(&kinds), text: said.unwrap_or_else(|| g.text()) }
@@ -1555,7 +1560,7 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('/')]) },
+    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('~'), Some('/')]) },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1579,8 +1584,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#']);
-        let name = g.rng.coin().then(|| g.name(&["app", "claude", "codex-gpt-6-astra", "ana", "--yolo"]));
+        let mark = g.rng.pick(&['>', '@', '#', '~']);
+        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour"];
+        let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
     |g| {
@@ -1595,7 +1601,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let line = g.line();
-        Action::TaskFromLine { known: g.known(&line), line, open: g.rng.coin() }
+        Action::TaskFromLine {
+            known: g.known(&line),
+            line,
+            open: g.rng.coin(),
+            body: g.rng.coin().then(|| g.line()),
+            by: g.rng.coin().then_some(1),
+        }
     },
     |g| {
         use Heading::*;
@@ -1940,8 +1952,14 @@ const MAKERS: &[Make] = &[
             .rng
             .coin()
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
+        owner: g.rng.coin().then(|| g.task()),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
+    |g| Action::OpenPage {
+        path: g.file_path(),
+        beside: g.rng.coin().then(|| g.pane()),
+        owner: g.rng.coin().then(|| g.task()),
+    },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
@@ -2076,7 +2094,7 @@ const MAKERS: &[Make] = &[
                 binary: g.rng.one_in(6),
             })
             .collect();
-        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin() }
+        Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
@@ -2106,6 +2124,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ChangesBase {
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
+    |g| Action::ChangesPr { number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -2206,6 +2225,10 @@ const MAKERS: &[Make] = &[
         task: g.task(),
         text: g.rng.pick(&["go on", "  ", "rebase it\nthen test"]).to_string(),
     },
+    // A device stops a task's turn, sends its queue now, snoozes it (or a stray one).
+    |g| Action::RemoteStop { task: g.task() },
+    |g| Action::RemoteSendNow { task: g.task() },
+    |g| Action::RemoteSnooze { task: g.task(), until: g.m.now.saturating_add(60_000) },
     |g| {
         let line = g.line();
         Action::RemoteTask { known: g.known(&line), line }
@@ -2449,6 +2472,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| Action::WorktreeDelete { path: g.checkout() },
+    |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
@@ -2480,6 +2504,9 @@ const MAKERS: &[Make] = &[
             // Sometimes with a space that cleaning drops: still one name.
             name: format!("routine-{}{}", g.rng.below(4), if g.rng.coin() { " " } else { "" }),
             file: format!("{}.md", g.rng.below(6)),
+            // Global, or a repository's: its run works there.
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+            own: g.rng.coin(),
             trigger: match g.rng.coin() {
                 true => Trigger::Cron { pattern: "0 7 * * *".into() },
                 false => Trigger::Event { watch: g.rng.coin(), every_ms: g.time() },
@@ -2493,7 +2520,11 @@ const MAKERS: &[Make] = &[
             // Two versions of a file: an arm of one is changed by the other.
             hash: format!("h{}", g.rng.below(2)),
         };
-        let broken = |g: &mut Gen| Broken { file: format!("{}.md", g.rng.below(6)), why: g.text() };
+        let broken = |g: &mut Gen| Broken {
+            file: format!("{}.md", g.rng.below(6)),
+            why: g.text(),
+            repo: g.rng.coin().then(|| "/repos/app".to_string()),
+        };
         let listed = (0..g.rng.below(5)).map(|_| routine(g)).collect();
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
@@ -2523,13 +2554,39 @@ const MAKERS: &[Make] = &[
                 crate::agents::Saved::new(name, runner, model, &g.text())
             })
             .collect();
-        Action::SetSavedAgents { saved }
+        Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
+    },
+    |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
+    |g| Action::DispatcherJob {
+        title: g.text(),
+        session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
+        folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
+    },
+    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
+    |g| Action::AgentFold {
+        name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
+        fold: g.rng.pick(&[None, Some(true), Some(false)]),
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
-    |g| Action::RoutineOpen { name: format!("routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineRunOpen { task: g.task() },
+    |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
+    |g| {
+        let name = format!("routine-{}", g.rng.below(4));
+        Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
+    },
+    |g| {
+        let notes = (0..g.rng.below(4)).map(|n| Notes {
+            name: format!("routine-{n}"),
+            modified: g.rng.below(1000) as u64,
+            bytes: g.rng.below(5000) as u64,
+        });
+        Action::SetRoutineNotes { notes: notes.collect() }
+    },
+    |g| Action::ViewerTab { pane: g.rng.coin().then(|| g.file_pane()), memory: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
+    |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -2539,9 +2596,26 @@ const MAKERS: &[Make] = &[
             at: g.time(),
             fired: g.rng.coin().then(|| g.time()),
             missed: g.rng.coin(),
+            file: g.rng.coin().then(|| format!("{}.md", g.rng.below(6))),
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
-        Action::SetRoutineArms { kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time() } }
+        Action::SetRoutineArms {
+            kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time(), seen: Default::default() },
+        }
+    },
+    |g| {
+        // Arms of tasks as made up, some for a task as the model may hold it.
+        let arm = |g: &mut Gen| {
+            let task = g.kept_task();
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
+        };
+        Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
+    },
+    |g| {
+        let offset = g.rng.pick(&[0, -8 * 3_600, 5 * 3_600 + 1_800, 14 * 3_600]);
+        let change = g.time();
+        let next = g.rng.pick(&[None, Some((change, offset + 3_600))]);
+        Action::SetZone { zone: crate::later::Zone { offset, next } }
     },
     |g| Action::RoutinesPause { on: g.rng.coin(), now: g.time() },
     |g| Action::RoutineStop { name: format!("routine-{}", g.rng.below(4)) },
@@ -2945,7 +3019,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
-            | Action::RoutineOpen { .. }
+            | Action::RoutineRunOpen { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::SessionAdopt { .. }
@@ -2996,28 +3070,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
     )
-}
-
-/// The new-task readout: at most one option lit a row, at most `READ_SHOWN` names and one none;
-/// the lit agent is the one ↵ starts, and a lit "no repository" means ↵ starts in no folder.
-fn check_readout(m: &Model) -> Result<(), String> {
-    let Some(readout) = m.compose_readout() else { return Ok(()) };
-    let plan = m.compose_plan().ok_or("a readout with no plan")?;
-    for row in &readout.rows {
-        let lit: Vec<_> = row.options.iter().filter(|o| o.lit).collect();
-        ensure!(lit.len() <= 1, "row {} lights {} options", row.mark, lit.len());
-        let named = row.options.iter().filter(|o| o.name.is_some()).count();
-        ensure!(named <= super::super::pickers::READ_SHOWN, "row {} shows {named} names", row.mark);
-        ensure!(row.options.len() - named <= 1, "row {} has two none options", row.mark);
-        match (row.mark, lit.first().map(|o| o.name.as_deref())) {
-            ('@', Some(Some(name))) => {
-                ensure!(name.eq_ignore_ascii_case(&plan.agent), "WHO lights {name}, ↵ starts {}", plan.agent)
-            }
-            ('>', Some(None)) => ensure!(plan.dir.is_none(), "no repository lit, ↵ starts in {:?}", plan.dir),
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
@@ -3098,7 +3150,7 @@ fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow 
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
     let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
     let family = crate::ax_mode::Family::Electron;
-    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family }
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false }
 }
 
 /// Its tree: a list of two messages and a button.
@@ -3485,7 +3537,6 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_run_folds(m)?;
-    check_readout(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -3493,6 +3544,8 @@ fn check(m: &Model) -> Result<(), String> {
     check_focus(m)?;
     check_filed(m)?;
     check_zoom(m)?;
+    // A row is marked for what opened behind: never the workspace on show's.
+    ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
     if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
         let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);
@@ -3531,11 +3584,11 @@ fn check(m: &Model) -> Result<(), String> {
     check_viewers(m)?;
     check_explorers(m)?;
     check_reviews(m)?;
-    // A web pane shows a web page, or none known (left for `about:blank`): never a file, a script
+    // A web pane shows a web page or a file, or none known (left for `about:blank`): never a script
     // or another app's link, nor a user before its host.
     for pane in &m.panes {
         if let Kind::Web { url, .. } = &pane.kind {
-            let web = url.is_empty() || crate::model::web::web_url(url).as_deref() == Some(url.as_str());
+            let web = url.is_empty() || crate::model::web::page_url(url).as_deref() == Some(url.as_str());
             ensure!(web, "web pane {} of {url:?}", pane.id);
         }
         // A profile is a name `profile_name` keeps as it is: never a path.
@@ -4202,6 +4255,8 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
+            // "Delete this routine?" of the listed one, read from the file it asked about.
+            None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -4465,7 +4520,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            MenuOf::ChangesBase => m.sidebar == Some(Section::Changes) && m.changes_root().is_some(),
+            MenuOf::ChangesBase | MenuOf::ChangesPr => {
+                m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
+            }
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
@@ -5132,6 +5189,8 @@ impl Run {
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
+        let later_before = m.later.arms.clone();
+        let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
@@ -5248,6 +5307,7 @@ impl Run {
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
         let tab_before = m.tabs[m.active].id;
+        let space_before = m.space().clone();
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
@@ -5384,6 +5444,7 @@ impl Run {
         let beside = (m.compose_modal() && m.mode() == Mode::Compose && !m.keys && gated.is_none())
             .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
+        let kept_any = m.compose_kept.as_ref().map(|kept| kept.line.line().clone());
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
@@ -5862,8 +5923,23 @@ impl Run {
         ensure!(!selects || !effects.iter().any(acts), "{origin:?}'s {action:?} started an agent: {effects:?}");
         // A card's row brings its card to the front (`card_first`, and Deny's message goes): an
         // order, not what the transcript holds.
+        // A preview (`settle_preview`) is no transcript: made and dropped as the shown task changes.
+        let previews: Vec<Subject> = (m.chats.iter().chain(&chats_before))
+            .filter(|chat| chat.transcript.preview)
+            .map(|chat| chat.subject.clone())
+            .collect();
         let ordered = |chats: &[crate::model::chat::Chat]| {
             let mut chats = chats.to_vec();
+            for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
+                (chat.transcript, chat.asked) = (Default::default(), None);
+            }
+            let blank = |c: &crate::model::chat::Chat| {
+                c.transcript == Default::default()
+                    && c.draft.text().is_empty()
+                    && c.images.is_empty()
+                    && c.queued.is_none()
+            };
+            chats.retain(|chat| !(previews.contains(&chat.subject) && blank(chat)));
             for chat in chats.iter_mut().filter(|_| matches!(action, Action::TaskCard { .. })) {
                 chat.transcript.cards.make_contiguous().sort_by_key(|card| card.ticket);
                 chat.deny = false;
@@ -5882,6 +5958,7 @@ impl Run {
                 | Action::TalkSend
                 | Action::TalkSendNow
                 | Action::QueueSendAll
+                | Action::RemoteSendNow { .. }
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -6240,6 +6317,9 @@ impl Run {
                 || new_window_tab,
             "{origin:?}'s {action:?} changed the tab on show from {tab_before} to {tab_now}"
         );
+        // A task's agent's file or page opens in its workspace: never another on show.
+        let owned = matches!(action, Action::OpenFile { owner: Some(_), .. } | Action::OpenPage { owner: Some(_), .. });
+        ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
@@ -6249,6 +6329,9 @@ impl Run {
                 action,
                 Action::RemoteAnswer { .. }
                     | Action::RemoteMessage { .. }
+                    | Action::RemoteStop { .. }
+                    | Action::RemoteSendNow { .. }
+                    | Action::RemoteSnooze { .. }
                     | Action::RemoteTask { .. }
                     | Action::RemoteCity { .. }
             )
@@ -6624,9 +6707,10 @@ impl Run {
                     "a line with no title filed a task, or closed the box"
                 );
             } else {
-                // Closed, or `place_box`'s fresh box at the empty place it arrived at.
-                let closed =
-                    m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(|l| l.is_empty()));
+                // Closed, or `place_box`'s box at the empty place it arrived at: fresh, or with the
+                // line put aside before, a client's too (seed 1522).
+                let placed = |l: &String| l.is_empty() || kept_any.as_ref() == Some(l);
+                let closed = m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(placed));
                 ensure!(filed.len() == 1 && closed, "{line:?} filed {} tasks; the box is {:?}", filed.len(), m.compose);
                 ensure!(!filed[0].title_generated, "a title that was typed is marked as made up");
                 let task = filed[0];
@@ -6933,6 +7017,15 @@ impl Run {
                 Effect::ChooseFile { .. } => {
                     ensure!(matches!(action, Action::PickerChoose { .. }), "{action:?} asked for a file");
                 }
+                // A built-in's file is written by the user's ✎ alone, in the agents folder.
+                Effect::AgentSeed { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::AgentOpen { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
+                }
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -7090,8 +7183,16 @@ impl Run {
                         (Action::RemoteTask { .. }, Origin::Remote(g)) => g.start && !resumes && !gone(subject),
                         _ => false,
                     };
+                    // And ottospace's clock starting a task at its time, armed by the user as it was.
+                    let timed = origin == Origin::System
+                        && matches!(action, Action::Tick { .. })
+                        && !resumes
+                        && subject.task().is_some_and(|id| {
+                            later_before.iter().any(|arm| arm.task == id)
+                                && m.later.started.iter().any(|(of, _)| *of == id)
+                        });
                     ensure!(
-                        user || made || fired || device || ((asked || switched) && resumes),
+                        user || made || fired || timed || device || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");
@@ -7198,11 +7299,14 @@ impl Run {
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
+                    // Or its stop of the turn, or its queue sent now.
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
-                        && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } if Subject::Task(*t) == *task);
+                        && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && task.task().is_some_and(|id| queued_before.contains(&id));
+                        && (task.task().is_some_and(|id| queued_before.contains(&id))
+                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
                     ensure!(
                         (user && (shown || decided) || device || held) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
@@ -7261,13 +7365,36 @@ impl Run {
                     ensure!(drawn_before.contains(&key), "a label drawn after its first letter pressed {key}");
                 }
                 // The armed routines' file: written for the user's arming, or a fire of ottospace's clock.
+                // The arms are spent by ottospace's clock, or by the user's own start.
+                Effect::SaveLaterArms { arms } => {
+                    let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
+                    // Or any start of an armed task, which spends its arm.
+                    let spent = arms.len() < later_before.len();
+                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
+                    // Only the user's own ↵ with a time on the clock arms one more.
+                    let files =
+                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
+                    ensure!(
+                        arms.len() <= later_before.len() + usize::from(files),
+                        "{origin:?}'s {action:?} armed a task"
+                    );
+                }
                 Effect::SaveRoutineArms { kept } => {
                     let armed = origin == Origin::User
                         && matches!(action, Action::RoutineArm { .. } | Action::RoutinesPause { .. });
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or written back over a file something else wrote.
                     let back = origin != Origin::Socket && matches!(action, Action::RoutineArmsChanged);
-                    ensure!(armed || fired || back, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or a routine's notes shown, seen: its arms and pause as they were.
+                    let shown = matches!(
+                        action,
+                        Action::RoutineView { .. }
+                            | Action::ViewerTab { .. }
+                            | Action::ViewerKey { .. }
+                            | Action::SetRoutineNotes { .. }
+                    ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
+                    ensure!(armed || fired || back || shown, "{origin:?}'s {action:?} wrote the armed routines");
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // A verdict is read for a routine run whose turn just ended, needing the user.
@@ -7277,7 +7404,8 @@ impl Run {
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {
-                    let asked = origin == Origin::User && matches!(action, Action::RoutineReport { .. });
+                    let asked = origin == Origin::User
+                        && matches!(action, Action::RoutineReport { .. } | Action::RoutineRunOpen { .. });
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
@@ -7304,6 +7432,10 @@ impl Run {
                         user && matches!(action, Action::RepoPickFolder | Action::RowMenuChoose { .. }),
                         "{origin:?}'s {action:?} picks a folder"
                     )
+                }
+                // A routine's file to the Trash: only the user's yes to "Delete this routine?".
+                Effect::TrashRoutine { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
                 }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
@@ -7599,10 +7731,10 @@ impl Run {
                     ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
-                // A web pane goes where the user typed, a web page; steps by the user's ‹ › ↻ alone.
+                // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
                     ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
-                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
                 Effect::WebGo { pane, .. } => {
@@ -7610,10 +7742,14 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
-                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop;
+                // or an `OpenPage` of the file it shows, read again.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
-                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    let again = matches!(&action, Action::OpenPage { path, .. } if pane.is_some_and(|id| {
+                        m.pane(id).map(|p| &p.kind) == Some(&Kind::Page { page: crate::model::web::Page::File { path: path.clone() } })
+                    }));
+                    ensure!(user && reloads || again, "{origin:?}'s {action:?} reloaded {pane:?}");
                     let ours = pane.is_none_or(|id| {
                         matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
                     });
@@ -7624,7 +7760,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n) == Some(url.as_str()));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -7643,7 +7779,7 @@ impl Run {
                     // A brief: the user's Copy, its links only those it keeps checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
-                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(url)));
+                            if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
                     ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
@@ -7922,7 +8058,13 @@ const BASES: &[(&str, Setup)] = &[
                 tab: None,
                 assign: Assign::default(),
             },
-            |_| Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known: Known::default(), open: false },
+            |_| Action::TaskFromLine {
+                line: "fix zoom #canvas >app p1".into(),
+                known: Known::default(),
+                open: false,
+                body: None,
+                by: None,
+            },
             |_| Action::SpaceOpen { space: Owner::Task { id: 3 } },
             |_| Action::Split { axis: Axis::Down, kind: Kind::Terminal },
             |_| Action::TaskSnooze { id: 1, until: 2_000_000 },
@@ -8236,15 +8378,23 @@ fn code(sent: &Envelope) -> String {
         "Project",
         "Routine",
         "Broken",
+        "Notes",
         "Skill",
         "SkillName",
         "Saved",
         "ScreenWindow",
         "Arm",
+        "Runs",
+        "Later",
+        "Fresh",
+        "Made",
+        "Ref",
         "PageStop",
         "Anchored",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("when", "crate::later::When"),
+        ("then", "crate::later::Then"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
@@ -8851,11 +9001,18 @@ fn every_action_can_be_written_as_code() {
     );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
-    let file = Action::OpenFile { path: "/a".into(), axis: Axis::Right, beside: None, reuse: false, at: Some(lines) };
+    let file = Action::OpenFile {
+        path: "/a".into(),
+        axis: Axis::Right,
+        beside: None,
+        reuse: false,
+        at: Some(lines),
+        owner: None,
+    };
     assert_eq!(
         code(&file.sent_by(Origin::User)),
         "Action::OpenFile { path: \"/a\".into(), axis: Axis::Right, beside: None, reuse: false, \
-         at: Some(crate::viewer::Lines { first: 3, last: 9 }) }.sent_by(Origin::User)"
+         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None }.sent_by(Origin::User)"
     );
     // The helpers its output calls for actions read from files build them again.
     let work = serde_json::to_string(&progress::Work::default()).expect("work is JSON");
@@ -9012,7 +9169,8 @@ fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
 fn a_dismissed_tasks_workspace_with_no_tab_goes() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::TaskFromLine { line: "@codex".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "@codex".into(), known: Known::default(), open: true, body: None, by: None }
+            .sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::User),
         Action::CloseTab { index: None }.sent_by(Origin::System),
         Action::RowDismiss { id: 1 }.sent_by(Origin::User),
@@ -9056,7 +9214,7 @@ fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
     replay(&[
         // After the restore, tabs in panes is off.
         restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
-        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.sent_by(Origin::User),
         Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
             .sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::System),
@@ -9300,7 +9458,8 @@ fn seed_237_a_client_leaves_the_chats_pane_open() {
     replay(&[
         set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true, body: None, by: None }
+            .sent_by(Origin::User),
         Action::Close { pane: Some(2) }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -9368,8 +9527,15 @@ fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
         Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Right, beside: Some(2), reuse: true, at: None }
-            .sent_by(Origin::User),
+        Action::OpenFile {
+            path: "/w/notes.txt".into(),
+            axis: Axis::Right,
+            beside: Some(2),
+            reuse: true,
+            at: None,
+            owner: None,
+        }
+        .sent_by(Origin::User),
         Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
         Action::DropPane { source: 4, target: 3, zone: Zone::Center }.sent_by(Origin::User),
         Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::By { factor: 1.1 }, fit: 0.0 }
@@ -9384,7 +9550,7 @@ fn seed_1782_an_agent_started_at_the_last_millisecond_ends_its_mood_in_range() {
     let known =
         Known { names: Names { agents: vec!["claude".into()], skills: vec![] }, paths: vec![], entries: vec![] };
     replay(&[
-        Action::TaskFromLine { line: "fix".into(), known, open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "fix".into(), known, open: true, body: None, by: None }.sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 94 }.sent_by(Origin::User),
     ])
@@ -9400,6 +9566,29 @@ fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
         Action::ComposeEnter.sent_by(Origin::User),
         Action::TaskAwait { id: 1 }.sent_by(Origin::User),
         Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 225: a device's send now of a queue a failed send left is a message sent, as the user's
+/// Send all: its dial moves.
+#[test]
+fn seed_225_a_devices_send_now_moves_the_dial_as_a_message_sent() {
+    let add = |title: &str, priority| {
+        let assign = Assign::default();
+        Action::TaskAdd { title: title.into(), priority, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User)
+    };
+    let device = crate::model::remote::Grants { read: true, answer: true, start: true, control: false };
+    replay(&[
+        add("a", 2),
+        add("b", 1),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentSendFailed { task: Subject::Task(2), text: "and the docs".into(), images: vec![] }
+            .sent_by(Origin::System),
+        Action::RemoteSendNow { task: 2 }.sent_by(Origin::Remote(device)),
     ])
     .unwrap();
 }
@@ -9488,8 +9677,14 @@ fn seed_212_a_message_sent_at_the_clocks_end_does_not_overflow() {
             .sent_by(Origin::User),
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
             .sent_by(Origin::User),
-        Action::TaskFromLine { line: "zoom  flicker  p0  $code-review".into(), known, open: true }
-            .sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: "zoom  flicker  p0  $code-review".into(),
+            known,
+            open: true,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(3), session: None, at: 72 }.sent_by(Origin::User),
     ])
@@ -9866,6 +10061,8 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
             line: "fix zoom #canvas >app p1".into(),
             known: Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] },
             open: false,
+            body: None,
+            by: None,
         }
         .sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 3 } }.sent_by(Origin::User),
@@ -9903,6 +10100,8 @@ fn seed_59164_a_turn_after_the_agent_exited_is_none() {
                 entries: vec!["/src/export".into()],
             },
             open: true,
+            body: None,
+            by: None,
         }
         .sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 79 }.sent_by(Origin::User),
@@ -9945,7 +10144,7 @@ fn seed_81412_a_worktree_answer_takes_no_task_from_the_front() {
         Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false }] }] }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s1".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(999000), active: true, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/code/app".into(), repo: "/code/app".into(), started: Some(1), len: None, last_activity: Some(5), active: false, station: None, label: None, title: None, model: None, held: false, subagents: 0, sub_files: Vec::new() }], day: 0 }.sent_by(Origin::User),
         Action::SessionAdopt { runner: "claude".into(), id: "s1".into() }.sent_by(Origin::User),
-        Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "#\"\u{202e}abcمرحبا  $deploy  >canvas  $code-review".into(), known: Known { names: Names { agents: vec!["claude".into(), "claude".into()], skills: vec!["code-review".into(), "\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}\u{feff}".into()] }, paths: vec![], entries: vec!["~/My Notes/".into(), "~/My Notes/".into()] }, open: true, body: None, by: None }.sent_by(Origin::User),
         Action::RepoClick { path: "/code/app-2".into(), axis: Axis::Right }.sent_by(Origin::User),
         Action::WorktreeAdded { repo: "relative".into(), path: "/code/app".into(), asked: "/code/app-2".into(), fresh: true, repos: vec![Repo { name: "canvas".into(), path: "relative".into(), branch: None, worktrees: vec![Worktree { name: "canvas".into(), path: "/code/app".into(), branch: None, locked: false }] }, Repo { name: "app".into(), path: "/tmp".into(), branch: Some("main".into()), worktrees: vec![] }, Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "canvas".into(), path: "/Users/me/My Notes".into(), branch: None, locked: false }, Worktree { name: "$#".into(), path: "İ#".into(), branch: Some("fix/zoom".into()), locked: false }] }] }.sent_by(Origin::System),
     ])
@@ -10255,7 +10454,7 @@ fn add_and_start_waits_where_opening_a_task_waits() {
     replay(&[
         terminal().into(),
         Action::ToggleVisual.into(),
-        Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true }.into(),
+        Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true, body: None, by: None }.into(),
     ])
     .unwrap();
 }
@@ -10701,7 +10900,8 @@ fn an_ended_agent_lets_the_keyboard_go() {
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: none() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
+        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false, body: None, by: None }
+            .into(),
         Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
         Action::NewTab.into(),
@@ -10866,7 +11066,13 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
-    let line = |line: &str| Action::TaskFromLine { line: line.into(), known: Known::default(), open: true };
+    let line = |line: &str| Action::TaskFromLine {
+        line: line.into(),
+        known: Known::default(),
+        open: true,
+        body: None,
+        by: None,
+    };
     let mut run = Run::default();
     for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
@@ -10943,6 +11149,8 @@ fn a_dismissed_tasks_heir_takes_its_link() {
                 entries: vec!["/src/".into()],
             },
             open: true,
+            body: None,
+            by: None,
         }
         .sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System),
@@ -11022,7 +11230,8 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: assign() }.into(),
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: assign() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
+        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false, body: None, by: None }
+            .into(),
         Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
         split(Axis::Down, Kind::Terminal),
         Action::SelectTab { index: 1 }.into(),
@@ -11037,6 +11246,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
                 beside: Some(2),
                 reuse: true,
                 at: None,
+                owner: None,
             },
         ),
     ])
@@ -11256,7 +11466,8 @@ fn seed_158804_a_clients_dismissal_leaves_the_new_task_box() {
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: none() }.into(),
-        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false }.into(),
+        Action::TaskFromLine { line: "fix zoom #canvas >app p1".into(), known, open: false, body: None, by: None }
+            .into(),
         Action::SpaceOpen { space: Owner::Task { id: 3 } }.into(),
         Action::TaskGo { id: Some(2) }.into(),
         Action::Adopt { kind: Kind::Terminal, beside: Some(u32::MAX), seen: None }.into(),
@@ -11390,6 +11601,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
                 beside: None,
                 reuse: false,
                 at: Some(crate::viewer::Lines { first: 351, last: 111 }),
+                owner: None,
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
@@ -11479,6 +11691,8 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
             line: "fix zoom #canvas >app p1".into(),
             known: Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] },
             open: false,
+            body: None,
+            by: None,
         }
         .sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 3 } }.sent_by(Origin::User),
@@ -12216,7 +12430,7 @@ fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript()
     replay(&[
         Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Down, beside: None }.sent_by(Origin::Socket),
         by(Origin::System, Action::ListenFixture),
-        Action::TaskFromLine { line: "deploy\t>Ottospace\t#x/pİ/".into(), known: Known { names: Names { agents: vec![], skills: vec!["code-review".into(), "$s\u{202e}abc\u{1b}[31m\u{1b}[31m".into()] }, paths: vec![], entries: vec!["qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(), "".into(), "/src/".into()] }, open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "deploy\t>Ottospace\t#x/pİ/".into(), known: Known { names: Names { agents: vec![], skills: vec!["code-review".into(), "$s\u{202e}abc\u{1b}[31m\u{1b}[31m".into()] }, paths: vec![], entries: vec!["qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(), "".into(), "/src/".into()] }, open: true, body: None, by: None }.sent_by(Origin::User),
         Action::ListenToggle { id: "t2".into(), at: 60000 }.sent_by(Origin::User),
         Action::LeaveList.sent_by(Origin::User),
     ])
@@ -12258,8 +12472,15 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: Some(4294967295) }.sent_by(Origin::User),
         Action::PaneTabNew.sent_by(Origin::System),
         Action::Focus { pane: 2 }.sent_by(Origin::User),
-        Action::OpenFile { path: "/w/notes.txt".into(), axis: Axis::Down, beside: Some(3), reuse: true, at: None }
-            .sent_by(Origin::User),
+        Action::OpenFile {
+            path: "/w/notes.txt".into(),
+            axis: Axis::Down,
+            beside: Some(3),
+            reuse: true,
+            at: None,
+            owner: None,
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -12660,7 +12881,8 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
         }
         .sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::User),
-        Action::TaskFromLine { line: "fix".into(), known: Known::default(), open: true }.sent_by(Origin::User),
+        Action::TaskFromLine { line: "fix".into(), known: Known::default(), open: true, body: None, by: None }
+            .sent_by(Origin::User),
         Action::WindowGone { pane: 2, app_running: true, at: 60000, was: Some(gone) }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -12762,8 +12984,14 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
 fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
     replay(&[
         Action::NewTab.sent_by(Origin::User),
-        Action::TaskFromLine { line: "fix #Ottospace".into(), known: Known::default(), open: true }
-            .sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: "fix #Ottospace".into(),
+            known: Known::default(),
+            open: true,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
         Action::CloseTabAsked { index: None, running: vec![Running { pane: 1, program: None, background: false }] }
             .sent_by(Origin::User),
         restore_tasks("[]", 0).sent_by(Origin::Socket),
@@ -12918,6 +13146,37 @@ fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
             .sent_by(Origin::System),
         set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
             .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's line put aside, the view moved, a client's box filed by the user: the empty place
+/// reopens its box with the line put aside, not empty.
+#[test]
+fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
+    replay(&[
+        Action::OpenCompose { text: "#canvas  @codex".into() }.sent_by(Origin::Socket),
+        Action::TalkCycle { delta: 1 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "P9 x".into() }.sent_by(Origin::Socket),
+        Action::SetAgents {
+            claude: vec!["claude".into()],
+            codex: vec![],
+            default: Some("ap1p1".into()),
+            shows: View::Terminal,
+        }
+        .sent_by(Origin::System),
+        set_features(&[
+            "place_box",
+            "comment_anywhere",
+            "task_summaries",
+            "skills",
+            "changes",
+            "diff_comments",
+            "remote",
+            "agents",
+        ])
+        .sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
 }

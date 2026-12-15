@@ -494,7 +494,7 @@ impl Model {
         // web page's address alone is kept, checked (`PaneRecord::web`), on disk only.
         for pane in &mut panes {
             let (web, profile) = match self.pane(pane.id).map(|open| &open.kind) {
-                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::web_url(url), profile.clone()),
+                Some(crate::model::Kind::Web { url, profile }) => (crate::model::web::page_url(url), profile.clone()),
                 _ => (pane.web(), pane.web_profile()),
             };
             pane.extra.clear();
@@ -1095,7 +1095,14 @@ mod tests {
         m.update(adopt.sent_by(Origin::System));
         assert_eq!(tab_of(&m, m.next_id), Some(Owner::Workbook { id: 2 }));
         // Nor does anyone but the user open a pane in it, or another file in its viewer.
-        let file = |beside, reuse| Action::OpenFile { path: "/w/a.md".into(), axis: Right, beside, reuse, at: None };
+        let file = |beside, reuse| Action::OpenFile {
+            path: "/w/a.md".into(),
+            axis: Right,
+            beside,
+            reuse,
+            at: None,
+            owner: None,
+        };
         let opens = [
             Action::Open { kind: Kind::Terminal, axis: Right, beside: Some(1) },
             file(Some(1), false),

@@ -39,7 +39,7 @@ that context would be worth sharing."
   hour; none for done, dismissed or snoozed tasks; input capped at 12 KB; the shared 30 s
   deadline (`dictate_card::TIMEOUT`); the answer capped at 8 KB by `Summary::parse` (the shared
   reader takes 16).
-- **Flag**: `Feature::TaskSummaries`, Experimental, off by default; each new action names it in
+- **Flag**: `Feature::TaskSummaries`, Preview (on by default) since 2026-12-12; each new action names it in
   `Action::feature`. Turning it off drops what is queued, as `name_next` does. Turning it on says
   that task text goes to the summarizer's model.
 - **Setting**: the existing `summarize` (`runner`, `model`; `claude`, `haiku` by default) gains
@@ -52,7 +52,7 @@ that context would be worth sharing."
   It would also spend the task's own model and context.
 - **Reuse what `task_names` built.** A `SYSTEM` prompt and an `input()` of its own beside
   `ottospace_agents::summarize` (a module `brief`, say), its argv by `translate::no_tools(model,
-  SYSTEM)`, run by the shell with `dictate_card::no_tools_answer`: no tools, no MCP, no session
+  SYSTEM)`, run by the shell with `dictate_card::one_shot_answer`: no tools, no MCP, no session
   kept, the user's settings alone, an empty folder, its own process group, one deadline. It can
   run nothing; its answer is text.
 - **The CLI is the setting's**, as for task names (`summarize.runner`, only `claude` today): a
@@ -90,7 +90,9 @@ One line of JSON, parsed by `summary::Summary::parse`:
   `links::target`, has no `&` or `\`, and its host (`calendar::host`, port aside) is exactly
   `github.com` or one in `summarize.hosts` (no subdomains). A pull request's URL must pass
   `prs::openable`, and then names it: `#712` from the URL, whatever the model called it.
-  Anything else is drawn as text.
+  A bare `#N` pull request or issue with no URL links in the task checkout's GitHub repository,
+  built by the core (`summary::repo_link`: `https://github.com/<slug>/pull|issues/N`), never the
+  model's. Anything else is drawn as text.
 - **Checked again when used.** The host rule is applied again with the settings of the moment
   before a link is drawn, opened, copied or given to an agent: a host taken out of
   `summarize.hosts` takes its links with it.

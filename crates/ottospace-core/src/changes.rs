@@ -117,6 +117,9 @@ pub struct Changes {
     pub own: Option<std::sync::Arc<crate::review::Change>>,
     /// The pick that went (its parent merged): the default again, said while its branch is out.
     pub gone: Option<Picked>,
+    /// Another of the task's pull requests the branch group shows (`Model::changes_prs`), by number:
+    /// its change read from its commit, not checked out.
+    pub pr: Option<u32>,
 }
 
 /// A picked base: its ref (`HEAD~1`: `review::LAST_COMMIT`), and the branch it was picked on.
@@ -237,9 +240,146 @@ pub struct StateRow {
     pub read: bool,
 }
 
+/// A line of an area's tree: a folder, or a file (its index among the paths given), each with its depth.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tree {
+    Folder { name: String, depth: usize },
+    File { at: usize, depth: usize },
+}
+
+/// `paths` as a tree, as GitHub draws a change's: folders first, then files, each by name;
+/// a folder with one folder and no file in it shares its line (`crates/app/src`).
+fn tree(paths: &[&str]) -> Vec<Tree> {
+    #[derive(Default)]
+    struct Node<'a> {
+        dirs: Vec<(&'a str, Node<'a>)>,
+        files: Vec<(&'a str, usize)>,
+        // A folder's place in `dirs`, by name: a wide folder is no linear search.
+        by_name: std::collections::HashMap<&'a str, usize>,
+    }
+    let mut top = Node::default();
+    for (at, path) in paths.iter().enumerate() {
+        let (dirs, name) = path.rsplit_once('/').map_or((None, *path), |(d, n)| (Some(d), n));
+        let mut node = &mut top;
+        for part in dirs.into_iter().flat_map(|d| d.split('/')) {
+            let i = match node.by_name.get(part) {
+                Some(i) => *i,
+                None => {
+                    node.dirs.push((part, Node::default()));
+                    node.by_name.insert(part, node.dirs.len() - 1);
+                    node.dirs.len() - 1
+                }
+            };
+            node = &mut node.dirs[i].1;
+        }
+        node.files.push((name, at));
+    }
+    fn walk(node: &mut Node, depth: usize, out: &mut Vec<Tree>) {
+        node.dirs.sort_by(|a, b| natural(a.0, b.0));
+        node.files.sort_by(|a, b| natural(a.0, b.0));
+        for (name, dir) in &mut node.dirs {
+            let mut name = name.to_string();
+            let mut dir = dir;
+            while dir.files.is_empty() && dir.dirs.len() == 1 {
+                let (part, only) = &mut dir.dirs[0];
+                name = format!("{name}/{part}");
+                dir = only;
+            }
+            out.push(Tree::Folder { name, depth });
+            walk(dir, depth + 1, out);
+        }
+        out.extend(node.files.iter().map(|(_, at)| Tree::File { at: *at, depth }));
+    }
+    let mut out = Vec::new();
+    walk(&mut top, 0, &mut out);
+    out
+}
+
+/// Each area's run of `rows` as its tree, a file's `at` its index in `rows`.
+pub fn trees(rows: &[Row]) -> Vec<(Area, Vec<Tree>)> {
+    let (mut out, mut start) = (Vec::new(), 0);
+    for run in rows.chunk_by(|a, b| a.0 == b.0) {
+        let paths: Vec<&str> = run.iter().map(|row| row.1.as_str()).collect();
+        let lines = tree(&paths).into_iter().map(|line| match line {
+            Tree::File { at, depth } => Tree::File { at: start + at, depth },
+            folder => folder,
+        });
+        out.push((run[0].0, lines.collect()));
+        start += run.len();
+    }
+    out
+}
+
+/// `path` in at most `max` letters (graphemes), cut as a person reads one: whole folders out of the
+/// middle, the first and those nearest the file kept (`crates/…/model/old.rs`); then the first too
+/// (`…/old.rs`); then the name alone, whole if it fits, else its middle out (`very_lo…name.rs`).
+pub fn short_path(path: &str, max: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let len = |s: &str| s.graphemes(true).count();
+    if len(path) <= max {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let (name, folders) = parts.split_last().unwrap_or((&path, &[]));
+    // The first folder, `…`, then the most folders nearest the file that fit.
+    if let Some((first, middle)) = folders.split_first() {
+        for keep in (0..middle.len()).rev() {
+            let near = &middle[middle.len() - keep..];
+            let cut = [&[*first, "…"][..], near, &[*name]].concat().join("/");
+            if len(&cut) <= max {
+                return cut;
+            }
+        }
+    }
+    let bare = format!("…/{name}");
+    if len(&bare) <= max {
+        return bare;
+    }
+    crate::talk::cut_middle(name, max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_loses_whole_folders_from_its_middle_then_its_names_middle() {
+        let path = "crates/ottospace-core/src/model/changes/old.rs";
+        assert_eq!(short_path(path, 80), path, "one that fits is whole");
+        assert_eq!(short_path(path, 30), "crates/…/model/changes/old.rs");
+        assert_eq!(short_path(path, 23), "crates/…/changes/old.rs");
+        assert_eq!(short_path(path, 15), "crates/…/old.rs");
+        assert_eq!(short_path(path, 10), "…/old.rs");
+        let long = "a/a_very_long_file_name_indeed.rs";
+        assert_eq!(short_path(long, 11), "a_ver…ed.rs");
+        assert_eq!(short_path("old.rs", 4), "o…rs", "no folder: the name's middle");
+        assert_eq!(short_path("src/abcdefghijk", 12), "abcdefghijk", "a name that fits stays whole");
+        assert_eq!(short_path("old.rs", 0), "", "no room: nothing");
+        assert_eq!(short_path("a/ab\u{301}cdef\u{301}gh.rs", 6), "ab\u{301}….rs", "letters, not chars");
+    }
+
+    #[test]
+    fn paths_make_a_tree_folders_first_a_lone_folder_chain_on_one_line() {
+        let paths = ["Cargo.lock", "crates/app/src/web.rs", "crates/app/Cargo.toml", "scripts/a/t.jsonl", "README.md"];
+        let got: Vec<String> = tree(&paths)
+            .into_iter()
+            .map(|line| match line {
+                Tree::Folder { name, depth } => format!("{depth} {name}/"),
+                Tree::File { at, depth } => format!("{depth} {}", paths[at].rsplit('/').next().unwrap_or_default()),
+            })
+            .collect();
+        let want = [
+            "0 crates/app/",
+            "1 src/",
+            "2 web.rs",
+            "1 Cargo.toml",
+            "0 scripts/a/",
+            "1 t.jsonl",
+            "0 Cargo.lock",
+            "0 README.md",
+        ];
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn status_splits_into_staged_unstaged_and_untracked() {

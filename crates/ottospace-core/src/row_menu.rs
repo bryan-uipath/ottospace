@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
@@ -70,10 +70,16 @@ pub enum Item {
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
+    /// The Changes section's branch group showing another pull request of `Model::changes_prs`,
+    /// by its number: a refresh that replaces it closes the menu.
+    Pr(u32),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
     TranscriptShow,
+    /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
+    RoutineFile,
+    DeleteRoutine,
 }
 
 impl Serialize for Item {
@@ -114,8 +120,11 @@ impl Item {
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
             Item::Base(_) => "base",
+            Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
             Item::TranscriptShow => "transcript",
+            Item::RoutineFile => "routine_file",
+            Item::DeleteRoutine => "delete_routine",
         }
     }
 
@@ -150,11 +159,17 @@ impl Item {
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
             Item::Base(_) => "Base",
+            Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
             Item::TranscriptShow => "Transcript",
+            Item::RoutineFile => "Open file",
+            Item::DeleteRoutine => "Delete routine…",
         }
     }
 }
+
+/// How much of a pull request's title its menu row draws.
+const MENU_TITLE: usize = 48;
 
 /// Whose menu it is: a row of the bar's, a workspace's item on the top row, or the drawer's
 /// transcript header's.
@@ -179,6 +194,8 @@ pub enum MenuOf {
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
     ChangesBase,
+    /// The pull request button of the Changes section's branch group: the task's and its stack's.
+    ChangesPr,
 }
 
 impl From<ListRow> for MenuOf {
@@ -249,6 +266,9 @@ impl Model {
             // A web page: open or copy; a file: its path copied (its click reveals it).
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
+            MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
+                &[Item::RoutineFile, Item::DeleteRoutine]
+            }
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -261,6 +281,9 @@ impl Model {
             MenuOf::ChangesBase => {
                 let count = self.changes_choices().len().min(u8::MAX.into());
                 return (0..count as u8).map(Item::Base).collect();
+            }
+            MenuOf::ChangesPr => {
+                return self.changes_prs().iter().map(|pr| Item::Pr(pr.number)).collect();
             }
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
@@ -338,6 +361,15 @@ impl Model {
                 let check = if on { "✓ " } else { "" };
                 format!("{check}{} · {}", choice.label, choice.why)
             }
+            // Its number and title, the one shown checked: `✓ #991 Filling an empty tab closes…`.
+            Item::Pr(number) => {
+                let Some(pr) = self.changes_prs().into_iter().find(|pr| pr.number == number) else {
+                    return String::new();
+                };
+                let check = if self.changes_pr().map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
+                let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
+                format!("{check}#{number} {title}").trim_end().to_string()
+            }
             item => item.label().into(),
         }
     }
@@ -353,7 +385,9 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
-            MenuOf::ChangesBase => self.sidebar == Some(Section::Changes) && self.changes_root().is_some(),
+            MenuOf::ChangesBase | MenuOf::ChangesPr => {
+                self.sidebar == Some(Section::Changes) && self.changes_root().is_some()
+            }
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show.
@@ -397,10 +431,18 @@ impl Model {
         }
     }
 
+    /// Whether `item` is drawn faded: a stacked pull request that is not the task's.
+    pub fn menu_faded(&self, item: Item) -> bool {
+        matches!(item, Item::Pr(number) if !self.changes_pr_task(number))
+    }
+
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
     pub fn row_menu_why(&self, index: usize) -> Option<&'static str> {
         match self.row_menu_action(Some(index))? {
             Action::WorktreeDelete { path } => self.worktree_busy(&path),
+            Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
+                Some("Its commit is unknown: Repos reads it with the pull requests")
+            }
             _ => None,
         }
     }
@@ -423,6 +465,7 @@ impl Model {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
                 return Some(Action::ChangesBase { base });
             }
+            (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),
@@ -459,6 +502,11 @@ impl Model {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
+            // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
+            // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
+            (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
+                return Some(Action::RowMenuClose);
+            }
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -479,6 +527,11 @@ impl Model {
                 self.explorer_act(pane, &path, *item, effects);
             }
             return;
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
+            && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.routine_delete_ask(name.clone(), effects);
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
@@ -505,6 +558,7 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
+            Action::ChangesPr { number } => self.changes_pick_pr(number),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),

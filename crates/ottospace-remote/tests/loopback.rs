@@ -42,6 +42,9 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Input { pane: 5, .. } => Reply::Json(200, json!({ "typed": true })),
         Ask::Message { task: 1, .. } => Reply::Json(200, json!({ "sent": true })),
         Ask::Message { .. } => Reply::Json(404, json!({ "error": "not found" })),
+        Ask::Stop(1) => Reply::Json(200, json!({ "stopped": true })),
+        Ask::QueueSend(1) => Reply::Json(409, json!({ "error": "nothing to send now" })),
+        Ask::Snooze { task: 1, minutes } => Reply::Json(200, json!({ "snoozed": true, "until": minutes * 60_000 })),
         Ask::NewTask { .. } => Reply::Json(200, json!({ "task": 2 })),
         // As the shell: the words beside its reply, a secret in them hidden by its gate.
         Ask::Say { text, .. } => match routed(&text) {
@@ -147,6 +150,24 @@ fn a_message_and_a_new_task_reach_the_shell() {
     let sent = shell.lock().unwrap().sent.clone();
     assert!(sent.contains(&Ask::Message { task: 1, text: "go on".into() }));
     assert!(sent.contains(&Ask::NewTask { text: "fix it".into(), repo: Some("app".into()) }));
+}
+
+#[test]
+fn a_stop_a_send_now_and_a_snooze_reach_the_shell() {
+    let (_server, client, shell) = start();
+    assert_eq!(client.post("tasks/1/stop", &json!({})).unwrap().1["stopped"], true);
+    assert_eq!(client.post("tasks/9/stop", &json!({})).unwrap().0, 404);
+    // The shell's refusal, as it says it.
+    let (status, body) = client.post("tasks/1/queue/send", &json!({})).unwrap();
+    assert_eq!((status, &body["error"]), (409, &json!("nothing to send now")));
+    assert_eq!(client.post("tasks/1/snooze", &json!({ "minutes": 30 })).unwrap().1["until"], 1_800_000);
+    for minutes in [json!(0), json!(10_081), json!("30"), json!(1.5)] {
+        assert_eq!(client.post("tasks/1/snooze", &json!({ "minutes": minutes })).unwrap().0, 400, "{minutes}");
+    }
+    assert_eq!(client.post("tasks/1/snooze", &json!({})).unwrap().0, 400);
+    let sent = shell.lock().unwrap().sent.clone();
+    assert!(sent.contains(&Ask::Stop(1)) && sent.contains(&Ask::QueueSend(1)));
+    assert!(sent.contains(&Ask::Snooze { task: 1, minutes: 30 }));
 }
 
 #[test]

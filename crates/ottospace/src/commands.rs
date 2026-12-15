@@ -111,6 +111,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
         Command::AddToRepos => Box::new(AddToRepos),
+        Command::DeleteDoneWorktrees => Box::new(DeleteDoneWorktrees),
         Command::StartFresh => Box::new(StartFresh),
         Command::Features => Box::new(features::ShowFeatures),
         Command::MarkPane => Box::new(MarkPane),

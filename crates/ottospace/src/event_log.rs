@@ -168,11 +168,17 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "window_display" => &["display", "size"],
         "window_state" => &["visible", "key"],
         "hidden_wait" => &["key", "n"],
+        // At a resize (`Workspace::note_resize`): ages in ms, flags 1 or 0.
+        "resized" => &["render_ms", "present_ms", "step_ms", "key_ms", "app_key_ms", "link", "visible", "key"],
         "stall" => &["stalled_ms", "n"],
+        // A freeze's history saved in `<home>/freezes/` (`freeze`): why, and whether it looked frozen.
+        "freeze_saved" => &["why", "frozen"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
-        // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: `stall.txt`.
+        // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
+        // `stall-<secs>.txt`; `main_waits`: each hour, the pings' waits past 50, 100, 250, 750 ms.
         "main_stalled" | "main_resumed" => &["ms", "n"],
-        "stall_sampled" => &["ok"],
+        "stall_sampled" => &["ok", "kept"],
+        "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
         "host_failed" | "give_back_failed" => &["window"],
         // Remote devices' listener: how many addresses and the port; never an address or the token.
         "remote_listening" => &["addresses", "port", "control", "missing"],
@@ -439,7 +445,13 @@ mod tests {
             ("window_display", json!({ "display": 1, "size": "1728x1117" })),
             ("window_state", json!({ "visible": 0, "key": 1 })),
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
+            (
+                "resized",
+                json!({ "render_ms": 40, "present_ms": 9000, "step_ms": 9000, "key_ms": 3000, "app_key_ms": 200,
+                    "link": 1, "visible": 1, "key": 1 }),
+            ),
             ("stall", json!({ "stalled_ms": 1500, "n": 1 })),
+            ("freeze_saved", json!({ "why": "resized", "frozen": 1 })),
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
@@ -515,7 +527,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 36, "{text}");
+        assert_eq!(text.lines().count(), 38, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

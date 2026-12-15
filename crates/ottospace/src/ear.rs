@@ -5,7 +5,7 @@ use ottospace_core::features::Features;
 use ottospace_core::speech::{self, Engine, Model};
 use ottospace_mac::speech::{self as apple, Heard};
 
-use crate::{event_log, whisper};
+use crate::{event_log, speech_helper, whisper};
 
 /// Which recogniser: read on the main thread at a start, then carried to the threads that wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,21 +27,23 @@ impl Ear {
 
 pub(crate) enum Recogniser {
     Apple(apple::Recogniser),
+    /// Apple's, in a child process of its own (`speech_helper`).
+    Helper(speech_helper::Recogniser),
     Whisper(whisper::Recogniser),
 }
 
 impl Recogniser {
     /// A recogniser of `rate` Hz mono samples, or why not. Waits on the system or the model's
-    /// load: off the main thread. `log` names the event a failed Apple start writes.
+    /// load: off the main thread. `log` gets the code of a failed Apple start (`NotStarted::code`).
     pub(crate) fn new(
         ear: Ear,
         rate: f64,
         on: impl Fn(Heard) + Send + Sync + 'static,
-        log: impl FnOnce(apple::NotStarted),
+        log: impl FnOnce(String),
     ) -> Result<Self, String> {
         match ear {
             Ear::Apple => apple::Recogniser::new(None, rate, on).map(Recogniser::Apple).map_err(|why| {
-                log(why);
+                log(why.code());
                 format!("the recogniser did not start: {why}")
             }),
             Ear::Whisper(model) => {
@@ -52,9 +54,23 @@ impl Recogniser {
         }
     }
 
+    /// As `new`, but Apple's runs in a child process (`speech_helper`): a transcript's.
+    pub(crate) fn apart(
+        ear: Ear,
+        rate: f64,
+        on: impl Fn(Heard) + Send + Sync + 'static,
+        log: impl FnOnce(String),
+    ) -> Result<Self, String> {
+        match ear {
+            Ear::Apple => speech_helper::Recogniser::new(rate, on, log).map(Recogniser::Helper),
+            Ear::Whisper(_) => Self::new(ear, rate, on, log),
+        }
+    }
+
     pub(crate) fn feed(&self, samples: &[f32]) {
         match self {
             Recogniser::Apple(apple) => apple.feed(samples),
+            Recogniser::Helper(helper) => helper.feed(samples),
             Recogniser::Whisper(whisper) => whisper.feed(samples),
         }
     }

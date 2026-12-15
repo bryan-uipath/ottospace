@@ -1,6 +1,7 @@
 //! macOS platform layer: Accessibility window control and display geometry.
 
 pub mod app_audio;
+pub mod app_input;
 pub mod ax;
 pub mod ax_mode;
 pub mod ax_press;
@@ -29,6 +30,7 @@ pub mod speech;
 pub mod status_item;
 pub mod thread;
 pub mod time;
+pub mod trash;
 pub mod usage;
 pub mod wake;
 pub mod wheel;

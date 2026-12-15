@@ -22,7 +22,7 @@ fn parse(text: &str) -> Option<(u32, PathBuf)> {
 }
 
 /// The pid the file in `dir` names, if it reads.
-fn recorded(dir: &Path) -> Option<u32> {
+pub(crate) fn recorded(dir: &Path) -> Option<u32> {
     fs::read_to_string(dir.join(NAME)).ok().and_then(|text| parse(&text)).map(|(pid, _)| pid)
 }
 

@@ -153,6 +153,10 @@ impl Model {
         if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
             return Err(agent_mode::APPS_SEEN_ONLY.into());
         }
+        // Going elsewhere leaves the page (`web_go`: a web address alone).
+        if what != AppUse::Go && self.shows_no_web_page(pane) {
+            return Err(format!("pane {pane} {}", super::web::FILES_USERS));
+        }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
         if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
             let when = if what.acts() { "a moment" } else { "less than a second" };
@@ -176,6 +180,19 @@ impl Model {
                     format!("pane {pane} is not in task {task}'s workspace: a task's agent reads only its own panes")
                 })
             }
+        }
+    }
+
+    /// The task whose workspace a client's `open_file` goes to (`OpenFile`'s `owner`): `caller`'s, none
+    /// for no pass. A made-up or dead pass, or a task's `beside` in another workspace, is refused.
+    pub fn file_owner(&self, caller: Caller, beside: Option<PaneId>) -> Result<Option<TaskId>, String> {
+        if let Some(pane) = beside {
+            self.pane_access(pane, caller)?;
+        }
+        match caller {
+            Caller::Task(task) => Ok(Some(task)),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Anyone => Ok(None),
         }
     }
 

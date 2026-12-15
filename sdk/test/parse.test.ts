@@ -108,6 +108,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     quit_rows: [],
     confirm_buttons: [],
     settings_errors: 0,
+    settings_warning: null,
     editor: null,
     hosted: {},
     crop: {},
@@ -130,12 +131,13 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     compose_centred: false,
     compose_placed: false,
     compose_routine: false,
+    compose_agent: null,
     quick_pills: null,
     compose_plan: null,
     compose_status: null,
     compose_images: 0,
     compose_hint: null,
-    compose_choices: { project: null, place: "app · main", agent: "claude", default: true },
+    compose_choices: { project: null, place: "app · main", agent: "claude", default: true, when: null },
     compose_picker: null,
     quick_project: null,
     compose_worktree: null,
@@ -160,6 +162,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    agents_bar: { on: false, rows: [] },
     changes_bar: {
       on: false,
       checkout: false,
@@ -168,6 +171,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       rows: [],
       base: { picked: false, gone: false, choices: 0, button: null },
       stack: [],
+      prs: [],
+      pr_button: null,
     },
     filed: { open: 0, to_sort: 0, trusted: 0, rows: [] },
     week_focus: { week: "2026-W48", areas: 0, set_by: null, last: null, proposal: null, carry: false },
@@ -443,6 +448,14 @@ test("an inspector pane parses: the pane it reads", () => {
   const panes = [{ id: 2, kind: { type: "inspector", of: 1 } }];
   const parsed = snapshot({ ...reply, state: { ...state, panes } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "inspector", of: 1 });
+});
+
+test("an HTML file's page parses: its path", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const kind = { type: "page", page: { source: "file", path: "/tmp/brief.html" } };
+  const parsed = snapshot({ ...reply, state: { ...state, panes: [{ id: 2, kind }] } });
+  assert.deepEqual(parsed.state.panes[0]?.kind, kind);
 });
 
 test("a conversation pane parses: whose it is", () => {

@@ -32,6 +32,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
@@ -43,6 +44,13 @@ fn dots_control(row: &MenuOf) -> Option<String> {
 }
 
 impl Workspace {
+    /// The control that opens `row`'s menu: a routine's ⋯ by its row's place (`routines.drawn`), no name in an id.
+    fn menu_control(&self, row: &MenuOf) -> Option<String> {
+        let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
+        let at = self.routines.drawn.borrow().iter().position(|drawn| drawn.as_deref() == Some(name.as_str()))?;
+        Some(format!("routine-menu:{at}"))
+    }
+
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         let MenuOf::Space(id) = row else { return None };
@@ -58,7 +66,7 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
-        let at = control(dots_control(row));
+        let at = control(self.menu_control(row));
         let at = if self.row_menu_at.is_some() { control(self.clicked_control(row)).or(at) } else { at };
         let [x, y, w, h] = rect(at?);
         Some(Rect { x, y, w, h })
@@ -139,7 +147,17 @@ impl Workspace {
                 if matches!(stood, Some(Action::ListenPause { .. })) && self.input == Origin::User {
                     self.listen_flush(window, cx);
                 }
+                // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
+                let routine_file = self.model.row_menu().and_then(|(menu, items)| {
+                    match (&menu.row, items.get(index.or(menu.selected)?)) {
+                        (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => Some(name.clone()),
+                        _ => None,
+                    }
+                });
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
+                if let Some(view) = routine_file.and_then(|name| crate::routines::view(&name, false)) {
+                    self.dispatch(view, self.input, window, cx);
+                }
                 // A pane's Create or Edit: the dialog, with a look at the app's windows now (the user's alone).
                 match stood.filter(|_| self.input == Origin::User) {
                     Some(Action::SlotDialogOpen { pane, .. }) => self.slot_dialog_open(pane, window, cx),
@@ -180,8 +198,8 @@ impl Workspace {
         let Some((menu, items)) = self.model.row_menu() else { return true };
         // A left press on the row a right click opened the menu of is not the menu's: it closes it.
         let row = match self.row_menu_at {
-            Some(_) => self.clicked_control(&menu.row).or(dots_control(&menu.row)),
-            None => dots_control(&menu.row),
+            Some(_) => self.clicked_control(&menu.row).or(self.menu_control(&menu.row)),
+            None => self.menu_control(&menu.row),
         };
         let row = row.filter(|_| self.row_menu_at.is_none() || event.button == MouseButton::Right);
         let own = (0..items.len()).map(item_control).chain(row);
@@ -268,6 +286,7 @@ impl Workspace {
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .when(why.is_some(), |d| d.text_color(rgb(theme::MUTED)))
+                .when(self.model.menu_faded(items[index]), |d| d.opacity(0.45))
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))

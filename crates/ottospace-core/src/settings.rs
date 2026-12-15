@@ -148,6 +148,10 @@ pub struct Settings {
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
+    /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
+    /// never in `dispatcher.md`, which an agent may write.
+    #[serde(default, alias = "assistant")]
+    pub dispatcher: Option<Dispatcher>,
     /// Remote devices' dev transport (`remote` flag): `{"port": 7878, "interfaces": ["en0"],
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
@@ -260,8 +264,9 @@ pub struct Developer {
     /// The code city's buildings solid, not glass: for comparing. Not documented for users.
     #[serde(default)]
     pub city_opaque: bool,
-    /// Where the code city's fitted middle sits, a share of the picture's height from its top
-    /// (0.3 to 0.8; none: 0.6, `scene::LOWER`): for picking. Not documented for users.
+    /// Where the code city's fitted middle sits, a share of the room between a tall pane's hints
+    /// and the new-task box (`scene::framed`), from its top (0.3 to 0.8; none: 0.66, `scene::LOWER`,
+    /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,
 }
@@ -425,12 +430,14 @@ impl Settings {
         if settings.tasks.as_deref().is_some_and(|dir| matches!(dir.trim().trim_end_matches('/'), "" | "~" | ".")) {
             return Err("\"tasks\" must name a folder of its own, e.g. \"~/notes/tasks\"".into());
         }
-        // Only a runner, or a runner and a model, in small letters: a saved agent starts nothing
-        // yet. Whatever `agent_models` lists: each key is read by itself (`read`).
+        // A runner, a runner and a model, or a saved agent's name (`bob`: its file is read later),
+        // in small letters. Whatever `agent_models` lists: each key is read by itself (`read`).
         if let Some(name) = settings.default_agent.as_deref() {
             let built_in = crate::runner::RunnerId::named(name).is_some() || crate::agents::typed(name).is_some();
-            if !built_in {
-                return Err(format!("{name:?} is not `claude`, `codex` or one with a model, as `codex-gpt-6-astra`"));
+            if !built_in && !crate::agents::default_name(name) {
+                return Err(format!(
+                    "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
+                ));
             }
         }
         // Only a runner whose tools can be turned off translates; its model, a name.
@@ -664,6 +671,9 @@ impl Watch {
         // At start what is right applies, as `Settings::read` says: that is what was applied.
         let started = self.started.get_or_insert_with(|| settings.clone());
         self.problems = problems;
+        // Each read's, a wrong one's too: the header never flags a key already removed.
+        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
+            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         if !self.problems.is_empty() {
             return None;
         }
@@ -671,8 +681,6 @@ impl Watch {
             started.repos.clone_from(&settings.repos);
         }
         self.restart = restart_keys(started, &settings);
-        self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
-            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
         Some(settings)
     }
 
@@ -685,31 +693,27 @@ impl Watch {
         self.problems.len()
     }
 
-    /// What kind of notice `line` is: a problem; a restart to ask for; else a retired key or
-    /// flag (nothing is wrong, the file applies).
+    /// What kind of notice `line` is: a problem, else a restart to ask for.
     pub fn kind(&self) -> Kind {
-        match (self.problems.is_empty(), self.restart.is_empty()) {
-            (false, _) => Kind::SettingsProblem,
-            (true, false) => Kind::SettingsRestart,
-            (true, true) => Kind::SettingsRetired,
-        }
+        if self.problems.is_empty() { Kind::SettingsRestart } else { Kind::SettingsProblem }
     }
 
-    /// The status bar's line: the first problem and how many more, else the keys that need a
+    /// The toast's line: the first problem and how many more, else the keys that need a
     /// restart. `None`: nothing to say.
     pub fn line(&self) -> Option<String> {
         let more = self.problems.len().saturating_sub(1);
         match self.problems.first() {
             Some(first) if more > 0 => Some(format!("{first} (+{more} more)")),
             Some(first) => Some(first.clone()),
-            None if !self.restart.is_empty() => {
-                Some(format!("settings.json: restart to apply {}", self.restart.join(", ")))
-            }
-            None => self
-                .retired
-                .map(String::from)
-                .or_else(|| self.flags_retired.first().map(|why| format!("settings.json: features: {why}"))),
+            None => (!self.restart.is_empty())
+                .then(|| format!("settings.json: restart to apply {}", self.restart.join(", "))),
         }
+    }
+
+    /// A retired key or flag: nothing is wrong, the file applies. No toast: the Settings pane flags it.
+    pub fn warning(&self) -> Option<String> {
+        let flag = || self.flags_retired.first().map(|why| format!("settings.json: features: {why}"));
+        self.retired.map(String::from).or_else(flag)
     }
 }
 
@@ -761,6 +765,44 @@ pub struct Dictation {
     /// Its model: `haiku` (default), `sonnet`, or any its `--model` takes.
     #[serde(default)]
     pub translate_model: Option<String>,
+    /// `translate` was said yes to with the translator under the user's permission rules (agents
+    /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
+    #[serde(default)]
+    pub translate_tools: Option<bool>,
+}
+
+/// The dispatcher's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dispatcher {
+    /// Its permission mode: `default` (your allow and deny lists, anything else refused),
+    /// `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent). Default: `default`.
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+}
+
+/// `dispatcher.permission_mode`. No `bypassPermissions` of its own: `inherit` reaches it only where
+/// your Claude settings already chose it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum PermissionMode {
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "acceptEdits")]
+    AcceptEdits,
+    #[serde(rename = "inherit")]
+    Inherit,
+}
+
+impl PermissionMode {
+    /// Its `--permission-mode`: none for `inherit` (the user's `defaultMode` decides).
+    pub fn flag(self) -> Option<&'static str> {
+        match self {
+            PermissionMode::Default => Some("default"),
+            PermissionMode::AcceptEdits => Some("acceptEdits"),
+            PermissionMode::Inherit => None,
+        }
+    }
 }
 
 /// Remote devices' dev transport (`remote` flag; `docs/ai/remote-devices/plan.md`, "Dev transport").
@@ -812,6 +854,14 @@ impl Summarize {
 }
 
 impl Dictation {
+    /// The card's answer as it stands: a yes given before the translator had tools is none yet.
+    pub fn translate_now(&self) -> Option<bool> {
+        match self.translate {
+            Some(true) if self.translate_tools != Some(true) => None,
+            answer => answer,
+        }
+    }
+
     /// The model to translate with.
     pub fn model(&self) -> &str {
         self.translate_model.as_deref().unwrap_or("haiku")
@@ -850,6 +900,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         speech: _,
         // Read each time a task is named.
         summarize: _,
+        // Told to the core again on each good read.
+        dispatcher: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
@@ -978,6 +1030,10 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
         Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
     };
     keys.insert("translate".into(), on.into());
+    // A yes is to the card as it reads now: the translator under the user's rules.
+    if on {
+        keys.insert("translate_tools".into(), true.into());
+    }
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
@@ -1240,9 +1296,12 @@ mod tests {
         assert_eq!((wrong.len(), settings.sessions), (2, Some(false)));
         assert!(wrong[0].starts_with(r#"agent_models: "--yolo" is not a model name"#), "{wrong:?}");
         assert!(Settings::parse(text).is_err());
-        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana", "sessions": false }"#);
+        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana bob", "sessions": false }"#);
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
-        assert!(wrong[0].starts_with(r#"default_agent: "ana" is not `claude`"#), "{wrong:?}");
+        assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
+        // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
+        assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("codex-gpt-6-astra"), 0));
         // The same answer with a list of models beside it, and from the file read whole.
@@ -1386,12 +1445,15 @@ mod tests {
             let wrong = read(&format!(r#"{{"calendar_workday": "{bad}"}}"#)).1;
             assert!(wrong.len() == 1 && wrong[0].contains("\"HH:MM-HH:MM\""), "{bad}: {wrong:?}");
         }
-        // Retired: read, so the rest of the file applies; the status bar says to remove it.
+        // Retired: read, so the rest of the file applies; a warning, not a toast.
         let mut watch = Watch::default();
         assert!(watch.read(r#"{"calendar_window_hours": 8, "tasks_view": "project"}"#, false).is_some());
-        assert_eq!((watch.errors(), watch.line().as_deref(), watch.kind()), (0, Some(RETIRED), Kind::SettingsRetired));
+        assert_eq!((watch.errors(), watch.line(), watch.warning().as_deref()), (0, None, Some(RETIRED)));
         assert!(watch.read(r#"{"paste_confirm": "never", "tasks_view": "project"}"#, false).is_some());
-        assert_eq!(watch.line().as_deref(), Some(RETIRED_PASTE));
+        assert_eq!(watch.warning().as_deref(), Some(RETIRED_PASTE));
+        // Removed in a save that is wrong elsewhere: the warning goes, the problem stays.
+        assert_eq!(watch.read(r#"{"tasks_view": "bogus"}"#, false), None);
+        assert_eq!((watch.errors(), watch.warning()), (1, None));
         assert_eq!(read(r#"{"calendar_refresh_minutes": 0}"#).1.len(), 1);
         assert_eq!(read(r#"{"calendar_notify": false}"#).0.calendar_notify, Some(false));
         assert_eq!(read(r#"{"calendar_notify_for": "links"}"#).0.calendar_notify_for, Some(NotifyFor::Links));
@@ -1538,6 +1600,32 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_to_translate_from_before_its_tools_asks_again() {
+        let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
+        assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
+        assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
+        let said = with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true).unwrap();
+        assert_eq!(now(&said), Some(true));
+    }
+
+    #[test]
+    fn the_dispatchers_permission_mode_is_default_unless_set_and_never_bypass() {
+        let read = |text: &str| Settings::read(text).0.dispatcher.and_then(|a| a.permission_mode);
+        assert_eq!(read("{}"), None);
+        assert_eq!(read(r#"{"dispatcher": {"permission_mode": "acceptEdits"}}"#), Some(PermissionMode::AcceptEdits));
+        // Its key before the rename still reads, and keeps the file valid.
+        let (was, wrong) = Settings::read(r#"{"assistant": {"permission_mode": "acceptEdits"}}"#);
+        assert_eq!(
+            (was.dispatcher.and_then(|a| a.permission_mode), wrong),
+            (Some(PermissionMode::AcceptEdits), vec![])
+        );
+        assert_eq!(read(r#"{"dispatcher": {"permission_mode": "inherit"}}"#).and_then(PermissionMode::flag), None);
+        assert_eq!(PermissionMode::default().flag(), Some("default"));
+        let (_, wrong) = Settings::read(r#"{"dispatcher": {"permission_mode": "bypassPermissions"}}"#);
+        assert!(!wrong.is_empty());
+    }
+
+    #[test]
     fn keys_and_flags_of_removed_features_are_ignored_unsaid() {
         let text =
             r#"{"apps": ["Slack"], "apps_hidden": 7, "suggest_dock_apps": false, "features": {"apps_section": true}}"#;
@@ -1585,10 +1673,10 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"routines": true, "tabs": true, "ax_mode": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "ax_mode": "yes"}}"#);
         assert_eq!(
             settings.features(),
-            crate::features::Features::default().with(crate::features::Feature::Routines, true)
+            crate::features::Features::default().with(crate::features::Feature::Whisper, true)
         );
         // In either order: the workspace's serde_json may keep the file's.
         let mut wrong = wrong;
@@ -1597,7 +1685,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, say_warm"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
@@ -1607,21 +1695,12 @@ mod tests {
         let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
-        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"routines\": true}\n}\n";
-        let set = with_feature(text, "ax_mode", true).unwrap();
+        let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
+        let set = with_feature(text, "remote", true).unwrap();
         assert!(set.starts_with("{\n  \"tasks\": \"t\",\n  \"features\": {"), "{set}");
-        let both = crate::features::Features::all()
-            .with(crate::features::Feature::TaskNames, false)
-            .with(crate::features::Feature::TaskSummaries, false)
-            .with(crate::features::Feature::CommentAnywhere, false)
-            .with(crate::features::Feature::Skills, false)
-            .with(crate::features::Feature::SuggestedReply, false)
-            .with(crate::features::Feature::Changes, false)
-            .with(crate::features::Feature::DiffComments, false)
-            .with(crate::features::Feature::SideQuestions, false)
-            .with(crate::features::Feature::Whisper, false)
-            .with(crate::features::Feature::Remote, false)
-            .with(crate::features::Feature::SayWarm, false);
+        let both = crate::features::Features::default()
+            .with(crate::features::Feature::Whisper, true)
+            .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
             with_feature("", "routines", false).unwrap(),
@@ -1673,7 +1752,7 @@ mod tests {
         assert_eq!(watch.errors(), 1);
         // Several: the first (by key, or in the file's order with serde_json's `preserve_order`),
         // and how many more.
-        assert_eq!(watch.read(r#"{"calendar_refresh_minutes": 0, "colour": 1, "default_agent": "x"}"#, false), None);
+        assert_eq!(watch.read(r#"{"calendar_refresh_minutes": 0, "colour": 1, "default_agent": "x y"}"#, false), None);
         let first = "settings.json: calendar_refresh_minutes: calendar_refresh_minutes must be at least 1 (+2 more)";
         assert_eq!(watch.line().as_deref(), Some(first));
         assert_eq!(watch.errors(), 3);

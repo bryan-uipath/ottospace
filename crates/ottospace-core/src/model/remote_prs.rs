@@ -109,7 +109,8 @@ impl Model {
         let shown = |text: &Option<String>| text.as_deref().map(|t| prs::shown(t, TITLE));
         PrRow {
             number: pr.number,
-            title: shown(&pr.title),
+            // A shut one's title is the Repos hover's alone (`prs::history`): a device gets none.
+            title: (state == PrState::Open).then(|| shown(&pr.title)).flatten(),
             state,
             draft: pr.is_draft,
             branch: shown(&pr.head_ref_name),
@@ -184,7 +185,13 @@ mod tests {
     #[test]
     fn open_ones_with_their_checks_then_merged_and_closed_each_with_its_worktree_and_task() {
         let mut m = listed();
-        m.update(Action::TaskFromLine { line: "zoom >app-zoom".into(), known: Default::default(), open: false });
+        m.update(Action::TaskFromLine {
+            line: "zoom >app-zoom".into(),
+            known: Default::default(),
+            open: false,
+            body: None,
+            by: None,
+        });
         let zoom = Pr {
             title: Some("Fix \u{1b}[31mzoom\nnow".into()),
             is_draft: true,
@@ -201,7 +208,7 @@ mod tests {
         };
         let state = |pr: Pr, s: &str| Pr { state: Some(s.into()), ..pr };
         let old = vec![
-            state(pr(3, "old", "o"), "MERGED"),
+            state(Pr { title: Some("Internal migration".into()), ..pr(3, "old", "o") }, "MERGED"),
             state(pr(5, "old", "o"), "CLOSED"),
             state(pr(6, "old", "mallory"), "MERGED"),
         ];
@@ -243,6 +250,7 @@ mod tests {
             (&json["prs"][0]["state"], &json["prs"][0]["checks"]),
             (&serde_json::json!("open"), &serde_json::json!("failing"))
         );
+        assert_eq!(app.prs[3].title, None, "a merged one's title stays on this Mac");
         assert!(!m.remote_prs()[1].read);
     }
 
@@ -283,7 +291,13 @@ mod tests {
     fn a_checkouts_task_is_the_one_its_repos_row_shows() {
         let mut m = listed();
         for line in ["zoom >app-zoom", "zoom again >app-zoom"] {
-            m.update(Action::TaskFromLine { line: line.into(), known: Default::default(), open: false });
+            m.update(Action::TaskFromLine {
+                line: line.into(),
+                known: Default::default(),
+                open: false,
+                body: None,
+                by: None,
+            });
         }
         let branches = vec![branch("/code/app-zoom", "fix/zoom", None)];
         let set = Action::SetPrs { repo: "/code/app".into(), prs: vec![pr(7, "fix/zoom", "o")], branches };

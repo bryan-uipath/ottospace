@@ -418,8 +418,9 @@ export class Client {
   /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
    * tabs; the reply's `opened` is false if something held the keyboard and the task was only added.
+   * `body`: details its agent is asked after the title; no tags read.
    */
-  async taskNew(args: { line: string; open?: boolean }): Promise<TaskNewReply> {
+  async taskNew(args: { line: string; open?: boolean; body?: string }): Promise<TaskNewReply> {
     return taskNewReply(await this.send({ cmd: "task_new", ...args }));
   }
   /** Makes a task of a session listed under Sessions (`sessions_bar.rows`). */

@@ -146,7 +146,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn chat_body(&self, _host: ChatHost) -> Option<AnyElement> {
+    pub(crate) fn chat_body(&self, _host: ChatHost, _painted: bool) -> Option<AnyElement> {
         None
     }
 
@@ -196,8 +196,12 @@ pub(crate) use cef_pages::Pages;
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
 
 /// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
-/// address it loads; None: its file is not there), on show, focused.
-pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool);
+/// address it loads; None: its file is not there), on show, focused, and whether it loads images
+/// beside it (`beside_image`: an agent's `open_file`, not a routine's report).
+pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool, bool);
+
+/// The most a page of ours reads of its file.
+pub(crate) const MAX_PAGE: u64 = 16 << 20;
 
 /// Where `local_url` puts a page's file.
 const LOCAL: &str = "ottospace://local";
@@ -214,6 +218,46 @@ pub(crate) fn local_url(path: &std::path::Path) -> String {
         }
     }
     url
+}
+
+/// Where an image beside a page of ours is served from (`beside_image`): a host of its own, so the
+/// page draws it but cannot read its pixels back (a canvas of it is tainted).
+const IMAGES: &str = "ottospace://image";
+
+/// An image beside a page of ours (`allowed`, its `local_url`): `url` in the page's folder or one
+/// under it, named as an image, at `LOCAL` (the page's own relative link: `<img src="shot.png">`) or
+/// `IMAGES` (where that is sent). Its file and type. No `..`, `?` or empty segment.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn beside_image(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
+    let url = url.split('#').next()?;
+    let rest = url.strip_prefix(LOCAL).or_else(|| url.strip_prefix(IMAGES))?;
+    let dir = allowed.strip_prefix(LOCAL)?.rsplit_once('/')?.0;
+    let below = rest.strip_prefix(dir)?.strip_prefix('/')?;
+    let (path, below) = (ottospace_core::links::decode(rest)?, ottospace_core::links::decode(below)?);
+    let odd = |segment: &str| segment.is_empty() || segment == "." || segment == "..";
+    if rest.contains('?') || path.contains('\0') || below.split('/').any(odd) {
+        return None;
+    }
+    let mime = match below.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    };
+    Some((path.into(), mime))
+}
+
+/// Whether `image` (`beside_image`'s) really is in page `allowed`'s folder or under it: no symlinked
+/// folder between them leads out.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
+    let page = allowed.strip_prefix(LOCAL).and_then(ottospace_core::links::decode).map(std::path::PathBuf::from);
+    let folder = page.as_deref().and_then(std::path::Path::parent).and_then(|dir| std::fs::canonicalize(dir).ok());
+    let real = std::fs::canonicalize(image).ok();
+    folder.zip(real).is_some_and(|(folder, real)| real.starts_with(folder))
 }
 
 /// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
@@ -314,7 +358,7 @@ mod cef_pages {
         posted: Vec<(String, std::time::Instant)>,
 
         scale: f32,
-        /// Chromium's newest IOSurface, wrapped, not copied.
+        /// Chromium's newest frame, copied into a buffer of ours (`Copier`).
         surface: Option<CVPixelBuffer>,
         /// When it came: an echo is timed to the first frame after the page drew it.
         painted: Option<std::time::Instant>,
@@ -458,9 +502,6 @@ mod cef_pages {
         }
     }
 
-    /// The most a page of ours reads of its file.
-    const MAX_PAGE: u64 = 16 << 20;
-
     /// Our pages' context shut (`shut`): no page of ours opens before.
     static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -513,14 +554,32 @@ mod cef_pages {
             ) -> Option<ResourceHandler> {
                 let url = request.map(|request| CefString::from(&request.url()).to_string())?;
                 let own = url.split('#').next().unwrap_or_default();
-                let bytes = SERVED.lock().ok()?.as_ref()?.get(own)?.clone();
-                Some(Report::new(bytes, Default::default()))
+                let served = SERVED.lock().ok()?;
+                let pages = served.as_ref()?;
+                if let Some(bytes) = pages.get(own) {
+                    return Some(Report::new(bytes.clone(), Default::default(), "text/html", None));
+                }
+                // An image beside an open page: sent to its own host first, then read (plain, capped).
+                let beside = |page: &String| super::beside_image(page, own).filter(|(path, _)| super::really_beside(page, path));
+                let (path, mime) = pages.keys().find_map(beside)?;
+                drop(served);
+                if let Some(rest) = own.strip_prefix(super::LOCAL) {
+                    let to = format!("{}{rest}", super::IMAGES);
+                    return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, Some(to)));
+                }
+                let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
+                Some(Report::new(bytes.into(), Default::default(), mime, None))
             }
         }
     }
 
     wrap_resource_handler! {
-        struct Report { bytes: std::sync::Arc<[u8]>, at: std::sync::Arc<std::sync::atomic::AtomicUsize> }
+        struct Report {
+            bytes: std::sync::Arc<[u8]>,
+            at: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+            mime: &'static str,
+            to: Option<String>,
+        }
 
         impl ResourceHandler {
             fn open(
@@ -541,11 +600,15 @@ mod cef_pages {
                 &self,
                 response: Option<&mut Response>,
                 response_length: Option<&mut i64>,
-                _redirect_url: Option<&mut CefString>,
+                redirect_url: Option<&mut CefString>,
             ) {
+                // Written through: assigning the wrapper would leave Chromium's string empty.
+                if let (Some(to), Some(redirect)) = (&self.to, redirect_url) {
+                    redirect.try_set(to);
+                }
                 if let Some(response) = response {
                     response.set_status(200);
-                    response.set_mime_type(Some(&"text/html".into()));
+                    response.set_mime_type(Some(&self.mime.into()));
                     response.set_header_by_name(
                         Some(&"Content-Security-Policy".into()),
                         Some(&"connect-src 'none'".into()),
@@ -676,10 +739,20 @@ mod cef_pages {
                     return;
                 }
                 // SAFETY: made above, owned here.
-                let buffer = Some(unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) });
+                let wrapped = unsafe { CVPixelBuffer::wrap_under_create_rule(buffer) };
+                // Chromium reuses its surface once this returns: drawn later, it may hold a newer or
+                // older frame (lines jump back and forth). A copy of our own is drawn instead.
+                // A popup closed since: nothing to copy. Without a copy (no Metal, a failed blit) Chromium's is drawn.
+                if popup && self.painter.frame.borrow().popup.is_none() {
+                    return;
+                }
+                let buffer = Some(COPIER.with_borrow_mut(|copier| copier.copy(&wrapped)).unwrap_or(wrapped));
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) => (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now())),
+                    (false, _) => {
+                        (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
+                        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+                    }
                     (true, Some(shown)) => shown.1 = buffer,
                     (true, None) => return,
                 }
@@ -714,7 +787,92 @@ mod cef_pages {
         }
     }
 
+    /// Copies Chromium's frames on the GPU into buffers of our own (a pool per size: the page's, a popup's).
+    #[derive(Default)]
+    struct Copier {
+        /// Made once: none without Metal.
+        gpu: Option<Option<(metal::CommandQueue, core_video::metal_texture_cache::CVMetalTextureCache)>>,
+        /// The last used first; two kept.
+        pools: Vec<((usize, usize), core_video::pixel_buffer_pool::CVPixelBufferPool)>,
+        /// The last copies handed out: a window frame still drawing one keeps it out of its pool.
+        recent: std::collections::VecDeque<CVPixelBuffer>,
+    }
+
+    impl Copier {
+        /// `from`'s pixels in a buffer of ours, the GPU done with them; none without Metal or on a failed blit.
+        fn copy(&mut self, from: &CVPixelBuffer) -> Option<CVPixelBuffer> {
+            use core_foundation::{boolean::CFBoolean, dictionary::CFDictionary, number::CFNumber, string::CFString};
+            use core_video::pixel_buffer::{CVPixelBufferKeys, kCVPixelFormatType_32BGRA};
+            use std::mem::ManuallyDrop;
+            let gpu = self.gpu.get_or_insert_with(|| {
+                let device = metal::Device::system_default()?;
+                let cache =
+                    core_video::metal_texture_cache::CVMetalTextureCache::new(None, device.clone(), None).ok()?;
+                Some((device.new_command_queue(), cache))
+            });
+            let (queue, cache) = gpu.as_ref()?;
+            let size = (from.get_width(), from.get_height());
+            match self.pools.iter().position(|(at, _)| *at == size) {
+                Some(n) => {
+                    let pool = self.pools.remove(n);
+                    self.pools.insert(0, pool);
+                }
+                None => {
+                    let key = |k: CVPixelBufferKeys| CFString::from(k);
+                    let attributes = CFDictionary::from_CFType_pairs(&[
+                        (
+                            key(CVPixelBufferKeys::PixelFormatType),
+                            CFNumber::from(kCVPixelFormatType_32BGRA as i64).as_CFType(),
+                        ),
+                        (key(CVPixelBufferKeys::Width), CFNumber::from(size.0 as i64).as_CFType()),
+                        (key(CVPixelBufferKeys::Height), CFNumber::from(size.1 as i64).as_CFType()),
+                        (
+                            key(CVPixelBufferKeys::IOSurfaceProperties),
+                            CFDictionary::<CFString, CFString>::from_CFType_pairs(&[]).as_CFType(),
+                        ),
+                        (key(CVPixelBufferKeys::MetalCompatibility), CFBoolean::true_value().as_CFType()),
+                    ]);
+                    let pool = core_video::pixel_buffer_pool::CVPixelBufferPool::new(None, Some(&attributes)).ok()?;
+                    self.pools.truncate(1);
+                    self.pools.insert(0, (size, pool));
+                }
+            }
+            let to = self.pools[0].1.create_pixel_buffer().ok()?;
+            let texture = |buffer: &CVPixelBuffer| {
+                let format = metal::MTLPixelFormat::BGRA8Unorm;
+                cache.create_texture_from_image(buffer.as_concrete_TypeRef(), None, format, size.0, size.1, 0).ok()
+            };
+            let (source, target) = (texture(from)?, texture(&to)?);
+            // `get_texture` wraps the cache's texture without retaining it: never released here.
+            let (from_gpu, to_gpu) =
+                (source.get_texture().map(ManuallyDrop::new)?, target.get_texture().map(ManuallyDrop::new)?);
+            let commands = queue.new_command_buffer();
+            let blit = commands.new_blit_command_encoder();
+            let whole = metal::MTLSize { width: size.0 as u64, height: size.1 as u64, depth: 1 };
+            let origin = metal::MTLOrigin { x: 0, y: 0, z: 0 };
+            blit.copy_from_texture(&from_gpu, 0, 0, origin, whole, &to_gpu, 0, 0, origin);
+            blit.end_encoding();
+            commands.commit();
+            // Before Chromium takes its surface back, as this callback returns; the cache lets go of it too.
+            commands.wait_until_completed();
+            let done = commands.status() == metal::MTLCommandBufferStatus::Completed;
+            drop((source, target));
+            cache.flush(0);
+            if !done {
+                return None;
+            }
+            // GPUI may still draw the last few (its frames in flight): held, they stay out of the pool.
+            if self.recent.len() == 4 {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(to.clone());
+            Some(to)
+        }
+    }
+
     thread_local! {
+        /// Chromium's frames copied into buffers of our own (`on_accelerated_paint`).
+        static COPIER: RefCell<Copier> = RefCell::new(Copier::default());
         /// The window's scale, as a page last drew: a new page's first paint is at it, not a 2x
         /// one repainted at 1x (a 1x display's).
         static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(2.) };
@@ -1108,7 +1266,7 @@ mod cef_pages {
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
 
     wrap_resource_request_handler! {
-        struct Shut { allowed: String, report: bool }
+        struct Shut { allowed: String, report: bool, images: bool }
 
         impl ResourceRequestHandler {
             // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
@@ -1124,7 +1282,9 @@ mod cef_pages {
                 let Some(request) = request else { return ReturnValue::CANCEL };
                 let url = CefString::from(&request.url()).to_string();
                 let allows = if self.report {
+                    let image = self.images && request.resource_type() == ResourceType::IMAGE;
                     super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
+                        || image && super::beside_image(&self.allowed, &url).is_some()
                 } else {
                     super::local_allows(&self.allowed, &url)
                 };
@@ -1134,7 +1294,7 @@ mod cef_pages {
     }
 
     wrap_request_handler! {
-        struct Local { allowed: String, report: bool, painter: Painter }
+        struct Local { allowed: String, report: bool, images: bool, painter: Painter }
 
         impl RequestHandler {
             // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
@@ -1186,7 +1346,7 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
-                Some(Shut::new(self.allowed.clone(), self.report))
+                Some(Shut::new(self.allowed.clone(), self.report, self.images))
             }
         }
     }
@@ -1341,11 +1501,11 @@ mod cef_pages {
                     pages.insert(*pane, page);
                 }
             }
-            for (pane, url, shown, _) in &local {
+            for (pane, url, shown, _, images) in &local {
                 if !pages.contains_key(pane)
                     && *shown
                     && let Some(path) = url
-                    && let Some(page) = open_local(path)
+                    && let Some(page) = open_local(path, *images)
                 {
                     pages.insert(*pane, page);
                 }
@@ -1418,7 +1578,7 @@ mod cef_pages {
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
             let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
-            let states = states.chain(local.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, *shown, *focused)));
             for (pane, shown, focused) in
                 states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
             {
@@ -1528,9 +1688,11 @@ mod cef_pages {
         }
 
         /// The conversation page at `host`, following its place's size; None while it is not open, or
-        /// once its renderer quit (`chat_stopped`).
-        pub(crate) fn chat_body(&self, host: ChatHost) -> Option<AnyElement> {
-            CHAT.with_borrow(|chat| chat.get(&host).filter(|page| page.frame.borrow().stopped.is_none()).map(draw))
+        /// once its renderer quit (`chat_stopped`). Not `painted`: laid out, its picture left out (an
+        /// old one of another size would show stretched: the new-task box opening).
+        pub(crate) fn chat_body(&self, host: ChatHost, painted: bool) -> Option<AnyElement> {
+            let open = |page: &&Page| page.frame.borrow().stopped.is_none();
+            CHAT.with_borrow(|chat| chat.get(&host).filter(open).map(|page| drawn(page, painted)))
         }
 
         /// Why the conversation page at `host` is not shown: its renderer ended (`Local`). None: it
@@ -1545,12 +1707,10 @@ mod cef_pages {
             pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
         }
 
-        /// Pane `pane`'s stopped page goes, so the next `sync` opens it again (a reload after a crash).
+        /// Pane `pane`'s page goes, so the next `sync` opens it again, its file read again (a reload
+        /// after a crash; an agent's open of the file again).
         pub(crate) fn reopen(&mut self, pane: PaneId) {
             let Pages::Running(pages) = self else { return };
-            if !pages.get(&pane).is_some_and(|page| page.frame.borrow().stopped.is_some()) {
-                return;
-            }
             if let Some(host) = pages.remove(&pane).and_then(|page| page.browser.host()) {
                 host.close_browser(1);
             }
@@ -1674,6 +1834,7 @@ mod cef_pages {
         (f.begun, f.sent) = (now, now);
         drop(f);
         crate::chat_trace::mark("bf", || serde_json::json!({}));
+        crate::freeze::stamp(&crate::freeze::PAGE_BEGIN);
         host.send_external_begin_frame();
     }
 
@@ -2005,9 +2166,15 @@ mod cef_pages {
 
     /// `page`'s newest frame; it follows its place's size.
     fn draw(page: &Page) -> AnyElement {
+        drawn(page, true)
+    }
+
+    /// `page` following its place's size; its newest frame `painted`, or none.
+    fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone();
-        let popup = page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?)));
+        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let popup =
+            page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
             .relative()
             .size_full()
@@ -2082,6 +2249,7 @@ mod cef_pages {
         // Never inside itself: CoreFoundation does not fire a timer while its callout runs.
         extern "C" fn work(timer: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {
             PUMPING.set(true);
+            crate::freeze::stamp(&crate::freeze::PAGE_PUMP);
             do_message_loop_work();
             PUMPING.set(false);
             // A quit held: once every browser closed (or its time is up), Chromium shuts down,
@@ -2304,18 +2472,31 @@ mod cef_pages {
     /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
     /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
     /// (not through a symlink), and served from memory (`Served`).
-    fn open_local(path: &std::path::Path) -> Option<Page> {
+    fn open_local(path: &std::path::Path, images: bool) -> Option<Page> {
         let context = local_context()?;
-        let bytes = crate::collect::read_plain(path, MAX_PAGE)?;
+        let mut bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
+        // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
+        // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
+        // the body's last child).
+        let mark = ottospace_core::routines::REPORT_MARK.as_bytes();
+        let sheet = bytes
+            .windows(mark.len())
+            .position(|w| w == mark)
+            .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
+        if let Some(at) = sheet {
+            let clear = b"<style>html,body{background:transparent!important}</style>";
+            bytes.splice(at..at, clear.iter().copied());
+        }
+        let clear = sheet.is_some();
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
-        open_in(&url, Some(context), None, Opened::Local(url.clone()))
+        open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
 
     /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
     fn open_ours(url: &str, chat: bool) -> Option<Page> {
         let context = local_context()?;
-        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string()) };
+        let opened = if chat { Opened::Chat(url.to_string()) } else { Opened::Local(url.to_string(), false, false) };
         open_in(url, Some(context), None, opened)
     }
 
@@ -2342,8 +2523,8 @@ mod cef_pages {
     enum Opened {
         /// A web page; `true`: a DevTools pane's, whose links open nothing.
         Web(bool),
-        /// A page of ours, loading its URL alone.
-        Local(String),
+        /// A page of ours, loading its URL alone; then: images beside it (`beside_image`), drawn clear (`REPORT_MARK`).
+        Local(String, bool, bool),
         /// The conversation's page: a page of ours that speaks to the app.
         Chat(String),
     }
@@ -2363,10 +2544,10 @@ mod cef_pages {
         if QUIT.get().is_some() {
             return None;
         }
-        let (tools, local, chat) = match opened {
-            Opened::Web(tools) => (tools, None, false),
-            Opened::Local(url) => (false, Some(url), false),
-            Opened::Chat(url) => (false, Some(url), true),
+        let (tools, local, chat, clear) = match opened {
+            Opened::Web(tools) => (tools, None, false, false),
+            Opened::Local(url, images, clear) => (false, Some((url, images)), false, clear),
+            Opened::Chat(url) => (false, Some((url, false)), true, true),
         };
         let frame = Rc::new(RefCell::new(Frame {
             size: (800, 600),
@@ -2399,7 +2580,10 @@ mod cef_pages {
             external_begin_frame_enabled: chat.into(),
             ..Default::default()
         };
-        let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+        // Off-screen, an unset colour is a transparent canvas: a page with no background of its own
+        // (a report's `color:#222` alone) drew on the pane's dark. White, as a browser's; the chat's and a marked report's stay clear.
+        let background_color = if clear { 0 } else { 0xFFFF_FFFF };
+        let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
@@ -2407,7 +2591,7 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
-            local.clone().map(|url| Local::new(url, !chat, painter)),
+            local.clone().map(|(url, images)| Local::new(url, !chat, images, painter)),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.
@@ -2438,7 +2622,7 @@ mod cef_pages {
             asked: Vec::new(),
             inspects: None,
             relay: None,
-            local,
+            local: local.map(|(url, _)| url),
         })
     }
 
@@ -2489,6 +2673,52 @@ mod tests {
         for refused in ["https://example.com/x.png", "file:///etc/passwd", &format!("{own}?x=1"), "javascript:1"] {
             assert!(!local_allows(&own, refused), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_local_page_loads_images_beside_it_alone() {
+        let own = local_url(std::path::Path::new("/w/my brief/index.html"));
+        let found = |url: &str| beside_image(&own, url);
+        let shot = Some((std::path::PathBuf::from("/w/my brief/shot.png"), "image/png"));
+        assert_eq!(found("ottospace://local/w/my%20brief/shot.png"), shot);
+        assert_eq!(found("ottospace://image/w/my%20brief/shot.png#x"), shot);
+        let deeper = found("ottospace://local/w/my%20brief/img/a.SVG");
+        assert_eq!(deeper, Some(("/w/my brief/img/a.SVG".into(), "image/svg+xml")));
+        let refused = [
+            "ottospace://local/w/other/shot.png",
+            "ottospace://local/w/my%20brief/../secret.png",
+            "ottospace://local/w/my%20brief/%2E%2E/secret.png",
+            "ottospace://local/w/my%20brief/..%2Fsecret.png",
+            "ottospace://local/w/my%20brief//shot.png",
+            "ottospace://local/w/my%20brief/notes.txt",
+            "ottospace://local/w/my%20brief/index.html",
+            "ottospace://local/w/my%20brief/shot.png?x=1",
+            "ottospace://local/w/my%20brief/a%00.png",
+            "ottospace://elsewhere/w/my%20brief/shot.png",
+            "file:///w/my%20brief/shot.png",
+            "ottospace://local/w/my%20briefcase/shot.png",
+        ];
+        for url in refused {
+            assert_eq!(found(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_image_through_a_symlinked_folder_out_of_the_pages_is_not_beside_it() {
+        let root = crate::scratch::Scratch::dir(&format!("ottospace-beside-{}", std::process::id()));
+        let root: &std::path::Path = root.as_ref();
+        let (page, out) = (root.join("page"), root.join("out"));
+        std::fs::create_dir_all(page.join("img")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        for file in [page.join("img/a.png"), out.join("b.png")] {
+            std::fs::write(file, b"made up").unwrap();
+        }
+        std::os::unix::fs::symlink(&out, page.join("link")).unwrap();
+        let own = local_url(&page.join("index.html"));
+        let found = |name: &str| beside_image(&own, &local_url(&page.join(name))).map(|(path, _)| path);
+        let real = found("img/a.png").is_some_and(|path| really_beside(&own, &path));
+        let linked = found("link/b.png").is_some_and(|path| really_beside(&own, &path));
+        assert_eq!((real, linked), (true, false));
     }
 
     #[test]

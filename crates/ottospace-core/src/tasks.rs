@@ -82,6 +82,11 @@ pub enum RowAction {
     Clear,
 }
 
+/// How long a done task stays in the list before it clears by itself (`Model::clear_done`).
+pub const DONE_KEPT_MS: u64 = 7 * crate::sessions::DAY_MS;
+/// None clears this soon after the first tick: a restored layout's tabs are not back yet.
+pub const CLEAR_AFTER_START_MS: u64 = 60_000;
+
 /// Why a client's Clear is refused.
 pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 
@@ -98,6 +103,8 @@ pub enum Heading {
     /// Done since the local day began, under the active ones.
     DoneToday,
     Done,
+    /// Done jobs the dispatcher ran with a tool (a remote device's say, dictation): their own group.
+    Dispatcher,
     Sessions,
 }
 
@@ -110,6 +117,7 @@ impl Heading {
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
+            Heading::Dispatcher => "Dispatcher",
             Heading::Sessions => "Elsewhere",
         }
     }
@@ -156,6 +164,8 @@ pub struct TaskRow {
     /// A line under it says what its agent's last reply needs (`Model::needs_line`, `task_names`):
     /// while it needs you and no card waits. Its words are drawn only.
     pub needs: bool,
+    /// Its agent opened a file or page in its workspace while off screen: marked until on show.
+    pub opened: bool,
     /// The fold row drawn under it: its routine's open runs past `routines::OPEN_CAP`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fold: Option<RunFold>,
@@ -173,13 +183,14 @@ pub struct RunFold {
 }
 
 /// A task row's badge, by where it works: `Pr` (its checkout's open pull request, coloured by
-/// its look), `Branch` (a linked worktree of its own, no pull request yet), else `Folder`
-/// (a repository's own checkout, or no checkout).
+/// its look), `Branch` (a linked worktree of its own, no pull request yet), `Routine` (a routine's
+/// run: told apart from the user's own tasks), else `Folder` (a repository's own checkout, or no checkout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glyph {
     Pr,
     Branch,
+    Routine,
     Folder,
 }
 
@@ -214,6 +225,15 @@ pub(crate) fn back(until: Option<u64>, now: u64) -> String {
     let Some(until) = until else { return "on reply".into() };
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
+/// A snoozed row's fact under Later (`later`): `back in 52m`, or `when it needs you` (snoozed in
+/// its header, back at its agent's news).
+pub(crate) fn when(until: Option<u64>, now: u64) -> String {
+    match until {
+        Some(_) => format!("back {}", back(until, now)),
+        None => "when it needs you".into(),
+    }
 }
 
 /// A heading of the Tasks section with its rows. A collapsed one keeps its count and no rows.
@@ -282,7 +302,7 @@ impl Segments {
             match Heading::from(*group) {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
-                Heading::Done | Heading::DoneToday => s.done += 1,
+                Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
                 Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
@@ -378,6 +398,9 @@ pub struct Task {
     /// Hidden from the inbox until this time (milliseconds since 1970).
     #[serde(default)]
     pub snoozed_until: Option<u64>,
+    /// When it starts by itself (`later` flag), if the person said so: see `later`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<crate::later::Later>,
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
@@ -401,6 +424,10 @@ pub struct Task {
     /// Who works it, from an `@name`. Stored and shown; nothing acts on it yet.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The saved agent it was filed for (`@bob`): its row in Agents and its instructions, kept when
+    /// a model pick rewrites `agent`. `None`: the worker's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -412,6 +439,10 @@ pub struct Task {
     /// Skills to load for it, from `$name` words.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The task whose agent filed it (`task_new` with its pass): its words are that agent's, not
+    /// the user's, and its own agent is told so (`agents::filed_by`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed_by: Option<TaskId>,
     /// The line it was filed from, as typed: the first message shows it, its tags as pills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
@@ -481,6 +512,13 @@ pub struct Task {
     /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine_draft: bool,
+    /// Filed from the box's agent line (`AgentDraft`): its agent writes this agent's file (`""` a
+    /// new one's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_draft: Option<String>,
+    /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dispatched: bool,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -678,6 +716,11 @@ impl State {
 }
 
 impl Task {
+    /// Whose it is: its persona, else (filed before personas were kept) its `@agent` tag.
+    pub fn who(&self) -> Option<&str> {
+        self.persona.as_deref().or(self.agent.as_deref())
+    }
+
     /// Live and not done: shown outside the Tasks section's Done group. The owner: a done task
     /// shows only there, never as a repository row's or a workspace's badge or title.
     pub fn undone(&self) -> bool {
@@ -884,15 +927,18 @@ impl Tasks {
             state,
             priority,
             snoozed_until,
+            later: None,
             dismissed,
             project,
             repo,
             folder: None,
             worktree: None,
             agent,
+            persona: None,
             paths,
             resolved,
             skills,
+            filed_by: None,
             line: None,
             body: None,
             queued: Vec::new(),
@@ -912,6 +958,8 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             routine_draft: false,
+            agent_draft: None,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -923,6 +971,20 @@ impl Tasks {
     pub fn set_routine_draft(&mut self, id: TaskId) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.routine_draft = true;
+        }
+    }
+
+    /// Filed from the box's agent line: its agent writes the agent `name`'s file.
+    /// A dispatcher job, done at `now`: cleared with the rest of Done in time.
+    pub fn set_dispatched(&mut self, id: TaskId, now: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.dispatched, task.finished_at) = (true, Some(now).filter(|now| *now > 0));
+        }
+    }
+
+    pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.agent_draft = Some(name);
         }
     }
 
@@ -962,6 +1024,13 @@ impl Tasks {
     pub fn set_body(&mut self, id: TaskId, body: Option<String>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.body = body;
+        }
+    }
+
+    /// The task whose agent filed it.
+    pub fn filed_by(&mut self, id: TaskId, by: Option<TaskId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.filed_by = by;
         }
     }
 
@@ -1045,6 +1114,13 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// The saved agent it was filed for: `None`, the worker's.
+    pub fn set_persona(&mut self, id: TaskId, persona: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.persona = persona;
         }
     }
 
@@ -1160,6 +1236,13 @@ impl Tasks {
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until != Some(until)) {
             self.undo = Some(Undo::Snooze { id, before: task.snoozed_until.replace(until) });
+        }
+    }
+
+    /// A device's snooze: no move of the user's, so their Undo stays theirs.
+    pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.snoozed_until = Some(until);
         }
     }
 
@@ -1427,15 +1510,18 @@ mod tests {
             state: State::NeedsYou,
             priority: 2,
             snoozed_until: None,
+            later: None,
             dismissed: false,
             project: None,
             repo: None,
             folder: None,
             worktree: None,
             agent: None,
+            persona: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),
+            filed_by: None,
             line: None,
             body: None,
             queued: Vec::new(),
@@ -1455,6 +1541,8 @@ mod tests {
             colour: None,
             routine: None,
             routine_draft: false,
+            agent_draft: None,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),

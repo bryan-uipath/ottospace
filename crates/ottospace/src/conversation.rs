@@ -600,11 +600,7 @@ impl Workspace {
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its
         // arguments as positional parameters. The script is fixed text.
-        let (shell, flags) = match std::env::var("OTTOSPACE_SHELL") {
-            Ok(test) => (test, "-c"),
-            // Interactive, as the terminal's: a `PATH` set in `.zshrc` finds the program too.
-            Err(_) => (crate::terminal::login_shell(), "-lic"),
-        };
+        let (shell, flags) = crate::terminal::script_shell();
         let mut command = Command::new(shell);
         command.args([flags, script, "ottospace-agent"]).args(&argv);
         command.envs(path);
@@ -638,10 +634,13 @@ impl Workspace {
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
     /// and its transcript is left, natively or watched.
     pub(crate) fn is_native(&self, subject: &Subject) -> bool {
-        let kept = self
-            .model
-            .chat(subject)
-            .is_some_and(|chat| chat.transcript.watched || self.model.talk_view(subject) == View::Native);
+        // A preview whose start failed, nothing written: Not running, with Edit as new task (`talk_body`).
+        let failed = |chat: &chat::Chat| {
+            chat.transcript.preview && chat.draft.text().is_empty() && self.drawer.failed.contains(subject)
+        };
+        let kept = self.model.chat(subject).is_some_and(|chat| {
+            !failed(chat) && (chat.transcript.watched || self.model.talk_view(subject) == View::Native)
+        });
         self.drawer.native.contains_key(subject) || (kept && !self.drawer.agents.contains_key(subject))
     }
 
@@ -796,14 +795,15 @@ impl Workspace {
                 if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, &images_dir) {
                     pasted.extend(images.iter().map(|image| (message_image(dir, image), image.clone())));
                 }
-                let Entry::Assistant { text, .. } = &item.entry else { continue };
+                let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
                 if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
-                let blocks = markdown::parse_reply(text.text(), repo.as_deref(), shared.as_deref());
+                let text = ottospace_core::chat_page::settled(text.text(), *streaming);
+                let blocks = markdown::parse_reply(text, repo.as_deref(), shared.as_deref());
                 images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
@@ -1018,8 +1018,14 @@ impl Workspace {
                             Links::File { pane, .. } => (Some(*pane), true),
                             Links::Chat(_) => (None, false),
                         };
-                        let open =
-                            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside, reuse, at: None };
+                        let open = Action::OpenFile {
+                            path,
+                            axis: ottospace_core::Axis::Right,
+                            beside,
+                            reuse,
+                            at: None,
+                            owner: None,
+                        };
                         self.dispatch(open, Origin::User, window, cx);
                     }
                     Some((real, _)) => {
@@ -1032,6 +1038,37 @@ impl Workspace {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
+    /// Row `id`'s, by its click or sneak label.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some("only the user's click opens a file".into());
+            return cx.notify();
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        let Some(path) = path else { return };
+        if let Some(why) = crate::viewer::open_refusal(&path) {
+            self.error = Some(why.into());
+            return cx.notify();
+        }
+        self.drawer.opened.push("viewer");
+        let open = Action::OpenFile {
+            path,
+            axis: ottospace_core::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+        };
+        self.dispatch(open, Origin::User, window, cx);
         cx.notify();
     }
 
@@ -1178,15 +1215,27 @@ impl Workspace {
                 let context =
                     chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
                 let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, the native drawer covers it (and its
-                // foot line, which the page's composer replaces; its header, which the page draws):
-                // never a blank or stretched frame.
+                // Until it painted this conversation at its size, its ground covers it; past
+                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
+                // draws): never a stretched frame, nor the old drawer flashing before the page.
+                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
+                if let Some(wait) = wait {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        drop(this.update(cx, |_, cx| cx.notify()));
+                    })
+                    .detach();
+                }
                 let cover = (!shown).then(|| {
+                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
+                    if !native {
+                        return ground;
+                    }
                     let header = heads.then(|| self.talk_header(subject, cx)).flatten();
                     let native = div().size_full().flex().flex_col().children(header);
                     let native = native.child(self.chat_body_native(subject, chat, cx));
                     let native = native.children(self.agent_foot(subject, cx));
-                    div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).child(native)
+                    ground.child(native)
                 });
                 return div()
                     .relative()
@@ -1672,6 +1721,28 @@ impl Workspace {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
                             _ => div().truncate().child(line),
                         };
+                        // A read or written file's path: a click opens it beside, the row stays as it was.
+                        let words = match gist.file(repo.as_deref()) {
+                            Some(_) => {
+                                let (who, control) = (subject.clone(), format!("chat-file:{key}:{id}"));
+                                div()
+                                    .id(ElementId::Name(control.clone().into()))
+                                    .relative()
+                                    .min_w_0()
+                                    .child(self.controls.mark(control))
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
+                                    .child(words)
+                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        if !crate::chat_select::dragged(e) {
+                                            this.open_call_file(&who, id, window, cx)
+                                        }
+                                    }))
+                                    .into_any_element()
+                            }
+                            None => words.into_any_element(),
+                        };
                         let head = div()
                             .flex()
                             .flex_col()
@@ -1682,7 +1753,7 @@ impl Workspace {
                                     .gap_1p5()
                                     .min_w_0()
                                     .child(div().flex_none().child(gist.lead(tool)))
-                                    .child(words.min_w_0()),
+                                    .child(div().min_w_0().child(words)),
                             )
                             .children(gist.note().map(|note| div().truncate().opacity(0.75).child(note)));
                         // Open: the command whole and what it printed; another call, its detail.
@@ -1780,7 +1851,11 @@ impl Workspace {
     /// A running call's spinner, on the working line's frames (`ui::Sweep`) while it sweeps; still
     /// when it does not (Reduce Motion, waiting on the user, a background shell after its turn).
     fn spinner(&self, subject: &Subject) -> Div {
-        let still = self.working_still(subject);
+        self.spinner_glyph(self.working_still(subject))
+    }
+
+    /// The braille spinner, turning on the working line's frames unless `still`.
+    pub(crate) fn spinner_glyph(&self, still: bool) -> Div {
         let frame = if still { 0 } else { (crate::now_ms() / 100 % 10) as usize };
         let next = self.sweep.now(still).map(|(_, next)| next);
         let glyph = ottospace_core::transcript::SPINNER[frame];
@@ -1868,7 +1943,7 @@ impl Workspace {
     }
 
     /// A call whose gist shows: its words as the core gave them, its body below while open. A
-    /// click (or its sneak label) opens and closes it; nothing in it is a link.
+    /// click (or its sneak label) opens and closes it; only a read or written file's path is a link.
     #[allow(clippy::too_many_arguments)]
     fn gist_row(
         &self,
@@ -3168,6 +3243,7 @@ impl Workspace {
             }
             _ if chat.transcript.turn.is_some() => ("Write the next message", "↵ queues · ⌘↵ sends now · esc stops"),
             _ if chat.queued.is_some() => ("Starting the agent…", "your message goes once it runs"),
+            _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
@@ -3849,7 +3925,14 @@ impl Workspace {
         }
         let action = if cmd {
             let path = checked[place].1.clone();
-            Action::OpenFile { path, axis: ottospace_core::Axis::Right, beside: None, reuse: false, at: None }
+            Action::OpenFile {
+                path,
+                axis: ottospace_core::Axis::Right,
+                beside: None,
+                reuse: false,
+                at: None,
+                owner: None,
+            }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();
             Action::QuickLookOpen { pictures, at: place, pane: true }
@@ -3985,6 +4068,7 @@ pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)>
             Some(("ended · resumed", Some(format!("The agent ended{how}"))))
         }
         Notice::Resumed { here: true, ended: None } => Some(("resumed", None)),
+        Notice::Paused => Some(("paused", Some("Not started: Start sends its task".into()))),
         _ => None,
     }
 }
@@ -4037,6 +4121,7 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Resumed { here: false, .. } => {
             "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
         }
+        Notice::Paused => "Paused.".into(),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
         // ottospace's own record of what the task did in an app pane (agent mode).

@@ -99,8 +99,9 @@ pub const KEPT: usize = 8;
 pub fn monogram(title: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let words: Vec<Vec<&str>> = (title.split_whitespace())
-        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).collect::<Vec<_>>())
+        .map(|word| word.graphemes(true).filter(|g| is_letter(g)).take(2).collect::<Vec<_>>())
         .filter(|word| !word.is_empty())
+        .take(2)
         .collect();
     let letters: Vec<&str> = match &words[..] {
         [] => Vec::new(),
@@ -128,27 +129,35 @@ fn is_letter(grapheme: &str) -> bool {
 /// then the first letter and the first letter (not a space) where this title differs from the
 /// earlier one's, else the first letter and the cell's place.
 pub fn monograms(titles: &[&str]) -> Vec<String> {
-    use unicode_segmentation::UnicodeSegmentation;
-    let letters = |title: &str| -> Vec<String> {
-        title.graphemes(true).filter(|g| is_letter(g)).map(str::to_uppercase).collect()
-    };
-    let mut out: Vec<String> = Vec::new();
+    // Each badge given, with the first cell that has it: a lookup, not a scan (hundreds of tasks).
+    let mut given: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<String> = Vec::with_capacity(titles.len());
     for (at, title) in titles.iter().enumerate() {
         let mut mono = monogram(title);
-        if let Some(earlier) = out.iter().position(|seen| *seen == mono) {
-            let (mine, theirs) = (letters(title), letters(titles[earlier]));
-            let first = mine.first().cloned().unwrap_or_default();
-            let parted = (1..mine.len())
-                .filter(|i| theirs.get(*i) != Some(&mine[*i]))
-                .map(|i| format!("{first}{}", mine[i]))
-                .find(|candidate| !out.contains(candidate));
+        if let Some(&earlier) = given.get(&mono) {
+            // Letters read only as far as a free badge: a title may be a long pasted prompt.
+            let mut mine = letters(title);
+            let first = mine.next().unwrap_or_default();
+            let theirs = letters(titles[earlier]).skip(1).map(Some).chain(std::iter::repeat(None));
+            let parted = (mine.zip(theirs))
+                .filter(|(m, t)| t.as_ref() != Some(m))
+                .map(|(m, _)| format!("{first}{m}"))
+                .find(|candidate| !given.contains_key(candidate));
             // Else its place, or the first number after it no cell has.
-            let numbered = (at + 1..).map(|n| format!("{first}{n}")).find(|candidate| !out.contains(candidate));
-            mono = parted.or(numbered).unwrap_or_default();
+            let numbered =
+                || (at + 1..).map(|n| format!("{first}{n}")).find(|candidate| !given.contains_key(candidate));
+            mono = parted.or_else(numbered).unwrap_or_default();
         }
+        given.entry(mono.clone()).or_insert(at);
         out.push(mono);
     }
     out
+}
+
+/// A title's letters, in capitals, read lazily.
+fn letters(title: &str) -> impl Iterator<Item = String> + '_ {
+    use unicode_segmentation::UnicodeSegmentation;
+    title.graphemes(true).filter(|g| is_letter(g)).map(str::to_uppercase)
 }
 
 /// A width asked for (a drag of the drawer's edge), as one it may have.
@@ -206,18 +215,21 @@ fn tilde(dir: &str, home: Option<&str>) -> String {
 pub fn short_dir(dir: &str, home: Option<&str>, worktree: Option<&str>) -> String {
     let name = |root: &'_ str| root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
     let inside = worktree.and_then(|root| Some(format!("{}{}", name(root), below(dir, root)?)));
-    cut_middle(inside.filter(|text| !text.is_empty()).unwrap_or_else(|| tilde(dir, home)))
+    cut_middle(&inside.filter(|text| !text.is_empty()).unwrap_or_else(|| tilde(dir, home)), DIR_CHARS)
 }
 
-/// `text` within `DIR_CHARS`: a longer one has `…` in its middle, its last folder kept.
-fn cut_middle(text: String) -> String {
+/// `text` within `max` letters (graphemes): a longer one has `…` in its middle, its end kept.
+pub(crate) fn cut_middle(text: &str, max: usize) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let letters: Vec<&str> = text.graphemes(true).collect();
-    if letters.len() <= DIR_CHARS {
-        return text;
+    if letters.len() <= max {
+        return text.to_string();
     }
-    let head = (DIR_CHARS - 1) / 2;
-    let tail = letters.len() - (DIR_CHARS - 1 - head);
+    if max == 0 {
+        return String::new();
+    }
+    let head = (max - 1) / 2;
+    let tail = letters.len() - (max - 1 - head);
     format!("{}…{}", letters[..head].concat(), letters[tail..].concat())
 }
 
@@ -252,7 +264,7 @@ pub fn where_of(dir: &str, home: Option<&str>, repo: Option<Checkout>, worktree:
         (Some(_), Some(_)) => deeper.map(str::to_string),
     };
     // Cut in its middle as the drawer's folder is, its last folder kept; whole on hover.
-    let path = path.map(cut_middle);
+    let path = path.map(|path| cut_middle(&path, DIR_CHARS));
     let mut full = Vec::new();
     full.extend(repo.map(|repo| format!("Repository: {} ({})", repo.name, tilde(repo.path, home))));
     full.extend(worktree.map(|tree| format!("Worktree: {} ({})", tree.name, tilde(tree.path, home))));

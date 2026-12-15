@@ -3,7 +3,8 @@
 Status: proposed. Nothing of the design below is built. A smaller dev transport is, behind the
 `remote` flag: [Dev transport (2026-12-10)](#dev-transport-2026-12-10), which overrides the
 sections it names until the design below replaces it.
-Guidelines for the app that uses it: [vr-app.md](vr-app.md). The checks: [slice-0.md](slice-0.md).
+Guidelines for the app that uses it: [vr-app.md](vr-app.md). How each device asks agents to
+present: [presentation.md](presentation.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
@@ -577,17 +578,19 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
-  (2026-12-12) that process is kept between says, a line of JSON in and out (measured, haiku: a
-  router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after its
-  first); it remembers earlier says, and is started again after 20 says, 10 idle minutes, a
-  failure, or another model, grants or token (a device that lost `read` must not hear earlier
-  titles back). It is
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
+  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
+  haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
+  its first); a say with tools still starts its own, so its job stays its own session. The kept one
+  remembers earlier says, and is started again after 20 says, 10 idle minutes, a failure, or
+  another dispatcher, grants or token (a device that lost `read` must not hear earlier titles
+  back). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
-  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
-  `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority","project"}`,
+  `{"do":"snooze","task","minutes"}`, `{"do":"ask","text","tasks"}`, `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
   message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
   priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
@@ -685,6 +688,9 @@ says its `text` beside the error, so the device keeps the words.
 | `POST cards/<task>/answer` `{"ticket":7,"run":2,"answers":[[0],[1,2]]}` | Each question's picked options. `{"answered":true}` |
 | `POST terminals/<pane>/input` `{"text":"ls\r"}` | Typed into the terminal (`control`). `{"typed":true}` |
 | `POST tasks/<id>/message` `{"text":"and run the tests"}` | To its agent, as its composer's ↵ (`answer`). `{"sent":true}` |
+| `POST tasks/<id>/queue/send` | Its queued messages now, as its Send now (`answer`). `{"sent":true}`; `409` nothing to send |
+| `POST tasks/<id>/stop` | Its running turn stopped, as Esc (`answer`). `{"stopped":true}`; `409` no turn runs |
+| `POST tasks/<id>/snooze` `{"minutes":30}` | Off the inbox until then (`answer`; 1 to 10,080). `{"snoozed":true,"until":…}` |
 | `POST tasks` `{"text":"fix the login","repo":"app"}` | A new task, as the new-task box's ↵ (`start`; `repo` optional). `{"task":2}` |
 | `POST voice?task=<id>`, `POST voice` | A clip (`Content-Type: audio/wav`), heard on the Mac, then a message to `id`, or a new task. `{"text":"…","task":2,"created":true}` |
 | `POST say[?propose=1]` `{"text":"…","context":{"task":1,"pane":3,"repo":"app","note":"…"}}`, or a clip with `?task=&pane=&repo=&note=` (URL-encoded) | Routed on the Mac to a message, a new task or nothing (`answer` or `start` for what it decides). `{"text":"…","did":"message","task":1,"created":false,"decision":{…}}`; with `propose`, `{"text":"…","decision":{…}}` |

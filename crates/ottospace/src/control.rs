@@ -244,7 +244,8 @@ pub enum Request {
     /// markdown drawn, code and text with line numbers, a picture shown. `path` is absolute and
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
-    /// in that tab goes there instead of a new one.
+    /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
+    /// switched to (`Model::owner_place`); `beside` then a pane of it.
     OpenFile {
         path: String,
         #[serde(default)]
@@ -309,11 +310,14 @@ pub enum Request {
     TaskList,
     /// Files a task from one line, as the new-task box does: `#project`, `>repo` (a listed
     /// repository), `@agent`, `/path`, `$skill`, `p1`..`p9`; the rest is the title. The reply is
-    /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start").
+    /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start"). `body`:
+    /// lines its agent is asked after the title, as typed under it; no tags read.
     TaskNew {
         line: String,
         #[serde(default)]
         open: bool,
+        #[serde(default)]
+        body: Option<String>,
     },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.
@@ -1315,7 +1319,7 @@ mod tests {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
         // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default();
+        let off = Features::default().with(Feature::Routines, false);
         let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
         assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
         assert_eq!(feature_refusal(&routines, &Features::all()), None);

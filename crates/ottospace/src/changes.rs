@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::changes::{Area, Local, Locals, parse_status};
+use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, short_path, trees};
 use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
@@ -115,7 +115,7 @@ impl Workspace {
             return self.changes_list(vec![muted(hint.into()).into_any_element()]);
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
-        let pr = self.model.checkout_pr(&root).map(|pr| pr.number);
+        let pr = self.model.changes_pr().map(|pr| pr.number);
         children.push(muted(name.unwrap_or_default()).into_any_element());
         let files = self.model.changes_files();
         let branch = self.model.changes_branch();
@@ -123,39 +123,62 @@ impl Workspace {
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
             .unwrap_or_default();
         let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
-        for (at, ((area, path), status)) in files.iter().enumerate() {
-            if at == 0 || files[at - 1].0.0 != *area {
-                let n = files.iter().filter(|(row, _)| row.0 == *area).count();
-                if *area == Area::Branch {
-                    children.extend(self.branch_heading(pr, n, cx));
-                } else {
-                    children.push(heading(&self.branch_label(*area, pr), n).into_any_element());
-                }
+        let rows: Vec<Row> = files.iter().map(|(row, _)| row.clone()).collect();
+        for (area, lines) in trees(&rows) {
+            let n = lines.iter().filter(|line| matches!(line, Tree::File { .. })).count();
+            if area == Area::Branch {
+                children.extend(self.branch_heading(pr, n, cx));
+            } else {
+                children.push(heading(&self.branch_label(area, pr), n).into_any_element());
             }
-            let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
-            let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-            let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
-                let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
-                let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
-                let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
-                div().flex_none().flex().gap_1().children(add).children(del)
-            });
-            let row = sidebar_row(("change", at), self.model.list == Some(at))
-                .when(read, |row| row.opacity(0.55))
-                .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(if read {
-                    "✓"
-                } else {
-                    ""
-                }))
-                .child(letter(*area, *status))
-                .child(cut_text(file.to_string()).flex_none().max_w(px(160.)))
-                .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
-                .children(lines)
-                .child(mark(&self.marks, Mark::Change(at)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
-                }));
-            children.push(row.into_any_element());
+            for line in lines {
+                let (at, depth) = match line {
+                    Tree::Folder { name, depth } => {
+                        children.push(folder_row(name, depth).into_any_element());
+                        continue;
+                    }
+                    Tree::File { at, depth } => (at, depth),
+                };
+                let ((area, path), status) = &files[at];
+                let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
+                let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
+                let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
+                    let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
+                    let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
+                    let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
+                    div().flex_none().flex().gap_1().children(add).children(del)
+                });
+                let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
+                // A rename's hover names the file it was renamed from.
+                let from = (*status == Status::Renamed)
+                    .then(|| self.model.changes_from(&files[at].0))
+                    .flatten()
+                    .map(str::to_string);
+                let row = sidebar_row(("change", at), self.model.list == Some(at))
+                    .gap_1()
+                    .pl(px(indent(depth)))
+                    .when(read, |row| row.opacity(0.55))
+                    // The icon in the change's colour, as the city's changes layer; a removed file struck out.
+                    .child(icon(file, false).text_color(rgb(tint(*area, *status))))
+                    .child(
+                        cut_text(file.to_string())
+                            .flex_1()
+                            .when(*status == Status::Removed, |name| name.line_through()),
+                    )
+                    .children(lines)
+                    .children(tick)
+                    .child(mark(&self.marks, Mark::Change(at)))
+                    .when_some(from, |row, from| {
+                        row.tooltip(move |window, cx| {
+                            let tip = format!("Renamed from {}", fit_path(&from, window));
+                            gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                        })
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
+                    }));
+                children.push(row.into_any_element());
+            }
         }
         // Why the branch group is missing.
         let said = match branch.map(|b| &b.listing) {
@@ -199,8 +222,8 @@ impl Workspace {
         }
     }
 
-    /// The branch group's heading, its base a button (`b`: its menu), accented while picked;
-    /// under it a stacked pull request's strip, and a note when the base picked went.
+    /// The branch group's heading: its pull request's button (`pr_button`), its base a button (`b`:
+    /// its menu), accented while picked; under it a note when the base picked went.
     fn branch_heading(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let picked = self.model.changes_bar.pick.is_some();
         let colour = if picked { theme::PRIMARY } else { theme::MUTED };
@@ -225,9 +248,11 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
             }));
-        let mut all =
-            vec![heading(&self.branch_label(Area::Branch, pr), n).w_full().pr_2().child(base).into_any_element()];
-        all.extend(self.stack_strip(cx));
+        let head = match self.pr_button(pr, n, cx) {
+            Some(button) => div().flex().items_center().gap_1().px_2().pt_1().child(button),
+            None => heading(&self.branch_label(Area::Branch, pr), n),
+        };
+        let mut all = vec![head.w_full().pr_2().child(base).into_any_element()];
         if self.model.changes_bar.gone.is_some() {
             let note = "The base picked is gone: back to the default";
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(note).into_any_element());
@@ -235,64 +260,43 @@ impl Workspace {
         all
     }
 
-    /// A stacked pull request's strip: `main › #683 › #684 › #685 › #686`. Lit from the base read up
-    /// to this one (what is listed); a click on the root or a parent reads from it; those on this
-    /// one dimmed, for orientation.
-    fn stack_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use ottospace_core::changes::Place;
-        let stack = self.model.changes_stack();
-        if !stacked(&stack) {
+    /// The branch group's pull request (`pr`, while its heading names one): its icon (a stack's when
+    /// stacked, with its place, `2/4`), `#991`, and `▾` with the menu of the task's and its stack's
+    /// (`Model::changes_prs`); then the group's count.
+    fn pr_button(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        // While the menu has rows it stays, whatever the read says (a commit not here, still reading).
+        let menu = !self.model.changes_prs().is_empty();
+        let named = pr.filter(|_| menu || self.branch_label(Area::Branch, pr) != Area::Branch.label());
+        if named.is_none() && !menu {
             return None;
         }
-        let base = self.model.changes_base_ref();
-        let from = stack.iter().position(|chip| chip.place != Place::Me && Some(&chip.name) == base.as_ref());
-        let mut strip = div().flex().flex_wrap().items_center().gap_1().px_2().text_xs();
-        for (at, chip) in stack.iter().enumerate() {
-            if at > 0 {
-                strip = strip.child(div().text_color(rgb(theme::MUTED)).child("›"));
-            }
-            let lit = from.is_some_and(|from| at > from) && chip.place != Place::Child;
-            let words = chip.number.map_or(chip.name.clone(), |n| format!("#{n}"));
-            let border = match chip.place {
-                Place::Me => theme::PRIMARY,
-                _ if Some(at) == from => theme::TEXT,
-                _ => theme::BORDER_STRONG,
-            };
-            let face = div()
-                .id(("changes-chip", at))
-                .px_1()
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(border))
-                .when(lit, |c| c.bg(rgb(theme::SELECTION)))
-                .text_color(rgb(if lit || Some(at) == from { theme::TEXT } else { theme::MUTED }))
-                .when(chip.place == Place::Child, |c| c.opacity(0.45))
-                .child(cut_text(words).max_w(px(120.)))
-                .child(mark(&self.marks, Mark::StackChip(at)));
-            // Only the root and the parents act: sneak labels them alone.
-            let face = match chip.place {
-                Place::Root | Place::Parent => {
-                    let name = chip.name.clone();
-                    face.cursor_pointer().child(self.controls.mark(format!("changes-chip:{at}"))).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.dispatch(Action::ChangesBase { base: Some(name.clone()) }, this.input, window, cx);
-                        },
-                    ))
-                }
-                _ => face,
-            };
-            strip = strip.child(face);
-        }
-        Some(strip.into_any_element())
-    }
-
-    /// A click on the strip's chip `at` (sneak's label, or the socket's press): as its click.
-    pub(crate) fn click_changes_chip(&mut self, at: usize, window: &gpui::Window, cx: &mut Context<Self>) {
-        use ottospace_core::changes::Place;
-        let chip = self.model.changes_stack().into_iter().nth(at);
-        if let Some(chip) = chip.filter(|chip| matches!(chip.place, Place::Root | Place::Parent)) {
-            self.dispatch(Action::ChangesBase { base: Some(chip.name) }, self.input, window, cx);
-        }
+        let place = self.model.changes_stack_place();
+        let icon = if place.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
+        let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let button = div()
+            .id("changes-pr")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT))
+            .child(gpui::svg().path(icon).size(px(12.)).flex_none().text_color(rgb(theme::MUTED)))
+            .child(named.map_or(Area::Branch.label().to_string(), |n| format!("#{n}")))
+            .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
+            .when(menu, |b| {
+                b.border_1()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .cursor_pointer()
+                    .child(div().flex_none().text_color(rgb(theme::MUTED)).child("▾"))
+                    .child(self.controls.mark("changes:pr"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, false, window, cx);
+                    }))
+            });
+        Some(div().flex().items_center().gap_1().child(button).child(muted(format!("· {n}"))))
     }
 
     fn changes_list(&self, children: Vec<gpui::AnyElement>) -> gpui::Div {
@@ -301,18 +305,29 @@ impl Workspace {
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// Where list mode's row `at` is among the section's children: the checkout's line, and a
-    /// heading over each area, come before it.
+    /// Each area's lines, in order: its folders and files (`changes::trees`, `at` a row of
+    /// `changes_files`).
+    fn changes_lines(&self) -> Vec<(Area, Vec<Tree>)> {
+        let rows: Vec<Row> = self.model.changes_files().into_iter().map(|(row, _)| row).collect();
+        trees(&rows)
+    }
+
+    /// Where list mode's row `at` is among the section's children: the checkout's line, each
+    /// area's heading, and the folders over it come before it.
     pub(crate) fn changes_child(&self, at: usize) -> usize {
-        let files = self.model.changes_files();
-        let headings = (0..=at.min(files.len().saturating_sub(1)))
-            .filter(|n| *n == 0 || files[n - 1].0.0 != files[*n].0.0)
-            .count();
-        // The branch heading's strip and note come before its rows too.
-        let under =
-            usize::from(stacked(&self.model.changes_stack())) + usize::from(self.model.changes_bar.gone.is_some());
-        let branch = files.get(at).is_some_and(|(row, _)| row.0 == Area::Branch);
-        at + headings + 1 + if branch { under } else { 0 }
+        // The branch heading's note comes before its rows too.
+        let under = usize::from(self.model.changes_bar.gone.is_some());
+        let mut child = 1;
+        for (area, lines) in self.changes_lines() {
+            child += 1 + if area == Area::Branch { under } else { 0 };
+            for line in lines {
+                if matches!(line, Tree::File { at: here, .. } if here == at) {
+                    return child;
+                }
+                child += 1;
+            }
+        }
+        child
     }
 
     /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
@@ -336,17 +351,19 @@ impl Workspace {
             Listing::NoBase => "no_base",
             Listing::Unread => "unread",
         });
-        let pr = root.is_some_and(|root| self.model.checkout_pr(root).is_some());
-        // The base: picked or the default, how many choices, the button; the strip's chips, by place.
+        let pr = root.is_some() && self.model.changes_pr().is_some();
+        // The pull request menu's rows: which is shown, which the task's; never a number.
+        let shown = self.model.changes_pr().map(|pr| pr.number);
+        let prs: Vec<serde_json::Value> = (self.model.changes_prs().into_iter())
+            .filter(|_| root.is_some())
+            .map(|pr| serde_json::json!({ "shown": Some(pr.number) == shown, "task": self.model.changes_pr_task(pr.number) }))
+            .collect();
+        let pr_button = self.controls.bounds("changes:pr").map(rect).filter(|_| root.is_some());
+        // The base: picked or the default, how many choices, the button; the stack's places.
         let chips = self.model.changes_stack();
         let drawn = root.is_some() && stacked(&chips);
-        let stack: Vec<serde_json::Value> = (chips.into_iter().enumerate())
-            .filter(|_| drawn)
-            .map(|(at, chip)| {
-                let drawn = marks.get(&Mark::StackChip(at)).copied().map(rect);
-                serde_json::json!({ "place": chip.place, "rect": drawn })
-            })
-            .collect();
+        let stack: Vec<serde_json::Value> =
+            chips.into_iter().filter(|_| drawn).map(|chip| serde_json::json!({ "place": chip.place })).collect();
         let base = serde_json::json!({
             "picked": self.model.changes_bar.pick.is_some(),
             "gone": self.model.changes_bar.gone.is_some(),
@@ -355,6 +372,7 @@ impl Workspace {
         });
         serde_json::json!({
             "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows, "base": base, "stack": stack,
+            "prs": prs, "pr_button": pr_button,
         })
     }
 }
@@ -378,14 +396,55 @@ fn heading(label: &str, count: usize) -> gpui::Div {
         .child(muted(format!("· {count}")))
 }
 
-/// A row's letter, coloured as the city's changes layer: `A`, `M`, `D`, `R`; `U` untracked.
-fn letter(area: Area, status: Status) -> impl IntoElement {
-    let (text, colour) = match (area, status) {
-        (Area::Untracked, _) => ("U", theme::COMPOSE),
-        (_, Status::Added) => ("A", status.colour()),
-        (_, Status::Modified) => ("M", status.colour()),
-        (_, Status::Renamed) => ("R", status.colour()),
-        (_, Status::Removed) => ("D", status.colour()),
+/// `path` cut (`short_path`) to the most letters whose tooltip, measured as drawn, fits the window.
+fn fit_path(path: &str, window: &mut gpui::Window) -> String {
+    // The window, less a margin each side and the tooltip's padding and border.
+    let room = window.viewport_size().width - px(2. * theme::SPACE_4 + 2. * theme::SPACE_2 + 2.);
+    let font = window.text_style().font();
+    let fits = |text: String| {
+        let tip = format!("Renamed from {text}");
+        let run = gpui::TextRun {
+            len: tip.len(),
+            font: font.clone(),
+            color: rgb(theme::TEXT).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window.text_system().shape_line(tip.into(), px(theme::TEXT_XS), &[run], None).width <= room
     };
-    div().flex_none().w(px(10.)).text_xs().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(text)
+    // The most letters that fit: a binary search, a shorter cut never wider. Chars bound the letters.
+    let (mut lo, mut hi): (usize, usize) = (0, path.chars().count());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(short_path(path, mid)) { lo = mid } else { hi = mid - 1 }
+    }
+    short_path(path, lo)
+}
+
+/// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
+fn indent(depth: usize) -> f32 {
+    crate::explorer_pane::indent(depth.min(8))
+}
+
+/// A file's or folder's Codicon, as the explorer pane draws it.
+fn icon(name: &str, dir: bool) -> gpui::Svg {
+    crate::explorer_pane::icon_svg(crate::explorer_pane::icon(name, dir, true, false))
+}
+
+/// A folder's line: always open, not a row list mode stops on.
+fn folder_row(name: String, depth: usize) -> gpui::Div {
+    let row = div().flex_none().min_h(px(crate::ROW)).flex().items_center().gap_1().pr_2().pl(px(indent(depth)));
+    // The row's border and text size, so a folder lines up with the files under it.
+    let row = row.border_1().border_color(gpui::transparent_black()).text_size(px(theme::TEXT_ROW));
+    row.text_color(rgb(theme::MUTED)).child(icon(&name, true)).child(cut_text(name).flex_1())
+}
+
+/// A file's icon colour: its status's; a rename violet (the city's blue is a modification's), untracked its own.
+fn tint(area: Area, status: Status) -> u32 {
+    match (area, status) {
+        (Area::Untracked, _) => theme::COMPOSE,
+        (_, Status::Renamed) => theme::VISUAL,
+        _ => status.colour(),
+    }
 }

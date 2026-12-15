@@ -1,0 +1,15 @@
+# A routine's HTML report with no background of its own (dark text alone), in a page pane (the web
+# bundle, `routines` flag): drawn on white, as a browser draws it, not on the pane's dark.
+{"env":{"OTTOSPACE_FEATURES":"routines","OTTOSPACE_E2E_WEB":"1","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT":"{ROOT}/fixtures/report.html"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"html"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"click":"routine-report:0"}
+{"settle":2500}
+{"shot":"page"}
