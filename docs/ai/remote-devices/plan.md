@@ -582,8 +582,8 @@ custom headers.
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
-  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
-  `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority","project"}`,
+  `{"do":"snooze","task","minutes"}`, `{"do":"ask","text","tasks"}`, `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
   message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
   priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'

@@ -60,7 +60,9 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      (folded, after Done); the dispatcher's row lists its latest 10. A call with no tools, or a test
      run with no home, keeps nothing.
    - 3c. More decisions the dispatcher may return: answer from what it was given, ask which task,
-     snooze, file under a project.
+     snooze, file under a project. Done: `reply` already answers; `ask` (a question and 2 to 5 open
+     tasks: a pick says the words again, that task looked at), `snooze` (at once for the task looked
+     at, else proposed), `new_task`'s `project` (one a task already names).
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on

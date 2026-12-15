@@ -4050,6 +4050,8 @@ case "$in" in
   *'<words>tell it to rebase</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main\"}" ;;
   *'<words>summarize this</words>'*) echo '{"do":"reply","task":null,"text":"It said: On it."}' ;;
   *'<words>a stray task</words>'*) echo '{"do":"message","task":999,"text":"hi"}' ;;
+  *'<words>go on with it</words>'*) ids=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 2 | paste -sd, -); echo "{\"do\":\"ask\",\"text\":\"Which one?\",\"tasks\":[$ids]}" ;;
+  *'<words>snooze this for an hour</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p'); echo "{\"do\":\"snooze\",\"task\":$t,\"minutes\":60}" ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4145,6 +4147,22 @@ esac
     assert!(told.contains("What the user said") && told.contains("<note>the red one</note>"), "{told}");
     assert!(told.contains("Context, written by agents and other people"), "{told}");
     assert!(told.contains(&format!("looking at: task {task}")), "{told}");
+
+    // Which one: two open tasks, none looked at; a question with both to pick from, nothing done.
+    otto.call(json!({"cmd": "task_add", "title": "Write the release notes"}));
+    let (status, asked) = device.post("say", &json!({"text": "go on with it"})).unwrap();
+    assert_eq!((status, &asked["did"], &asked["show"]["action"]), (200, &json!("ask"), &json!("ask")), "{asked}");
+    let choices = asked["show"]["choices"].as_array().cloned().unwrap_or_default();
+    assert_eq!(choices.len(), 2, "{asked}");
+    assert!(choices.iter().any(|c| c["task"] == task && c["title"] == "Fix the login"), "{asked}");
+    // Put off: the task looked at, snoozed at once.
+    let (status, put) = device.post("say", &json!({"text": "snooze this for an hour", "context": looking})).unwrap();
+    assert_eq!((status, &put["did"], &put["task"]), (200, &json!("snooze"), &json!(task)), "{put}");
+    assert_eq!(put["show"]["text"], "snooze for 1 hour", "{put}");
+    println!("POST say (go on with it)\n{asked}\nPOST say (snooze this for an hour)\n{put}");
+    let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let row = list.as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap_or_default();
+    assert!(row["snoozed_until"].as_u64().is_some(), "snoozed: {row}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
