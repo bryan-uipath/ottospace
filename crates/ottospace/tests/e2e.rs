@@ -4162,7 +4162,7 @@ esac
     println!("POST say (go on with it)\n{asked}\nPOST say (snooze this for an hour)\n{put}");
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let row = list.as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap_or_default();
-    assert!(row["snoozed_until"].as_u64().is_some(), "snoozed: {row}");
+    assert_eq!(row["later"]["then"], "back", "snoozed: {row}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

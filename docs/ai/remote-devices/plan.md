@@ -197,7 +197,7 @@ kind, a state) as opaque: the lists grow.
 | **Session** | `id`, `runner`, `model`, `task`, `pane`, `state` (`working`, `waiting`, `ended`), `waits_for` (`permission`, `question`, `input`, `turn`), `turn`, `station`, `context` | `sessions`, `activity::Station`. A run of an agent: one conversation |
 | **Card** | `id`, `task`, `ticket`, `kind` (`question`, `permission`), `priority`, `since`; on a single read its form: each question and its options, or the tool and what it would run | `rank::Card::Ask`: an agent stopped on the person. What ⌘J's queue holds |
 | **Filed decision** | `id`, `source`, `status`, `triage`, `revision`, `filed`, `expires`, counts; its words only on a single read. Read-only for a device | `filed::Decision` |
-| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `snoozed_until`, `session` | `tasks::Task` |
+| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `later`, `session` | `tasks::Task` |
 | **Routine** | `name`, `trigger`, `next_fire`, `model`, `permission`; `body` only on a single read | `routines::Routine` |
 | **Workspace** | `id`, `of` (`home`, `task`, `session`, `workbook`, `decisions`), `hidden`, `tabs`, each its `panes` | `spaces::Space`, `Tab` |
 | **Pane** | `id`, `kind` (`terminal`, `app`, `file`, `explorer`, `review`, `decision`, `web`, `slot`), `cwd`, `name` | `model::Pane`. Never a web pane's URL, as in the state |
