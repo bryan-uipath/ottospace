@@ -2759,6 +2759,8 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
+                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
+                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {

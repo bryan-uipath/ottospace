@@ -2623,6 +2623,37 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
+    /// The desktop's windows as the shell read them (`desktop_tools`). Only the shell's (System).
+    DesktopWindows {
+        windows: Vec<desktop::Window>,
+    },
+    /// The user's level for every window of `app` (`desktop::Window::app`): what agents may do
+    /// there. Only the user's.
+    DesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
+    /// `window` to `region` of `display` (by its place in the displays; none: its own). An agent's
+    /// needs `desktop_arrange`, and never moves the window the user is in.
+    WindowPlace {
+        window: u32,
+        display: Option<usize>,
+        region: desktop::Region,
+    },
+    /// `windows` side by side across `display` (none: the first one's), in that order. As
+    /// `WindowPlace` for who may.
+    WindowTile {
+        windows: Vec<u32>,
+        display: Option<usize>,
+    },
+    /// Opens `app` (a bundle id or a name), its first new window to `region` if one is named. An
+    /// agent's needs `desktop_arrange`.
+    AppOpen {
+        app: String,
+        region: Option<desktop::Region>,
+    },
+    /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
+    LayoutUndo,
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3703,6 +3734,12 @@ impl Action {
             | Action::FillDisplay
             | Action::FillEnded
             | Action::SetDisplays { .. }
+            | Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -3926,6 +3963,12 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::SetZone { .. } => None,
+            Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4924,6 +4967,14 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
+    /// Move and size each desktop window (`desktop_tools`), never raising it.
+    MoveWindows {
+        moves: Vec<desktop::Move>,
+    },
+    /// Open `app` (a bundle id or a name) as it opens itself (`desktop_tools`).
+    OpenApp {
+        app: String,
+    },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
         pane: PaneId,
@@ -5217,6 +5268,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod decisions;
+pub mod desktop;
 pub mod displays;
 mod filed;
 pub mod focus;
@@ -5303,6 +5355,10 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
+    /// The desktop's windows, each app's grant and the arrange switch (`desktop_tools`). Not in
+    /// the state yet: titles are the user's.
+    #[serde(skip)]
+    pub(crate) desktop: desktop::Desktop,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -5948,6 +6004,7 @@ impl Default for Model {
             live: None,
             fill_display: false,
             displays: Vec::new(),
+            desktop: desktop::Desktop::default(),
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -6312,6 +6369,9 @@ impl Model {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
         if let Some(why) = remote::refusal(action, origin) {
+            return Some(why);
+        }
+        if let Some(why) = self.desktop_refusal(action, origin) {
             return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
@@ -9962,6 +10022,12 @@ impl Model {
             Action::FillDisplay => self.fill_window(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
+            action @ (Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo) => self.desktop_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -13915,6 +13981,7 @@ impl Model {
         self.opacity = settings.opacity();
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -15175,6 +15242,12 @@ mod tests {
         Action::FillDisplay,
         Action::FillEnded,
         Action::SetDisplays { .. },
+        Action::DesktopWindows { .. },
+        Action::DesktopGrant { .. },
+        Action::WindowPlace { .. },
+        Action::WindowTile { .. },
+        Action::AppOpen { .. },
+        Action::LayoutUndo,
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -15719,6 +15792,12 @@ mod tests {
             Action::FillDisplay,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
+            Action::DesktopWindows { windows: Vec::new() },
+            Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
+            Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::WindowTile { windows: vec![1, 2], display: None },
+            Action::AppOpen { app: "Notes".into(), region: None },
+            Action::LayoutUndo,
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -16524,6 +16603,10 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -26137,6 +26220,10 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),

@@ -21,6 +21,7 @@ use crate::layout_file;
 use crate::listen::Heard;
 use crate::marks::{Mark, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
+use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
@@ -259,6 +260,44 @@ impl Gen<'_> {
             _ => Some("d1".into()),
         };
         Action::SetDisplays { displays, main }
+    }
+
+    /// Up to four windows of three apps (one with no bundle id), from a pool of ids, often one in
+    /// front: some go and come back, an id may change app.
+    fn desktop_windows(&mut self) -> Action {
+        let apps = [("com.tinyspeck.slackmacgap", "Slack"), ("us.zoom.xos", "Zoom"), ("Notes", "Notes")];
+        let mut windows: Vec<Window> = Vec::new();
+        for id in 1..=4u32 {
+            if self.rng.coin() {
+                continue;
+            }
+            let (app, name) = self.rng.pick(&apps);
+            let x = self.rng.pick(&[-1500., 0., 900., 2000.]);
+            let frame = Frame::new(x, 50., 640., 480.);
+            windows.push(Window {
+                id,
+                pid: id as i32,
+                app: app.into(),
+                name: name.into(),
+                frame,
+                title: String::new(),
+                front: false,
+            });
+        }
+        if !windows.is_empty() && self.rng.coin() {
+            let front = self.rng.below(windows.len());
+            windows[front].front = true;
+        }
+        Action::DesktopWindows { windows }
+    }
+
+    /// A desktop window's id: most often one of the pool's, sometimes none there.
+    fn window_id(&mut self) -> u32 {
+        self.rng.pick(&[1, 2, 3, 4, 9])
+    }
+
+    fn region(&mut self) -> Region {
+        self.rng.pick(&[Region::Left, Region::Right, Region::Full])
     }
 
     fn tab_id(&mut self) -> u32 {
@@ -2494,6 +2533,32 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| g.desktop_windows(),
+    |g| Action::DesktopGrant {
+        app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
+        level: g.rng.pick(&[
+            crate::agent_mode::Level::Off,
+            crate::agent_mode::Level::See,
+            crate::agent_mode::Level::Act,
+        ]),
+    },
+    |g| Action::WindowPlace {
+        window: g.window_id(),
+        display: g.rng.pick(&[None, Some(0), Some(1), Some(5)]),
+        region: g.region(),
+    },
+    |g| {
+        let n = g.rng.below(4);
+        Action::WindowTile {
+            windows: (0..n).map(|_| g.window_id()).collect(),
+            display: g.rng.pick(&[None, Some(0), Some(3)]),
+        }
+    },
+    |g| Action::AppOpen {
+        app: g.rng.pick(&["slack", "us.zoom.xos", "Nope"]).into(),
+        region: g.rng.coin().then(|| g.region()),
+    },
+    |_| Action::LayoutUndo,
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -7136,6 +7201,20 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
+                Effect::MoveWindows { moves } => {
+                    let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
+                    ensure!(moves.iter().all(|mv| known(mv.window).is_some()), "{action:?} moved an unknown window");
+                    let agents = origin != Origin::User && !matches!(action, Action::DesktopWindows { .. });
+                    let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
+                    ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
+                }
+                Effect::OpenApp { app } => {
+                    ensure!(
+                        matches!(&action, Action::AppOpen { app: asked, .. } if asked == app),
+                        "{action:?} opened {app:?}"
+                    )
+                }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
                     ensure!(labelled.contains(&own), "a control with no label is activated: {id:?}");
@@ -8370,6 +8449,7 @@ fn code(sent: &Envelope) -> String {
         "Target",
         "Frame",
         "Display",
+        "Window",
         "Running",
         "Installed",
         "Entry",
@@ -8408,6 +8488,7 @@ fn code(sent: &Envelope) -> String {
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
         ("level", "Level"),
+        ("region", "Region"),
         ("what", "AppUse"),
         ("axis", "Axis"),
         ("at", "TabAt"),
