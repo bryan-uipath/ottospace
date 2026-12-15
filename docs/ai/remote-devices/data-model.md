@@ -361,13 +361,15 @@ The decision, by `do`:
 | `do` | Fields | Meaning |
 |---|---|---|
 | `message` | `task` (number), `text` (string) | To that task's agent, as `POST tasks/<id>/message`. Needs `answer`. `text` is the user's words, or what they asked the router to pass on |
-| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null) | A new task, as `POST tasks` with its line `<title> @<agent> p<priority>` then `<text>`. Needs `start`. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
+| `new_task` | `title` (string), `text` (string), `repo` (string or null), `agent` (string or null), `priority` (number 1 to 9, or null), `project` (string or null: one a task already names; only with `read`) | A new task, as `POST tasks` with its line `<title> @<agent> #<project> p<priority>` then `<text>`. Needs `start`. A title with a tag in it (`>web`, `@bob`, `#x`, `p1`) is refused |
 | `reply` | `task` (number or null), `text` (string, 400 characters at most) | Words for the user (a summary, what a task waits for): shown or said, nothing done. Needs `read` |
+| `snooze` | `task` (number), `minutes` (number, 1 to 10,080) | That task put off, as `POST tasks/<id>/snooze`. Needs `answer` |
+| `ask` | `text` (string, 400 characters at most), `tasks` (2 to 5 open tasks' ids) | Which task the words go on with: `show.choices` lists them; a pick says the words again with that task as `context.task`. Nothing done. Needs `read` |
 | `none` | `why` (string) | Nothing asked, unsure, or a decision refused (no such task, a repository not listed, an agent not saved, empty or too long, not JSON) |
 
 **Carried out at once** only when the text is the user's own words (case, spacing and a
 sentence's punctuation aside; then sent exactly as said): a message to `context.task`, or a new
-task whose title is of their words too. Words
+task whose title (and project, if any) is of their words too; a snooze of `context.task` their words ask for (`snooze`, `later`, `remind`, `postpone`, `put … off`; no `don't`, `not`), for the one length they say (`an hour`, `30 minutes`). Words
 the router wrote, and a message to any other task, are a proposal: `did: "none"`, for the device
 to show, hold, and send by `show.route`. The router reads titles and the looked-at conversation,
 which can steer it: what it wrote is never sent unseen.
@@ -377,7 +379,7 @@ The reply:
 | Field | Type | Meaning |
 |---|---|---|
 | `text` | string | The words, so the device keeps them: a pass or the token in them hidden (`[hidden]`), as in every reply; a message is sent as said |
-| `did` | string | `message`, `new_task`, `reply` or `none`. Absent with `propose` |
+| `did` | string | `message`, `new_task`, `snooze`, `reply`, `ask` or `none`. Absent with `propose` |
 | `task` | number or null | The task messaged or made. Absent with `propose` |
 | `created` | bool | A new task. Absent with `propose` |
 | `decision` | Decision | As above. With `propose`, nothing was done |
@@ -387,10 +389,11 @@ The reply:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `action` | string | `message`, `new_task`, `reply`, `none` |
+| `action` | string | `message`, `new_task`, `snooze`, `reply`, `ask`, `none` |
 | `task` | number or null | The task acted on, or a reply is about |
 | `title` | string or null | That task's title (only with `read`); a new task's |
 | `text` | string | The words that go, the reply, or why nothing is done |
+| `choices` | array, `ask` alone | Each task it may mean: `task`, `title` (only with `read`) |
 | `route`, `body` | string, object, or null | `POST` `body` to `route` to carry it out, as the device's own request; null: nothing to carry out, or the words hold a pass (hidden here: say them looking at the task) |
 
 `403` before anything is heard or routed: the device has neither `answer` nor `start` (with
