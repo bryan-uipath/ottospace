@@ -13747,12 +13747,9 @@ impl Model {
     }
 
     /// The path of the listed repository or worktree called `name`, whatever the case of the
-    /// letters. A repository before a worktree of that name (the picker lists repositories);
-    /// else the first listed.
+    /// letters. Of two with one name, the first listed.
     fn repo_named(&self, name: &str) -> Option<String> {
-        let repo =
-            self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(name)).map(|r| (r.name.as_str(), r.path.as_str()));
-        repo.or_else(|| self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name))).map(|(_, path)| path.to_string())
+        self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
     }
 
     /// The text field that is open, and whose it is: a mark's name being typed, the picker's
@@ -21322,20 +21319,6 @@ mod tests {
         );
     }
 
-    /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
-    /// off the line, and a typed tag of theirs goes when they choose.
-    /// A repository and another's worktree of one name: the repository, as the picker lists it.
-    #[test]
-    fn a_name_of_a_repository_and_a_worktree_is_the_repositorys() {
-        let mut m = composing();
-        let tree = repos::Worktree { name: "beta".into(), path: "/trees/beta".into(), branch: None, locked: false };
-        let alpha = Repo { name: "alpha".into(), path: "/code/alpha".into(), branch: None, worktrees: vec![tree] };
-        let beta = Repo { name: "beta".into(), path: "/code/beta".into(), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: vec![alpha, beta] }.sent_by(Origin::System));
-        m.update(Action::ComposePick { mark: '>', name: Some("beta".into()) });
-        assert_eq!(m.compose_repo().as_deref(), Some("/code/beta"));
-    }
-
     /// A worktree typed on the line is not a picker row of its own, yet the list shows it chosen.
     #[test]
     fn a_worktree_typed_shows_chosen_in_the_repository_list() {
@@ -21347,6 +21330,8 @@ mod tests {
         assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(2)));
     }
 
+    /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
+    /// off the line, and a typed tag of theirs goes when they choose.
     #[test]
     fn the_pickers_show_the_default_agent_and_follow_the_line_both_ways() {
         let mut m = composing();
