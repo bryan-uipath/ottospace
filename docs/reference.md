@@ -760,7 +760,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   ottospace itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's). Each only on `runner: claude`: the
   briefer with no tools, the dispatcher under your Claude Code permission rules as a task's agent (what
-  they would ask about is refused); another runner's runs none of its jobs, never the other's in its place
+  they would ask about is refused; a call that ran a tool is kept as a done task, its folder
+  `~/.ottospace/dispatcher/<session>`); another runner's runs none of its jobs, never the other's in its place
   (dictation's card says why); their bodies are not used there. `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
@@ -1715,6 +1716,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 | `agents` | Experimental | off | Agents: Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
 | `later` | Experimental | off | Later, with a When: One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when |
+| `say_warm` | Experimental | off | Say's router kept running: With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1723,11 +1725,13 @@ then does nothing (a toast says so). A preference is a normal setting.
   state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
   briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
-  then the undone tasks it works: a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
+  then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
-  The header's + (New agent) and a row's ✎ (on hover: Customize) open the new-task box: what you type
-  files a task in `~/.ottospace/agents` whose agent writes that agent's file (a new one's, or the
-  row's, a built-in's first file whole) and changes nothing else; deleting a built-in's file restores it.
+  The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
+  whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
+  that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
+  the worker's is a saved default's, else the box): comments on its lines (`diff_comments`) and ⌘↵
+  open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
 
@@ -2346,6 +2350,8 @@ first brainstorm:
 [agent-runners.md](ai/agent-runners.md): a native (non-terminal) agent conversation: driving Claude Code and Codex in their structured modes, permission prompts, trust rules. Not wired in yet.
 
 [agent-mode.md](ai/agent-mode.md): a per-pane level that lets every task See, or See and act on, a hosted app's window (default See and act); who is asking, what each level grants, what Off closes. See is built; act is not.
+
+[desktop-tools.md](ai/desktop-tools.md) (brief: [desktop-tools-brief.md](ai/desktop-tools-brief.md), today and proposed, scenario by scenario): agents reach the desktop's windows without hosting them: per-app grants (See, Act) and one Arrange switch, on, window tools (`windows`, `window_tile`, `app_open`, …), what to take from OpenAI's Skydive, and a staged path to retire hosting. Proposed.
 
 [agent-awareness.md](ai/agent-awareness.md): how a task's agent learns ottospace is there (it does not, today), sees the workspace through it instead of screenshots, See before a task exists, what agent mode cannot stop, and `ottospace mcp`, a shim over the socket for the agents ottospace starts. Proposed.
 

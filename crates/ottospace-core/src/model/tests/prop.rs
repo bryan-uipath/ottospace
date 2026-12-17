@@ -848,8 +848,13 @@ impl Gen<'_> {
             title: self.name(WORDS),
             state: self.state(),
             priority: self.rng.pick(&[0, 1, 3, 9, 200]),
-            snoozed_until: self.rng.coin().then(|| self.time()),
-            later: self.rng.one_in(3).then(|| self.later()),
+            // Snoozed half the time (a snooze replaces a time to start), else now and then filed to start.
+            later: {
+                let snoozed = self.rng.coin().then(|| self.time());
+                let start = self.rng.one_in(3).then(|| self.later());
+                snoozed.map(crate::later::Later::back_at).or(start)
+            },
+            old_snooze: None,
             dismissed: self.rng.one_in(4),
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
@@ -888,6 +893,7 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
+            dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
                     use crate::routines::Level as L;
@@ -1480,7 +1486,8 @@ const MAKERS: &[Make] = &[
                 let mut run = g.kept_task();
                 (run.id, run.routine) = (id, Some(routine.clone()));
                 run.state = g.rng.pick(&[State::NeedsYou, State::NeedsYou, State::Running]);
-                (run.snoozed_until, run.dismissed, run.priority) = (None, false, 0);
+                run.later = run.later.filter(|later| later.then == crate::later::Then::Start);
+                (run.dismissed, run.priority) = (false, 0);
                 tasks.push(run);
             }
         }
@@ -2558,6 +2565,12 @@ const MAKERS: &[Make] = &[
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
+    |g| Action::DispatcherJob {
+        title: g.text(),
+        session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
+        folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
+    },
+    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
     |g| Action::AgentFold {
         name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),
@@ -3081,7 +3094,7 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
-        task.is_some_and(|t| t.undone() && t.snoozed_until.is_none() && group.is_some() && !m.snoozed(id))
+        task.is_some_and(|t| t.undone() && t.snoozed_until().is_none() && group.is_some() && !m.snoozed(id))
     };
     let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
     for view in [TasksView::State, TasksView::Project] {
@@ -3541,6 +3554,9 @@ fn check(m: &Model) -> Result<(), String> {
     check_zoom(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
+    // A snooze is no start: never missed.
+    let missed = |t: &Task| t.later.as_ref().is_some_and(|l| l.then == crate::later::Then::Back && l.missed);
+    ensure!(!m.tasks.list.iter().any(missed), "a snooze missed");
     // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
     if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
         let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);
@@ -4943,7 +4959,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids
     };
     // The State view also lists the tasks snoozed for a time, under Snoozed.
-    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone() && t.state.group().is_some());
+    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone() && t.state.group().is_some());
     let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
     state.sort_unstable();
     for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
@@ -7011,6 +7027,15 @@ impl Run {
                 }
                 Effect::ChooseFile { .. } => {
                     ensure!(matches!(action, Action::PickerChoose { .. }), "{action:?} asked for a file");
+                }
+                // A built-in's file is written by the user's ✎ alone, in the agents folder.
+                Effect::AgentSeed { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::AgentOpen { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
                 }
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {

@@ -45,10 +45,11 @@ pub enum Feature {
     Remote,
     Agents,
     Later,
+    SayWarm,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
+pub const ALL: [Feature; 17] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -65,6 +66,7 @@ pub const ALL: [Feature; 16] = [
     Feature::Remote,
     Feature::Agents,
     Feature::Later,
+    Feature::SayWarm,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -120,14 +122,18 @@ impl Feature {
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
             Feature::Later => "later",
+            Feature::SayWarm => "say_warm",
         }
     }
 
     pub fn stage(self) -> Stage {
         match self {
-            Feature::SideQuestions | Feature::Whisper | Feature::Remote | Feature::Agents | Feature::Later => {
-                Stage::Experimental
-            }
+            Feature::SideQuestions
+            | Feature::Whisper
+            | Feature::Remote
+            | Feature::Agents
+            | Feature::Later
+            | Feature::SayWarm => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -166,6 +172,7 @@ impl Feature {
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
             Feature::Later => "Later, with a When",
+            Feature::SayWarm => "Say's router kept running",
         }
     }
 
@@ -225,6 +232,9 @@ impl Feature {
             Feature::Later => {
                 "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
             }
+            Feature::SayWarm => {
+                "With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
+            }
         }
     }
 
@@ -251,6 +261,7 @@ impl Feature {
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
             Feature::Later => "feature off: later",
+            Feature::SayWarm => "feature off: say_warm",
         }
     }
 }
@@ -365,7 +376,14 @@ mod tests {
             assert_eq!(serde_json::to_value(feature).unwrap(), feature.name());
             assert!(feature.off().ends_with(feature.name()) && !RETIRED.contains(&feature.name()));
         }
-        let experimental = [Feature::SideQuestions, Feature::Whisper, Feature::Remote, Feature::Agents, Feature::Later];
+        let experimental = [
+            Feature::SideQuestions,
+            Feature::Whisper,
+            Feature::Remote,
+            Feature::Agents,
+            Feature::Later,
+            Feature::SayWarm,
+        ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
 
@@ -412,7 +430,8 @@ mod tests {
                 Feature::Whisper,
                 Feature::Remote,
                 Feature::Agents,
-                Feature::Later
+                Feature::Later,
+                Feature::SayWarm
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -432,10 +451,11 @@ mod tests {
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
                 .with(Feature::Agents, true)
-                .with(Feature::Later, true),
+                .with(Feature::Later, true)
+                .with(Feature::SayWarm, true),
             Features::all()
         );
-        let list = " later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -488,7 +508,8 @@ mod tests {
                     ("whisper", false),
                     ("remote", false),
                     ("agents", false),
-                    ("later", false)
+                    ("later", false),
+                    ("say_warm", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -513,7 +534,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

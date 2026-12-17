@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(dot(&m, WT), (Activity::NeedsYou, Some(4)), "the first that needs you, by priority");
         m.tasks.list[3].state = State::Done;
         assert_eq!(dot(&m, WT), (Activity::NeedsYou, Some(3)));
-        m.tasks.list[2].snoozed_until = Some(10);
+        m.tasks.list[2].later = Some(crate::later::Later::back_at(10));
         assert_eq!(dot(&m, WT), (Activity::Working, Some(2)), "a snoozed task does not need you now");
     }
 

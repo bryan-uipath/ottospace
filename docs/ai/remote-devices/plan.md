@@ -197,7 +197,7 @@ kind, a state) as opaque: the lists grow.
 | **Session** | `id`, `runner`, `model`, `task`, `pane`, `state` (`working`, `waiting`, `ended`), `waits_for` (`permission`, `question`, `input`, `turn`), `turn`, `station`, `context` | `sessions`, `activity::Station`. A run of an agent: one conversation |
 | **Card** | `id`, `task`, `ticket`, `kind` (`question`, `permission`), `priority`, `since`; on a single read its form: each question and its options, or the tool and what it would run | `rank::Card::Ask`: an agent stopped on the person. What ⌘J's queue holds |
 | **Filed decision** | `id`, `source`, `status`, `triage`, `revision`, `filed`, `expires`, counts; its words only on a single read. Read-only for a device | `filed::Decision` |
-| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `snoozed_until`, `session` | `tasks::Task` |
+| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `later`, `session` | `tasks::Task` |
 | **Routine** | `name`, `trigger`, `next_fire`, `model`, `permission`; `body` only on a single read | `routines::Routine` |
 | **Workspace** | `id`, `of` (`home`, `task`, `session`, `workbook`, `decisions`), `hidden`, `tabs`, each its `panes` | `spaces::Space`, `Tab` |
 | **Pane** | `id`, `kind` (`terminal`, `app`, `file`, `explorer`, `review`, `decision`, `web`, `slot`), `cwd`, `name` | `model::Pane`. Never a web pane's URL, as in the state |
@@ -578,12 +578,19 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
+  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
+  haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
+  its first); a say with tools still starts its own, so its job stays its own session. The kept one
+  remembers earlier says, and is started again after 20 says, 10 idle minutes, a failure, or
+  another dispatcher, grants or token (a device that lost `read` must not hear earlier titles
+  back). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
-  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
-  `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority","project"}`,
+  `{"do":"snooze","task","minutes"}`, `{"do":"ask","text","tasks"}`, `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
   message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
   priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'

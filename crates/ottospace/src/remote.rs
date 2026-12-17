@@ -323,6 +323,7 @@ fn refused(why: Refused) -> Reply {
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),
+        Refused::Timed => said(409, "the task starts at its time: change it on the Mac"),
         Refused::Idle => said(409, "no turn runs"),
         Refused::Unqueued => said(409, "nothing to send now: no queue, a card waits, or its agent does not run"),
         Refused::Unasked => {
@@ -331,12 +332,18 @@ fn refused(why: Refused) -> Reply {
     }
 }
 
+/// At quit: the kept router (`say_warm`) ends with the app.
+pub(crate) fn quit() {
+    say::quit();
+}
+
 impl Workspace {
     /// Each frame: the listener kept to the flag and settings, and the devices' requests answered.
     pub(crate) fn serve_remote(&mut self, window: &Window, cx: &mut Context<Self>) {
         let settings = config::live();
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
+        say::sweep(self.remote.running.is_some() && self.on(Feature::SayWarm));
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {
