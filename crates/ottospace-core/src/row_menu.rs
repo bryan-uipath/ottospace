@@ -80,7 +80,23 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A conversation header's Snooze: until it needs the user, or for a time.
+    Snooze(For),
 }
+
+/// How long Snooze's menu snoozes a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum For {
+    /// Until its agent's news, as Snooze did alone.
+    NeedsYou,
+    Hour,
+    Hours3,
+    /// 09:00 tomorrow, the local clock's.
+    Tomorrow,
+}
+
+/// Snooze's menu, in its order.
+pub const SNOOZE_FOR: [For; 4] = [For::NeedsYou, For::Hour, For::Hours3, For::Tomorrow];
 
 impl Serialize for Item {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -125,6 +141,10 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Snooze(For::NeedsYou) => "snooze_needs_you",
+            Item::Snooze(For::Hour) => "snooze_hour",
+            Item::Snooze(For::Hours3) => "snooze_3_hours",
+            Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
         }
     }
 
@@ -164,6 +184,10 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Snooze(For::NeedsYou) => "Until it needs you",
+            Item::Snooze(For::Hour) => "1 hour",
+            Item::Snooze(For::Hours3) => "3 hours",
+            Item::Snooze(For::Tomorrow) => "Tomorrow",
         }
     }
 }
@@ -196,6 +220,8 @@ pub enum MenuOf {
     ChangesBase,
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
+    /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
+    Snooze(crate::tasks::TaskId),
 }
 
 impl From<ListRow> for MenuOf {
@@ -285,6 +311,10 @@ impl Model {
             MenuOf::ChangesPr => {
                 return self.changes_prs().iter().map(|pr| Item::Pr(pr.number)).collect();
             }
+            MenuOf::Snooze(id) if self.finish(&crate::talk::Subject::Task(*id)).is_some_and(|b| b.snooze) => {
+                return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
+            }
+            MenuOf::Snooze(_) => &[],
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -362,6 +392,11 @@ impl Model {
                 format!("{check}{} · {}", choice.label, choice.why)
             }
             // Its number and title, the one shown checked: `✓ #991 Filling an empty tab closes…`.
+            // Its time on the clock: `Tomorrow 09:00`.
+            Item::Snooze(For::Tomorrow) => match crate::later::Clock::Tomorrow.at(self.now, &self.zone) {
+                Some(at) => format!("Tomorrow {}", crate::calendar::clock(at, self.zone.at(at))),
+                None => item.label().into(),
+            },
             Item::Pr(number) => {
                 let Some(pr) = self.changes_prs().into_iter().find(|pr| pr.number == number) else {
                     return String::new();
@@ -379,7 +414,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) => true,
+            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -464,6 +499,15 @@ impl Model {
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
                 return Some(Action::ChangesBase { base });
+            }
+            (MenuOf::Snooze(id), Item::Snooze(how)) => {
+                let until = match how {
+                    For::NeedsYou => None,
+                    For::Hour => Some(at.saturating_add(crate::filed::HOUR_MS)),
+                    For::Hours3 => Some(at.saturating_add(3 * crate::filed::HOUR_MS)),
+                    For::Tomorrow => Some(crate::later::Clock::Tomorrow.at(at, &self.zone)?),
+                };
+                return Some(Action::TaskAwait { id: *id, until });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
@@ -560,6 +604,7 @@ impl Model {
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),
             action @ Action::ToggleSection { .. } => self.act(action, effects),

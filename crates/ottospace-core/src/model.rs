@@ -2544,9 +2544,11 @@ pub enum Action {
         running: Vec<Running>,
     },
     /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
-    /// back on the rail at the next thing that needs the user. Only the user's.
+    /// back on the rail at the next thing that needs the user, or, `until` (ms since 1970) given, at
+    /// that time alone (Snooze's menu: 1 hour, tomorrow). Only the user's.
     TaskAwait {
         id: TaskId,
+        until: Option<u64>,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
     DoneUndo,
@@ -6670,6 +6672,16 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_))) =>
             {
                 Some(chat::USERS_ALONE)
+            }
+            // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Snooze(_))) =>
+            {
+                Some(finish::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -11928,7 +11940,8 @@ impl Model {
     ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
-        if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
+        // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
+        if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
         }
         self.tasks.set_report(id, report);
@@ -12304,6 +12317,7 @@ impl Model {
     /// offer to undo has run out. The shell asks; it does not look at the times itself.
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
+            || self.finish.snoozed.iter().any(|snooze| snooze.until.is_some_and(|at| at <= now))
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
             || self.comments_discarded.iter().any(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
@@ -12344,8 +12358,10 @@ impl Model {
         let awake = self.awake_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
+            snoozed,
             offer,
             comments,
             clip,
@@ -12792,7 +12808,7 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until() {
+        let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12946,13 +12962,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until(), now));
+                    row.fact = Some(tasks::back(self.back_at(task), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
                     && (task.snoozed_until().is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until(), now));
+                    row.fact = Some(tasks::when(self.back_at(task), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
@@ -15844,7 +15860,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None, past: Vec::new() },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskAwait { id: 1 },
+            Action::TaskAwait { id: 1, until: None },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
