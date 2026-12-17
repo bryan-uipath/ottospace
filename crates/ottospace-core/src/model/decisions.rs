@@ -159,7 +159,7 @@ impl Model {
         let now = self.now;
         let free = |id: TaskId| {
             let task = self.tasks.live(id).filter(|task| task.state != State::Done);
-            let snoozed = task.and_then(|task| task.snoozed_until).is_some_and(|until| until > now);
+            let snoozed = task.and_then(|task| task.snoozed_until()).is_some_and(|until| until > now);
             task.is_some() && !snoozed && !self.put_away(id)
         };
         let card = |chat: &chat::Chat| {
@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(m.decision_card(), Some((a, 1)));
         m.update(later);
         assert!(m.decisions.is_none(), "the last card dealt with");
-        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until), Some(10_000 + LATER_MS));
+        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until()), Some(10_000 + LATER_MS));
         // Next time: the skipped one, not the one put off.
         m.update(Action::DecisionsOpen);
         assert_eq!(queue(&m), [b]);

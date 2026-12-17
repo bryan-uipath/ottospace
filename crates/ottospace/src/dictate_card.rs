@@ -17,14 +17,21 @@ use ottospace_core::{Action, Origin, theme};
 use crate::{Mark, Workspace, config, mark};
 
 /// The translator gets this long to answer.
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// What is read of its answer.
 const ANSWER_MAX: u64 = 16 * 1024;
+/// What is read of a dispatcher job's events: its tools' output too.
+const STREAM_MAX: u64 = 8 * 1024 * 1024;
 
 /// Runs `command` with `input` on its stdin, its answer back within `TIMEOUT`, one deadline for
 /// all of it. In a process group of its own: past the deadline the group goes, the shell, the
 /// CLI and anything they started.
-pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String> {
+pub(crate) fn answer(command: Command, input: &str) -> Result<String, String> {
+    answer_up_to(command, input, ANSWER_MAX)
+}
+
+/// `answer`, reading up to `max` bytes.
+fn answer_up_to(mut command: Command, input: &str, max: u64) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
     let mut child = command.spawn().map_err(|why| format!("the agent CLI did not start: {why}"))?;
@@ -36,7 +43,7 @@ pub(crate) fn answer(mut command: Command, input: &str) -> Result<String, String
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out = String::new();
-        let _ = stdout.map(|stdout| stdout.take(ANSWER_MAX).read_to_string(&mut out));
+        let _ = stdout.map(|stdout| stdout.take(max).read_to_string(&mut out));
         let _ = send.send(out);
     });
     let started = Instant::now();
@@ -75,36 +82,119 @@ fn translate(
     shell: &str,
     by: Result<OneShot, String>,
     mode: Option<&str>,
-) -> Result<String, String> {
+) -> Result<(String, Option<Job>), String> {
     let by = by?;
     let input = ottospace_agents::translate::input(words, folder, shell);
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
-        return answer(crate::task_names::stand_in_for(stand_in, &by), &input);
+        return stand_in_answer(crate::task_names::stand_in_for(stand_in, &by), &input);
     }
     let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the dispatcher's model is no model")?;
     // The pane's folder goes as a fact in the input.
-    one_shot_answer(argv, &input, "ottospace-translate")
+    dispatcher_answer(argv, &input, "ottospace-translate")
+}
+
+/// A dispatcher call that ran a tool: its Claude session and the folder it ran in, kept so the
+/// session reopens as a done task's conversation (`Action::DispatcherJob`).
+pub(crate) struct Job {
+    session: String,
+    folder: std::path::PathBuf,
+}
+
+impl Job {
+    /// A new job's session and folder, `<home>/dispatcher/<session>` (0700). `None`: no home (a
+    /// test run that named none) or no random bytes.
+    fn new() -> Option<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let home = config::get().home.as_deref()?;
+        let session = crate::talk::new_uuid()?;
+        let folder = home.join("dispatcher").join(&session);
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
+        Some(Job { session, folder })
+    }
+
+    /// Not kept: its folder removed, and the transcript Claude Code wrote of it
+    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty).
+    pub(crate) fn dropped(self) {
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude")));
+        // As Claude Code names it: from the folder's real path (`/tmp` is `/private/tmp`).
+        let real = std::fs::canonicalize(&self.folder).unwrap_or_else(|_| self.folder.clone());
+        let _ = std::fs::remove_dir_all(&self.folder);
+        // A test run starts no Claude: nothing of the user's is touched.
+        let Some(config) = config.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none()) else { return };
+        let project = config.join("projects").join(ottospace_sessions::claude::slug(&real));
+        let _ = std::fs::remove_file(project.join(format!("{}.jsonl", self.session)));
+        let _ = std::fs::remove_dir(project);
+    }
+
+    /// Filed as a done task titled `title`: what the user said.
+    pub(crate) fn filed(self, title: &str) -> Action {
+        let folder = self.folder.to_string_lossy().into_owned();
+        Action::DispatcherJob { title: title.to_string(), session: self.session, folder }
+    }
+}
+
+/// The dispatcher's `argv` told `input`: its answer, and its job when it ran a tool (the folder
+/// kept; else removed). With no folder to keep it in, `one_shot_answer`'s, no job.
+pub(crate) fn dispatcher_answer(
+    argv: ottospace_agents::Argv,
+    input: &str,
+    name: &str,
+) -> Result<(String, Option<Job>), String> {
+    let Some(job) = Job::new() else { return one_shot_answer(argv, input, name).map(|answer| (answer, None)) };
+    let argv = ottospace_agents::translate::kept(argv, &job.session);
+    let streamed = in_folder(&argv, name, &job.folder)
+        .and_then(|command| answer_up_to(command, input, STREAM_MAX))
+        .and_then(|out| ottospace_agents::translate::streamed(&out));
+    match streamed {
+        Ok((answer, true)) => Ok((answer, Some(job))),
+        other => {
+            job.dropped();
+            other.map(|(answer, _)| (answer, None))
+        }
+    }
+}
+
+/// A test run's stand-in answer: a dispatcher job's when it streams one that ran a tool, else as
+/// it is.
+pub(crate) fn stand_in_answer(command: Command, input: &str) -> Result<(String, Option<Job>), String> {
+    let out = answer_up_to(command, input, STREAM_MAX)?;
+    Ok(match ottospace_agents::translate::streamed(&out) {
+        Ok((answer, true)) => (answer, Job::new()),
+        Ok((answer, false)) => (answer, None),
+        Err(_) => (out, None),
+    })
 }
 
 /// `argv` (a `claude -p`: the briefer's with no tools, the dispatcher's under the user's rules),
 /// told `input`: its raw answer. Waits: off the main thread. Also the summarizer's (`task_names`).
 pub(crate) fn one_shot_answer(argv: ottospace_agents::Argv, input: &str, name: &str) -> Result<String, String> {
-    let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
-    // As an agent runs: the user's login shell finds `claude`; the arguments are positional. From
-    // an empty folder of its own, new each call and removed after, never a pane's: no repository's
-    // `.claude` (its hooks) or `CLAUDE.md` loads, and no call finds what an earlier one wrote.
+    // From an empty folder of its own, new each call and removed after: no call finds what an
+    // earlier one wrote.
     let empty = Fresh::new(name)?;
+    answer(in_folder(&argv, name, &empty.0)?, input)
+}
+
+/// `argv` as an agent runs, from `folder`, never a pane's: the user's login shell finds `claude`,
+/// the arguments positional; no repository's `.claude` (its hooks) or `CLAUDE.md` loads.
+pub(crate) fn in_folder(
+    argv: &ottospace_agents::Argv,
+    name: &str,
+    folder: &std::path::Path,
+) -> Result<Command, String> {
+    let (script, args, path) = crate::talk::shell_run(argv.program, &argv.args, None)?;
     let mut command = Command::new(crate::terminal::login_shell());
-    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(&empty.0);
-    answer(command, input)
+    command.args(["-lic", script, name]).args(&args).envs(path).current_dir(folder);
+    Ok(command)
 }
 
 /// A private folder of one call (`<tmp>/<name>-<pid>-<n>`, 0700), removed when dropped.
-struct Fresh(std::path::PathBuf);
+pub(crate) struct Fresh(pub(crate) std::path::PathBuf);
 
 impl Fresh {
-    fn new(name: &str) -> Result<Self, String> {
+    pub(crate) fn new(name: &str) -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -163,9 +253,20 @@ impl Workspace {
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
         let (by, mode) = (self.model.dispatcher(true), self.model.dispatcher_mode().flag());
         cx.spawn_in(window, async move |this, cx| {
+            let said = words.clone();
             let answer =
                 cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by, mode) }).await;
+            let (answer, job) = match answer {
+                Ok((answer, job)) => (Ok(answer), job),
+                Err(why) => (Err(why), None),
+            };
             let _ = this.update_in(cx, |this, window, cx| {
+                // Words holding a pass are kept nowhere: neither title nor session.
+                match job {
+                    Some(job) if crate::pass::hide(&said) != said => job.dropped(),
+                    Some(job) => drop(this.dispatch(job.filed(&said), Origin::System, window, cx)),
+                    None => {}
+                }
                 this.dispatch(Action::DictateTranslated { pane, card, answer }, Origin::System, window, cx);
                 cx.notify();
             });

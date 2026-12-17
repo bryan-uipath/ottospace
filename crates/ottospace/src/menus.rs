@@ -86,6 +86,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
                 item("Code City", commands::CodeCity),
+                item("File Explorer Below", commands::FileExplorerBelow),
                 item("Review Changes", commands::ReviewChanges),
                 MenuItem::separator(),
                 item("Previous Day in Calendar", commands::CalendarBack),
