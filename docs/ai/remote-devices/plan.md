@@ -2,14 +2,16 @@
 
 Status: proposed. Nothing of the design below is built. A smaller dev transport is, behind the
 `remote` flag: [Dev transport (2026-12-10)](#dev-transport-2026-12-10), which overrides the
-sections it names until the design below replaces it.
+sections it names until the design below replaces it, and its
+[phone's page (2026-12-16)](#the-phones-page-2026-12-16).
 Guidelines for the app that uses it: [vr-app.md](vr-app.md). How each device asks agents to
 present: [presentation.md](presentation.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
 listen on its machines and which devices may read their content. API only for now: installed
-apps, the Quest's first; the phone's browser page is dropped (Later).
+apps, the Quest's first; the phone's browser page is dropped (Later). Reversed for the dev
+transport on 2026-12-16: [the phone's page](#the-phones-page-2026-12-16).
 
 The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
 headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
@@ -50,7 +52,7 @@ device turned into text.
 | LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
 | LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |
 | **LAN, plain HTTP, a Noise channel inside it** | Proposed. No certificate to trust, other devices see ciphertext, forward secrecy. |
-| A browser page for the phone, served by the listener | Dropped for now (the owner, 2026-12-07). Its code would arrive unencrypted before the channel exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. |
+| A browser page for the phone, served by the listener | Dropped for now (the owner, 2026-12-07). Its code would arrive unencrypted before the channel exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. Built on the dev transport (2026-12-16), whose plaintext risk it shares: [the phone's page](#the-phones-page-2026-12-16). |
 | Check the device's MAC address | Left out. The key proves more, a MAC is copied by anyone on the Wi-Fi, and a device's private Wi-Fi address changes, so it would raise false alarms. |
 
 ## 1. The listener
@@ -852,6 +854,9 @@ GET changes?since=3&wait=20000
   restart). A sent or queued message, a new task and a clip's message move `tasks` and
   `conversation/<task>` on the feed and the socket, as the Mac's own do.
 
+**The phone's page** (2026-12-16): `GET /v1/<token>/` and `GET app.js`, HTML and its script
+built into the binary; see [below](#the-phones-page-2026-12-16).
+
 **WebSocket** (`GET events`, plain `ws://`). From the Mac, one JSON text message each:
 
 ```
@@ -891,3 +896,47 @@ clip's words from `OTTOSPACE_VOICE_FIXTURE`). The real recogniser by hand:
 `OTTOSPACE_VOICE_CLIP=/tmp/s.wav cargo test -p ottospace --bin ottospace voice::tests::a_real -- --ignored --nocapture`.
 `ottospace-remote-client <url>` reads every route and listens on the socket
 (`cargo run -p ottospace-remote --bin ottospace-remote-client -- <url> [get|answer|input|message|task|voice|events]`).
+
+## The phone's page (2026-12-16)
+
+The owner, 2026-12-16: "a corresponding HTML mobile web page", "only on the same intranet and
+that's reasonable". This reverses the 2026-12-07 drop (Options) for the dev transport alone.
+
+**Why now.** The drop's reason was that a page's code arrives unencrypted before a Noise channel
+exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. The dev transport has
+no channel and no key: its token and every reply already cross the Wi-Fi in the clear (Accepted
+risk). A swapped page there gives a tamperer nothing the token they can already read does not.
+Once Noise lands (§3), this page goes or moves behind a TLS carrier; it never ships beside a
+paired channel it would weaken.
+
+**Decided.**
+
+- **Served by the listener, same origin.** `GET /v1/<token>/` is the page, `GET /v1/<token>/app.js`
+  its script: both built in (`include_str!`), static, asking the shell nothing. Every request the
+  page makes is relative to its URL, so it needs no CORS, and the token is never typed: the URL
+  `ottospace remote` prints is the page. A wrong token is `404`, as any path; `/v1/<token>` (no
+  slash) is `404` too, since relative requests would miss the token.
+- **Headers.** `Referrer-Policy: no-referrer` (the page's URL holds the token: a pull request's
+  link must not send it to GitHub), a CSP of its own script and same-origin fetches and socket
+  only (`script-src 'self'; connect-src 'self'`, styles inline, no frames, forms or `<base>`),
+  `nosniff`, `no-store`. Links open `rel=noreferrer`, `https:` only.
+- **Text from the Mac is data.** Every word from a reply goes in by `textContent`: an agent's
+  reply, a file's line or a terminal's screen never becomes markup.
+- **What it does**, all with routes that exist: Decisions (`cards`, answered with a tap and
+  Answer) over the inbox by group (`tasks`), the status counts (`status`); a task's Chat
+  (`conversation`, a tools row's calls on a tap, its brief, a message, Stop, Send now, Snooze), its
+  Changes (`changes`, a file's diff) and its Terminal (`workspace`, pushed screens; typing only with
+  `control`); a new task with a repository (`POST tasks`). Controls a grant does not cover are not
+  drawn.
+- **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
+  topics it shows. A socket that never upgrades (a browser refusing `ws:`) falls back to long
+  polls of `changes`. Back from sleep (`visibilitychange`), it reads its view again and reconnects.
+
+**Not possible on plain `http://` from another device** (not a secure context): the microphone
+(`getUserMedia`, so no clip for `voice` or `say`: the phone keyboard's own dictation types into
+the box instead), a service worker (no offline page) and Web Push (no notification while the page
+is closed). A tailnet's HTTPS (`tailscale serve`) would make it a secure context; later.
+
+**Tests.** `route.rs` (the page's paths, its token, its methods); the loopback test
+`the_phones_page_and_its_script_are_served_with_its_token_alone` (its headers, nothing asked of the
+shell).

@@ -60,6 +60,10 @@ pub enum Route {
     /// `POST say[?propose=1]`: words (JSON) or a clip (WAV) with context, routed on the Mac to a
     /// message, a new task or nothing (`server::say`). `propose`: the decision alone, applied by none.
     Say { propose: bool },
+    /// `GET /v1/<token>/`: the phone's page (`page/index.html`); its requests are relative to it.
+    Page,
+    /// `GET app.js`: the page's script.
+    Script,
 }
 
 /// `method` on `target`, if `token` is its token. `Err`: 404 (no such path, or another token) or
@@ -77,6 +81,8 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         |name: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v);
     let number = |name: &str| param(name).map(|v| v.parse::<u64>().map_err(|_| 400u16)).transpose();
     let (route, post) = match rest.as_slice() {
+        [""] => (Route::Page, false),
+        ["app.js"] => (Route::Script, false),
         ["machine"] => (Route::Machine, false),
         ["tasks"] if method == "POST" => (Route::NewTask, true),
         ["tasks"] => (Route::Tasks, false),
@@ -207,6 +213,9 @@ mod tests {
         assert_eq!(r("POST", "/v1/tok/say"), Ok(Route::Say { propose: false }));
         assert_eq!(r("POST", "/v1/tok/say?task=3&propose=1"), Ok(Route::Say { propose: true }));
         assert_eq!(r("GET", "/v1/tok/tasks/3/brief"), Ok(Route::Brief(3)));
+        assert_eq!(r("GET", "/v1/tok/"), Ok(Route::Page));
+        assert_eq!(r("GET", "/v1/tok/?x=1"), Ok(Route::Page));
+        assert_eq!(r("GET", "/v1/tok/app.js"), Ok(Route::Script));
     }
 
     #[test]
@@ -243,5 +252,11 @@ mod tests {
         }
         assert_eq!(route("GET", "/v1/tok/tasks/x/changes/file?path=a", "tok"), Err(404));
         assert_eq!(route("POST", "/v1/tok/tasks/3/changes", "tok"), Err(405));
+        // The page: with its token alone, its slash too (its requests are relative to it).
+        assert_eq!(route("GET", "/v1/nope/", "tok"), Err(404));
+        assert_eq!(route("GET", "/v1/nope/app.js", "tok"), Err(404));
+        assert_eq!(route("GET", "/v1/tok", "tok"), Err(404));
+        assert_eq!(route("POST", "/v1/tok/", "tok"), Err(405));
+        assert_eq!(route("POST", "/v1/tok/app.js", "tok"), Err(405));
     }
 }

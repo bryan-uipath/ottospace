@@ -164,6 +164,7 @@ pub(crate) fn print_info() -> i32 {
     println!("remote flag: {}", if on { "on" } else { "off (Settings → Experimental → remote)" });
     println!("control (type into terminals): {}", remote.control.unwrap_or(false));
     println!("token: {token}");
+    println!("URLs (each also the phone's page, in a browser on the same network):");
     for url in urls(&addresses(&remote), &token) {
         println!("{url}");
     }
