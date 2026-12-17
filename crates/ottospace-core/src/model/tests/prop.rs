@@ -2012,6 +2012,7 @@ const MAKERS: &[Make] = &[
         let axis = if g.rng.coin() { Axis::Right } else { Axis::Down };
         Action::ExplorerOpen { root, axis }
     },
+    |g| Action::CityPane { axis: if g.rng.coin() { Axis::Right } else { Axis::Down } },
     |g| {
         use crate::explorer::Entry;
         let pane = g.explorer_pane();
@@ -2156,6 +2157,7 @@ const MAKERS: &[Make] = &[
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
+                r#"{"city_beside_task": true}"#,
             ])
             .into(),
         written: g.rng.coin(),
@@ -3659,6 +3661,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(listing || (lit.files.is_empty() && lit.selected.is_none()), "go-to lights a city it does not list");
         ensure!(lit.files.len() <= crate::model::city::GOTO_LIT, "go-to lights {} files", lit.files.len());
     }
+    // A city pane on show is its tab's city: none drawn a second time behind.
+    let city_pane = m
+        .layout
+        .as_ref()
+        .is_some_and(|t| t.leaves().iter().any(|id| m.pane(*id).is_some_and(|p| p.kind == Kind::City)));
+    ensure!(!(city_pane && m.behind_tab().is_some()), "a city behind a tab with a city pane");
     // A pane lets a city show only over its tab's city behind, and never under 0.6; an app pane never.
     for pane in &m.panes {
         let opacity = m.pane_opacity(pane.id);

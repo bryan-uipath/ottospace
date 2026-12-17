@@ -144,6 +144,16 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
+        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
+        // shell grows into its pane.
+        let started =
+            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
+        // `city_beside_task`: its checkout's city on the right, once per tab (the focus stays below).
+        if new_task && card.is_none() {
+            self.city_beside(id);
+        }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
         // keeps it unless the conversation was asked for the keys.
         match (self.live, card) {
@@ -161,15 +171,21 @@ impl Model {
         if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
             self.leave_visual(effects);
         }
-        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
-        // shell grows into its pane.
-        let started =
-            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
-        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
-        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
+        if new_task {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));
+    }
+
+    /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab has
+    /// one or no checkout to draw. The caller sets the focus after.
+    fn city_beside(&mut self, id: PaneId) {
+        let has_city = (self.with_stacked(self.leaves_of(self.active)).iter())
+            .any(|p| self.pane(*p).is_some_and(|p| p.kind == Kind::City));
+        if !self.city_beside_task || has_city || self.empty_folder(super::city::At::Pane(id)).is_none() {
+            return;
+        }
+        self.add(Kind::City, Some(id), Axis::Right);
     }
 
     /// Decisions: a conversation pane of a card no longer on show is the shown card's while its

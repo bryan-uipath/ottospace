@@ -8079,6 +8079,11 @@ impl Workspace {
             Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),
             Kind::Inspector { .. } => "Inspector".into(),
+            // `City · app`: its tab's checkout.
+            Kind::City => {
+                let folder = self.model.empty_folder(ottospace_core::model::city::At::Pane(pane.id));
+                folder.map_or_else(|| "City".into(), |dir| format!("City · {}", viewer::name_and_dir(dir).0))
+            }
         }
     }
 
@@ -9440,6 +9445,13 @@ impl Workspace {
                 // A slot that waits says what for, and what it offers.
                 Kind::Slot { .. } if let Some(body) = self.slot_body(id, cx) => body,
                 Kind::Decision => self.decision_body(cx),
+                // Its tab's city, as an empty place's, without the hints over it.
+                Kind::City => {
+                    let lattice = div().absolute().size_full().into_any_element();
+                    let city =
+                        self.render_city(home::Floor::Pane(id), ottospace_core::model::city::At::Pane(id), lattice, cx);
+                    div().relative().size_full().overflow_hidden().child(city).into_any_element()
+                }
                 _ => {
                     // A pane a mark's tab could not fill says why.
                     let why = self.unfilled_why(id).map(|why| div().text_sm().text_color(rgb(theme::MUTED)).child(why));
@@ -10669,6 +10681,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Page { .. } => "Page".into(),
         Kind::Conversation { .. } => "Conversation".into(),
         Kind::Inspector { .. } => "Inspector".into(),
+        Kind::City => "City".into(),
     }
 }
 
@@ -11292,6 +11305,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::CodeCity, window, cx| {
+                this.dispatch(Action::CityPane { axis: Axis::Right }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);

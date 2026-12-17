@@ -241,6 +241,10 @@ pub struct Settings {
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
     pub opacity: Option<f32>,
+    /// A new task's conversation pane opens with its checkout's code city beside it, on the
+    /// right (`pane_tabs`). Default: false.
+    #[serde(default)]
+    pub city_beside_task: Option<bool>,
     /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
@@ -932,6 +936,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_draw: _,
         // Told to the core again on each good read.
         opacity: _,
+        city_beside_task: _,
         // Told to the core again on each good read, as Features… writes them.
         features: _,
         paste_confirm: _,

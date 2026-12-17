@@ -23922,6 +23922,39 @@ fn a_city_rises_once_and_at_once_under_reduce_motion() {
 /// opens a terminal in its checkout, closed, the tab draws that checkout's city (and a worktree's
 /// row its worktree's). An empty pane there draws it too; two empty panes of one size share one
 /// picture, and the files are read once for both; a pane too small for a city keeps the lattice.
+/// The palette's Code City: a pane drawing its checkout's city, and with it none behind the
+/// see-through terminal beside it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
+    let root = support::temp(&format!("ottospace-e2e-city-pane-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    for i in 0..20 {
+        std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
+    }
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let settings = json!({"repos": [app], "restore_layout": false, "opacity": 0.8}).to_string();
+    let home = user_folder("city-pane", &settings);
+    let otto = Otto::launch_with("city-pane", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.wait_for("the city behind the terminal", |o| Some(()).filter(|_| city(o)["on"] == json!("tab")));
+    otto.user_key("cmd-shift-p c o d e space c i t y enter");
+    let shown = otto.wait_for("the city in its pane", |o| {
+        Some(city(o)).filter(|c| c["on"] == json!({"pane": 2}) && !c["picture"].is_null())
+    });
+    assert_eq!(shown["behind"], Value::Null, "{shown}");
+    let state = otto.call(json!({"cmd": "state"}));
+    let kinds: Vec<Value> =
+        state["state"]["panes"].as_array().unwrap().iter().map(|p| p["kind"]["type"].clone()).collect();
+    assert_eq!(kinds, [json!("terminal"), json!("city")]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A tab's city behind its panes (`city_behind`), on a live layer: seen through a
 /// terminal and an explorer at their opacities, unnamed, taking no pointer; a terminal streaming
 /// over it asks for no new picture; at opacity 1, none behind.
