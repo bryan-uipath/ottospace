@@ -1,0 +1,251 @@
+//! Stay awake: whether ottospace keeps the Mac from sleeping, and its screen unlocked
+//! (`docs/ai/awake.md`). Pure: the shell passes the time, the power source and the agents at work.
+
+use serde::{Deserialize, Serialize};
+
+use crate::features::Feature;
+use crate::model::{Effect, Model};
+
+/// What a socket request to keep the Mac awake answers.
+pub const USERS_ALONE: &str = "only you keep the Mac awake";
+/// What a client's made-up power source answers.
+pub const POWER_SHELLS: &str = "only ottospace reads the power source";
+
+/// Auto holds this long after the last agent stops: a gap between turns keeps it.
+pub const GRACE_MS: u64 = 5 * 60_000;
+
+/// What the ☕ menu picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Off,
+    /// While an agent works, on the adapter.
+    #[default]
+    Auto,
+    /// Until then (ms since 1970), battery too; Auto after.
+    On {
+        until: u64,
+    },
+}
+
+/// The mode the settings file keeps (`awake`): a timed On is not kept across a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Saved {
+    Off,
+    Auto,
+}
+
+/// The power assertion the shell holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hold {
+    #[default]
+    None,
+    /// No idle sleep (`caffeinate -i`); the display may sleep and lock.
+    System,
+    /// Also the display on and idle lock never firing (`caffeinate -d`, `-u` every 4 min).
+    Unlocked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Power {
+    /// On the adapter, or a Mac with no battery.
+    #[default]
+    Adapter,
+    Battery,
+}
+
+/// The state: the user's pick and toggle, the power source, and when an agent last worked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Awake {
+    pub mode: Mode,
+    /// Keep screen unlocked.
+    pub unlocked: bool,
+    pub power: Power,
+    /// The last tick an agent worked at.
+    pub worked: Option<u64>,
+    /// The hold the shell was last told.
+    pub held: Hold,
+}
+
+impl Default for Awake {
+    fn default() -> Self {
+        Awake { mode: Mode::Auto, unlocked: true, power: Power::Adapter, worked: None, held: Hold::None }
+    }
+}
+
+impl Mode {
+    /// What the settings file keeps of it: a timed On keeps Auto, where it ends.
+    pub fn saved(self) -> Saved {
+        match self {
+            Mode::Off => Saved::Off,
+            Mode::Auto | Mode::On { .. } => Saved::Auto,
+        }
+    }
+}
+
+impl From<Saved> for Mode {
+    fn from(saved: Saved) -> Self {
+        match saved {
+            Saved::Off => Mode::Off,
+            Saved::Auto => Mode::Auto,
+        }
+    }
+}
+
+impl Awake {
+    /// At `now`, with `working` agents: a timed On past its time turns to Auto, then the hold.
+    /// e.g. Auto on the adapter, an agent stopped 2 minutes ago: held.
+    pub fn judge(&mut self, now: u64, working: bool) -> Hold {
+        if working {
+            self.worked = Some(now);
+        }
+        if matches!(self.mode, Mode::On { until } if now >= until) {
+            self.mode = Mode::Auto;
+        }
+        let held = match self.mode {
+            Mode::Off => false,
+            Mode::On { .. } => true,
+            Mode::Auto => {
+                let recent = self.worked.is_some_and(|at| now.saturating_sub(at) < GRACE_MS);
+                self.power == Power::Adapter && recent
+            }
+        };
+        match (held, self.unlocked) {
+            (false, _) => Hold::None,
+            (true, false) => Hold::System,
+            (true, true) => Hold::Unlocked,
+        }
+    }
+}
+
+impl Model {
+    /// The hold now; the shell told only of a change. None while the flag is off.
+    pub(crate) fn judge_awake(&mut self, effects: &mut Vec<Effect>) {
+        let hold = if self.features.on(Feature::Awake) {
+            let working = self.agents().working > 0;
+            self.awake.judge(self.now, working)
+        } else {
+            Hold::None
+        };
+        if hold != self.awake.held {
+            self.awake.held = hold;
+            effects.push(Effect::KeepAwake { hold });
+        }
+    }
+
+    /// The user's pick, to the settings file; the shell's own (read from it) is not written back.
+    pub(crate) fn save_awake(&self, effects: &mut Vec<Effect>) {
+        if self.by_user {
+            effects.push(Effect::SaveAwake { mode: self.awake.mode.saved(), unlocked: self.awake.unlocked });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Action, Origin};
+
+    const MIN: u64 = 60_000;
+
+    #[test]
+    fn auto_holds_while_an_agent_works_on_the_adapter_and_a_grace_after() {
+        let mut a = Awake::default();
+        assert_eq!(a.judge(0, false), Hold::None, "no agent yet");
+        assert_eq!(a.judge(MIN, true), Hold::Unlocked);
+        assert_eq!(a.judge(MIN + GRACE_MS - 1, false), Hold::Unlocked, "within the grace");
+        assert_eq!(a.judge(MIN + GRACE_MS, false), Hold::None, "the grace is over");
+    }
+
+    #[test]
+    fn auto_never_holds_on_battery() {
+        let mut a = Awake { power: Power::Battery, ..Awake::default() };
+        assert_eq!(a.judge(0, true), Hold::None);
+        a.power = Power::Adapter;
+        assert_eq!(a.judge(1, false), Hold::Unlocked, "plugged in within the grace");
+    }
+
+    #[test]
+    fn on_holds_on_battery_until_its_time_then_turns_to_auto() {
+        let mut a = Awake { mode: Mode::On { until: 10 * MIN }, power: Power::Battery, ..Awake::default() };
+        assert_eq!(a.judge(0, false), Hold::Unlocked);
+        assert_eq!(a.judge(10 * MIN, false), Hold::None);
+        assert_eq!(a.mode, Mode::Auto);
+    }
+
+    #[test]
+    fn off_never_holds() {
+        let mut a = Awake { mode: Mode::Off, ..Awake::default() };
+        assert_eq!(a.judge(0, true), Hold::None);
+    }
+
+    #[test]
+    fn with_the_screen_lock_allowed_only_sleep_is_stopped() {
+        let mut a = Awake { unlocked: false, ..Awake::default() };
+        assert_eq!(a.judge(0, true), Hold::System);
+    }
+
+    fn working(m: &mut Model) {
+        let state = crate::tasks::State::Running;
+        let assign = crate::tasks::Assign::default();
+        let add = Action::TaskAdd { title: "t".into(), priority: 1, state, tab: None, assign };
+        m.update(add.sent_by(Origin::Socket));
+    }
+
+    fn holds(effects: &[Effect]) -> Vec<Hold> {
+        effects.iter().filter_map(|e| if let Effect::KeepAwake { hold } = e { Some(*hold) } else { None }).collect()
+    }
+
+    fn tick(m: &mut Model, now: u64) -> Vec<Hold> {
+        holds(&m.update(Action::Tick { now }.sent_by(Origin::System)))
+    }
+
+    #[test]
+    fn the_shell_is_told_of_each_change_of_hold_once() {
+        let mut m = Model::default();
+        assert_eq!(tick(&mut m, MIN), [], "nothing at work: none, as it was");
+        working(&mut m);
+        assert_eq!(tick(&mut m, 2 * MIN), [Hold::Unlocked]);
+        assert_eq!(tick(&mut m, 3 * MIN), [], "still held: not said again");
+        let unplugged = m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
+        assert_eq!(holds(&unplugged), [Hold::None], "unplugged: released at once");
+    }
+
+    #[test]
+    fn only_the_user_picks_and_only_the_users_pick_is_saved() {
+        let mut m = Model::default();
+        let socket = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::Socket));
+        assert_eq!((m.awake.mode, holds(&socket)), (Mode::Auto, vec![]), "a client keeps no Mac awake");
+        m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::Socket));
+        assert!(m.awake.unlocked);
+        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::Socket));
+        assert_eq!(m.awake.power, Power::Adapter, "nor makes up the power source");
+
+        let read = m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::System));
+        assert!(!read.iter().any(|e| matches!(e, Effect::SaveAwake { .. })), "read from the file: not written back");
+        let picked = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        assert!(picked.contains(&Effect::SaveAwake { mode: Saved::Auto, unlocked: true }), "{picked:?}");
+        assert_eq!(holds(&picked), [Hold::Unlocked], "held at once");
+        let toggled = m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::User));
+        assert!(toggled.contains(&Effect::SaveAwake { mode: Saved::Auto, unlocked: false }));
+        assert_eq!(holds(&toggled), [Hold::System]);
+    }
+
+    #[test]
+    fn the_flag_off_releases_the_hold() {
+        let mut m = Model::default();
+        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        let off = crate::features::Features::all().with(Feature::Awake, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(tick(&mut m, MIN), [Hold::None]);
+    }
+
+    #[test]
+    fn a_timed_on_is_saved_as_auto() {
+        assert_eq!(Mode::On { until: 1 }.saved(), Saved::Auto);
+        assert_eq!(Mode::from(Mode::Off.saved()), Mode::Off);
+    }
+}

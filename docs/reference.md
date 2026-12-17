@@ -1712,6 +1712,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 | `agents` | Experimental | off | Agents: Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
 | `later` | Experimental | off | Later, with a When: One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when |
+| `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and

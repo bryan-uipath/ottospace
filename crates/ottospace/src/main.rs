@@ -2755,6 +2755,8 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
+                // Not carried out yet: the assertion and the settings come next (`docs/ai/awake.md`).
+                Effect::KeepAwake { .. } | Effect::SaveAwake { .. } => {}
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
