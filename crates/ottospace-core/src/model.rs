@@ -2713,6 +2713,22 @@ pub enum Action {
     AgentDraft {
         name: Option<String>,
     },
+    /// A job the dispatcher ran that used a tool (a remote device's say, dictation's command):
+    /// filed as a done task in the Dispatcher group, its session (`session`, Claude's, in `folder`)
+    /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
+    /// (`Origin::System`).
+    DispatcherJob {
+        title: String,
+        session: String,
+        folder: String,
+    },
+    /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
+    /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
+    /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
+    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    AgentOpen {
+        name: String,
+    },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
     AgentFold {
@@ -3284,6 +3300,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
@@ -3510,6 +3527,7 @@ impl Action {
             | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
+            | Action::AgentOpen { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
@@ -3722,6 +3740,7 @@ impl Action {
             | Action::CalendarRetry
             | Action::CopyPath { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -3953,7 +3972,10 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } | Action::AgentFold { .. } => {
+            Action::ToggleSection { section: Section::Agents }
+            | Action::AgentDraft { .. }
+            | Action::AgentOpen { .. }
+            | Action::AgentFold { .. } => {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
@@ -4341,6 +4363,7 @@ impl Action {
             | Action::WorkbookUndo
             | Action::SetAgents { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -4732,6 +4755,12 @@ pub enum Effect {
     ChooseFile {
         axis: Axis,
         new_tab: bool,
+    },
+    /// Write `text` to `path`, a built-in agent's file in the agents folder, unless a file is there
+    /// already (`AgentOpen`): its folder made first.
+    AgentSeed {
+        path: String,
+        text: String,
     },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
@@ -5996,7 +6025,7 @@ impl Default for Model {
             terminals: Vec::new(),
             home: None,
             // Done is at the bottom, folded: what is finished is counted, not listed.
-            collapsed: vec![Heading::Done, Heading::Sessions],
+            collapsed: vec![Heading::Done, Heading::Dispatcher, Heading::Sessions],
             tasks_view: TasksView::State,
             folded_projects: Vec::new(),
             open_done: Vec::new(),
@@ -6525,7 +6554,7 @@ impl Model {
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-            Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+            Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
             Action::SetRoutineArms { .. }
             | Action::SetRoutineNotes { .. }
             | Action::RoutineArmsChanged
@@ -6871,6 +6900,7 @@ impl Model {
             // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                 Some(chat::RUNNERS_ALONE)
@@ -7181,6 +7211,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
+        let sent = self.agent_open_route(sent);
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -7876,6 +7907,9 @@ impl Model {
             Action::RepoRemove { path } => self.repo_remove(&path, effects),
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
+            Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
+            Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
@@ -7988,7 +8022,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
-            Action::TaskUndo => self.tasks.undo(),
+            Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
@@ -9427,7 +9461,7 @@ impl Model {
                     self.sidebar,
                     Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
                 ) => {}
-            Action::ListUndo => self.tasks.undo(),
+            Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
                     self.mark_remove(id);
@@ -12656,6 +12690,7 @@ impl Model {
         let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
+                Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
                 // Snoozed in its header: off Needs you until its agent's news. With `later`, also
                 // while its turn runs (its row keeps the running dot).
@@ -12667,15 +12702,15 @@ impl Model {
         }
         // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
         let mut timed: Vec<&Task> =
-            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
-        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+            self.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
             places.push(TaskPlace { heading: snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until {
+        let when = |place: &TaskPlace| match place.task.snoozed_until() {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12829,13 +12864,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                    row.fact = Some(tasks::back(task.snoozed_until(), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
-                    && (task.snoozed_until.is_some() || self.snoozed(task.id))
+                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until, now));
+                    row.fact = Some(tasks::when(task.snoozed_until(), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
@@ -12945,12 +12980,12 @@ impl Model {
             // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
             state: if self.features.on(Feature::Later)
                 && task.state.group().is_some_and(|g| g != tasks::Group::Done)
-                && (task.snoozed_until.is_some()
+                && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
             {
                 "Later"
-            } else if task.snoozed_until.is_some() {
+            } else if task.snoozed_until().is_some() {
                 "Snoozed"
             } else {
                 task.group().map_or("Not listed", tasks::Group::title)
@@ -14961,6 +14996,7 @@ mod tests {
         Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
+        Action::AgentOpen { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
         Action::WorktreeFailed { .. },
@@ -15237,6 +15273,7 @@ mod tests {
         Action::CalendarRetry,
         Action::CopyPath { .. },
         Action::AgentEvents { .. },
+        Action::DispatcherJob { .. },
         Action::AgentSendFailed { .. },
         Action::ImagePaste { .. },
         Action::ImageRemove { .. },
@@ -15486,6 +15523,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
+            Action::AgentOpen { name: text() },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
@@ -15782,6 +15820,7 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
+            Action::DispatcherJob { title: text(), session: text(), folder: text() },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -16532,7 +16571,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -16550,6 +16589,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)
@@ -19952,9 +19992,9 @@ mod tests {
         m.update(Action::ListSnooze { until: 9 });
         let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Later), task(3)];
         assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
-        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until), Some(9));
+        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until()), Some(9));
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
+        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until())), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
         m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
@@ -21692,7 +21732,7 @@ mod tests {
             (
                 vec![needs.clone(), running.clone(), task(3)],
                 Some(2),
-                &[Heading::Done, Heading::Sessions, Heading::NeedsYou][..]
+                &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou][..]
             )
         );
         // All folded is no dead end: a heading is a row, and ↵ on it unfolds it. The selection stays on it.
@@ -21704,9 +21744,12 @@ mod tests {
             (vec![needs.clone(), running.clone(), task(3)], Some(1), Mode::List)
         );
         m.update(Action::ListChoose { axis: Right });
-        assert_eq!(m.collapsed.as_slice(), &[Heading::Done, Heading::Sessions, Heading::NeedsYou, Heading::Running]);
+        assert_eq!(
+            m.collapsed.as_slice(),
+            &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou, Heading::Running]
+        );
         m.update(Action::ToggleGroup { heading: Heading::NeedsYou });
-        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 3));
+        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 4));
     }
 
     #[test]
@@ -23794,7 +23837,7 @@ mod tests {
         for task in &mut m.tasks.list {
             task.finished_at = Some(if task.title == "recent" { now - 6 * day } else { now - 8 * day });
         }
-        m.tasks.list[4].snoozed_until = Some(now + day);
+        m.tasks.list[4].later = Some(crate::later::Later::back_at(now + day));
         m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
         // The first tick: none clears in the minute after it, a restored layout's tabs not back yet.
         m.update(Action::Tick { now: now - tasks::CLEAR_AFTER_START_MS }.sent_by(Origin::System));
@@ -23841,7 +23884,7 @@ mod tests {
         m.update(Action::TaskSnooze { id: 1, until: 9_000 });
         m.update(Action::TaskHold { id: 2 });
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until), None);
+        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until()), None);
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskUndo);
@@ -26145,7 +26188,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -26163,6 +26206,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)

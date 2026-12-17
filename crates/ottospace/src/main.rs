@@ -164,6 +164,7 @@ mod slot_icon;
 mod slot_panes;
 mod sneak;
 mod sneak_apps;
+mod speech_helper;
 mod stall;
 mod status_bar;
 mod syntax;
@@ -1577,6 +1578,8 @@ struct Workspace {
     listen_meter: Option<listen_meter::Meter>,
     /// The transcript whose speech model the system is downloading, for its label.
     listen_downloading: Option<String>,
+    /// The transcript starting and the recogniser it chose, for its chip until its streams run.
+    listen_starting: Option<(String, ear::Ear)>,
     /// Today's files of `transcripts_dir` as last handed to the core, and the one open read-only.
     listen_past: listen::Past,
     focus: FocusHandle,
@@ -1732,6 +1735,7 @@ impl Workspace {
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
+                remote::quit();
                 // Its agents end with it: none is left on a session, to hold it from the next run.
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
@@ -2338,6 +2342,7 @@ impl Workspace {
             listen_ending: Vec::new(),
             listen_meter: None,
             listen_downloading: None,
+            listen_starting: None,
             listen_past: listen::Past::default(),
             focus,
             _subscriptions: subscriptions,
@@ -2975,6 +2980,13 @@ impl Workspace {
                 Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                // A built-in's file as it runs now: never over one already there.
+                Effect::AgentSeed { path, text } => {
+                    let path = Path::new(path);
+                    let _ = path.parent().map(std::fs::create_dir_all);
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
+                }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -7785,7 +7797,7 @@ impl Workspace {
                 }
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
-            Section::Agents => self.agent_draft(None, window, cx),
+            Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
             _ => {}
         }
     }
@@ -11815,6 +11827,10 @@ fn main() {
     // Hidden: a session's file replayed through the city's live path, to debug a quiet city.
     if args.get(1).is_some_and(|a| a == "city-replay") {
         city_replay::main(&args[2..]);
+    }
+    // Hidden: Apple's recogniser in a child of its own, one per transcript (`speech_helper`).
+    if args.get(1).is_some_and(|a| a == "speech-helper") {
+        speech_helper::main(&args[2..]);
     }
     // Brings back windows stranded off screen; no app need run.
     if args.get(1).is_some_and(|a| a == "rescue") {
