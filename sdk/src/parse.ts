@@ -2821,6 +2821,7 @@ function comment(value: unknown, at: string): Comment {
     outline: orNull(outline)(o.outline, `${at}.outline`),
     reading: bool(o.reading, `${at}.reading`),
     building: bool(o.building, `${at}.building`),
+    refining: bool(o.refining, `${at}.refining`),
   };
 }
 

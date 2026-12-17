@@ -59,6 +59,9 @@ pub struct Comment {
     /// The window under the pointer is of an app building its full accessibility tree, asked by
     /// ottospace (`crate::ax_mode`): it is read again once built.
     pub building: bool,
+    /// Whether that app's tree is whole is not known yet (checked, or building): no outline, as
+    /// its thin tree's would be wrong (Chrome's page is one empty group until it fills).
+    pub refining: bool,
     /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
     #[serde(skip)]
     pub(crate) under: Option<ScreenWindow>,
@@ -86,8 +89,8 @@ pub struct Comment {
 
 impl Comment {
     /// Pick again at the last point in the tree held; the outline follows.
-    fn repick(&mut self) {
-        let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored);
+    pub(super) fn repick(&mut self) {
+        let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored && !self.refining);
         self.pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
         self.outline_again();
     }

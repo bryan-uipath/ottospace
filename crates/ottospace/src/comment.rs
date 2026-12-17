@@ -240,7 +240,8 @@ impl Workspace {
     pub(crate) fn comment_drawn(&mut self, cx: &mut Context<Self>) {
         let comment = self.model.comment.as_ref();
         let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-        let drawn = (outline, comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let busy = comment.is_some_and(|c| c.reading || c.refining);
+        let drawn = (outline, busy, comment.is_some_and(|c| c.building));
         if drawn != self.comments.drawn && comment.is_some() {
             self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
@@ -557,13 +558,47 @@ impl Workspace {
         });
         let comment = self.model.comment.as_ref();
         let (reading, building) = (comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let refining = comment.is_some_and(|c| c.refining);
         // Drawn on the user's screen only: the app's name is never in the state.
         let app = self.comments.known.as_ref().map(|known| known.source.name());
-        let words: String = match (building, reading) {
-            (true, _) => format!("Comment · {} is building its full tree…", app.unwrap_or_else(|| "the app".into())),
+        let app = app.unwrap_or_else(|| "the app".into());
+        let words: String = match (building, reading || refining) {
+            (true, _) => format!("Comment · refining {app}'s accessibility tree…"),
             (false, true) => "Comment · reading…".into(),
             (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
         };
+        // While its tree is refined, the window under the pointer is marked where the user looks:
+        // a dashed frame and what it waits for, in place of an outline that would be wrong.
+        let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
+        let waiting = window.filter(|f| f.intersects(&cover)).map(|f| {
+            let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
+            let label = if building { format!("Refining {app}'s accessibility tree…") } else { "Reading…".into() };
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(f.w as f32))
+                .h(px(f.h as f32))
+                .rounded(px(theme::RADIUS_SM))
+                .border_2()
+                .border_dashed()
+                .border_color(rgb(theme::PRIMARY))
+                .flex()
+                .justify_center()
+                .items_center()
+                .child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .bg(rgb(theme::RAISED))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER))
+                        .text_sm()
+                        .text_color(rgb(theme::TEXT))
+                        .child(label),
+                )
+        });
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -600,6 +635,7 @@ impl Workspace {
                 }
             }))
             .children(outline)
+            .children(waiting)
             .children(pill)
             .into_any_element()
     }
