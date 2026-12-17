@@ -795,7 +795,7 @@ fails with `the user is typing in the chat`, and nothing else you send moves the
 user writes a new task, your `escape`, ↵ and close of the box fail with `the user is writing a new
 task` (a line you put or typed in is yours to file). Closing a
 space's last tab closes the space (your `hide_space` keeps a workspace of the user's; your `close_tab` of its last tab discards it, with no Undo); with none left, Home is on show. A workspace of the user's opens
-from their go-to (⌘P) only, and only they make one (+ on the top row: a new, empty one, its space
+from their go-to (⌘P) only, and only they make one (+ on the top row, `pane_tabs` off: a new, empty one, its space
 after the selected one); yours is refused.
 
 Apps:
@@ -988,7 +988,7 @@ those after a spelled label. Ids: `rail:<section>`
 (`tasks`, `repos`, `marks`), `bar:add` (Tasks: the new-task box; Repos: the folder picker, for the user alone), `talk:talk-close`, `talk:talk-hide` (a session's Hide: as its row's, and the user's folds the drawer), `listen-collapse` (the drawer's ← and →: the user's alone), `listen-file` (the path of the file the transcript on is written to: opens it read-only in a viewer; the user's alone), `repo-remove:<path>` (under the pointer; the user's alone), `repo-go:<path>` (a repository's →: its own folder's workspace, the new-task box open there; the user's alone), `repo:<path>`,
 `task:<id>`, `mark:<id>` (go to it), `mark-key:<id>`, `mark-rename:<id>`, `mark-remove:<id>`,
 `mark-undo`, `tab:<tab id>`, `tab-close:<tab id>`, `top:split_right`,
-`top:split_down`, `top:new_workspace` (the top row's +: a new, empty workspace, for the user alone), `space:<n>` (the nth space of `spaces`: selects it),
+`top:split_down`, `top:new_workspace` (the top row's +, `pane_tabs` off: a new, empty workspace, for the user alone), `space:<n>` (the nth space of `spaces`: selects it),
 `space-hide:<n>` (its ×: hides it), `header:<pane>` (focus), `close:<pane>`, `fit:<pane>` (only
 while the header shows `fit`), `pane:<pane>` (focus;
 an app pane gets the keyboard, as `enter`), `home:new_task`, `home-row:<task>`, `home-node:<task>`.

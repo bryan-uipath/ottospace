@@ -1,7 +1,9 @@
 # Workspaces: two made with +, their names plain on the top row; a workspace's … on the top row
 # offers Rename alone; the other closed with ×, off the row, Undo on a toast.
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"shot":"row"}
 {"hover":"space:0","at":[0.5,0.5]}
 {"shot":"tip"}

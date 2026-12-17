@@ -52,7 +52,7 @@ running, and the rest of the design is not built: see the
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
 | Capture (⌃⌥⌘Space, from any app): a frozen picture of the pane in use to circle and write on, collected in a draft in the drawer; the task it becomes has a brief with the pictures, the notes and the text under each annotation (`task_brief`), and its agent is told the brief's path. Kept in `~/.ottospace/materials` | Works today |
-| Workspaces: + on the top row makes a new, empty one; × or its last tab closed closes it, with Undo on a toast. One open at quit comes back with the layout, with its name, worktree and task | Works today |
+| Workspaces: + on the top row (`pane_tabs` off; with it, ⌘T on Welcome) makes a new, empty one; × or its last tab closed closes it, with Undo on a toast. One open at quit comes back with the layout, with its name, worktree and task | Works today |
 | Tabs and layout come back after quitting: every tab (with its task and workspace), its splits and sizes, focus, the tab on show, the section and the drawer; terminals start again in their folders with their last lines and an offered command; running apps' windows go back in their panes. See [Restoring the layout](#restoring-the-layout) | Works today |
 | `settings.json`: terminal font, repository directories, tasks folder, apps to offer, window rules | Works today |
 | [Meeting timeline](#meeting-timeline): a calendar feed (`calendar_ics`) as a thin band of the workday above the status bar, a tick for now; a soft pulse as one comes near; a meeting notice on a toast, a notification and a sound when one has started and you are in no call | Works today |
@@ -397,7 +397,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    a space of its own with one empty tab. ⌘⇧↵ files it for later, in no workspace: started from
    its row, it gets its own. ⌘T makes a tab in the
    space on show. Drag a tab onto another space's tab or badge to move it there; Move Tab to…
-   lists the tasks and the workspaces. The top row's + makes a new, empty
+   lists the tasks and the workspaces. The top row's + (`pane_tabs` off) makes a new, empty
    [workspace](#workspaces) after the selected space.
    Closing a space's last tab closes the space. A click on a Repos row selects the workspace of
    that checkout: the one whose default worktree it is, else one that holds a task working there
@@ -947,7 +947,7 @@ A workspace is a named set of tabs for a context, e.g. "Maestro DRI": a tab of d
 of docs. It is not a task: no agent works it and it is never done. (It was called a workbook:
 its setting and the control socket still say `workbook`.)
 
-- **New**: + on the top row makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
+- **New**: + on the top row (`pane_tabs` off; with it, ⌘T on Welcome) makes a new, empty workspace, "Workspace 2", "Workspace 3" (the lowest
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
   selected, ready for ⌘E or ⌘D. It never takes the tab on show. A Repos click, a task started on
   Home and what you open on Home make one too.

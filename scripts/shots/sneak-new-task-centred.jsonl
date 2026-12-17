@@ -1,7 +1,8 @@
 # Sneak mode (⌘;) over ⌘N's box centred over the dimmed panes: labels on its own
 # controls alone, none on the panes, tabs or rail under it. Made-up lines.
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
 {"cmd":"key","keys":"cmd-n","as":"user"}

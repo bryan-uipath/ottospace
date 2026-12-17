@@ -9945,23 +9945,26 @@ Open the conversation (⌘⇧R)"
         let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
             div().relative().flex_1().min_w(px(reserve)).h_full().flex().child(badge).child(whole)
         });
-        let new_space = div()
-            .id("new-workspace")
-            .flex_none()
-            .w(px(28.))
-            .h(px(24.))
-            .mx_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_color(rgb(theme::MUTED))
-            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
-            .child("+")
-            .child(self.controls.mark("top:new_workspace"))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New workspace".into()))))
-            .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)));
+        // With tabs in panes the row shows the selected workspace alone: a new one would be out of sight.
+        let new_space = (!header).then(|| {
+            div()
+                .id("new-workspace")
+                .flex_none()
+                .w(px(28.))
+                .h(px(24.))
+                .mx_1()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(rgb(theme::MUTED))
+                .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
+                .child("+")
+                .child(self.controls.mark("top:new_workspace"))
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New workspace".into()))))
+                .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)))
+        });
         // The traffic lights sit over the left column: room for them only where it is narrower.
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
@@ -10029,7 +10032,7 @@ Open the conversation (⌘⇧R)"
             .children(lone_dot)
             // The header's own controls, then the row's: a rule between.
             .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
-            .child(new_space)
+            .children(new_space)
             .children(chip)
             .child(self.render_top_buttons(cx));
         // A mark breathes: a redraw in 66 ms (15 a second is smooth for a 2.4 s breath, and not a
