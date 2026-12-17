@@ -124,7 +124,6 @@ impl Pages {
     pub(crate) fn write_cookies(
         &self,
         _profile: Option<&str>,
-        _sites: std::collections::BTreeSet<String>,
         cookies: Vec<CookieOut>,
         done: Box<dyn FnOnce(Written)>,
     ) {
@@ -2184,12 +2183,12 @@ mod cef_pages {
 
         /// `cookies` written into profile `profile` (none: the default, CEF's global context),
         /// orca's merge: each over the one of its name, domain and path; a refused one counted and
-        /// skipped. Then in `sites`, a cookie of a landed one's name at another domain or path (a
-        /// shadow a request would send first) is deleted, the store flushed, and `done` told.
+        /// skipped. Then a cookie of a landed one's name that a request would send with it (another
+        /// domain spelling or path over the same host: a shadow) is deleted, never one in a refused
+        /// write's slot; the store flushed, and `done` told.
         pub(crate) fn write_cookies(
             &self,
             profile: Option<&str>,
-            sites: std::collections::BTreeSet<String>,
             cookies: Vec<super::CookieOut>,
             done: Box<dyn FnOnce(super::Written)>,
         ) {
@@ -2204,11 +2203,11 @@ mod cef_pages {
             // The loop holds one count, so the last callback cannot end the job before it is all asked.
             let job = Rc::new(RefCell::new(CookieJob {
                 manager: manager.clone(),
-                sites,
                 pending: 1,
                 written: 0,
                 refused: 0,
                 landed: Vec::new(),
+                kept: Vec::new(),
                 done: Some(done),
             }));
             for out in cookies {
@@ -2226,13 +2225,11 @@ mod cef_pages {
                 };
                 let key = (out.name, out.kept_as, out.path);
                 job.borrow_mut().pending += 1;
-                let mut callback = CookieSet::new(job.clone(), key);
-                if manager.set_cookie(Some(&out.url.as_str().into()), Some(&cookie), Some(&mut callback)) != 1 {
-                    // Refused at once: no callback comes.
-                    let mut job = job.borrow_mut();
-                    job.pending -= 1;
-                    job.refused += 1;
-                }
+                // Answered by its callback, or else as refused when CEF lets it go (refused at once,
+                // or its pipe dropped): never left pending.
+                let answer = Rc::new(CookieAnswer { job: job.clone(), key, answered: std::cell::Cell::new(false) });
+                let mut callback = CookieSet::new(answer);
+                manager.set_cookie(Some(&out.url.as_str().into()), Some(&cookie), Some(&mut callback));
             }
             cookie_settled(&job);
         }
@@ -2698,13 +2695,14 @@ mod cef_pages {
     /// One import's writes on their way (`Pages::write_cookies`), on the main thread.
     struct CookieJob {
         manager: CookieManager,
-        sites: std::collections::BTreeSet<String>,
         /// Writes asked and not answered, and the asking loop's own one.
         pending: usize,
         written: usize,
         refused: usize,
-        /// Each landed cookie's name, domain as kept, and path.
+        /// Each landed cookie's name, domain as kept, and path; and each refused one's, whose
+        /// slot keeps the profile's own cookie.
         landed: Vec<(String, String, String)>,
+        kept: Vec<(String, String, String)>,
         done: Option<Box<dyn FnOnce(super::Written)>>,
     }
 
@@ -2712,7 +2710,7 @@ mod cef_pages {
 
     /// Seconds since 1970 as Chromium's time: microseconds since 1601.
     fn chromium_time(secs: u64) -> i64 {
-        ((secs + 11_644_473_600) * 1_000_000) as i64
+        ((secs + crate::cookie_import::EPOCH_1601) * 1_000_000) as i64
     }
 
     fn same_site(same_site: ottospace_core::cookie_import::SameSite) -> CookieSameSite {
@@ -2725,22 +2723,44 @@ mod cef_pages {
         }
     }
 
+    /// One write's answer, given once: by its callback, or as refused when the last hold on it goes.
+    struct CookieAnswer {
+        job: Job,
+        key: (String, String, String),
+        answered: std::cell::Cell<bool>,
+    }
+
+    impl CookieAnswer {
+        fn give(&self, landed: bool) {
+            if self.answered.replace(true) {
+                return;
+            }
+            {
+                let mut job = self.job.borrow_mut();
+                if landed {
+                    job.written += 1;
+                    job.landed.push(self.key.clone());
+                } else {
+                    job.refused += 1;
+                    job.kept.push(self.key.clone());
+                }
+            }
+            cookie_settled(&self.job);
+        }
+    }
+
+    impl Drop for CookieAnswer {
+        fn drop(&mut self) {
+            self.give(false);
+        }
+    }
+
     wrap_set_cookie_callback! {
-        struct CookieSet { job: Job, key: (String, String, String) }
+        struct CookieSet { answer: Rc<CookieAnswer> }
 
         impl SetCookieCallback {
             fn on_complete(&self, success: ::std::os::raw::c_int) {
-                {
-                    let mut job = self.job.borrow_mut();
-                    match success {
-                        1 => {
-                            job.written += 1;
-                            job.landed.push(self.key.clone());
-                        }
-                        _ => job.refused += 1,
-                    }
-                }
-                cookie_settled(&self.job);
+                self.answer.give(success == 1);
             }
         }
     }
@@ -2775,12 +2795,8 @@ mod cef_pages {
                 let (Some(cookie), Some(delete)) = (cookie, delete_cookie) else { return 1 };
                 let key = (cookie.name.to_string(), cookie.domain.to_string(), cookie.path.to_string());
                 let job = self.job.borrow();
-                let site = crate::cookie_import::site_of(&key.1);
-                let named = |landed: &&(String, String, String)| {
-                    landed.0 == key.0 && crate::cookie_import::site_of(&landed.1) == site
-                };
-                let ours = site.as_ref().is_some_and(|site| job.sites.contains(site));
-                if ours && job.landed.iter().any(|l| named(&l)) && !job.landed.contains(&key) {
+                let shadows = job.landed.iter().any(|landed| landed.0 == key.0 && crate::cookie_import::overlap(landed, &key));
+                if shadows && !job.landed.contains(&key) && !job.kept.contains(&key) {
                     *delete = 1;
                 }
                 1

@@ -122,6 +122,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     palette_rows: null,
     goto_rows: null,
     clone: null,
+    cookie_import: null,
     inspector: null,
     field: null,
     inbox: [],

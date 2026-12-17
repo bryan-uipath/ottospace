@@ -172,6 +172,8 @@ pub enum Failure {
     ProfileGone,
     /// The pane closed, or moved to another profile, before its cookies were written.
     PaneChanged,
+    /// No browser runs to write into (a build without one): Chrome is never read.
+    NoBrowser,
 }
 
 impl Failure {
@@ -182,6 +184,7 @@ impl Failure {
             Failure::KeyDenied => "The Keychain refused Chrome's key: nothing imported",
             Failure::ProfileGone => "The pane's profile closed during the import",
             Failure::PaneChanged => "The pane closed or changed profile: nothing imported",
+            Failure::NoBrowser => "This build has no browser to import into: Chrome was not read",
         }
     }
 }

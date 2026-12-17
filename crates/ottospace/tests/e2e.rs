@@ -16689,6 +16689,39 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A build with no browser (this one: `cargo e2e`'s lite build) offers the import on a web pane's ⋯
+/// but never reads Chrome: the dialog says why, and there is nothing to import.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn without_a_browser_the_cookie_import_reads_no_chrome() {
+    let home = user_folder("cookie-import-lite", "{}");
+    let chrome = home.join("chrome");
+    made_up_chrome(&chrome);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "cookie_import"),
+        ("OTTOSPACE_CHROME_HOME", chrome.to_str().unwrap()),
+        ("OTTOSPACE_CHROME_KEY", "made-up-password"),
+    ];
+    let env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let otto = launch_env("cookie-import-lite", &env);
+    let page = click_with(&otto, printed_link(&otto), &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let dialog = otto.wait_for("the refusal", |o| {
+        let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
+        (dialog["stage"] == "picking").then_some(dialog)
+    });
+    assert_eq!(dialog["said"], "This build has no browser to import into: Chrome was not read");
+    assert_eq!((&dialog["sources"], &dialog["sites"]), (&json!(0), &json!(0)), "{dialog}");
+    let copies = std::fs::read_dir(home.join("web")).into_iter().flatten().flatten();
+    assert!(copies.into_iter().all(|e| !e.file_name().to_string_lossy().starts_with("cookie-import-")), "a copy made");
+    otto.user_key("escape");
+    otto.wait_for("closed", |o| o.call(json!({"cmd": "state"}))["cookie_import"].is_null().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A conversation in the web bundle `bin`, `features` on,
 /// its stand-in agent fed `fixtures`: its first reply in. Its root and the agent's record.
 fn web_chat(

@@ -24,7 +24,7 @@ use crate::{Workspace, ui};
 /// A copy's folder in the browser's (`<home>/web`): `cookie-import-<pid>-<id>`.
 const FOLDER: &str = "cookie-import-";
 /// Seconds from 1601 (Chromium's epoch) to 1970.
-const EPOCH_1601: u64 = 11_644_473_600;
+pub(crate) const EPOCH_1601: u64 = 11_644_473_600;
 /// From this cookie schema on, a value starts with the SHA-256 of its host.
 const HOST_HASH_SCHEMA: i64 = 24;
 /// Copies of a file that changes while copied, at most.
@@ -350,6 +350,21 @@ fn unseal(sealed: &[u8], host: &str, key: &[u8; 16], schema: i64) -> Option<Stri
     String::from_utf8(plain).ok()
 }
 
+/// Whether a request could send cookies `a` and `b` (name, domain as kept, path) together: one's
+/// domain covers the other's host, and one's path is the other's or above it.
+// Used by Chromium's side, a build with `--features web`, alone.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn overlap(a: &(String, String, String), b: &(String, String, String)) -> bool {
+    // `.github.com` covers github.com and its subdomains; a host-only `github.com` itself alone.
+    let covers = |domain: &str, host: &str| match domain.strip_prefix('.') {
+        Some(d) => host == d || host.ends_with(&format!(".{d}")),
+        None => host == domain,
+    };
+    let host = |domain: &str| domain.trim_start_matches('.').to_string();
+    let above = |p: &str, q: &str| q == p || (q.starts_with(p) && (p.ends_with('/') || q[p.len()..].starts_with('/')));
+    (covers(&a.1, &host(&b.1)) || covers(&b.1, &host(&a.1))) && (above(&a.2, &b.2) || above(&b.2, &a.2))
+}
+
 /// Seconds since 1970, for the core's plan.
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -358,24 +373,31 @@ fn now() -> u64 {
 impl Workspace {
     /// Import Sign-in's listing: Chrome's profiles, and the pane's own site to tick.
     pub(crate) fn cookie_sources(&mut self, id: u64, source: Option<String>) {
-        let pane = self.model.cookie_import.as_ref().map(|dialog| dialog.pane);
-        let url = pane.and_then(|pane| self.model.pane(pane)).and_then(|p| match &p.kind {
-            Kind::Web { url, .. } => Some(url.clone()),
-            _ => None,
-        });
-        let pane_site = url.as_deref().and_then(host_of).and_then(site_of);
+        // No browser to write into: Chrome is not read, so the Keychain is never asked.
+        if !self.web.running() {
+            let _ = self.cookie_reader.news_in.send(News::Failed { id, failed: Failure::NoBrowser });
+            return;
+        }
+        let pane_site = self.cookie_pane_site();
         self.cookie_reader.list(id, source, pane_site);
+    }
+
+    /// The dialog's pane's site, from its address.
+    fn cookie_pane_site(&self) -> Option<String> {
+        let pane = self.model.cookie_import.as_ref().map(|dialog| dialog.pane)?;
+        match &self.model.pane(pane)?.kind {
+            Kind::Web { url, .. } => host_of(url).and_then(site_of),
+            _ => None,
+        }
     }
 
     /// The core's writes into the pane's profile, each with its row's value; the reply comes as news.
     pub(crate) fn cookie_write(&mut self, id: u64, profile: Option<&str>, writes: &[Write]) {
         let Some(held) = self.cookie_reader.held.as_ref().filter(|held| held.id == id) else { return };
-        let mut sites = std::collections::BTreeSet::new();
         let cookies: Vec<CookieOut> = writes
             .iter()
             .filter_map(|write| {
                 let (row, value) = (held.rows.get(write.row)?, held.values.get(write.row)?);
-                sites.extend(row.site.clone());
                 Some(CookieOut {
                     url: write.url.clone(),
                     name: row.name.clone(),
@@ -392,7 +414,7 @@ impl Workspace {
             .collect();
         let news = self.cookie_reader.news_in.clone();
         let done = Box::new(move |written| drop(news.send(News::Written { id, written })));
-        self.web.write_cookies(profile, sites, cookies, done);
+        self.web.write_cookies(profile, cookies, done);
     }
 
     /// A key while the dialog is open: Esc closes it, ↵ imports. The rest go nowhere.
@@ -431,9 +453,10 @@ impl Workspace {
             .when(picking, |d| d.on_click(send(Action::CookieImportSource { index: i })))
             .into_any_element()
         });
-        // The ticked first, each by its place in the list (its control's id).
+        // The pane's own site first, the rest in order: a tick never moves a row under the pointer.
+        let own = self.cookie_pane_site();
         let mut order: Vec<usize> = (0..dialog.sites.len()).collect();
-        order.sort_by_key(|i| !dialog.ticked.contains(&dialog.sites[*i]));
+        order.sort_by_key(|i| own.as_ref() != Some(&dialog.sites[*i]));
         let sites = order.into_iter().map(|i| {
             let site = dialog.sites[i].clone();
             let id = format!("cookie:site:{i}");
@@ -446,7 +469,8 @@ impl Workspace {
         let list = div().id("cookie-sites").flex().flex_col().max_h(px(220.)).overflow_y_scroll().children(sites);
         let body = div()
             .when(!dialog.sources.is_empty(), |d| {
-                d.child(label("Chrome profile")).child(div().flex().flex_col().children(sources))
+                let list = div().id("cookie-sources").flex().flex_col().max_h(px(120.)).overflow_y_scroll();
+                d.child(label("Chrome profile")).child(list.children(sources))
             })
             .when(!dialog.sites.is_empty(), |d| d.child(label("Sites")).child(list))
             .children(dialog.said.clone().map(|said| div().text_xs().text_color(rgb(theme::ERROR)).child(said)));
@@ -730,6 +754,17 @@ mod tests {
         let key = ottospace_mac::safe_storage::pbkdf2_sha1(PASSWORD, b"saltysalt", 1003).unwrap();
         let (rows, _) = rows(&copy, &["text.dev".into()], &key).unwrap();
         assert_eq!(rows.iter().map(|r| r.decrypted).collect::<Vec<_>>(), [true]);
+    }
+
+    #[test]
+    fn a_shadow_is_a_cookie_a_request_sends_with_the_landed_one() {
+        let c = |domain: &str, path: &str| ("sid".to_string(), domain.to_string(), path.to_string());
+        assert!(overlap(&c("app.example.com", "/"), &c("app.example.com", "/x")), "a deeper path");
+        assert!(overlap(&c("app.example.com", "/"), &c(".example.com", "/")), "a domain cookie over its host");
+        assert!(overlap(&c(".example.com", "/"), &c("app.example.com", "/")), "either way");
+        assert!(!overlap(&c("app.example.com", "/"), &c("admin.example.com", "/")), "a sibling host");
+        assert!(!overlap(&c("app.example.com", "/a"), &c("app.example.com", "/b")), "disjoint paths");
+        assert!(!overlap(&c("app.example.com", "/a"), &c("app.example.com", "/ab")), "not a path segment");
     }
 
     #[test]

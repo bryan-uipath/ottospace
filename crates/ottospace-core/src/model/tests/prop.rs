@@ -1530,7 +1530,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::cookie_import::Failure;
-        let failure = g.rng.pick(&[Failure::NoChrome, Failure::Unreadable, Failure::KeyDenied, Failure::ProfileGone]);
+        let failure = g.rng.pick(&[
+            Failure::NoChrome,
+            Failure::Unreadable,
+            Failure::KeyDenied,
+            Failure::ProfileGone,
+            Failure::NoBrowser,
+        ]);
         Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
     },
     |_| Action::CookieImportClose,

@@ -3412,7 +3412,8 @@ export function snapshot(value: unknown): Snapshot {
     palette_rows: orNull(list(paletteRow))(o.palette_rows, "palette_rows"),
     goto_rows: orNull(list(goToRow))(o.goto_rows, "goto_rows"),
     clone: orNull(cloneDrawn)(o.clone, "clone"),
-    cookie_import: orNull(cookieImportDrawn)(o.cookie_import, "cookie_import"),
+    // Absent from an older build's reply: null.
+    cookie_import: o.cookie_import === undefined ? null : orNull(cookieImportDrawn)(o.cookie_import, "cookie_import"),
     inspector: orNull(inspector)(o.inspector, "inspector"),
     field: orNull(field)(o.field, "field"),
     inbox: list(inboxRow)(o.inbox, "inbox"),
