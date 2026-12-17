@@ -299,11 +299,14 @@ fn build_floor(
         radius: (f32::from(b.size.width) / 2. + room.0, f32::from(b.size.height) / 2. + room.1),
         left,
     };
-    let text = around(panel, (150., 120.), 0.05);
+    // No hints drawn (a city pane): no quiet ground around them.
+    let text = (panel.size.width > px(0.)).then(|| around(panel, (150., 120.), 0.05));
     let legend = legend.map(|legend| around(legend, (110., 40.), 0.));
     let horizon = bounds.origin.y + bounds.size.height * HOME.horizon;
     let haze = |at: Point<Pixels>| (f32::from(at.y - horizon) / 120.).clamp(0., 1.);
-    let keep = |at| text.keep(at) * legend.as_ref().map_or(1., |legend| legend.keep(at)) * haze(at);
+    let keep = |at| {
+        text.as_ref().map_or(1., |text| text.keep(at)) * legend.as_ref().map_or(1., |legend| legend.keep(at)) * haze(at)
+    };
     build_lattice(&HOME, bounds, (0.6, 19.), keep)
 }
 

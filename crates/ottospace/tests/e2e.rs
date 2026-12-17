@@ -24196,10 +24196,6 @@ fn a_city_rises_once_and_at_once_under_reduce_motion() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The code city on every empty place with a folder. The owner's case: a Repos row
-/// opens a terminal in its checkout, closed, the tab draws that checkout's city (and a worktree's
-/// row its worktree's). An empty pane there draws it too; two empty panes of one size share one
-/// picture, and the files are read once for both; a pane too small for a city keeps the lattice.
 /// The palette's Code City: a pane drawing its checkout's city, and with it none behind the
 /// see-through terminal beside it.
 #[test]
@@ -24232,6 +24228,11 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The code city on every empty place with a folder. The owner's case: a Repos row
+/// opens a terminal in its checkout, closed, the tab draws that checkout's city (and a worktree's
+/// row its worktree's). An empty pane there draws it too; two empty panes of one size share one
+/// picture, and the files are read once for both; a pane too small for a city keeps the lattice.
 
 /// A tab's city behind its panes (`city_behind`), on a live layer: seen through a
 /// terminal and an explorer at their opacities, unnamed, taking no pointer; a terminal streaming

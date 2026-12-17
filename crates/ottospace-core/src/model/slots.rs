@@ -16,6 +16,7 @@ pub(super) enum Pick {
     Terminal,
     Web,
     File,
+    City,
     Window(u32),
     /// An app launched: its window, whatever its name (`Code` for Visual Studio Code).
     App,
@@ -33,14 +34,17 @@ impl Pick {
             PickItem::Window { window, .. } => Some(Pick::Window(*window)),
             PickItem::NewWindow { .. } => Some(Pick::NewWindow),
             PickItem::Closed { .. } => Some(Pick::App),
-            // A city is no window: a slot never takes it.
-            PickItem::App { .. } | PickItem::Sound { .. } | PickItem::City => None,
+            PickItem::City => Some(Pick::City),
+            PickItem::App { .. } | PickItem::Sound { .. } => None,
         }
     }
 
     pub(super) fn takes(self, kind: &Kind) -> bool {
         match (self, kind) {
-            (Pick::Terminal, Kind::Terminal) | (Pick::Web, Kind::Web { .. }) | (Pick::File, Kind::File { .. }) => true,
+            (Pick::Terminal, Kind::Terminal)
+            | (Pick::Web, Kind::Web { .. })
+            | (Pick::File, Kind::File { .. })
+            | (Pick::City, Kind::City) => true,
             (Pick::Window(picked), Kind::App { window, .. }) => picked == *window,
             (Pick::App | Pick::NewWindow, Kind::App { .. }) => true,
             _ => false,

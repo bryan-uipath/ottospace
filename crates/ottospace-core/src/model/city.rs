@@ -264,13 +264,15 @@ impl Model {
 
     /// The tab on show shows a city pane (one kept behind in a stack does not count).
     pub(crate) fn city_pane_shown(&self) -> bool {
-        let leaves = self.layout.as_ref().map(|tree| tree.leaves()).unwrap_or_default();
-        leaves.into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+        self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
     }
 
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
     pub(super) fn city_pane(&mut self, axis: Axis, effects: &mut Vec<Effect>) {
-        if self.checkout_to_open(None, "No checkout on show to draw a city of", effects).is_some() {
+        if self
+            .checkout_to_open(None, "No checkout on show: open one from Repos or ⌘P, then Code City", effects)
+            .is_some()
+        {
             self.open(crate::Kind::City, axis, None, effects);
         }
     }
@@ -2039,8 +2041,15 @@ src/main.rs:9:loop
         let mut m = task_in_app();
         open(&mut m);
         assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(items()));
-        m.update(Action::PickerChoose { index: Some(1) });
+        // A client's choice opens none: a city is the user's to open.
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(m.panes.iter().all(|p| p.kind != Kind::City));
+        open(&mut m);
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::User));
         assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| &p.kind), Some(&Kind::City));
+        // A new tab keeps no checkout: no row.
+        m.update(Action::OpenPicker { axis: Axis::Right, new_tab: true, items: items() });
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
     }
 
     /// `city_beside_task`: a new task's conversation pane opens with its checkout's city on the
@@ -2053,13 +2062,17 @@ src/main.rs:9:loop
             m.update(Action::SettingsRead { text: setting.into(), written: true }.sent_by(Origin::System));
             let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
             m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            let mut opened = Vec::new();
             for act in [
                 Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
                 Action::OpenCompose { text: "fix it".into() },
                 Action::ComposeEnter,
             ] {
-                m.update(act.sent_by(Origin::User));
+                opened = m.update(act.sent_by(Origin::User));
             }
+            // The shell is told of every pane opened: the city's too.
+            let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+            assert!(city.is_none_or(|city| opened.contains(&Effect::Opened(city))));
             m
         };
         let kinds =

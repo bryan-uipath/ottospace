@@ -9001,8 +9001,8 @@ impl Model {
             }
             Action::OpenPicker { axis, new_tab, mut items } => {
                 self.leave(effects);
-                // No checkout on show: no city to open.
-                if self.checkout_to_open(None, "", &mut Vec::new()).is_none() {
+                // No checkout on show, or a new tab (it keeps no checkout): no city to open.
+                if new_tab || self.checkout_to_open(None, "", &mut Vec::new()).is_none() {
                     items.retain(|item| *item != PickItem::City);
                 }
                 let installed = offered(&self.installed.0, &self.installed.1, &items);
@@ -9112,12 +9112,11 @@ impl Model {
                     Some(PickItem::NewWindow { app, bundle, menu_item }) => {
                         self.pick_new_window(&picker, app, bundle, menu_item, effects)
                     }
+                    // The user's alone, as a palette command: a client opens no city.
                     Some(PickItem::City) => {
-                        if picker.new_tab {
-                            self.park_active();
-                            self.push_tab_of(self.space().clone());
+                        if self.by_user {
+                            self.city_pane(picker.axis, effects);
                         }
-                        self.city_pane(picker.axis, effects);
                     }
                     // The shell asks which file (the open panel), then sends `OpenFile` as the user's.
                     Some(PickItem::File) => {

@@ -152,7 +152,7 @@ impl Model {
         let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
         // `city_beside_task`: its checkout's city on the right, once per tab (the focus stays below).
         if new_task && card.is_none() {
-            self.city_beside(id);
+            self.city_beside(id, effects);
         }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
         // keeps it unless the conversation was asked for the keys.
@@ -179,13 +179,14 @@ impl Model {
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
     /// shows one, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
-    fn city_beside(&mut self, id: PaneId) {
+    fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
         let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown();
         if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
-        self.add(Kind::City, Some(id), Axis::Right);
+        let city = self.add(Kind::City, Some(id), Axis::Right);
+        effects.push(Effect::Opened(city));
     }
 
     /// Decisions: a conversation pane of a card no longer on show is the shown card's while its

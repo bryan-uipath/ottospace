@@ -5798,6 +5798,7 @@ impl Run {
                 (Some(PickItem::Terminal), Kind::Terminal)
                 | (Some(PickItem::Web), Kind::Web { .. })
                 | (Some(PickItem::File), Kind::File { .. })
+                | (Some(PickItem::City), Kind::City)
                 | (Some(PickItem::NewWindow { .. } | PickItem::Closed { .. }), Kind::App { .. }) => true,
                 (Some(PickItem::Window { window, .. }), Kind::App { window: w, .. }) => w == window,
                 _ => false,

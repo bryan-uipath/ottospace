@@ -59,7 +59,10 @@ impl Model {
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
     pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
         let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
-        let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. } | Action::WebNew { .. });
+        let fills = matches!(
+            action,
+            Action::OpenPicker { .. } | Action::ExplorerOpen { .. } | Action::CityPane { .. } | Action::WebNew { .. }
+        );
         (action.for_panes() && !only_bar) || fills
     }
 
