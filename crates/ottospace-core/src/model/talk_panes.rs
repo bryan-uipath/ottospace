@@ -150,8 +150,15 @@ impl Model {
             |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
         let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
         let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
-        // `city_beside_task`: its checkout's city on the right, once per tab (the focus stays below).
-        if new_task && card.is_none() {
+        // `city_beside_task`: its checkout's city on the right as the task starts (its agent, or its
+        // worktree asked for), not each time its conversation opens while the worktree is made.
+        let asked = |e: &Effect| match (e, &talk.task) {
+            (Effect::AddWorktree { path, .. }, Subject::Task(id)) => {
+                self.making.iter().any(|m| m.task == *id && m.asked == *path)
+            }
+            _ => false,
+        };
+        if effects.iter().any(|e| started(e) || asked(e)) && card.is_none() {
             self.city_beside(id, effects);
         }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
