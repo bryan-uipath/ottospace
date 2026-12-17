@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(m.awake.held, Hold::None, "a task file alone keeps nothing awake");
         filed(&mut m, "tidy the e2e helpers", 6_000, true);
         tick(&mut m, 3_000);
-        assert_eq!(m.awake.held, Hold::Unlocked);
+        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock");
         m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
         assert_eq!(m.awake.held, Hold::None, "never on battery");
         // Its time passed with Later off: missed at the next step, never a hold of its own.

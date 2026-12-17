@@ -218,8 +218,13 @@ impl Model {
             // judges as the one before it did.
             self.awake.expire(self.now);
             let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
-            let working = counts && (self.agents().working > 0 || self.awake_due().is_some());
-            self.awake.judge(self.now, working)
+            let working = counts && self.agents().working > 0;
+            // A run only due keeps the Mac from sleeping, never the screen unlocked: its agent, once
+            // at work, does.
+            match self.awake.judge(self.now, working) {
+                Hold::None if counts && self.awake_due().is_some() => Hold::System,
+                hold => hold,
+            }
         } else {
             Hold::None
         };

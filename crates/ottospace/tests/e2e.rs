@@ -14029,8 +14029,9 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     assert_eq!(holds(&otto), 0, "not armed: nothing held");
     otto.user_click(arm);
     otto.wait_for("the run's hold", |o| Some(holds(o)).filter(|n| *n == 1));
+    // Awake, the screen free to lock: only a run's agent at work keeps it unlocked.
     let cup = otto.wait_for("the cup lit", |o| {
-        Some(o.drawn()["status_bar"]["awake"].clone()).filter(|c| c["held"] == "unlocked")
+        Some(o.drawn()["status_bar"]["awake"].clone()).filter(|c| c["held"] == "system")
     });
     otto.user_click(at(rect(&cup["rect"]), 0.5, 0.5));
     let auto = otto.drawn()["row_menu"]["items"][1]["label"].clone();

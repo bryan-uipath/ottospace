@@ -2050,11 +2050,9 @@ mod tests {
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.next_due(), Some(3_600_000), "ticks as it comes within 12 hours");
         m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
-        assert_eq!(m.awake.held, Hold::Unlocked);
+        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock until its agent works");
         m.update(Action::RoutinesPause { on: true, now: 3_600_000 });
-        let grace = 3_600_000 + crate::awake::GRACE_MS;
-        m.update(Action::Tick { now: grace }.sent_by(Origin::System));
-        assert_eq!(m.awake.held, Hold::None, "paused: nothing runs, released after Auto's grace");
+        assert_eq!(m.awake.held, Hold::None, "paused: nothing runs");
     }
 
     #[test]
