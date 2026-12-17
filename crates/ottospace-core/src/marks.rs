@@ -209,6 +209,8 @@ pub enum MarkInput {
     Workbook { workbook: WorkbookId, text: crate::edit::Field },
     /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
     Tab { tab: u32, text: crate::edit::Field },
+    /// A task's name is being typed in its row (Rename on its menu). The user's alone.
+    Task { task: crate::tasks::TaskId, text: crate::edit::Field },
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
@@ -236,6 +238,7 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
+            | MarkInput::Task { text, .. }
             | MarkInput::Worktree { text, .. }
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. } => Some(text),
@@ -248,6 +251,7 @@ impl MarkInput {
             MarkInput::Rename { text, .. }
             | MarkInput::Workbook { text, .. }
             | MarkInput::Tab { text, .. }
+            | MarkInput::Task { text, .. }
             | MarkInput::Worktree { text, .. }
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. } => Some(text),
@@ -1464,6 +1468,7 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
+                | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. },
@@ -1480,6 +1485,7 @@ impl Model {
                 MarkInput::Rename { .. }
                 | MarkInput::Workbook { .. }
                 | MarkInput::Tab { .. }
+                | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. },
@@ -1509,6 +1515,11 @@ impl Model {
             Some(MarkInput::Tab { tab, text }) => {
                 let (tab, text) = (*tab, text.text().to_string());
                 self.tab_rename(tab, &text);
+                self.mark_input = None;
+            }
+            Some(MarkInput::Task { task, text }) => {
+                let (task, text) = (*task, text.text().to_string());
+                self.task_rename(task, &text);
                 self.mark_input = None;
             }
             Some(MarkInput::Worktree { repo, text }) => {

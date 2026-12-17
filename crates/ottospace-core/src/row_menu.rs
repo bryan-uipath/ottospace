@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -269,6 +269,7 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
+            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -497,6 +498,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
+            (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
@@ -548,6 +550,7 @@ impl Model {
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
+            Action::TaskRename { id } => self.task_rename_edit(id),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
@@ -793,6 +796,20 @@ mod tests {
         m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
         m.update(Action::RowMenu { row: MenuOf::Space(2), dots: DOTS, keys: true });
         assert!(m.row_menu().is_none());
+    }
+
+    /// A right click on a task's row: Rename, its name typed in the row.
+    #[test]
+    fn a_tasks_row_menu_renames_it() {
+        let mut m = Model::default();
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(open(ListRow::Task(1).into(), true));
+        assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
+        m.update(Action::RowMenuChoose { index: None });
+        assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
     }
 
     /// A right click on a tab: Rename, Close as its × does.

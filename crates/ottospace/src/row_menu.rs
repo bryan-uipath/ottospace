@@ -35,6 +35,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
+        MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).

@@ -1,0 +1,23 @@
+# A task's row renamed from its right click (Rename), typed in the row; its conversation's header
+# then shows the name over the prompt. On a build without Rename the menu has none: the last shot
+# shows the long title still.
+{"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":300}
+{"shot":"before"}
+{"cmd":"section","section":"tasks"}
+{"settle":200}
+{"click":"task:1","at":[0.5,0.3],"button":"right"}
+{"settle":200}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"keys_typed":"Snooze focus"}
+{"settle":100}
+{"shot":"typing"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":300}
+{"shot":"renamed"}
+{"cmd":"section","section":"tasks","as":"user"}
+{"settle":300}
+{"shot":"header"}

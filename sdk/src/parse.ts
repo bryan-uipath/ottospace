@@ -844,6 +844,7 @@ function task(value: unknown, at: string): Task {
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
     ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
+    ...(o.renamed === undefined ? {} : { renamed: bool(o.renamed, `${at}.renamed`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -2491,6 +2492,7 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "set_key") return { type: "set_key", mark: num(o.mark, `${at}.mark`) };
   if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
+  if (o.type === "task") return { type: "task", task: num(o.task, `${at}.task`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
   if (o.type === "comment") return { type: "comment", pane: num(o.pane, `${at}.pane`), comment: orNull(num)(o.comment, `${at}.comment`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);

@@ -985,6 +985,8 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // Its name, as its row says it; the prompt under it when they differ.
+        let (name, prompt) = self.head_name(subject, &title);
         let line = self.agent_line(subject);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
@@ -1061,12 +1063,23 @@ impl Workspace {
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    // One line, also of a title with line breaks in it.
-                    .child(title.replace('\n', " "))
+                    .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
             .child(self.drawer_pull_button(cx))
             .child(close);
+        let prompt = prompt.map(|prompt| {
+            let line = div().flex_1().min_w_0().truncate().child(prompt);
+            div()
+                .id("talk-prompt")
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(theme::MUTED))
+                .child(line)
+        });
         // Chat · Terminal at the left, the actions at the right.
         let controls = div()
             .h(px(32.))
@@ -1090,11 +1103,23 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .relative()
             .child(title_row)
+            .children(prompt)
             .children(self.talk_where(subject, cx))
             .children(lights)
             .child(controls)
             .children((!covered).then(|| self.context_bar(subject)).flatten());
         Some(header.id("drawer-head"))
+    }
+
+    /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and
+    /// its prompt (`title`) to go under it when the name is not the prompt; else `title` alone.
+    pub(crate) fn head_name(&self, subject: &Subject, title: &str) -> (String, Option<String>) {
+        let one_line = |text: &str| text.replace('\n', " ");
+        let task = subject.task().and_then(|id| self.model.tasks.get(id));
+        match task.map(|task| task.shown_name(self.on(ottospace_core::features::Feature::TaskNames))) {
+            Some(name) if name != title => (one_line(name), Some(one_line(title))),
+            _ => (one_line(title), None),
+        }
     }
 
     /// The header over a sub-agent's own calls (canvas J7): Back, named for where it goes (the

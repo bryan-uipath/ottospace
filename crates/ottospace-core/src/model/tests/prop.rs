@@ -879,6 +879,7 @@ impl Gen<'_> {
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
+            renamed: self.rng.one_in(8),
             started_at: self.rng.coin().then(|| self.time()),
             finished_at: self.rng.one_in(4).then(|| self.time()),
             ended_at: self.rng.one_in(4).then(|| self.time()),
@@ -2164,6 +2165,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
     |g| Action::WorkbookEdit { workbook: g.workbook() },
     |g| Action::TabEdit { tab: g.rng.coin().then(|| g.tab_id()) },
+    |g| Action::TaskRename { id: g.task() },
     |g| Action::RowMenu { row: g.menu_row(), dots: g.dots(), keys: g.rng.coin() },
     |g| Action::RowMenuDrawn { dots: g.dots() },
     |g| Action::RowMenuMove { delta: g.delta() },
@@ -4072,7 +4074,7 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "worktree" | "address" | "comment", field)), Some(name), ..) => {
+        (Some(("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment", field)), Some(name), ..) => {
             std::ptr::eq(field, name)
         }
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
@@ -4289,6 +4291,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Tab { tab, text }) => {
             ensure!(m.tabs.iter().any(|open| open.id == *tab), "a name is typed for tab {tab}, which is gone");
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed tab name is too long");
+        }
+        Some(MarkInput::Task { task, text }) => {
+            ensure!(m.tasks.get(*task).is_some(), "a name is typed for task {task}, which is gone");
+            ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed task name is too long");
         }
         Some(MarkInput::Worktree { repo, text }) => {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
@@ -5858,6 +5864,7 @@ impl Run {
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
                     | Action::TabEdit { .. }
+                    | Action::TaskRename { .. }
                     | Action::WorktreeEdit { .. }
                     | Action::Focus { .. }
                     | Action::Enter { .. }
@@ -6584,6 +6591,8 @@ impl Run {
                 | Action::WorkbookEdit { .. }
                 // And of a tab's name.
                 | Action::TabEdit { .. }
+                // And of a task's.
+                | Action::TaskRename { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
                 // And of a web pane's address (⌘B's too).
@@ -6632,6 +6641,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            // A task's name being typed goes with its task (`settle_task_name`).
+            let gone =
+                gone || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if m.tasks.get(*task).is_none());
             // A comment being typed goes with its selection (`settle_diff_comments`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));

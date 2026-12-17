@@ -2094,6 +2094,11 @@ pub enum Action {
     TabEdit {
         tab: Option<u32>,
     },
+    /// Start typing task `id`'s name in its row: Rename on its row's menu. `MarkSubmit` keeps it
+    /// (empty: its title again), `MarkCancel` does not. The user's alone.
+    TaskRename {
+        id: TaskId,
+    },
     /// Take the last close of a workspace back.
     WorkbookUndo,
     /// … on a row of the bar: its menu (`row_menu`). On the row whose menu is open: close it.
@@ -3343,6 +3348,7 @@ impl Action {
                 | Action::WorkbookNew { .. }
                 | Action::WorkbookEdit { .. }
                 | Action::TabEdit { .. }
+                | Action::TaskRename { .. }
                 | Action::TaskTalk { .. }
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
@@ -3396,6 +3402,7 @@ impl Action {
             // A workbook's name is typed on the top row.
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
+            | Action::TaskRename { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
             | Action::WebNew { .. }
@@ -4315,6 +4322,7 @@ impl Action {
             | Action::WorkbookNew { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
+            | Action::TaskRename { .. }
             | Action::RowMenu { .. }
             | Action::RowMenuDrawn { .. }
             | Action::RowMenuMove { .. }
@@ -5204,6 +5212,7 @@ pub mod spaces;
 pub mod stacks;
 mod tab_name;
 pub mod talk_panes;
+mod task_name;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
@@ -6579,6 +6588,7 @@ impl Model {
             }
             // A tab's name is the user's: only they start, type or keep one.
             Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
+            Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -6589,6 +6599,17 @@ impl Model {
                 if matches!(self.mark_input, Some(MarkInput::Tab { .. })) =>
             {
                 Some(tab_name::USERS_ALONE)
+            }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Task { .. })) =>
+            {
+                Some(crate::tasks::RENAMES_USERS)
             }
             // A new worktree runs git in the user's repository: only their +, keys and ↵ make one,
             // and only the shell says it is made.
@@ -7113,6 +7134,7 @@ impl Model {
             | Action::MarkEdit { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
+            | Action::TaskRename { .. }
             | Action::WorktreeEdit { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
@@ -7261,6 +7283,7 @@ impl Model {
         self.settle_keys_on_show(&mut effects);
         self.settle_row_menu();
         self.settle_tab_name();
+        self.settle_task_name();
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_diff_comments();
@@ -8293,7 +8316,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the draft's title in
             // the right bar beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "worktree" | "address" | "comment") => {
+                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -9489,6 +9512,7 @@ impl Model {
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
+            Action::TaskRename { id } => self.task_rename_edit(id),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             Action::RowMenuDrawn { dots } => self.row_menu_drawn(dots),
             Action::RowMenuMove { delta } => self.row_menu_move(delta),
@@ -13392,6 +13416,7 @@ impl Model {
             Some(MarkInput::Rename { text, .. }) => return Some(("mark", text)),
             Some(MarkInput::Workbook { text, .. }) => return Some(("workbook", text)),
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
+            Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
@@ -13435,6 +13460,10 @@ impl Model {
                 Some(MarkInput::Tab { text, .. }) => Some(text),
                 _ => None,
             },
+            "task" => match &self.mark_input {
+                Some(MarkInput::Task { text, .. }) => Some(text),
+                _ => None,
+            },
             "address" => match &self.mark_input {
                 Some(MarkInput::Address { text, .. }) => Some(text),
                 _ => None,
@@ -13459,6 +13488,7 @@ impl Model {
         let of = match self.mode() {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) => "workbook",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
@@ -15104,6 +15134,7 @@ mod tests {
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
         Action::TabEdit { .. },
+        Action::TaskRename { .. },
         Action::WorkbookUndo,
         Action::SetAgents { .. },
         Action::TaskTalk { .. },
@@ -15639,6 +15670,7 @@ mod tests {
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
             Action::TabEdit { tab: None },
+            Action::TaskRename { id: 1 },
             Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: true },
             Action::RowMenuDrawn { dots: None },
             Action::RowMenuMove { delta: 1 },
@@ -16594,6 +16626,7 @@ mod tests {
                     }
                     _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
+                    Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -26203,6 +26236,7 @@ mod tests {
                     }
                     _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
+                    Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

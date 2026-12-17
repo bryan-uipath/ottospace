@@ -163,6 +163,7 @@ body.calm .flip .it.enter { opacity: 1; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
+.hdr .ttl > span.prompt { font: 12px var(--sans); color: var(--muted); } /* a named task's prompt, as natively */
 .hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hdr .ttl > span.place .pr { flex: none; margin-left: .3em; }
 /* A narrow drawer: the buttons take a second row, never cut. */
