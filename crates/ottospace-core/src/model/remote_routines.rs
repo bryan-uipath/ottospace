@@ -5,8 +5,7 @@ use serde::Serialize;
 
 use super::Model;
 use crate::features::Feature;
-use crate::routines::{Armed, Entry, Level, Trigger};
-use crate::tasks::{State, TaskId};
+use crate::routines::{Entry, Row, Trigger};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RemoteRoutines {
@@ -26,61 +25,44 @@ pub struct RoutineRow {
     pub name: String,
     /// Its repository's name, as `GET tasks` names it in `repos`. Null: a global one.
     pub repo: Option<String>,
-    /// `cron`, `event` or `watch`.
-    pub kind: &'static str,
+    /// Its section group, counted in order: two repositories of one name are two groups.
+    pub group: usize,
     /// A cron trigger's pattern, in the Mac's local time: `30 7 * * *`.
     pub schedule: Option<String>,
-    pub next_fire: Option<u64>,
-    /// `on`, `off`, or `changed` (armed, its file changed since: fires nothing).
-    pub armed: Armed,
-    /// Armed, its last fire passed with ottospace closed or asleep.
-    pub missed: bool,
-    /// Its file asks for `bypassPermissions`.
-    pub bypass: bool,
-    /// Its latest run's task.
-    pub run: Option<RunRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct RunRow {
-    pub task: TaskId,
-    pub state: State,
-    /// Its verdict's level, once its turn ended.
-    pub level: Option<Level>,
+    /// As the state's row: kind, next fire, bypass, armed, missed, its latest run.
+    #[serde(flatten)]
+    pub row: Row,
 }
 
 impl Model {
     pub fn remote_routines(&self) -> RemoteRoutines {
         let on = self.features.on(Feature::Routines) && self.routines.on();
-        let row = |entry: Entry| {
-            let Entry::Routine(r) = entry else { return None };
+        if !on {
+            return RemoteRoutines { on, paused: self.routines.paused, routines: Vec::new(), broken: 0 };
+        }
+        let rows = self.routines.rows(|name| self.routine_run_of(name));
+        let (mut routines, mut last, mut group) = (Vec::new(), None, 0);
+        for (entry, row) in self.routines.ordered().into_iter().zip(rows) {
+            if last != Some(entry.repo()) {
+                group += usize::from(last.is_some());
+                last = Some(entry.repo());
+            }
+            let Entry::Routine(r) = entry else { continue };
             let schedule = match &r.trigger {
                 Trigger::Cron { pattern } => Some(pattern.clone()),
                 Trigger::Event { .. } => None,
             };
-            let run =
-                self.routine_run_of(&r.name).map(|run| RunRow { task: run.task, state: run.state, level: run.level });
-            Some(RoutineRow {
-                name: r.label().to_string(),
-                repo: r.repo.as_deref().map(|repo| crate::repos::name_of(repo).to_string()),
-                kind: r.trigger.kind(),
-                schedule,
-                next_fire: r.next_fire,
-                armed: self.routines.armed(r),
-                missed: self.routines.missed(r),
-                bypass: r.bypasses(),
-                run,
-            })
-        };
-        let routines = if on { self.routines.ordered().into_iter().filter_map(row).collect() } else { Vec::new() };
-        let broken = if on { self.routines.broken.len() } else { 0 };
-        RemoteRoutines { on, paused: self.routines.paused, routines, broken }
+            let repo = r.repo.as_deref().map(crate::repos::name_of);
+            routines.push(RoutineRow { name: r.label().to_string(), repo, group, schedule, row });
+        }
+        RemoteRoutines { on, paused: self.routines.paused, routines, broken: self.routines.broken.len() }
     }
 
     /// A device read the routines within `FOLLOW_MS`: their folder is read as with the section
-    /// open. Never with `remote` off.
+    /// open. Never with `remote` or `routines` off.
     pub fn remote_routines_followed(&self) -> bool {
         self.features.on(Feature::Remote)
+            && self.features.on(Feature::Routines)
             && self.remote_routines_at.is_some_and(|at| self.now.saturating_sub(at) < super::remote_city::FOLLOW_MS)
     }
 }
@@ -91,7 +73,8 @@ mod tests {
     use crate::model::remote::{Grants, refusal};
     use crate::model::remote_city::FOLLOW_MS;
     use crate::model::{Action, Origin};
-    use crate::routines::{Broken, Routine};
+    use crate::routines::{Armed, Broken, Routine};
+    use crate::tasks::State;
 
     fn routine(name: &str, repo: Option<&str>, trigger: Trigger, next_fire: Option<u64>) -> Routine {
         // `Routines::set` names a repository's by its path: `/code/app/ci`.
@@ -135,12 +118,16 @@ mod tests {
         // Global ones first (by next fire, events after), then each repository's, named by its label.
         assert_eq!(names, [("digest", None), ("inbox", None), ("ci", Some("app"))]);
         let digest = &view.routines[0];
-        assert_eq!((digest.kind, digest.schedule.as_deref(), digest.armed), ("cron", Some("30 7 * * *"), Armed::On));
-        assert_eq!((view.routines[1].kind, view.routines[1].schedule.as_deref()), ("watch", None));
-        assert_eq!(view.routines[2].armed, Armed::Off);
+        assert_eq!(
+            (digest.row.kind, digest.schedule.as_deref(), digest.row.armed),
+            ("cron", Some("30 7 * * *"), Armed::On)
+        );
+        assert_eq!((view.routines[1].row.kind, view.routines[1].schedule.as_deref()), ("watch", None));
+        assert_eq!(view.routines[2].row.armed, Armed::Off);
+        assert_eq!(view.routines.iter().map(|r| r.group).collect::<Vec<_>>(), [0, 0, 1]);
         // Its latest run, once one is filed.
         m.update(Action::RoutineRun { name: "digest".into() }.sent_by(Origin::User));
-        let run = m.remote_routines().routines[0].run.clone().expect("a run");
+        let run = m.remote_routines().routines[0].row.run.clone().expect("a run");
         assert_eq!((run.state, run.level), (State::Captured, None));
         // Never the file, its model or its body.
         let json = serde_json::to_string(&m.remote_routines()).unwrap();
@@ -161,13 +148,32 @@ mod tests {
         // Past `FOLLOW_MS` with no read: let go.
         m.now += FOLLOW_MS;
         assert!(!m.remote_routines_followed());
-        // `remote` off: nothing is read for a device.
+        // `remote` or `routines` off: nothing is read for a device.
         m.update(follow.sent_by(Origin::Remote(READ)));
-        m.update(
-            Action::SetFeatures { features: crate::features::Features::all().with(Feature::Remote, false) }
-                .sent_by(Origin::System),
-        );
+        let off = |m: &mut Model, f| {
+            m.update(
+                Action::SetFeatures { features: crate::features::Features::all().with(f, false) }
+                    .sent_by(Origin::System),
+            )
+        };
+        off(&mut m, Feature::Routines);
         assert!(!m.remote_routines_followed());
+        off(&mut m, Feature::Remote);
+        assert!(!m.remote_routines_followed());
+    }
+
+    #[test]
+    fn two_repositories_of_one_name_are_two_groups() {
+        let mut m = Model::default();
+        let cron = Trigger::Cron { pattern: "0 * * * *".into() };
+        let listed = vec![
+            routine("ci", Some("/work/app"), cron.clone(), Some(1_000)),
+            routine("ci", Some("/home/app"), cron, Some(1_000)),
+        ];
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() }.sent_by(Origin::System));
+        let rows = m.remote_routines().routines;
+        let seen: Vec<(Option<&str>, usize)> = rows.iter().map(|r| (r.repo.as_deref(), r.group)).collect();
+        assert_eq!(seen, [(Some("app"), 0), (Some("app"), 1)]);
     }
 
     #[test]

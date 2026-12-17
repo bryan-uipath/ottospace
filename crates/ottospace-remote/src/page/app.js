@@ -164,7 +164,7 @@ function loads() {
     case 'home': return ['tasks', 'cards', 'status'];
     case 'repos': return ['prs', 'status'];
     case 'agents': return ['agents', 'tasks', 'status'];
-    case 'routines': return ['routines', 'tasks', 'status'];
+    case 'routines': return ['routines', 'status'];
     case 'new': return ['tasks'];
     case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`, ...Object.keys(S.open).filter((k) => k.startsWith(`${t}/`)).map((k) => `tools/${k}`)];
     case 'changes': return ['tasks', `changes/${t}`];
@@ -542,15 +542,16 @@ function routineRow(r) {
 
 function routines() {
   const d = S.routines;
+  // By the Mac's groups: two repositories of one name stay two.
   const groups = new Map();
-  for (const r of d?.routines || []) groups.set(r.repo, [...(groups.get(r.repo) || []), r]);
+  for (const r of d?.routines || []) groups.set(r.group, [...(groups.get(r.group) || []), r]);
   return {
     head: sectionBar('Routines'),
     body: !d ? h('p', { class: 'empty' }, 'Loading…') : !d.on ? h('p', { class: 'empty' }, 'Routines are off on the Mac.')
-      : !d.routines.length ? h('p', { class: 'empty' }, 'No routines.')
       : [d.paused ? h('p', { class: 'summary t-warn' }, 'Paused on the Mac: none fires.') : null,
         d.broken ? h('p', { class: 'quiet' }, `${plural(d.broken, 'routine file')} could not be read.`) : null,
-        [...groups].map(([repo, rows]) => [h('h2', null, repo ?? 'Global'), rows.map(routineRow)])],
+        !d.routines.length ? h('p', { class: 'empty' }, 'No routines.')
+          : [...groups.values()].map((rows) => [h('h2', null, rows[0].repo ?? 'Global'), rows.map(routineRow)])],
   };
 }
 
@@ -885,6 +886,9 @@ function paint() {
 }
 
 function bottom() { if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight); }
+
+// A device's read keeps the Mac reading the routines folder for ten minutes: read again before.
+setInterval(() => { if (route.view === 'routines' && !document.hidden) load('routines').then(paint, () => {}); }, 5 * 60 * 1000);
 
 window.addEventListener('hashchange', () => {
   route = parse();

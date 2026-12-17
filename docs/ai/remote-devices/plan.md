@@ -651,7 +651,7 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
 - Routine names, cron patterns and next fires leave the Mac on `GET routines` (2026-12-16): each
   routine's label, its repository's name, whether it is armed, its latest run's task, state and
-  level. Never its file, model, agent or body (the prompt). A device's read also has the Mac read
+  level and report kind (`html`, `markdown`). Never its file, model, agent or body (the prompt). A device's read also has the Mac read
   the routines folder while it follows (ten minutes from its last read), the section open or not.
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
@@ -737,10 +737,11 @@ GET agents
 
 GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
 {"on":true,"paused":false,"broken":0,"routines":[
-  {"name":"ci","repo":"app","kind":"cron","schedule":"0 2 * * *","next_fire":1765936800000,
-   "armed":"on","missed":false,"bypass":false,"run":{"task":4,"state":"done","level":"normal"}},
-  {"name":"digest","repo":null,"kind":"event","schedule":null,"next_fire":null,
-   "armed":"changed","missed":false,"bypass":false,"run":null}],"seq":4,"epoch":"..."}
+  {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
+   "bypass":false,"armed":"off","missed":false,"run":null},
+  {"name":"ci","repo":"app","group":1,"schedule":"0 2 * * *","kind":"cron","next_fire":1765936800000,
+   "bypass":false,"armed":"on","missed":false,"run":{"task":4,"state":"done","level":"normal","report":"html"}}],
+ "seq":4,"epoch":"..."}
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[

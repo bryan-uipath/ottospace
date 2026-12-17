@@ -106,8 +106,9 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.routines.last, self.routines.dir) = (None, dir.clone());
         }
+        let shown = self.model.sidebar == Some(Section::Routines);
         // A device following them reads them as the open section does.
-        let open = self.model.sidebar == Some(Section::Routines) || self.model.remote_routines_followed();
+        let open = shown || self.model.remote_routines_followed();
         let opened = open && !self.routines.open;
         self.routines.open = open;
         let now = now_ms();
@@ -118,7 +119,10 @@ impl Workspace {
             self.routines.last = Some(now);
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
             let _ = self.routines.asks.send((dir, repos, self.routines.epoch));
-            self.routines.changed |= self.routines.written_elsewhere();
+            // The arms file is checked on the Mac's own cadence only: a device's read writes nothing.
+            if shown || armed {
+                self.routines.changed |= self.routines.written_elsewhere();
+            }
         }
         if std::mem::take(&mut self.routines.changed) {
             self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
