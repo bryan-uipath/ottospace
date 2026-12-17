@@ -23547,6 +23547,43 @@ fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
     assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(1)), "a click: a pane");
 }
 
+/// An HTML file's path as code (as a chat writes a report's) opens in a web pane on the user's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_click_on_an_html_files_path_in_code_opens_it_in_a_web_pane() {
+    let dir = support::temp(&format!("ottospace-e2e-page-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let page = dir.join("made-up-report-with-a-long-name-across-the-line.html");
+    std::fs::write(&page, "<p>A made-up report.</p>").unwrap();
+    let file = dir.join("paths.md");
+    std::fs::write(&file, format!("`{}`\n\nMore text.\n", page.display())).unwrap();
+    let otto = Otto::launch("page-path");
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    viewer_read(&otto, 1, 3);
+    let pane = rect(&otto.drawn()["bounds"]["1"]);
+    // No link's place is in the state: down the pane's top until a right click finds its menu.
+    let p = (0..40)
+        .map(|n| [pane[0] + 60., pane[1] + 4. + f64::from(n) * 4.])
+        .find(|p| {
+            for action in ["down", "up"] {
+                otto.call(
+                    json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}),
+                );
+            }
+            !otto.drawn()["row_menu"].is_null()
+        })
+        .expect("the path's menu");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    let webs = |reply: &Value| {
+        reply["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web").count()
+    };
+    let reply = click_with(&otto, p, &[], false);
+    assert_eq!(webs(&reply), 0, "a client's click");
+    let reply = click_with(&otto, p, &[], true);
+    assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(0)), "a pane, not the browser");
+}
+
 /// The fixture's structure as drawn: callouts, footnotes at the foot, task boxes; a code line
 /// and a table wider than the pane scroll across, their right edge fading as the cue.
 #[test]
