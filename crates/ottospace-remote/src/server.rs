@@ -484,8 +484,15 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         // Served by `voice` and `say`, their body maybe not JSON.
         Route::Voice { .. } | Route::Say { .. } => http::error(400),
         Route::Brief(task) => read(Ask::Brief(task)),
+        // Static: no `Ask`, nothing of the model.
+        Route::Page => http::page("text/html", PAGE),
+        Route::Script => http::page("text/javascript", SCRIPT),
     }
 }
+
+/// The phone's page and script, built in.
+const PAGE: &str = include_str!("page/index.html");
+const SCRIPT: &str = include_str!("page/app.js");
 
 /// `{"error": why}` with its status.
 fn said(status: u16, why: &str) -> Vec<u8> {

@@ -21,6 +21,7 @@ use crate::layout_file;
 use crate::listen::Heard;
 use crate::marks::{Mark, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
+use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
@@ -259,6 +260,44 @@ impl Gen<'_> {
             _ => Some("d1".into()),
         };
         Action::SetDisplays { displays, main }
+    }
+
+    /// Up to four windows of three apps (one with no bundle id), from a pool of ids, often one in
+    /// front: some go and come back, an id may change app.
+    fn desktop_windows(&mut self) -> Action {
+        let apps = [("com.tinyspeck.slackmacgap", "Slack"), ("us.zoom.xos", "Zoom"), ("Notes", "Notes")];
+        let mut windows: Vec<Window> = Vec::new();
+        for id in 1..=4u32 {
+            if self.rng.coin() {
+                continue;
+            }
+            let (app, name) = self.rng.pick(&apps);
+            let x = self.rng.pick(&[-1500., 0., 900., 2000.]);
+            let frame = Frame::new(x, 50., 640., 480.);
+            windows.push(Window {
+                id,
+                pid: id as i32,
+                app: app.into(),
+                name: name.into(),
+                frame,
+                title: String::new(),
+                front: false,
+            });
+        }
+        if !windows.is_empty() && self.rng.coin() {
+            let front = self.rng.below(windows.len());
+            windows[front].front = true;
+        }
+        Action::DesktopWindows { windows }
+    }
+
+    /// A desktop window's id: most often one of the pool's, sometimes none there.
+    fn window_id(&mut self) -> u32 {
+        self.rng.pick(&[1, 2, 3, 4, 9])
+    }
+
+    fn region(&mut self) -> Region {
+        self.rng.pick(&[Region::Left, Region::Right, Region::Full])
     }
 
     fn tab_id(&mut self) -> u32 {
@@ -848,8 +887,13 @@ impl Gen<'_> {
             title: self.name(WORDS),
             state: self.state(),
             priority: self.rng.pick(&[0, 1, 3, 9, 200]),
-            snoozed_until: self.rng.coin().then(|| self.time()),
-            later: self.rng.one_in(3).then(|| self.later()),
+            // Snoozed half the time (a snooze replaces a time to start), else now and then filed to start.
+            later: {
+                let snoozed = self.rng.coin().then(|| self.time());
+                let start = self.rng.one_in(3).then(|| self.later());
+                snoozed.map(crate::later::Later::back_at).or(start)
+            },
+            old_snooze: None,
             dismissed: self.rng.one_in(4),
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
@@ -887,6 +931,8 @@ impl Gen<'_> {
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
+            bug_saved: self.rng.one_in(8),
+            dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
                     use crate::routines::Level as L;
@@ -1479,7 +1525,8 @@ const MAKERS: &[Make] = &[
                 let mut run = g.kept_task();
                 (run.id, run.routine) = (id, Some(routine.clone()));
                 run.state = g.rng.pick(&[State::NeedsYou, State::NeedsYou, State::Running]);
-                (run.snoozed_until, run.dismissed, run.priority) = (None, false, 0);
+                run.later = run.later.filter(|later| later.then == crate::later::Then::Start);
+                (run.dismissed, run.priority) = (false, 0);
                 tasks.push(run);
             }
         }
@@ -1613,6 +1660,13 @@ const MAKERS: &[Make] = &[
         Action::ToggleGroup { heading: g.rng.pick(&[NeedsYou, Running, Later, Done, Sessions]) }
     },
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
+    |g| {
+        let until = g.time();
+        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until }];
+        Action::Awake { mode: g.rng.pick(&modes) }
+    },
+    |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -1900,6 +1954,7 @@ const MAKERS: &[Make] = &[
         build: g.name(&["ottospace 0.1.0 (local build)", "<<<end x>>>"]),
         os: g.name(&["macOS 26.1", ""]),
         log: g.names(&[r#"{"ev":"displays","count":1}"#, "not json", r#"{"ev":"x","title":"HEARDWORDS"}"#], 3),
+        later: g.rng.coin(),
     },
     |g| {
         let path = g.name(&["/code/ottospace", "code/ottospace", "/code/app"]);
@@ -2487,6 +2542,32 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| g.desktop_windows(),
+    |g| Action::DesktopGrant {
+        app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
+        level: g.rng.pick(&[
+            crate::agent_mode::Level::Off,
+            crate::agent_mode::Level::See,
+            crate::agent_mode::Level::Act,
+        ]),
+    },
+    |g| Action::WindowPlace {
+        window: g.window_id(),
+        display: g.rng.pick(&[None, Some(0), Some(1), Some(5)]),
+        region: g.region(),
+    },
+    |g| {
+        let n = g.rng.below(4);
+        Action::WindowTile {
+            windows: (0..n).map(|_| g.window_id()).collect(),
+            display: g.rng.pick(&[None, Some(0), Some(3)]),
+        }
+    },
+    |g| Action::AppOpen {
+        app: g.rng.pick(&["slack", "us.zoom.xos", "Nope"]).into(),
+        region: g.rng.coin().then(|| g.region()),
+    },
+    |_| Action::LayoutUndo,
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -2556,6 +2637,12 @@ const MAKERS: &[Make] = &[
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
+    |g| Action::DispatcherJob {
+        title: g.text(),
+        session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
+        folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
+    },
+    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
     |g| Action::AgentFold {
         name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),
@@ -3079,7 +3166,7 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
-        task.is_some_and(|t| t.undone() && t.snoozed_until.is_none() && group.is_some() && !m.snoozed(id))
+        task.is_some_and(|t| t.undone() && t.snoozed_until().is_none() && group.is_some() && !m.snoozed(id))
     };
     let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
     for view in [TasksView::State, TasksView::Project] {
@@ -3539,6 +3626,9 @@ fn check(m: &Model) -> Result<(), String> {
     check_zoom(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
+    // A snooze is no start: never missed.
+    let missed = |t: &Task| t.later.as_ref().is_some_and(|l| l.then == crate::later::Then::Back && l.missed);
+    ensure!(!m.tasks.list.iter().any(missed), "a snooze missed");
     // The Changes section keeps only plain paths, at most its cap, none of them a branch's.
     if let crate::changes::Locals::Read(files) = &m.changes_bar.locals {
         let plain = |p: &str| !p.is_empty() && p.split('/').all(crate::explorer::listable);
@@ -4941,7 +5031,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids
     };
     // The State view also lists the tasks snoozed for a time, under Snoozed.
-    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone() && t.state.group().is_some());
+    let timed = m.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone() && t.state.group().is_some());
     let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
     state.sort_unstable();
     for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
@@ -7010,6 +7100,15 @@ impl Run {
                 Effect::ChooseFile { .. } => {
                     ensure!(matches!(action, Action::PickerChoose { .. }), "{action:?} asked for a file");
                 }
+                // A built-in's file is written by the user's ✎ alone, in the agents folder.
+                Effect::AgentSeed { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::AgentOpen { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
+                }
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -7111,6 +7210,20 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
+                Effect::MoveWindows { moves } => {
+                    let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
+                    ensure!(moves.iter().all(|mv| known(mv.window).is_some()), "{action:?} moved an unknown window");
+                    let agents = origin != Origin::User && !matches!(action, Action::DesktopWindows { .. });
+                    let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
+                    ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
+                }
+                Effect::OpenApp { app } => {
+                    ensure!(
+                        matches!(&action, Action::AppOpen { app: asked, .. } if asked == app),
+                        "{action:?} opened {app:?}"
+                    )
+                }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
                     ensure!(labelled.contains(&own), "a control with no label is activated: {id:?}");
@@ -7523,9 +7636,16 @@ impl Run {
                     // A bug report's is of the repository it names, and only it.
                     let bugs = matches!(action, Action::BugSend { .. });
                     ensure!(!bugs || m.bug_repo.as_ref() == Some(repo), "a bug report made a worktree of {repo}");
-                    ensure!((user && (field || boxed)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or the user's start of a bug report saved for later: of the repository it was filed in.
+                    let saved = *fresh
+                        && !bugs
+                        && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
+                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
-                    ensure!(bugs || m.repos.iter().any(|r| r.path == *repo), "a worktree of {repo:?}, not listed");
+                    ensure!(
+                        bugs || saved || m.repos.iter().any(|r| r.path == *repo),
+                        "a worktree of {repo:?}, not listed"
+                    );
                     ensure!(crate::repos::in_worktrees(path, root), "a worktree at {path:?}, outside {root:?}");
                     ensure!(m.repo_dirs.worktrees.as_ref() == Some(root), "a worktree in {root:?}, not the setting's");
                 }
@@ -7641,6 +7761,23 @@ impl Run {
                 // The settings file is the user's.
                 Effect::SaveTasksView { view } => {
                     ensure!(user && m.tasks_view == *view, "{origin:?} wrote tasks_view {view:?}")
+                }
+                Effect::SaveAwake { mode, unlocked } => {
+                    let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
+                    let picked = matches!(action, Action::Awake { .. } | Action::AwakeUnlocked { .. });
+                    ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
+                }
+                // A hold is the model's judgement, said once at its change.
+                Effect::KeepAwake { hold } => {
+                    let judged = matches!(
+                        action,
+                        Action::Tick { .. }
+                            | Action::SetPower { .. }
+                            | Action::SetFeatures { .. }
+                            | Action::Awake { .. }
+                            | Action::AwakeUnlocked { .. }
+                    );
+                    ensure!(judged && m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}")
                 }
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
@@ -8345,6 +8482,7 @@ fn code(sent: &Envelope) -> String {
         "Target",
         "Frame",
         "Display",
+        "Window",
         "Running",
         "Installed",
         "Entry",
@@ -8383,6 +8521,7 @@ fn code(sent: &Envelope) -> String {
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
         ("level", "Level"),
+        ("region", "Region"),
         ("what", "AppUse"),
         ("axis", "Axis"),
         ("at", "TabAt"),
@@ -8405,6 +8544,8 @@ fn code(sent: &Envelope) -> String {
         ("tool", "Tool"),
         ("content", "Content"),
         ("view", "TasksView"),
+        ("mode", "crate::awake::Mode"),
+        ("power", "crate::awake::Power"),
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),

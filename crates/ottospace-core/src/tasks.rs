@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::later::{Later, Then};
+
 pub type TaskId = u32;
 
 /// The highest id a kept task may have. A file that claims more is not a task of ours, and
@@ -103,6 +105,8 @@ pub enum Heading {
     /// Done since the local day began, under the active ones.
     DoneToday,
     Done,
+    /// Done jobs the dispatcher ran with a tool (a remote device's say, dictation): their own group.
+    Dispatcher,
     Sessions,
 }
 
@@ -115,6 +119,7 @@ impl Heading {
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
+            Heading::Dispatcher => "Dispatcher",
             Heading::Sessions => "Elsewhere",
         }
     }
@@ -299,7 +304,7 @@ impl Segments {
             match Heading::from(*group) {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
-                Heading::Done | Heading::DoneToday => s.done += 1,
+                Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
                 Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
@@ -392,12 +397,14 @@ pub struct Task {
     /// 1 is most urgent. Shown as P1, P2, ...
     #[serde(default = "default_priority")]
     pub priority: u8,
-    /// Hidden from the inbox until this time (milliseconds since 1970).
-    #[serde(default)]
-    pub snoozed_until: Option<u64>,
-    /// When it starts by itself (`later` flag), if the person said so: see `later`.
+    /// Off the person's plate until its When: snoozed (`Then::Back`), or filed to start by itself
+    /// (`Then::Start`, `later` flag). See `later`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<crate::later::Later>,
+    /// A file's snooze from before snoozes were a Later, read once (`restore`), never written. Not
+    /// a time: the file is unread, as before.
+    #[serde(default, rename = "snoozed_until", skip_serializing)]
+    pub(crate) old_snooze: Option<u64>,
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
@@ -513,6 +520,13 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// A bug report saved for later: the user's start makes its new worktree of `repo` first
+    /// (`Model::bug_saved_start`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bug_saved: bool,
+    /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dispatched: bool,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -729,7 +743,19 @@ impl Task {
 
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
-        self.state.group().filter(|_| !self.dismissed && self.snoozed_until.is_none())
+        self.state.group().filter(|_| !self.dismissed && self.snoozed_until().is_none())
+    }
+
+    /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
+    pub fn snoozed_until(&self) -> Option<u64> {
+        self.later.as_ref().filter(|later| later.then == Then::Back).and_then(Later::at)
+    }
+
+    /// Its snooze ends. A time to start is no snooze: it stays.
+    fn unsnooze(&mut self) {
+        if self.snoozed_until().is_some() {
+            self.later = None;
+        }
     }
 }
 
@@ -737,7 +763,7 @@ impl Task {
 /// since then is not lost.
 #[derive(Debug)]
 enum Undo {
-    Snooze { id: TaskId, before: Option<u64> },
+    Snooze { id: TaskId, before: Option<Later> },
     Hold { id: TaskId, before: State },
     Dismiss { id: TaskId },
 }
@@ -889,6 +915,13 @@ impl Tasks {
         tasks.dedup_by_key(|task| task.id);
         for task in &mut tasks {
             task.priority = task.priority.clamp(1, 9);
+            // A file from before snoozes were a Later: its `snoozed_until` comes back as one. Beside
+            // a time to start (the build before kept both), the start stays, as it did there.
+            if let Some(until) = task.old_snooze.take() {
+                if task.later.as_ref().is_none_or(|later| later.then != Then::Start) {
+                    task.later = Some(Later::back_at(until));
+                }
+            }
             // The file is the user's to edit, or a notes repository's: a name there is not a path to follow.
             let id = task.id;
             let dir = task.materials.iter().find_map(|file| material_file(id, file)).map(|(dir, _)| dir.to_string());
@@ -913,15 +946,15 @@ impl Tasks {
     pub fn add(&mut self, title: String, priority: u8, state: State) -> TaskId {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
-        let (id, snoozed_until, dismissed, project, repo) = (self.next_id, None, false, None, None);
+        let (id, dismissed, project, repo) = (self.next_id, false, None, None);
         let Assign { agent, paths, resolved, skills } = Assign::default();
         self.list.push(Task {
             id,
             title,
             state,
             priority,
-            snoozed_until,
             later: None,
+            old_snooze: None,
             dismissed,
             project,
             repo,
@@ -953,6 +986,8 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            bug_saved: false,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -968,6 +1003,13 @@ impl Tasks {
     }
 
     /// Filed from the box's agent line: its agent writes the agent `name`'s file.
+    /// A dispatcher job, done at `now`: cleared with the rest of Done in time.
+    pub fn set_dispatched(&mut self, id: TaskId, now: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            (task.dispatched, task.finished_at) = (true, Some(now).filter(|now| *now > 0));
+        }
+    }
+
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent_draft = Some(name);
@@ -1190,7 +1232,8 @@ impl Tasks {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
-                (task.snoozed_until, task.dismissed) = (None, false);
+                task.unsnooze();
+                task.dismissed = false;
             }
             task.state = state;
             // The report is newer than the user's last move on this task: undo must not hide it.
@@ -1207,7 +1250,8 @@ impl Tasks {
     /// user's move: their undo of it goes.
     pub fn show(&mut self, id: TaskId) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
-            (task.snoozed_until, task.dismissed) = (None, false);
+            task.unsnooze();
+            task.dismissed = false;
         }
         let undone = self.undo.as_ref().map(|u| match u {
             Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id } => *id,
@@ -1218,17 +1262,18 @@ impl Tasks {
     }
 
     /// A snooze, hold or dismiss that changes nothing is no move: `undo` still takes back the
-    /// one before it.
+    /// one before it. A time to start is replaced: snoozed, it starts nothing (Undo puts it back).
     pub fn snooze(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until != Some(until)) {
-            self.undo = Some(Undo::Snooze { id, before: task.snoozed_until.replace(until) });
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until() != Some(until)) {
+            self.undo = Some(Undo::Snooze { id, before: task.later.replace(Later::back_at(until)) });
         }
     }
 
-    /// A device's snooze: no move of the user's, so their Undo stays theirs.
+    /// A device's snooze: no move of the user's, so their Undo stays theirs. Never of a task filed
+    /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
-            task.snoozed_until = Some(until);
+            task.later = Some(Later::back_at(until));
         }
     }
 
@@ -1252,33 +1297,34 @@ impl Tasks {
         self.undo.is_some()
     }
 
-    /// Takes back the last snooze, hold or dismiss. One step only.
-    pub fn undo(&mut self) {
-        let Some(undo) = self.undo.take() else { return };
+    /// Takes back the last snooze, hold or dismiss. One step only. The task it changed back.
+    pub fn undo(&mut self) -> Option<TaskId> {
+        let undo = self.undo.take()?;
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
-        let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
+        let task = self.list.iter_mut().find(|t| t.id == id)?;
         match undo {
-            Undo::Snooze { before, .. } => task.snoozed_until = before,
+            Undo::Snooze { before, .. } => task.later = before,
             Undo::Hold { before, .. } => task.state = before,
             Undo::Dismiss { .. } => task.dismissed = false,
         }
+        Some(id)
     }
 
     /// True if a snoozed task's time has come, so `tick` would change the inbox.
     pub fn due(&self, now: u64) -> bool {
-        self.list.iter().any(|t| t.snoozed_until.is_some_and(|until| until <= now))
+        self.list.iter().any(|t| t.snoozed_until().is_some_and(|until| until <= now))
     }
 
     /// When `due` turns true next: the soonest snooze's end.
     pub fn next_due(&self) -> Option<u64> {
-        self.list.iter().filter_map(|t| t.snoozed_until).min()
+        self.list.iter().filter_map(Task::snoozed_until).min()
     }
 
     /// Snoozed tasks whose time has come are listed again.
     pub fn tick(&mut self, now: u64) {
         for task in &mut self.list {
-            if task.snoozed_until.is_some_and(|until| until <= now) {
-                task.snoozed_until = None;
+            if task.snoozed_until().is_some_and(|until| until <= now) {
+                task.unsnooze();
             }
         }
     }
@@ -1416,7 +1462,7 @@ mod tests {
         tasks.snooze(a, 5);
         tasks.hold(99);
         tasks.undo();
-        assert_eq!(tasks.get(a).and_then(|t| t.snoozed_until), None);
+        assert_eq!(tasks.get(a).and_then(|t| t.snoozed_until()), None);
     }
 
     #[test]
@@ -1436,7 +1482,7 @@ mod tests {
         tasks.snooze(b, 10);
         tasks.snooze(b, 20);
         tasks.undo();
-        assert_eq!(tasks.get(b).and_then(|t| t.snoozed_until), Some(10));
+        assert_eq!(tasks.get(b).and_then(|t| t.snoozed_until()), Some(10));
     }
 
     #[test]
@@ -1495,8 +1541,8 @@ mod tests {
             title: title.into(),
             state: State::NeedsYou,
             priority: 2,
-            snoozed_until: None,
             later: None,
+            old_snooze: None,
             dismissed: false,
             project: None,
             repo: None,
@@ -1528,6 +1574,8 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            bug_saved: false,
+            dispatched: false,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -1570,8 +1618,49 @@ mod tests {
         assert_eq!(tasks.add("capped".into(), 3, State::Captured), MAX_ID + 1);
         // A file written by hand may leave fields out.
         let read: Task = serde_json::from_str(r#"{"id":1,"title":"by hand","state":"captured"}"#).unwrap();
-        assert_eq!((read.priority, read.snoozed_until, read.dismissed), (3, None, false));
+        assert_eq!((read.priority, read.snoozed_until(), read.dismissed), (3, None, false));
         assert_eq!((read.agent, read.paths.len(), read.skills.len()), (None, 0, 0));
+    }
+
+    #[test]
+    fn a_file_from_before_snoozes_were_a_later_still_loads() {
+        let file = |extra: &str| -> Task {
+            serde_json::from_str(&format!(r#"{{"id":1,"title":"old","state":"running"{extra}}}"#)).unwrap()
+        };
+        let start = r#","later":{"when":{"at":7},"then":"start"}"#;
+        let mut tasks = Tasks::default();
+        tasks.restore(vec![file(r#","snoozed_until":5000"#)], 0);
+        assert_eq!(tasks.list[0].later, Some(Later::back_at(5_000)));
+        assert!(tasks.list[0].extra.is_empty() && tasks.list[0].group().is_none(), "snoozed, as before");
+        let written = tasks.list[0].file_json();
+        assert_eq!((written.get("snoozed_until"), &written["later"]["then"]), (None, &serde_json::json!("back")));
+        // A null one, beside a time to start (the build before wrote both): the start stays.
+        tasks.restore(vec![file(&format!(r#","snoozed_until":null{start}"#))], 0);
+        assert_eq!((tasks.list[0].later.as_ref().map(|l| l.then), tasks.list[0].extra.len()), (Some(Then::Start), 0));
+        // A time and a time to start: the start, as that build would have started it.
+        tasks.restore(vec![file(&format!(r#","snoozed_until":9{start}"#))], 0);
+        assert_eq!(tasks.list[0].later, Some(Later::start_at(7, None)));
+        // Not a time: unread, as before.
+        let text = r#"{"id":1,"title":"old","state":"running","snoozed_until":"tomorrow"}"#;
+        assert!(serde_json::from_str::<Task>(text).is_err());
+    }
+
+    #[test]
+    fn a_snooze_replaces_a_time_to_start_and_undo_puts_it_back() {
+        let mut tasks = Tasks::default();
+        let a = tasks.add("a".into(), 1, State::Captured);
+        tasks.list[0].later = Some(Later::start_at(50, None));
+        assert_eq!(tasks.get(a).and_then(Task::snoozed_until), None, "a time to start is no snooze");
+        tasks.snooze(a, 20);
+        assert_eq!(tasks.get(a).and_then(|t| t.later.clone()), Some(Later::back_at(20)));
+        tasks.undo();
+        assert_eq!(tasks.get(a).and_then(|t| t.later.clone()), Some(Later::start_at(50, None)));
+        // Its time to start never ends by the clock or a report, as a snooze does.
+        tasks.tick(100);
+        tasks.set_state(a, State::NeedsYou);
+        tasks.show(a);
+        assert_eq!(tasks.get(a).and_then(|t| t.later.clone()), Some(Later::start_at(50, None)));
+        assert!(!tasks.due(100) && tasks.next_due().is_none());
     }
 
     #[test]

@@ -209,7 +209,8 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "agents"
-  | "later";
+  | "later"
+  | "say_warm";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -268,7 +269,15 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
+export type Heading =
+  | "needs_you"
+  | "running"
+  | "snoozed"
+  | "later"
+  | "done_today"
+  | "done"
+  | "dispatcher"
+  | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -555,10 +564,10 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task's time to start (`later` flag): `when.at` in milliseconds since 1970; a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
-  then: "start";
+  then: "start" | "back";
   worktree?: { repo: string; seed: number };
   missed?: boolean;
 }
@@ -569,9 +578,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Milliseconds since 1970, or null. */
-  snoozed_until: number | null;
-  /** It starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -630,6 +637,8 @@ export interface Task {
   routine_draft?: boolean;
   /** Filed from an agent's line (the Agents section's + or a row's ✎): its agent writes that agent's file, `""` a new one's. Absent: none. */
   agent_draft?: string;
+  /** A bug report saved for later: its start makes its worktree first. */
+  bug_saved?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1294,7 +1303,7 @@ export interface AgentRow {
   detail: string;
   /** It runs nothing: `detail` says why. */
   broken: boolean;
-  /** Its tasks not done. */
+  /** Its tasks not done; the dispatcher's, its latest jobs that ran a tool. */
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;

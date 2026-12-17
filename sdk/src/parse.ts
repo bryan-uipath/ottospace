@@ -398,7 +398,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 
 function heading(value: unknown, at: string): Heading {
   if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
-  if (value === "done_today" || value === "done" || value === "sessions") return value;
+  if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
 
@@ -821,7 +821,6 @@ function task(value: unknown, at: string): Task {
     title: str(o.title, `${at}.title`),
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
-    snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
     ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
@@ -854,6 +853,7 @@ function task(value: unknown, at: string): Task {
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
+    ...(o.bug_saved === undefined ? {} : { bug_saved: bool(o.bug_saved, `${at}.bug_saved`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -2284,7 +2284,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "say_warm") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2445,11 +2445,11 @@ function unsent(value: unknown, at: string): Unsent {
 function later(value: unknown, at: string): Later {
   const o = fields(value, at);
   const when = fields(o.when, `${at}.when`);
-  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  if (o.then !== "start" && o.then !== "back") throw new Error(`${at}.then: not "start" or "back"`);
   const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
   return {
     when: { at: num(when.at, `${at}.when.at`) },
-    then: "start",
+    then: o.then,
     ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
     ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
   };
