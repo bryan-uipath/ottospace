@@ -569,7 +569,7 @@ impl Workspace {
 }
 
 /// `https://me:pw@host:8080/a?x#y`'s `host`: no sign-in, port, path, query or fragment.
-fn host(url: &str) -> &str {
+pub(crate) fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);

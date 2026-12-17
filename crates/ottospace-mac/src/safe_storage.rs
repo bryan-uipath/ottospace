@@ -1,6 +1,6 @@
 //! What reading a Chromium browser's cookies needs from macOS (`cookie_import` flag): its "Safe
-//! Storage" password from the Keychain (macOS asks the user), and CommonCrypto's PBKDF2, AES and
-//! SHA-256 to turn it into the key and decrypt with it. Nothing here is kept or written.
+//! Storage" password from the Keychain (macOS asks the user), and CommonCrypto's PBKDF2 and AES to
+//! turn it into the key and decrypt with it. Nothing here is kept or written.
 
 use std::ffi::c_void;
 
@@ -36,7 +36,6 @@ unsafe extern "C" {
         data_out_available: usize,
         data_out_moved: *mut usize,
     ) -> i32;
-    fn CC_SHA256(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
 }
 
 const PBKDF2: u32 = 2;
@@ -96,15 +95,6 @@ pub fn aes128_cbc_decrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Option<
     })
 }
 
-/// SHA-256 of `data`.
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    let mut md = [0u8; 32];
-    // SAFETY: `md` is the 32 bytes CC_SHA256 writes; `data` is live for its length, which fits a u32
-    // (a cookie's host).
-    unsafe { CC_SHA256(data.as_ptr().cast(), data.len() as u32, md.as_mut_ptr()) };
-    md
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,9 +114,7 @@ mod tests {
             "22a3f9ebaeeed91c1dbbc851280cadad"
         ));
         let plain = aes128_cbc_decrypt(&key, &[b' '; 16], &sealed).unwrap();
-        let hash = sha256(b"github.com");
-        assert_eq!(hash.to_vec(), hex("3aeb002460381c6f258e8395d3026f571f0d9a76488dcd837639b13aed316560"));
-        assert_eq!(&plain[..32], hash);
+        assert_eq!(plain[..32], hex("3aeb002460381c6f258e8395d3026f571f0d9a76488dcd837639b13aed316560"));
         assert_eq!(&plain[32..], b"hello");
     }
 

@@ -12,13 +12,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Window};
-use ottospace_core::cookie_import::{Browser, CHROME, Failure, Row, SameSite, SourceProfile};
+use ottospace_core::cookie_import::{Browser, CHROME, Failure, Row, SameSite, SourceProfile, Stage};
 use ottospace_core::{Action, Kind, Origin};
 use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 
 use crate::Workspace;
 
-/// A copy's folder in the browser's (`<home>/web`): `cookie-import-<id>`.
+/// A copy's folder in the browser's (`<home>/web`): `cookie-import-<pid>-<id>`.
 const FOLDER: &str = "cookie-import-";
 /// Seconds from 1601 (Chromium's epoch) to 1970.
 const EPOCH_1601: u64 = 11_644_473_600;
@@ -64,11 +65,16 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// A reader; a copy a crashed run left is removed.
+    /// A reader; a copy a run no longer alive left is removed (another live one's stays).
     pub fn new() -> Self {
         if let Some(web) = web_folder() {
             for entry in fs::read_dir(web).into_iter().flatten().flatten() {
-                if entry.file_name().to_string_lossy().starts_with(FOLDER) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let pid = name.strip_prefix(FOLDER).and_then(|rest| rest.split_once('-')).and_then(|(pid, id)| {
+                    id.parse::<u64>().ok()?;
+                    pid.parse::<u32>().ok()
+                });
+                if pid.is_some_and(|pid| !crate::running::alive(pid)) {
                     let _ = fs::remove_dir_all(entry.path());
                 }
             }
@@ -85,15 +91,16 @@ impl Reader {
             let browser = &CHROME;
             let root = browser_root(browser);
             let (sources, last) = root.as_deref().map(profiles).unwrap_or_default();
-            let chosen = source.or(last).and_then(|dir| sources.iter().position(|s| s.dir == dir)).unwrap_or(0);
-            let copied = match (root, sources.get(chosen), web_folder()) {
+            let chosen = chosen(&sources, source.as_deref(), last.as_deref());
+            let copied = match (root, chosen.and_then(|i| sources.get(i)), web_folder()) {
                 (Some(root), Some(profile), Some(web)) => {
-                    copy_and_list(&root.join(&profile.dir), &web.join(format!("{FOLDER}{id}")))
+                    copy_and_list(&root.join(&profile.dir), &web.join(format!("{FOLDER}{}-{id}", std::process::id())))
                 }
                 _ => None,
             };
             let (sites, copy) = copied.map_or((Vec::new(), None), |(sites, copy)| (sites, Some(copy)));
-            let _ = news.send(News::Listed { id, sources, source: chosen, sites, pane_site, copy });
+            let source = chosen.unwrap_or(0);
+            let _ = news.send(News::Listed { id, sources, source, sites, pane_site, copy });
         });
     }
 
@@ -152,6 +159,16 @@ fn key(browser: &Browser) -> Option<[u8; 16]> {
     ottospace_mac::safe_storage::pbkdf2_sha1(&password, b"saltysalt", 1003)
 }
 
+/// The profile to copy: the one the user chose, none if it is gone (never another account's);
+/// else the last used, else the first.
+fn chosen(sources: &[SourceProfile], source: Option<&str>, last: Option<&str>) -> Option<usize> {
+    let at = |dir: &str| sources.iter().position(|s| s.dir == dir);
+    match source {
+        Some(dir) => at(dir),
+        None => Some(last.and_then(at).unwrap_or(0)),
+    }
+}
+
 /// The profiles `Local State` lists (`profile.info_cache`), by folder and name, and the last used.
 fn profiles(root: &Path) -> (Vec<SourceProfile>, Option<String>) {
     let Some(state) = fs::read_to_string(root.join("Local State"))
@@ -185,21 +202,25 @@ fn stat(path: &Path) -> Option<(u64, i64, i64, u64)> {
 }
 
 /// The profile's cookie file and its WAL copied into `folder` (made 0700), together, again until
-/// neither changed meanwhile. The copy's path.
+/// neither changed meanwhile and no rollback journal holds a transaction. The copy's path.
 fn snapshot(profile: &Path, folder: &Path) -> io::Result<PathBuf> {
     let file = cookie_file(profile).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     let wal = file.with_file_name("Cookies-wal");
+    let journal = file.with_file_name("Cookies-journal");
     fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let copy = folder.join("Cookies");
     let copy_wal = folder.join("Cookies-wal");
     for _ in 0..SNAPSHOT_TRIES {
-        let before = (stat(&file), stat(&wal));
+        let before = (stat(&file), stat(&wal), stat(&journal));
         let _ = fs::remove_file(&copy_wal);
         fs::copy(&file, &copy)?;
-        if before.1.is_some() {
-            fs::copy(&wal, &copy_wal)?;
+        // A WAL checkpointed away mid-copy: try again.
+        if before.1.is_some() && fs::copy(&wal, &copy_wal).is_err() {
+            continue;
         }
-        if (stat(&file), stat(&wal)) == before {
+        // A journal with bytes in it: a transaction in flight, its pages maybe in the file.
+        let settled = before.2.is_none_or(|(len, ..)| len == 0);
+        if settled && (stat(&file), stat(&wal), stat(&journal)) == before {
             return Ok(copy);
         }
     }
@@ -237,12 +258,10 @@ pub fn site_of(host: &str) -> Option<String> {
     (!listed).then_some(host)
 }
 
-/// The host of a pane's address: `https://www.github.com:443/x` → `www.github.com`.
+/// The host of a pane's address (`https://www.github.com:443/x` → `www.github.com`); none
+/// without one (`about:blank`).
 fn host_of(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    (!host.is_empty()).then_some(host)
+    Some(crate::remote::host(url)).filter(|host| url.contains("://") && !host.is_empty())
 }
 
 /// The sites the copy holds a cookie for, sorted.
@@ -284,9 +303,13 @@ fn rows(copy: &Path, sites: &[String], key: &[u8; 16]) -> rusqlite::Result<(Vec<
         }
         let expires_utc: i64 = r.get(6)?;
         let persistent: i64 = r.get(7)?;
-        let sealed: Vec<u8> = r.get(9)?;
-        let plain: String = r.get(10)?;
-        let value = if sealed.is_empty() { Some(plain) } else { unseal(&sealed, &host, key, schema) };
+        // Read as bytes, BLOB or TEXT: a migrated profile may hold ciphertext as TEXT.
+        let sealed = r.get_ref(9)?.as_bytes()?;
+        let value = if sealed.is_empty() {
+            String::from_utf8(r.get_ref(10)?.as_bytes()?.to_vec()).ok()
+        } else {
+            unseal(sealed, &host, key, schema)
+        };
         rows.push(Row {
             name: r.get(1)?,
             path: r.get(2)?,
@@ -295,7 +318,7 @@ fn rows(copy: &Path, sites: &[String], key: &[u8; 16]) -> rusqlite::Result<(Vec<
             same_site: SameSite::from_chromium(r.get(5)?),
             expires: (persistent != 0 && expires_utc > 0)
                 .then(|| (expires_utc as u64 / 1_000_000).saturating_sub(EPOCH_1601)),
-            partitioned: !r.get::<_, String>(8)?.is_empty(),
+            partitioned: !r.get_ref(8)?.as_bytes().unwrap_or(b"-").is_empty(),
             decrypted: value.is_some(),
             site,
             host,
@@ -313,7 +336,7 @@ fn unseal(sealed: &[u8], host: &str, key: &[u8; 16], schema: i64) -> Option<Stri
     let plain = ottospace_mac::safe_storage::aes128_cbc_decrypt(key, &[b' '; 16], body)?;
     let plain = if schema >= HOST_HASH_SCHEMA {
         let (hash, rest) = plain.split_at_checked(32)?;
-        (hash == ottospace_mac::safe_storage::sha256(host.as_bytes())).then_some(rest)?.to_vec()
+        (hash == Sha256::digest(host.as_bytes()).as_slice()).then_some(rest)?.to_vec()
     } else {
         plain
     };
@@ -344,8 +367,16 @@ impl Workspace {
             let actions = match news {
                 News::Listed { id, sources, source, sites, pane_site, copy } => {
                     let failed = copy.is_none() && !sources.is_empty();
+                    // Kept only while the core still lists for this import; else removed at once.
+                    let listing =
+                        self.model.cookie_import.as_ref().is_some_and(|d| d.id == id && d.stage == Stage::Listing);
                     if let Some(copy) = copy {
-                        self.cookie_reader.held = Some(Held { id, copy, values: Vec::new() });
+                        if listing {
+                            self.cookie_reader.end();
+                            self.cookie_reader.held = Some(Held { id, copy, values: Vec::new() });
+                        } else if let Some(folder) = copy.parent() {
+                            let _ = fs::remove_dir_all(folder);
+                        }
                     }
                     let listed = Action::CookieImportListed { id, sources, source, sites, pane_site };
                     let failed = failed.then_some(Action::CookieImportFailed { id, failed: Failure::Unreadable });
@@ -377,7 +408,7 @@ mod tests {
     /// A value as Chrome stores it from schema 24: `v10`, then its host's hash and it, encrypted.
     fn seal(host: &str, value: &str) -> Vec<u8> {
         let key = ottospace_mac::safe_storage::pbkdf2_sha1(PASSWORD, b"saltysalt", 1003).unwrap();
-        let mut plain = ottospace_mac::safe_storage::sha256(host.as_bytes()).to_vec();
+        let mut plain = Sha256::digest(host.as_bytes()).to_vec();
         plain.extend_from_slice(value.as_bytes());
         let mut sealed = b"v10".to_vec();
         sealed.extend(encrypt(&key, &plain));
@@ -515,6 +546,50 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_the_user_chose_that_is_gone_copies_none() {
+        let dir = scratch("chosen");
+        chrome(&dir);
+        let (sources, last) = profiles(&dir);
+        assert_eq!(chosen(&sources, Some("Profile 1"), last.as_deref()), Some(1));
+        assert_eq!(chosen(&sources, Some("Profile 9"), last.as_deref()), None);
+        assert_eq!(chosen(&sources, None, Some("Profile 9")), Some(0));
+    }
+
+    #[test]
+    fn a_journal_with_a_transaction_in_it_is_never_copied() {
+        let dir = scratch("journal");
+        chrome(&dir);
+        let journal = dir.join("Default/Network/Cookies-journal");
+        fs::write(&journal, b"hot").unwrap();
+        assert!(snapshot(&dir.join("Default"), &dir.join("copy")).is_err());
+        fs::write(&journal, b"").unwrap();
+        assert!(snapshot(&dir.join("Default"), &dir.join("copy")).is_ok(), "an empty one: none in flight");
+    }
+
+    #[test]
+    fn ciphertext_stored_as_text_is_decrypted() {
+        let dir = scratch("text");
+        chrome(&dir);
+        let file = dir.join("Default/Network/Cookies");
+        let db = Connection::open(&file).unwrap();
+        // The ciphertext's bytes as TEXT, as a migrated profile may hold it.
+        db.execute(
+            "INSERT INTO cookies VALUES(0, 'text.dev', '', 'n', '', CAST(?1 AS TEXT), '/', 0, 0, 0, 0, 0, 0, 1, -1)",
+            [seal("text.dev", "v")],
+        )
+        .unwrap();
+        let kind: String = db
+            .query_row("SELECT typeof(encrypted_value) FROM cookies WHERE host_key = 'text.dev'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kind, "text");
+        drop(db);
+        let copy = snapshot(&dir.join("Default"), &dir.join("copy")).unwrap();
+        let key = ottospace_mac::safe_storage::pbkdf2_sha1(PASSWORD, b"saltysalt", 1003).unwrap();
+        let (rows, _) = rows(&copy, &["text.dev".into()], &key).unwrap();
+        assert_eq!(rows.iter().map(|r| r.decrypted).collect::<Vec<_>>(), [true]);
+    }
+
+    #[test]
     fn a_site_is_its_registrable_domain() {
         assert_eq!(site_of(".www.github.com").as_deref(), Some("github.com"));
         assert_eq!(site_of("a.b.co.uk").as_deref(), Some("b.co.uk"));
@@ -524,5 +599,6 @@ mod tests {
         assert_eq!(site_of("127.0.0.1").as_deref(), Some("127.0.0.1"));
         assert_eq!(host_of("https://user@www.github.com:443/login?x#y"), Some("www.github.com"));
         assert_eq!(host_of("about:blank"), None);
+        assert_eq!(host_of("http://[::1]:8080/").and_then(site_of).as_deref(), Some("::1"));
     }
 }
