@@ -11,6 +11,8 @@ pub enum Target {
     Web(String),
     /// Revealed in Finder: an absolute path, `..` and `.` resolved, inside the repository.
     File(String),
+    /// Opened in a web pane, as if the user typed it: a local HTML file's absolute path (`page`).
+    Page(String),
 }
 
 /// The longest link target judged.
@@ -47,6 +49,25 @@ pub fn target(raw: &str, repo: Option<&str>) -> Option<Target> {
         None if decoded.starts_with("//") => None,
         None => file(&decoded, repo),
     }
+}
+
+/// A local HTML file a chat names, to open in a web pane: `/abs/r.html`, `file:///abs/r.html`, or
+/// `~/r.html` in `home` (absolute); `.` and `..` resolved. None: not plain, relative, or not `.html`/`.htm`.
+pub fn page(raw: &str, home: Option<&str>) -> Option<Target> {
+    if raw.len() > MAX_LINK || !plain(raw) {
+        return None;
+    }
+    let path = match raw.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("file:///")) {
+        Some(_) => decode(&raw[7..]).filter(|path| plain(path))?,
+        None => raw.to_string(),
+    };
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", home.filter(|home| home.starts_with('/'))?.trim_end_matches('/')),
+        None => path,
+    };
+    let path = normal(&path).filter(|path| !path.contains(['\\', '#', '?']))?;
+    let ext = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("html" | "htm")).then_some(Target::Page(path))
 }
 
 /// No control character, space, or mark that hides or reorders text (`capture::shows`).
@@ -171,6 +192,31 @@ mod tests {
     }
 
     #[test]
+    fn a_local_html_file_is_a_page_anywhere() {
+        let opens = |path: &str| Some(Target::Page(path.into()));
+        let home = Some("/Users/me/");
+        let cases = [
+            ("~/bug-bash/runs/r/index.html", opens("/Users/me/bug-bash/runs/r/index.html")),
+            ("/tmp/a/../r.HTM", opens("/tmp/r.HTM")),
+            ("file:///tmp/a%20b.html", None),
+            ("file:///tmp/ab.html", opens("/tmp/ab.html")),
+            ("/tmp/r.html#x", None),
+            ("/tmp/r.md", None),
+            ("r.html", None),
+            ("~bob/r.html", None),
+            ("https://example.com/r.html", None),
+            ("/tmp/a b.html", None),
+            ("/tmp/\u{202e}lmth.html", None),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(page(raw, home), want, "{raw:?}");
+        }
+        // No absolute home: a `~` path is none.
+        assert_eq!(page("~/r.html", None), None);
+        assert_eq!(page("~/r.html", Some("me")), None);
+    }
+
+    #[test]
     fn paths_open_only_inside_the_repository() {
         let cases = [
             ("src/main.rs", file_at("/w/app/src/main.rs")),
@@ -212,6 +258,8 @@ mod tests {
             "HTTPS:",
             "javascript:",
             "file://",
+            "~/",
+            ".html",
             "data:",
             "//",
             "/",
@@ -258,7 +306,14 @@ mod tests {
                     assert!(path.split('/').all(|part| part != ".." && part != "."), "{raw:?} → {path:?}");
                     assert!(plain(&path), "{raw:?}");
                 }
+                Some(Target::Page(path)) => panic!("{raw:?} → a page {path:?}"),
                 None => {}
+            }
+            // A page: absolute, resolved, plain, an HTML file's.
+            if let Some(Target::Page(path)) = page(&raw, Some("/Users/me")) {
+                assert!(path.starts_with('/') && plain(&path), "{raw:?} → {path:?}");
+                assert!(path.split('/').all(|part| part != ".." && part != "."), "{raw:?} → {path:?}");
+                assert!(path.to_ascii_lowercase().ends_with(".html") || path.to_ascii_lowercase().ends_with(".htm"));
             }
         }
     }

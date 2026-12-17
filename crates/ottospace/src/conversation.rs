@@ -969,7 +969,7 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in a pane (⌘: the default browser), a file of
+    /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
     /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
@@ -1001,6 +1001,16 @@ impl Workspace {
                     window,
                     cx,
                 ));
+            }
+            // A local HTML file: a web pane on it, as if its path were typed in one's address.
+            Target::Page(path) => {
+                self.drawer.opened.push("web");
+                let pane = match of {
+                    Links::File { pane, .. } => Some(*pane),
+                    Links::Chat(_) => None,
+                };
+                let open = Action::LinkOpen { url: path.clone(), pane, browser: false };
+                drop(self.dispatch(open, Origin::User, window, cx));
             }
             Target::File(path) => {
                 let real = std::fs::canonicalize(path).ok();

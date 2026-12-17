@@ -242,6 +242,8 @@ struct Builder<'a> {
     notes: Vec<(String, Vec<Block>)>,
     /// The time its fences' grammars may take: the rest is the lexer's (`Caps::colour`).
     colour_until: crate::syntax::Until,
+    /// The user's folder: `~/r.html` is a page in it (`links::page`).
+    home: Option<String>,
 }
 
 /// `text`, a reply's markdown, as blocks. `repo`: the task's repository, whose files may be links.
@@ -295,6 +297,7 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
         numbers: HashMap::new(),
         notes: Vec::new(),
         colour_until: crate::syntax::Until::new(caps.colour),
+        home: std::env::var("HOME").ok(),
     };
     // A file's leading YAML frontmatter (a skill's, a routine's): a `yaml` code block, not a heading.
     let (front, text) = if caps == FILE { frontmatter(text) } else { (None, text) };
@@ -364,6 +367,19 @@ impl Builder<'_> {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(text) => self.text(&text),
+            // An HTML file's path as code (`~/r/index.html`), outside a link: a link that opens it in a pane.
+            Event::Code(text) if self.links.is_empty() && self.image.is_none() => {
+                let style = Style { code: true, ..self.style };
+                let raw = text.trim();
+                match links::page(raw, self.home.as_deref()) {
+                    Some(target) => {
+                        let link = Some(Link { target, raw: clean(raw) });
+                        let text = self.budget(&clean(&text));
+                        self.push_span(Span { text, style, link, anchor: None });
+                    }
+                    None => self.span(clean(&text), style),
+                }
+            }
             Event::Code(text) => {
                 let style = Style { code: true, ..self.style };
                 self.span(clean(&text), style);
@@ -433,7 +449,9 @@ impl Builder<'_> {
             Tag::Strikethrough => self.style.strike = true,
             Tag::Link { dest_url, .. } => {
                 let raw = dest_url.to_string();
-                let link = links::target(&raw, self.repo).map(|target| Link { target, raw: clean(&raw) });
+                // An HTML file opens in a pane, also outside the repository.
+                let target = links::page(&raw, self.home.as_deref()).or_else(|| links::target(&raw, self.repo));
+                let link = target.map(|target| Link { target, raw: clean(&raw) });
                 // `#tables`: a heading in this text.
                 let anchor =
                     raw.strip_prefix('#').filter(|name| !name.is_empty() && name.len() <= MAX_ANCHOR).map(clean);
@@ -1091,6 +1109,20 @@ mod tests {
         // A blank line after its opening `---`, as the routine reader takes it: still one.
         let blank = parse_with("---\n\nname: x\n---\nBody\n", REPO, FILE);
         assert_eq!(kind(&blank[0]), "code", "{blank:?}");
+    }
+
+    #[test]
+    fn an_html_files_path_opens_as_a_page_in_code_or_a_link() {
+        let text = "Report: `/tmp/r/index.html`, [it](/tmp/r/b.html), [inside](/w/app/c.html), `src/main.rs`, \
+                    `/tmp/a.md`, [`/tmp/x.html`](https://example.com/x).";
+        let blocks = parse(text, REPO);
+        let targets: Vec<&Target> = links_of(&blocks).into_iter().map(|link| &link.target).collect();
+        let page = |path: &str| Target::Page(path.into());
+        let web = Target::Web("https://example.com/x".into());
+        assert_eq!(targets, [&page("/tmp/r/index.html"), &page("/tmp/r/b.html"), &page("/w/app/c.html"), &web]);
+        // Still drawn as code.
+        let Block::Para(spans) = &blocks[0] else { panic!("{blocks:#?}") };
+        assert!(spans.iter().any(|s| s.text == "/tmp/r/index.html" && s.style.code && s.link.is_some()));
     }
 
     #[test]

@@ -8060,29 +8060,34 @@ impl Model {
     }
 
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
+    /// A local HTML file a chat named (`url` its path, `links::page`) opens in a pane, never the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
-        match crate::links::target(&url, None) {
-            Some(crate::links::Target::Web(url)) if !browser => {
-                // A pane takes the keyboard: the list and the rail give it up.
-                (self.list, self.rail_focus) = (None, None);
-                // A pane already open on it is focused, not opened again: one on show first.
-                // Not a closing workspace's: focusing it would cancel the user's close.
-                let shown = self.shown_panes();
-                let on =
-                    |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-                let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-                match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-                    Some(&id) => self.focus(id, effects),
-                    // A pane on show only: one of another tab would switch tabs.
-                    None => {
-                        let beside = pane.filter(|pane| shown.contains(pane));
-                        let profile = self.web_profile_here();
-                        self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
-                    }
-                }
+        let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
+        let url = match target {
+            Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
+            Some(crate::links::Target::Web(url)) => url,
+            // As if the user typed its path in a web pane's address.
+            Some(crate::links::Target::Page(path)) if !browser => match web::address(&path) {
+                Some(url) => url,
+                None => return,
+            },
+            _ => return,
+        };
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        // A pane already open on it is focused, not opened again: one on show first.
+        // Not a closing workspace's: focusing it would cancel the user's close.
+        let shown = self.shown_panes();
+        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
+        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
+            Some(&id) => self.focus(id, effects),
+            // A pane on show only: one of another tab would switch tabs.
+            None => {
+                let beside = pane.filter(|pane| shown.contains(pane));
+                let profile = self.web_profile_here();
+                self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }
-            Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
-            _ => {}
         }
     }
 
@@ -25351,6 +25356,32 @@ mod tests {
         assert_eq!(m.update(open.sent_by(Origin::Socket)), []);
         let file = Action::LinkOpen { url: "file:///etc/passwd".into(), pane: None, browser: true };
         assert_eq!(m.update(file), []);
+    }
+
+    #[test]
+    fn a_chats_html_file_opens_in_a_web_pane_never_the_browser() {
+        let mut m = Model::default();
+        let open = |browser| Action::LinkOpen { url: "/tmp/r/index.html".into(), pane: None, browser };
+        let pages = |m: &Model| {
+            m.panes
+                .iter()
+                .filter(|p| matches!(&p.kind, Kind::Web { url, .. } if url == "file:///tmp/r/index.html"))
+                .count()
+        };
+        // Not the browser, nor a client's.
+        assert_eq!(m.update(open(true)), []);
+        assert_eq!(m.update(open(false).sent_by(Origin::Socket)), []);
+        assert_eq!(pages(&m), 0);
+        m.update(open(false));
+        assert_eq!(pages(&m), 1);
+        // Again: the same pane, focused.
+        m.focused = m.panes.iter().find(|p| !matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
+        m.update(open(false));
+        assert_eq!(pages(&m), 1);
+        assert!(m.focused.and_then(|id| m.pane(id)).is_some_and(|p| matches!(p.kind, Kind::Web { .. })));
+        // Not an HTML file: nothing.
+        let other = Action::LinkOpen { url: "/etc/passwd".into(), pane: None, browser: false };
+        assert_eq!(m.update(other), []);
     }
 
     #[test]
