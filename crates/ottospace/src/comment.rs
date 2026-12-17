@@ -87,8 +87,8 @@ pub(crate) struct Comments {
     queued: Vec<Input>,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
-    /// What the panels last drew: the outline, and whether it read or built.
-    drawn: (Option<Frame>, bool, bool),
+    /// What the panels last drew: the outline, and whether it read, built or refined.
+    drawn: (Option<Frame>, bool, bool, bool),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
     /// A take of ottospace's own window waits for its picture, taken before the box opens over it.
     taking: bool,
@@ -240,8 +240,8 @@ impl Workspace {
     pub(crate) fn comment_drawn(&mut self, cx: &mut Context<Self>) {
         let comment = self.model.comment.as_ref();
         let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-        let busy = comment.is_some_and(|c| c.reading || c.refining);
-        let drawn = (outline, busy, comment.is_some_and(|c| c.building));
+        let state = |f: fn(&ottospace_core::model::comment::Comment) -> bool| comment.is_some_and(f);
+        let drawn = (outline, state(|c| c.reading), state(|c| c.building), state(|c| c.refining));
         if drawn != self.comments.drawn && comment.is_some() {
             self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
@@ -572,7 +572,10 @@ impl Workspace {
         let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
         let waiting = window.filter(|f| f.intersects(&cover)).map(|f| {
             let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
-            let label = if building { format!("Refining {app}'s accessibility tree…") } else { "Reading…".into() };
+            let label = match building {
+                true => format!("Refining {app}'s accessibility tree…"),
+                false => format!("Checking {app}'s accessibility tree…"),
+            };
             div()
                 .absolute()
                 .left(px(x))
