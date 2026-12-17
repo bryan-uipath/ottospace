@@ -73,6 +73,7 @@ mod agent_mode;
 mod agents_section;
 mod app_wheel;
 mod apps;
+mod awake;
 mod ax_debug;
 mod ax_mode;
 mod btw;
@@ -1274,6 +1275,9 @@ struct Workspace {
     /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
+    /// Stay awake's power assertions (`awake`), and in a test run the holds asked for (`counts.awake_holds`).
+    awake: ottospace_mac::power::Keeper,
+    awake_holds: u64,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -1900,6 +1904,7 @@ impl Workspace {
                         // About every 2 s: slots' looks and Away's clock.
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
+                            this.read_power(window, cx);
                         }
                         if ticks.every(30, 0) {
                             this.host_new_window(window, cx);
@@ -2057,6 +2062,11 @@ impl Workspace {
         // The Tasks section as the user last grouped it.
         let view = config::get().settings.tasks_view.unwrap_or_default();
         model.update(Action::TasksView { view }.sent_by(Origin::System));
+        // Stay awake as the user last picked, and the power source as it is.
+        model.update(Action::SetPower { power: awake::power_now() }.sent_by(Origin::System));
+        for action in awake::from_settings(&config::get().settings, &model.awake) {
+            model.update(action.sent_by(Origin::System));
+        }
         let range = config::get().settings.sessions_range.unwrap_or_default();
         model.update(Action::SessionsRange { range }.sent_by(Origin::System));
         let settings = &config::get().settings;
@@ -2188,6 +2198,8 @@ impl Workspace {
             redraws: 0,
             cmd_taps: Default::default(),
             double_cmds: 0,
+            awake: Default::default(),
+            awake_holds: 0,
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
@@ -2774,8 +2786,8 @@ impl Workspace {
                 // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
-                // Not carried out yet: the assertion and the settings come next (`docs/ai/awake.md`).
-                Effect::KeepAwake { .. } | Effect::SaveAwake { .. } => {}
+                Effect::KeepAwake { hold } => self.keep_awake(*hold),
+                Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3024,6 +3036,7 @@ impl Workspace {
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings, cx);
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
+                    agents.extend(awake::from_settings(settings, &self.model.awake));
                     config::set_live(settings.as_ref().clone())
                 }
                 // The text read at ⌘V, into the pane it was read for.
@@ -5500,6 +5513,8 @@ impl Workspace {
                 "redraws": self.redraws,
                 // ⌘⌘ double taps that returned (`modifier_flags`).
                 "double_cmds": self.double_cmds,
+                // Stay awake's holds asked for (`awake`): a test run holds no assertion.
+                "awake_holds": self.awake_holds,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),

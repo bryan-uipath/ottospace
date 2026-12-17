@@ -22,6 +22,7 @@ const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
+const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13851,6 +13852,27 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     assert!(!trace.contains("Design review") && !trace.contains("Standup"), "the trace holds no title");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Stay awake: an agent at work holds the Mac awake on the adapter, at the step it starts; not
+/// on battery, nor with `awake: off` in the settings. A test run holds no assertion: it counts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
+    let holds = |o: &Otto| {
+        o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}))["counts"]["awake_holds"].clone()
+    };
+    let otto = Otto::launch_with("awake", &[AWAKE]);
+    assert_eq!(holds(&otto), 1, "on the adapter: held");
+    drop(otto);
+    let otto = Otto::launch_with("awake-battery", &[AWAKE, ("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
+    assert_eq!(holds(&otto), 0, "on battery: none");
+    drop(otto);
+    let home = support::temp(&format!("ottospace-e2e-awake-off-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("settings.json"), json!({"awake": "off"}).to_string()).unwrap();
+    let otto = Otto::launch_with("awake-off", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    assert_eq!(holds(&otto), 0, "off in the settings: none");
 }
 
 /// The status bar says the Mac's load (a made-up one: a test run samples none) left of the

@@ -1,0 +1,67 @@
+//! Stay awake, carried out (`docs/ai/awake.md`): the core's hold as power assertions, the power
+//! source read for it, the user's pick written to settings. A test run holds none and reads
+//! `OTTOSPACE_POWER` for the power source.
+
+use gpui::{Context, Window};
+use ottospace_core::awake::{Hold, Power, Saved};
+use ottospace_core::settings::Settings;
+use ottospace_core::{Action, Origin};
+
+use crate::{Workspace, config};
+
+/// What a test run says powers the Mac: `OTTOSPACE_POWER` (`{"source":"battery"}`), else the adapter.
+fn test_power() -> Power {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        source: Power,
+    }
+    let read = std::env::var("OTTOSPACE_POWER").ok();
+    read.and_then(|text| serde_json::from_str::<Fixture>(&text).ok()).map_or(Power::Adapter, |f| f.source)
+}
+
+/// The settings' pick, for the core: what differs from what it holds. A timed On is kept while
+/// the file still says Auto.
+pub fn from_settings(settings: &Settings, awake: &ottospace_core::awake::Awake) -> Vec<Action> {
+    let (mode, unlocked) = Saved::read(settings.awake, settings.awake_unlocked);
+    let mut actions = Vec::new();
+    if mode.saved() != awake.mode.saved() {
+        actions.push(Action::Awake { mode });
+    }
+    if unlocked != awake.unlocked {
+        actions.push(Action::AwakeUnlocked { on: unlocked });
+    }
+    actions
+}
+
+/// What powers the Mac now; in a test run, what `OTTOSPACE_POWER` says.
+pub fn power_now() -> Power {
+    if std::env::var_os("OTTOSPACE_E2E").is_some() { test_power() } else { ottospace_mac::power::source() }
+}
+
+impl Workspace {
+    /// `Effect::KeepAwake`: the assertions for `hold`, in place of the last. A test run counts it.
+    pub fn keep_awake(&mut self, hold: Hold) {
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            self.awake_holds += u64::from(hold != Hold::None);
+            return;
+        }
+        self.awake = ottospace_mac::power::Keeper::hold(hold);
+    }
+
+    /// `Effect::SaveAwake`: the user's pick, in the settings file.
+    pub fn save_awake(&mut self, mode: Saved, unlocked: bool) {
+        let saved = config::save_value("awake", &serde_json::json!(mode))
+            .and_then(|()| config::save_value("awake_unlocked", &serde_json::json!(unlocked)));
+        if let Err(why) = saved {
+            self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+        }
+    }
+
+    /// The power source, told to the core when it changed. About every 2 s.
+    pub fn read_power(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let power = power_now();
+        if power != self.model.awake.power {
+            drop(self.dispatch(Action::SetPower { power }, Origin::System, window, cx));
+        }
+    }
+}

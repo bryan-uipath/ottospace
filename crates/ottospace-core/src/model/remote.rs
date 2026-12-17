@@ -828,6 +828,8 @@ mod tests {
     /// options) and one multi-select (2), ticket 7.
     pub(super) fn asking() -> Model {
         let mut m = Model::default();
+        // Not of stay awake: its hold on a working agent would join the effects.
+        m.features = m.features.with(crate::features::Feature::Awake, false);
         let id = m.tasks.add("Rebase it".into(), 1, State::Running);
         assert_eq!(id, 1);
         let subject = Subject::Task(id);
@@ -1026,6 +1028,8 @@ mod tests {
     #[test]
     fn a_devices_message_starts_an_idle_agent_and_waits_for_it_the_view_left_alone() {
         let mut m = Model::default();
+        // Not of stay awake: its hold on a working agent would join the effects.
+        m.features = m.features.with(crate::features::Feature::Awake, false);
         m.update(Action::TaskAdd {
             title: "Rebase it".into(),
             priority: 3,

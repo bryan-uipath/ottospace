@@ -1587,6 +1587,8 @@ mod tests {
         use crate::model::{Action, Effect, Model, Origin};
         use crate::tasks::State;
         let mut m = Model::default();
+        // Not of stay awake: its hold on a working agent would join the effects.
+        m.features = m.features.with(crate::features::Feature::Awake, false);
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
         let ask = Action::RoutineReport { name: "ci".into() };

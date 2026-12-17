@@ -7593,6 +7593,8 @@ impl Model {
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
         self.settle_needs(ticked, &mut effects);
+        // Each step: an agent that just started holds at once, not at the next tick.
+        self.judge_awake(&mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -8298,7 +8300,6 @@ impl Model {
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
-                self.judge_awake(effects);
                 let alerts = self.calendar.tick(now);
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
@@ -10323,17 +10324,12 @@ impl Model {
             Action::Awake { mode } => {
                 self.awake.mode = mode;
                 self.save_awake(effects);
-                self.judge_awake(effects);
             }
             Action::AwakeUnlocked { on } => {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
-                self.judge_awake(effects);
             }
-            Action::SetPower { power } if !self.by_user => {
-                self.awake.power = power;
-                self.judge_awake(effects);
-            }
+            Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -10430,10 +10426,7 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => {
-                self.set_features(features, effects);
-                self.judge_awake(effects);
-            }
+            Action::SetFeatures { features } => self.set_features(features, effects),
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
