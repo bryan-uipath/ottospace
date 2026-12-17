@@ -53,7 +53,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # what runs in a terminal (process), reduce motion (meeting), the time zone (time), what the loop
 # polls each frame (hotkey, modifiers, right_option, magnify), what app panes and windows ask (ax,
 # capture, icon, recovery), and a module new to the table.
-^crates/ottospace-mac/build\.rs$|^crates/ottospace-mac/src/(?!(lib|thread|locale|pasteboard|image|ax_mode|ax_tree|ax_press|dock|wheel|input|context_menu|quit|speech|mic|app_audio|status_item|usage|oslog|live_layer|trash)\.rs$)   ALL
+^crates/ottospace-mac/build\.rs$|^crates/ottospace-mac/src/(?!(lib|thread|locale|pasteboard|image|ax_mode|ax_tree|ax_press|dock|wheel|input|context_menu|quit|speech|mic|app_audio|status_item|usage|oslog|live_layer|trash|safe_storage)\.rs$)   ALL
 ^crates/ottospace-core/src/(lib|model|theme|keys|commands)\.rs$              BROAD
 ^crates/ottospace/src/(main|control|ui/.*|child|trace|running|signal_pipe|scratch|stall|watchdog|freeze)\.rs$   BROAD
 ^crates/ottospace/assets/                                                    BROAD
@@ -139,6 +139,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # ottospace-mac, by module: the tests of the shell code that calls it. Each is called only behind
 # hosting, a fixture or its own feature, off in a test run (OTTOSPACE_E2E) that does not ask for it.
 ^crates/ottospace-mac/src/lib\.rs$                                           BROAD
+^crates/ottospace-mac/src/safe_storage\.rs$                                  -
 # Only terminal.rs and clipboard.rs call them: as a change to those.
 ^crates/ottospace-mac/src/(thread|locale|pasteboard)\.rs$                    terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
 ^crates/ottospace-mac/src/(wheel|input|image)\.rs$                           picker|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list

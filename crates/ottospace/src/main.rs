@@ -97,6 +97,7 @@ mod config;
 mod confirm;
 mod control;
 mod conversation;
+mod cookie_import;
 mod decisions;
 #[cfg(feature = "web")]
 mod devtools_bridge;
@@ -1484,6 +1485,8 @@ struct Workspace {
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
+    /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
+    cookie_reader: cookie_import::Reader,
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
@@ -1995,6 +1998,7 @@ impl Workspace {
                         this.tick_timeline(window, cx);
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
+                        this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_projects(window, cx);
@@ -2282,6 +2286,7 @@ impl Workspace {
             browser_opens: 0,
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
+            cookie_reader: cookie_import::Reader::new(),
             folder_picks: 0,
             filing: Vec::new(),
             calls: 0,
@@ -2812,11 +2817,11 @@ impl Workspace {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
                 Effect::CloneCancel { id } => self.cloner.cancel(*id),
-                // No shell sends `CookieImportOpen` yet (the reader and dialog come next), so none of these comes.
-                Effect::CookieSources { .. }
-                | Effect::CookieRead { .. }
-                | Effect::CookieWrite { .. }
-                | Effect::CookieImportEnd => {}
+                Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
+                Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
+                Effect::CookieImportEnd => self.cookie_reader.end(),
+                // No shell sends `CookieImportOpen` yet (the dialog and the write come next), so none comes.
+                Effect::CookieWrite { .. } => {}
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
