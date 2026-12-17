@@ -1,6 +1,7 @@
 # A task started in a workspace of no task: the box says ↵ will take it, then the workspace is
 # the task's, where it was on the top row, with its tabs.
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"shot":"a-workspace"}

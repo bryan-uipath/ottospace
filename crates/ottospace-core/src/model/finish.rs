@@ -123,7 +123,7 @@ impl Model {
 
     /// When a snoozed task is back: the later of its row's snooze and its header's, the one that hides it.
     pub(crate) fn back_at(&self, task: &crate::tasks::Task) -> Option<u64> {
-        task.snoozed_until.max(self.snooze_until(task.id))
+        task.snoozed_until().max(self.snooze_until(task.id))
     }
 
     /// The header's snoozes for a time, kept across a restart: each task and its time.

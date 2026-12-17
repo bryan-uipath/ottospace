@@ -1,0 +1,207 @@
+# Desktop tools: agents reach windows without hosting them
+
+A design. 2026-12-14. Nothing here is built.
+
+The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
+windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
+my open screen, can you open slack, etc)?" And: "i don't really like the way we embed app tiles in
+ottospace currently, but i love that tasks can interact with them via the accessibility tree."
+
+Consulted: Claude Fable and Codex gpt-6.3-astra, read-only.
+
+## Skydive, in short
+
+ChatGPT's Mac app (GPT-6 family): voice or text to actions on the real desktop. A live video feed
+of the whole desktop instead of screenshot loops; audio streamed as tokens; starts acting while
+you still talk; an overlay that explains and circles where to click; your input always wins; Esc
+Esc stops; a few seconds' pause for review before a send or a permanent delete; a real-time
+safety classifier. One agent, in the foreground, on your cursor.
+
+## What to take, what to leave
+
+Take (each answers to the principles in `CLAUDE.md`):
+
+1. **Act through accessibility, not the cursor.** Agent mode's stage (c), designed and not built:
+   `app_press` and `app_set` ([agent-mode.md §5](agent-mode.md#5-what-see-and-act-grants)), on
+   sneak's checked press (`sneak_apps::check`, `ottospace-mac/src/ax_press.rs`). Today See and act
+   on an app pane grants only what See does (a web pane's acts: `web_click` and the rest).
+2. **Review as a decision, not a timer.** A press on a control that sends, deletes, submits or
+   pays is a needs-you item in ⌘J, never a countdown. Classified by a core rule (role, label), like
+   dictation's `Risk` (`ottospace-core/src/dictation.rs`); an unknown control is risky. The card
+   carries its context: the window's picture with the control outlined, its label, what the agent
+   says it does and why, and the text it would send, where the tree shows it. An Allow is bound to
+   that control and its label: before the press the window is read again and the control
+   classified again (`sneak_apps::check` compares role, place and state, not the label); a changed
+   one asks again.
+3. **One stop.** `Origin::User` only: act is off on every window, pending presses and their cards
+   are dropped, and every task's turn is interrupted. A press already handed to macOS may still
+   finish. Esc Esc in ottospace's window and the Ask panel; from another app, a chord registered
+   only while an agent acts (comment mode registers Esc only while it is on, `ottospace-mac`'s
+   `hotkey.rs`: a global Esc would take Esc from every app). Ships with Act (stage 3).
+4. **Point, to teach.** An agent outlines an element and says why ("click here"), with
+   comment-anywhere's overlay (`ottospace/src/comment.rs`, `ottospace-core/src/block.rs`). Only
+   in reply to the user's own question; Esc clears it.
+5. **Voice to a task.** Dictation into the new-task box, finished first.
+
+Leave:
+
+- **The cursor on the foreground desktop.** "Your input always wins" mitigates what ottospace
+  does not do: it never acts on your screen, focus or keyboard to make you look.
+- **A live feed of the whole desktop.** Access stays per window, granted.
+- **Acting while you talk.** Dictation's release inserts, never sends.
+- **The speed race** (video perception, audio tokens, pixel control of apps with poor trees).
+  That is the model vendors'.
+
+Where ottospace wins: many agents, any runner, in the background, on semantic refs (no vision
+model in the loop), with grants you can see and decisions in one queue. Skydive is one agent
+borrowing your hands; ottospace is many agents that never touch them.
+
+## Hosting
+
+What the owner likes is the accessibility layer, not the embedding. They are tied only because a
+grant is a pane's (`Model::app_access`).
+
+| Hosting gives | Tools give |
+|---|---|
+| A window as part of a task's workspace: layout, marks, restore, slots | The app as itself: no title-bar crop, no capture pill, no click replay ([hosting-windows.md](hosting-windows.md)) |
+| A parked window's picture, for `app_look` while it is off screen | No window parked off screen, so none for a crash to strand |
+| The pane as the grant's anchor and the robot as its sign | Any window on the desktop, once granted |
+
+Would go, once hosting does: `ottospace-core`'s `hosted.rs`, `titlebar.rs`, the hosted-window
+record of `restore.rs`, parts of `rules.rs` and `slot.rs`; `ottospace-mac`'s `recovery.rs` its
+hosted half; the shell's `slot_panes.rs` and `give_back.rs` its hosted half; `cargo e2e-apps` and
+its canary. Stays: AX reads and presses, capture, displays, overlays, slot selectors (as saved
+arrangements); `new_window.rs` (its recipes serve `app_open`); `ottospace rescue` (a window
+stranded by anything); and the guardian's other job, turning off an app's accessibility mode after
+a crash (`give_back.rs`, `ax_mode::reset_left`). Not hosting, and unchanged: `fill.rs`
+(ottospace's own window over a display), `live_layer.rs` (the code city), `freeze.rs` (the
+watchdog).
+
+## Grants without a pane
+
+- **Content per app** (bundle id), in settings: Off, See, Act. A window not yet granted is Off.
+  Today every app pane starts at `agent_mode`'s default `act`, whoever opened it
+  (agent-mode.md, "Every window, every task"); the whole desktop at that default would widen
+  access silently.
+- **Any task reads any granted window** (decided 2026-12-14), as panes today. Without hosting no
+  window is in a workspace, so this is every window.
+- **Arrange is one switch, on** (decided 2026-12-14): every agent may open apps and place or tile
+  any window, whatever its content grant. Off in settings closes it for all. This is the owner's
+  call over "Out of the way" (`CLAUDE.md`: nothing moves unless you asked): an agent's task may
+  move a window the user did not name. The frontmost-window rule below still holds.
+- **Granted by the user's click**, from the status bar's Apps list (the robot's new place): every
+  running app with its level, Off included. A client's grant is refused, as today. As today the
+  levels are kept in a file the user's agents can write (agent-mode.md accepted it for
+  `layout.json` and `settings.json`), so this is a rule of the app, not a wall against them.
+- **Every use shows**: a ring on the window while an agent reads or presses it (comment's
+  overlay), and the event log.
+- **Titles only at See.** A window list at Off gives id, app, display and frame.
+
+## The tools (MCP and socket)
+
+| Tool | Does | Needs |
+|---|---|---|
+| `windows` | each window: id, app, display, frame; title at See | none |
+| `displays` | each display, its frame and free regions | none |
+| `app_open {name, region?}` | opens an app where it opens itself, not to the front unless asked this turn; placed only with `region` | Arrange |
+| `window_place {window, display, region}` | `left`, `right`, `full` or a rect | Arrange |
+| `window_tile {windows, display}` | tiles them | Arrange |
+| `layout_undo` | puts back the last place or tile; the user's Undo needs nothing | Arrange |
+| `window_read`, `window_look` | its tree; its picture | See |
+| `window_wait {window, condition, timeout}` | replies when its tree matches (a meeting ended) | See |
+| `window_press`, `window_set` | as agent-mode §5's `app_press`, `app_set` | Act |
+| `window_point {window, ref, note}` | outlines it, for the user's question | See |
+
+Rules, in the core with tests: an agent never moves the user's frontmost window unless the user
+asked this turn (else it offers); "this turn" is a turn the user's own message started, never a
+routine's; desktop moves are one at a time across agents; a ref comes from the asker's last read of
+that window.
+
+"Tile Zoom on my screen" and "open Slack" are the dispatcher's (a remote device's say, dictation's
+commands, [agents.md](agents.md)): the user asked, so it acts.
+
+## The front door: Ask
+
+Decided 2026-12-14, as an experiment: quick asks get a key of their own, apart from ⌘N, and go
+through the same dispatcher a voice device's `POST say` uses. One entry point, two ways in.
+
+```
+Ask key (typed, or Right ⌥ in its panel) ─┐
+                                           ├─> grants ─> local match ─> dispatcher ─> decision ─> core checks it by origin
+POST say (a voice device) ────────────────┘
+```
+
+- **The key**: `ask_key`, as `capture_key` is set (modifiers and a key, `"off"`). Behind a flag
+  (`ask`) until the owner is happy with it. Default `alt-space` (⌥Space, the owner's pick; not
+  ⌘Space, Spotlight's). Global, from any app, as Capture's is: held, it no longer types a
+  non-breaking space, and the ChatGPT app or Raycast may want it too (then set another).
+- **Right ⌥ dictates into the open panel**, as into the new-task box: dictation's key is read only
+  in ottospace's own windows (dictation.md §1), so it does not open Ask from another app.
+- **A pop-up, wherever you are**: ⌥Space opens a small panel on the screen with the pointer,
+  over the app in front, whether ottospace is in front, behind, hidden or minimized. One look
+  everywhere; ottospace's window never comes forward for it. It takes the keyboard (you asked)
+  without activating ottospace, as Spotlight does; Esc, or a click outside, closes it and gives the
+  app you were in its keyboard back. An action closes it with one line (`Opened Slack · Undo`); an
+  ephemeral task's answer streams into it, and closing it leaves the line under the dispatcher's
+  row. Built on `float_panel.rs`, which never takes the keyboard today. The spike: a panel that
+  becomes key without activating the app (GPUI's `WindowKind` may not offer it), on the Space in
+  use, over a full-screen app (the float helper stays on the Space it opened on,
+  `ottospace-mac/src/window.rs`).
+- **⌘N is unchanged.** Ask can file real work too (below), but only on your ↵ to what it shows.
+- **Grants first, then a local match**, no model: open, tile, focus, undo, against installed apps
+  and open windows. "Open Slack" is instant from the key or a headset. A device's request is
+  refused before either (say's caps); `?propose=1` applies nothing, a local match too.
+- **The dispatcher** is the say router (`ottospace_agents::say`, the dispatcher persona,
+  `dispatcher.md`), its decisions data the core checks (`model::remote_say`). It gains `arrange`,
+  `open_app`, `point` and `ephemeral` beside `message`, `new_task`, `reply`, `none`; `new_task`
+  gains a worktree field.
+- **Four outcomes**:
+
+| Outcome | Example | What you get |
+|---|---|---|
+| Action | "open Slack", "tile Zoom left" | Done at once; a toast, `Opened Slack · Undo` |
+| Ephemeral task | "what did Sam ask me in Slack?", "where do I set the layer mask?" | No repository or worktree, a private folder removed after (as the dispatcher's jobs run); listed under the dispatcher's row, not in Tasks; done when its turn ends, leaving a line (`Sam asked for the Q1 numbers · Open`). In ⌘J only when it needs you. **Keep as task** makes it a full one, its conversation kept |
+| Full task | "fix the flaky e2e test in ottospace" | The dispatcher picks the repository (`>repo` in the words wins) and whether it needs a worktree; the pop-up shows the task as the new-task box would (title, repository, worktree or this checkout, agent), and ↵ files and starts it, Tab opens it in ⌘N to change. Never filed unseen: a worktree is a change on disk |
+| Proposal | words the dispatcher wrote, a message to another task | Shown, carried out on your ↵ (say's rule: only your own words run at once) |
+
+### From a voice device
+
+The same dispatcher, `Origin::Remote(grants)` instead of `Origin::User`.
+
+| | Ask at the Mac | `POST say` |
+|---|---|---|
+| Action | At once | Needs a new grant, `arrange` (not `control`: typing into terminals is far stronger); `did` lets the device say "Tiled Zoom" |
+| Point | On the window asked about | On the Mac's screen: useful only where it is seen (mirrored in a headset); the reply says where |
+| Ephemeral | Runs, leaves a line | `say` waits at most 40 s for the router (`ROUTE_TIMEOUT`), so it returns the task's id once accepted; the change feed names the topic, and the device reads that task again for the answer (`ephemeral: true` on it). Needs `start` |
+| Full task | Shown, filed on ↵ | Today a `new_task` in the user's own words is filed at once (`remote_say`); one with a worktree becomes a proposal the device shows: a change to `remote_say` |
+| "this", "here" | The frontmost window | What the device looked at (`context.task`) |
+| Window titles | Shown | Never to a device without `read` |
+
+A device has no keys: the dispatcher decides ephemeral or full there, or `?quick=1` forces Ask's
+path (a headset's quick button). One dispatcher at a time stays say's rule for devices; Ask at the
+Mac has a slot of its own, never refused because a headset is mid-call: today's one flag
+(`static ROUTING` in the shell's `remote/say.rs`) becomes one per origin.
+
+## Stages
+
+The owner's priorities (2026-12-14): managing layout and outlining a control on a real window
+come first.
+
+1. **Grants per app and the arrange tools**, beside hosting, behind a flag (`desktop_tools`):
+   `windows`, `displays`, `app_open`, `window_place`, `window_tile`, `layout_undo`. Core first:
+   `Action`s and `Effect`s, their tests and `MAKERS`; then the shell (AX frames, Launch Services).
+   Ask (the front door) goes beside it, behind its own flag: its local match needs only these.
+2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
+   (click-through, Esc clears, gone when the window moves or closes).
+3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
+4. **Look without parking**: check that ScreenCaptureKit pictures a covered, unhosted window
+   (neither consult tested it). Yes: `window_look` replaces the parked picture. No: hosting keeps
+   that job, and stage 5 waits.
+5. **A pane points at a window** instead of holding it (a slot as a reference); then live
+   placement and parking go. Only once stage 4 said yes.
+
+## Open questions for the owner
+
+- After stage 5, does a workspace still restore its windows' places, or only list them?
+- Ephemeral tasks' lines live under the dispatcher's row, in the Agents section (`agents` flag,
+  off by default): with it off, where?

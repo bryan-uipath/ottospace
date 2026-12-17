@@ -18,9 +18,11 @@ const DIM: f32 = 0.45;
 
 /// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, the pane it
 /// grows into (a new task's, `pane_tabs`), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
+/// `shown`: ms into the fill when that pane's page painted (`fly::fill` waits for it).
 pub(crate) struct Flying {
     left: Instant,
     since: Option<Instant>,
+    shown: Option<f32>,
     from: Bounds<Pixels>,
     line: String,
     grow: bool,
@@ -63,6 +65,7 @@ impl Workspace {
         self.fly.now = Some(Flying {
             left: Instant::now(),
             since: into.is_none().then(Instant::now),
+            shown: None,
             from,
             line,
             grow,
@@ -114,12 +117,24 @@ impl Workspace {
             }
             _ => {}
         }
-        let flying = self.fly.now.as_ref()?;
+        // Its pane left the screen (another tab or space): the ghost goes with it, never over another.
+        if into.is_some_and(|pane| !self.model.shown_panes().contains(&pane)) {
+            self.fly.now = None;
+            return None;
+        }
+        // Its pane's page not painted yet (the web build): the ghost stays landed over it.
+        let page = self.chat_page_subject().and_then(|subject| self.model.talk_pane(&subject));
+        let waits = into.is_some() && page == into && !self.chat_page_shown();
+        let flying = self.fly.now.as_mut()?;
         let t = flying.since.map_or(0., |since| since.elapsed().as_secs_f32() * 1000.);
+        if flying.shown.is_none() && !waits {
+            flying.shown = Some(t);
+        }
         let frame = match flying.into {
-            Some(_) => fly::fill(t, calm),
+            Some(_) => fly::fill(t, flying.shown, calm),
             None => fly::frame(t, flying.grow, calm),
         };
+        let flying = self.fly.now.as_ref()?;
         let Some(frame) = frame else {
             self.fly.now = None;
             return None;

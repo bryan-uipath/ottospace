@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(m.decision_card(), Some((a, 1)));
         m.update(later);
         assert!(m.decisions.is_none(), "the last card dealt with");
-        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until), Some(10_000 + LATER_MS));
+        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until()), Some(10_000 + LATER_MS));
         // Next time: the skipped one, not the one put off.
         m.update(Action::DecisionsOpen);
         assert_eq!(queue(&m), [b]);

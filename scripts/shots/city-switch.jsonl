@@ -6,11 +6,13 @@
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"cmd":"repo_add","path":"{ROOT}/repos/lib"}
 {"until":"repos_bar.1"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
 {"cmd":"close"}
 {"until":"city.picture"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"open_repo","path":"{ROOT}/repos/lib"}
 {"cmd":"close"}
 {"until":"city.picture"}
