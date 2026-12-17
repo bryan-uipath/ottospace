@@ -13860,7 +13860,8 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
     let holds = |o: &Otto| {
-        o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}))["counts"]["awake_holds"].clone()
+        o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}));
+        o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone()
     };
     let otto = Otto::launch_with("awake", &[AWAKE]);
     assert_eq!(holds(&otto), 1, "on the adapter: held");
