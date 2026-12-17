@@ -339,11 +339,11 @@ impl Workspace {
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
-            // A model's: its short name (a label, `haiku-5.5`), its check too.
+            // A model's: its short name (a label, `haiku-5.5`), its check too; a ☕ row's as drawn.
             let label = match item {
-                ottospace_core::row_menu::Item::Model(_) | ottospace_core::row_menu::Item::Snooze(_) => {
-                    self.model.menu_label(*item)
-                }
+                ottospace_core::row_menu::Item::Model(_)
+                | ottospace_core::row_menu::Item::Snooze(_)
+                | ottospace_core::row_menu::Item::Awake(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
