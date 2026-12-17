@@ -6367,8 +6367,8 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     // A client's ⌘⇧L would move the panes: refused.
     otto.call(json!({"cmd": "key", "keys": "cmd-shift-l"}));
     assert_eq!(otto.drawn()["state"]["sidebar"], "tasks");
-    // A click on the pane leaves it open.
-    let reply = otto.user_click(middle(docked));
+    // A click on the pane leaves it open: at its corner, clear of its hints (the middle is New task's).
+    let reply = otto.user_click([docked[0] + 20., docked[1] + 20.]);
     assert_eq!(reply["state"]["sidebar"], "tasks");
     // Unpinned: it floats again, and the pane is back.
     otto.user_click(middle(otto.control("bar:pin")));
