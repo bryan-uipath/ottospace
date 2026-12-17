@@ -9006,16 +9006,13 @@ impl Otto {
     /// then on Start agent.
     fn start_task(&self, task: u64) -> Value {
         self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
-        self.user_start()
-    }
-
-    /// As `start_task` in a web run, once the page's composer is drawn (or the page stopped): the
-    /// native Start a late page shows can be replaced between press and release, starting nothing.
-    fn start_task_page(&self, task: u64) -> Value {
-        self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
-        self.wait_for("the page drawn, or stopped", |o| {
-            (o.control_opt("talk:composer").is_some() || talk_stop(o).is_some()).then_some(())
-        });
+        // With Chromium, the page's Start (its composer drawn) or a stopped page's native one: the
+        // native Start a late page shows can be replaced between press and release, starting nothing.
+        if self.call(json!({"cmd": "state"}))["drawer"]["page"]["on"] == true {
+            self.wait_for("the page drawn, or stopped", |o| {
+                (o.control_opt("talk:composer").is_some() || talk_stop(o).is_some()).then_some(())
+            });
+        }
         self.user_start()
     }
 
@@ -16068,11 +16065,7 @@ fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    if web {
-        otto.start_task_page(1)
-    } else {
-        otto.start_task(1)
-    };
+    otto.start_task(1);
     let chat = otto.wait_for("the turn's end", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
         let shell = chat["transcript"]["entries"].as_array()?.iter().any(|e| e["tool"] == "Bash");
@@ -16628,11 +16621,7 @@ fn web_started(
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    if web.is_empty() {
-        otto.start_task(1)
-    } else {
-        otto.start_task_page(1)
-    };
+    otto.start_task(1);
     (otto, root, record)
 }
 
