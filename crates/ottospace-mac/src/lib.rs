@@ -21,6 +21,7 @@ pub mod mic;
 pub mod modifiers;
 pub mod on_screen;
 pub mod oslog;
+pub mod parakeet;
 pub mod pasteboard;
 pub mod process;
 pub mod quit;

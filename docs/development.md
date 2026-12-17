@@ -10,6 +10,9 @@ Requirements:
 - macOS 14 or later.
 - Rust 1.100 or later: `rust-version` checks rustc; Cargo before 1.100 ignores the dependency cooldown.
 - The two permissions in [the reference](reference.md#requirements-and-permissions).
+- Xcode 26 (Swift 6.2) for Parakeet: its first build fetches FluidAudio (pinned in
+  `crates/ottospace-mac/swift/listen/Package.resolved`) and a 94 MB binary it never links. An older
+  Swift builds without Parakeet.
 
 Build and run:
 

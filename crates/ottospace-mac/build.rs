@@ -29,8 +29,17 @@ fn main() {
     let out = env::var("OUT_DIR").expect("OUT_DIR");
     let scratch = format!("{out}/listen-{arch}-{}", if speech { "speech" } else { "stub" });
     let triple = format!("{arch}-apple-macosx14.0");
-    let mut args = vec!["build", "-c", "release", "--triple", &triple, "--package-path", "swift/listen"];
+    // Built from a copy: SwiftPM rewrites a package's `Package.resolved`, never the tree's.
+    let package = format!("{out}/listen-package");
+    let _ = fs::remove_dir_all(&package);
+    copy("swift/listen".as_ref(), package.as_ref());
+    let mut args = vec!["build", "-c", "release", "--triple", &triple, "--package-path", &package];
     args.extend(["--scratch-path", &scratch]);
+    // Swift 6.2 reads `Package@swift-6.2.swift`, with FluidAudio: at the revision `Package.resolved`
+    // pins, or the build fails (a moved tag, a missing or stale lock). Older: no dependency.
+    if swift_6_2() {
+        args.push("--force-resolved-versions");
+    }
     // The scratch folder's module cache records its path and fails once moved (a target folder
     // copied elsewhere: "missing required module 'SwiftShims'"). Built at another path: start again.
     let stamp = format!("{scratch}.path");
@@ -53,4 +62,29 @@ fn main() {
     println!("cargo:rustc-link-search=native={bin}");
     println!("cargo:rustc-link-lib=static=OttospaceListen");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
+}
+
+/// `swift --version` is 6.2 or later.
+fn swift_6_2() -> bool {
+    let out = Command::new("swift").arg("--version").output().expect("swift --version");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.split("Swift version ").nth(1).and_then(|rest| rest.split_whitespace().next());
+    let mut parts = version.unwrap_or_default().split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (6, 2)
+}
+
+/// `from` into `to`, files and folders, but SwiftPM's own `.build`.
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).expect("the package's copy");
+    for entry in fs::read_dir(from).expect("swift/listen").flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        if name == ".build" {
+            continue;
+        }
+        if path.is_dir() {
+            copy(&path, &to.join(&name));
+        } else {
+            fs::copy(&path, to.join(&name)).expect("a file of the package");
+        }
+    }
 }
