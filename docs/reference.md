@@ -2047,7 +2047,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   explorers, file viewers and conversation panes (their cards stay raised).
 - **Code City** (the palette, or the View menu) opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
-  its hints. While one is on show its tab draws no city behind its panes. A restored layout brings
+  its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
   it back as an empty pane. `city_beside_task: true` opens one right of a new task's conversation
   pane (tabs in panes).
 - While Go to lists a checkout's files, its city on show lights the best matches, the
