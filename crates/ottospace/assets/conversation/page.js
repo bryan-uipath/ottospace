@@ -1218,7 +1218,8 @@
     const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
+    const anew = patch.reset || patch.key !== key;
+    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1231,6 +1232,7 @@
     document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
+    const made = [];
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);
@@ -1244,6 +1246,9 @@
       }
       if (old) old.el.replaceWith(e);
       rows.set(id, { el: e, r });
+      // Laid out whole until drawn once (`data-first`): skipped, it would measure 60px here (anchor,
+      // foot). Not a whole new transcript's: the latest are followed, the rest stay skipped.
+      if (!anew) { e.dataset.first = ""; made.push(e); }
     }
     const order = patch.order.map(String);
     const on = new Set(order);
@@ -1292,6 +1297,8 @@
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
+    // Drawn once, its size is remembered (`contain-intrinsic-size: auto`): skipped from then on.
+    if (made.length) requestAnimationFrame(() => requestAnimationFrame(() => made.forEach(e => delete e.dataset.first)));
     latest();
     report();
     const serial = patch.serial;

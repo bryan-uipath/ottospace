@@ -14,6 +14,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
    does); each keeps its last drawn height. The margin is the stream's padding: what overflows a row
    (its Copy, 4px over it; a wide picture) is cut where the scroll cut it before. */
 .stream > * { content-visibility: auto; contain-intrinsic-size: auto 60px; overflow-clip-margin: 16px; }
+.stream > [data-first] { content-visibility: visible; }
 .group > summary .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
