@@ -745,7 +745,7 @@ GET routines   (`on: false`: the flag off or no routines folder; `routines` is t
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
-  {"kind":"user","text":"fix the login"},
+  {"kind":"user","text":"fix the login","tags":[">app"]},
   {"kind":"assistant","text":"Looking at the form.","streaming":false},
   {"kind":"tools","group":41,"title":"Read 3 files","calls":3,"running":0,"failed":0},
   {"kind":"tool","tool":"Bash","label":"cargo test","state":"running"},
@@ -933,6 +933,8 @@ paired channel it would weaken.
   link must not send it to GitHub), a CSP of its own script and same-origin fetches and socket
   only (`script-src 'self'; connect-src 'self'`, styles inline, no frames, forms or `<base>`),
   `nosniff`, `no-store`. Links open `rel=noreferrer`, `https:` only.
+- A task's first message comes as the Mac draws it: its words, and the tags its task took from
+  the line (`>app`, `@opus`) apart, in `tags` (absent when none), shown as chips.
 - **Text from the Mac is data.** Every word from a reply goes in by `textContent`: an agent's
   reply, a file's line or a terminal's screen never becomes markup.
 - **What it does**, all with routes that exist. A drawer (☰) switches sections: Tasks, Repos

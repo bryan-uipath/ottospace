@@ -641,7 +641,8 @@ function chat(id) {
   if (!c.entries.length && !c.queued.length && !card) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
   let shown = false; // what it does now is already a row
   for (const e of c.entries) {
-    if (e.kind === 'user') body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'You'), e.text));
+    // Its tags (`>app`) as the Mac's pills, beside the label.
+    if (e.kind === 'user') body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'You', (e.tags || []).map((t) => h('span', { class: 'tag' }, t))), e.text));
     else if (e.kind === 'assistant') body.push(h('div', { class: 'say' }, prose(e.text)));
     else if (e.kind === 'note') body.push(h('div', { class: 'note' }, e.text));
     else if (e.kind === 'notice') body.push(notice(e.notice));
@@ -858,6 +859,9 @@ function paint() {
     fill(ui.dock, ui.docked?.el);
   }
   ui.docked?.sync();
+  // Toasts sit over the composer when one shows (`--dock`), else at the bottom: never over the tabs.
+  const docked = ui.dock.firstElementChild?.getBoundingClientRect().height;
+  document.documentElement.style.setProperty('--dock', docked ? `${docked - 8}px` : '');
   if (route.view === 'new') {
     fill(ui.head, bar(backButton('#/'), 'New task'));
     if (!ui.form) {
