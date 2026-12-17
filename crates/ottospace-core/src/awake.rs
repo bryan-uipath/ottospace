@@ -45,16 +45,6 @@ pub const PICKS: [Pick; 6] = [Pick::Off, Pick::Auto, Pick::Hours(1), Pick::Hours
 
 const HOUR: u64 = 3_600_000;
 
-/// Time left as the bar and the menu say it: `3h 12m`, `4h`, `45m`, under a minute `1m`.
-pub fn left_text(ms: u64) -> String {
-    let minutes = ms.div_ceil(60_000);
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m}m"),
-        (h, 0) => format!("{h}h"),
-        (h, m) => format!("{h}h {m}m"),
-    }
-}
-
 /// The mode the settings file keeps (`awake`): a timed On is not kept across a restart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,7 +153,7 @@ impl Awake {
             Pick::Hours(hours) => {
                 let unit = if hours == 1 { "hour" } else { "hours" };
                 let on = matches!(self.mode, Mode::On { hours: h, .. } if h == hours);
-                let left = self.left(now).filter(|_| on).map(|ms| format!(" · {} left", left_text(ms)));
+                let left = self.left(now).filter(|_| on).map(|ms| format!(" · {} left", crate::calendar::span(ms)));
                 format!("{}On for {hours} {unit}{}", check(on), left.unwrap_or_default())
             }
             Pick::Unlocked => format!("{}Keep screen unlocked", check(self.unlocked)),
@@ -394,8 +384,6 @@ mod tests {
         assert_eq!(a.label(Pick::Hours(1), 48 * MIN, 0), "On for 1 hour");
         assert_eq!(a.label(Pick::Auto, 0, 0), "Auto · paused on battery");
         assert_eq!(a.action(Pick::Unlocked, 0), crate::model::Action::AwakeUnlocked { on: false });
-        assert_eq!((left_text(30_000), left_text(45 * MIN)), ("1m".into(), "45m".into()));
-        assert_eq!(left_text(4 * 60 * MIN - 1_000), "4h");
     }
 
     #[test]

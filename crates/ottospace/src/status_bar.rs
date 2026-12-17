@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
-use ottospace_core::awake::{self, Hold, Mode};
+use ottospace_core::awake::{Hold, Mode};
 use ottospace_core::features::Feature;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Usage, Widths};
@@ -453,9 +453,10 @@ impl Workspace {
         }
     }
 
-    /// A timed On's time left, as the bar says it: `3h 12m`.
+    /// A timed On's time left, as the bar says it: `3h 12m`. None while the flag is off: no ☕.
     pub(crate) fn awake_left(&self) -> Option<String> {
-        self.model.awake.left(now_ms()).map(awake::left_text)
+        let on = self.model.features.on(Feature::Awake);
+        self.model.awake.left(now_ms()).filter(|_| on).map(ottospace_core::calendar::span)
     }
 
     /// ☕: lit while it holds, grey in Auto holding none, crossed out when Off; a timed On's time
