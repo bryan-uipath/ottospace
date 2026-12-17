@@ -16,8 +16,8 @@ A ☕ item on the status bar; a click opens its menu:
 - **Keep screen unlocked** (a toggle, default on): while a hold is on, the display stays on and
   idle lock never fires. Off: only idle sleep is stopped, the display may sleep and lock.
 
-The item says what holds: ☕ dim with none, lit while held; its hover says until when and why
-(`on · 2h 14m left`, `auto · 1 working · on power`).
+The item alone says what holds, no hover or toast: ☕ lit while held, grey in Auto with none,
+crossed out when Off; a timed On adds the time left (`3h 12m`). The menu's footer says why.
 
 ## Mechanism
 
