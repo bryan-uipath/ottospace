@@ -15,6 +15,6 @@
 {"shot":"bar"}
 {"click":{"rect":"bug.controls.bug:later"}}
 {"settle":500}
-{"cmd":"section","section":"tasks","as":"user"}
+{"section":"tasks"}
 {"settle":800}
 {"shot":"saved"}
