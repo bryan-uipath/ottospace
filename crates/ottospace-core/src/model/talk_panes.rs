@@ -148,7 +148,7 @@ impl Model {
         // folder) opens to its right.
         let tab = self.tabs.get(self.active).map(|tab| tab.id);
         if card.is_none()
-            && matches!(self.space(), Owner::Task { .. })
+            && matches!((self.space(), &talk.task), (Owner::Task { .. }, Subject::Task(_)))
             && (shown.is_empty() || shown == empty.as_slice())
             && tab.is_some_and(|tab| self.empty_folder(super::city::At::Tab(tab)).is_some())
         {

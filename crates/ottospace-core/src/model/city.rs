@@ -301,12 +301,12 @@ impl Model {
 
     /// The main window's tab whose city is drawn behind its panes (`city_behind`): one with
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1). Not while an
-    /// empty pane there draws the city itself: never twice.
+    /// empty pane there draws the city itself (not one offering a window): never twice.
     pub fn behind_tab(&self) -> Option<u32> {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
-        if tree.leaves().into_iter().any(|id| self.is_empty_pane(id)) {
+        if tree.leaves().into_iter().any(|id| self.is_empty_pane(id) && !self.offer_waits(id)) {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)

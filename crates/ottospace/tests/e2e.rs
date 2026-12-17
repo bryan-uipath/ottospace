@@ -14933,7 +14933,7 @@ fn with_tabs_in_panes_decisions_talks_the_card_over_beside_it() {
     let kinds = |r: &Value| -> Vec<String> {
         let leaves = r["state"]["layout"].to_string();
         let panes = r["state"]["panes"].as_array().cloned().unwrap_or_default();
-        let shown = |p: &&Value| leaves.contains(&format!("\"leaf\":{}", p["id"]));
+        let shown = |p: &&Value| leaves.contains(&format!("{{\"leaf\":{}}}", p["id"]));
         panes.iter().filter(shown).map(|p| p["kind"]["type"].as_str().unwrap_or("").to_string()).collect()
     };
     let open = otto.drawn();
