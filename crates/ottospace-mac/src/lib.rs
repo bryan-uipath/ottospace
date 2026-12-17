@@ -26,6 +26,7 @@ pub mod process;
 pub mod quit;
 pub mod recovery;
 pub mod right_option;
+pub mod safe_storage;
 pub mod speech;
 pub mod status_item;
 pub mod thread;

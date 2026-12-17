@@ -28,7 +28,8 @@ pub fn listen() -> Result<(), String> {
             // AppKit's origin is the bottom left: from the content's top.
             let height = window.contentView().map_or(0., |view| view.frame().size.height);
             let at = seen.locationInWindow();
-            let pinch = Pinch { window: window.windowNumber(), x: at.x, y: height - at.y, magnification: seen.magnification() };
+            let pinch =
+                Pinch { window: window.windowNumber(), x: at.x, y: height - at.y, magnification: seen.magnification() };
             if let Ok(mut pinches) = PINCHES.lock() {
                 pinches.push(pinch);
             }
