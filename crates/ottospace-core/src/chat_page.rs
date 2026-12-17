@@ -1043,7 +1043,7 @@ pub struct Head {
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
-    /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
+    /// The controls row's buttons, in order: Track, Hide, Snooze and its ▾, Stop, Done.
     pub controls: Vec<Control>,
     /// Chat | Terminal: `Some(able)`, greyed while it cannot switch (a turn runs, a card waits).
     pub view: Option<bool>,
@@ -1717,9 +1717,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze (and its ▾) and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
+                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-snooze-more" | "talk-done"))
                 && !(name == "view-terminal" && head.view == Some(false));
             // A face or list row names its sub-agent too: one that moved since it was drawn is refused.
             let face = head_face(head, name);

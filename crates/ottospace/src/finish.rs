@@ -13,9 +13,9 @@ use crate::{Tooltip, Workspace};
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: u32 = 0x34c38f;
 /// Snooze's tooltip: what it does, and when the task is back.
-pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
-/// Its label: ▾, it opens a menu of how long.
-pub(crate) const SNOOZE: &str = "Snooze ▾";
+pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you";
+/// Snooze's ▾: its menu of how long.
+pub(crate) const SNOOZE_MORE_TIP: &str = "Snooze for a time: 1 hour, 3 hours, tomorrow";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 
@@ -25,8 +25,10 @@ impl Workspace {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
         if buttons.snooze {
-            let snooze = self.talk_action("talk-snooze", SNOOZE, SNOOZE_TIP);
+            let snooze = self.talk_action("talk-snooze", "Snooze", SNOOZE_TIP);
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
+            let more = self.talk_action("talk-snooze-more", "▾", SNOOZE_MORE_TIP);
+            out.push(more.on_click(cx.listener(move |this, _, window, cx| this.snooze_menu(id, window, cx))));
         }
         if buttons.done {
             let done =
@@ -87,6 +89,12 @@ impl Workspace {
     }
 
     pub(crate) fn snooze(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::TaskAwait { id, until: None }, self.input, window, cx);
+        cx.notify();
+    }
+
+    /// Snooze's ▾: its menu of how long.
+    pub(crate) fn snooze_menu(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         // Its times (1 hour, tomorrow) count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.open_row_menu(MenuOf::Snooze(id), false, window, cx);

@@ -17608,7 +17608,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     assert_eq!((&head["state"], &head["on"], &head["wait"]), (&json!("run"), &json!(["skills"]), &json!([])), "{head}");
     // You: the brief the start sent.
     assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
-    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done"]), "{head}");
+    assert_eq!(head["controls"], json!(["talk-snooze", "talk-snooze-more", "chat-stop", "talk-done"]), "{head}");
     assert_eq!(head["drawer"], true, "in the side drawer: ⇤ and ⇥");
     // Done is the page's: drawn inside its header, not a native button over it.
     let (box_, done) = (rect(&head["rects"]["head"]), otto.control("talk:talk-done"));
@@ -17638,8 +17638,11 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     let kept = otto
         .wait_for("the header collapsed", |o| Some(ids(o)).filter(|ids| !ids.iter().any(|id| id == "talk:talk-close")));
     let finish = head["controls"].as_array().cloned().unwrap_or_default();
-    let finish: Vec<_> =
-        finish.iter().filter_map(Value::as_str).filter(|c| matches!(*c, "talk-snooze" | "talk-done")).collect();
+    let finish: Vec<_> = finish
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|c| matches!(*c, "talk-snooze" | "talk-snooze-more" | "talk-done"))
+        .collect();
     assert!(finish.contains(&"talk-done"), "{head}");
     for id in finish {
         assert!(kept.contains(&format!("talk:{id}")), "{id}: {kept:?}");
@@ -18829,13 +18832,8 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     let snooze = at(rect(&mid["rects"]["snooze"]), 0.5, 0.5);
     let reply = otto.click(snooze, 1);
     assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
-    // Its menu: how long; its first item, until it needs you.
+    // One click: until it needs you.
     otto.user_click(snooze);
-    let menu = otto.drawn()["row_menu"].clone();
-    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
-    assert_eq!(labels[..3], ["Until it needs you", "1 hour", "3 hours"], "{menu}");
-    assert!(labels[3].starts_with("Tomorrow "), "{menu}");
-    otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![]));
     assert_eq!(state["drawer"]["native"]["chats"]["1"]["native"], true, "its agent runs on");
@@ -18846,8 +18844,12 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     }
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
-    otto.user_click(at(otto.control("talk:talk-snooze"), 0.5, 0.5));
+    // Its ▾: the menu of how long.
+    otto.user_click(at(otto.control("talk:talk-snooze-more"), 0.5, 0.5));
     let menu = otto.drawn()["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels[..3], ["Until it needs you", "1 hour", "3 hours"], "{menu}");
+    assert!(labels[3].starts_with("Tomorrow "), "{menu}");
     otto.user_click(at(rect(&menu["items"][1]["rect"]), 0.5, 0.5));
     let reply = otto.call(json!({"cmd": "state"}));
     assert_eq!(rail_of(&otto), Vec::<Value>::new());

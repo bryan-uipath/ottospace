@@ -164,6 +164,10 @@
 .act:hover { border-color: var(--hover); color: var(--fg); background: var(--overlay); }
 .act kbd { font: 10px var(--mono); color: var(--subtle); }
 .act.stop:hover { border-color: rgba(248,113,113,.5); color: var(--err); }
+/* Snooze and its ▾: one split button. */
+.split { display: inline-flex; }
+.split .act:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split .act + .act { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 3px 6px; }
 .act.done { color: var(--ok); border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.06); }
 .act.done:hover { box-shadow: 0 0 12px -4px rgba(52,211,153,.7); }
 .ctxbar { position: absolute; left: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, var(--brand), var(--brand-hi)); box-shadow: 0 0 8px rgba(34,211,238,.6); }

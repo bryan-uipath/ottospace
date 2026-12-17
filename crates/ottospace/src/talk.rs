@@ -600,8 +600,9 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-snooze", Some(id)) => {
-                self.snooze(id, window, cx);
+            ("talk", "talk-snooze", Some(id)) => Action::TaskAwait { id, until: None },
+            ("talk", "talk-snooze-more", Some(id)) => {
+                self.snooze_menu(id, window, cx);
                 return true;
             }
             ("talk", "offer-restart", _) => Action::TalkRestart,

@@ -341,7 +341,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
    next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
-   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). **Snooze ▾** opens
+   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). Its **▾** opens
    a menu of how long: Until it needs you (as above), 1 hour, 3 hours, or Tomorrow 09:00; a time
    brings it back then alone, whatever it needs meanwhile (under Snoozed: `in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is

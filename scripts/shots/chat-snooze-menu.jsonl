@@ -1,4 +1,4 @@
-# Snooze ▾ mid-turn: its menu of how long (until it needs you, 1 hour, 3 hours, tomorrow 09:00).
+# Snooze's ▾ mid-turn: its menu of how long (until it needs you, 1 hour, 3 hours, tomorrow 09:00).
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}
@@ -11,6 +11,6 @@
 {"until":"drawer.native.chats.1.transcript.turn"}
 {"settle":500}
 {"shot":"header"}
-{"click":"talk:talk-snooze"}
+{"click":"talk:talk-snooze-more"}
 {"settle":300}
 {"shot":"clicked"}
