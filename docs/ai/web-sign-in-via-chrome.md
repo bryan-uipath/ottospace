@@ -42,8 +42,10 @@ sites, and only their rows are read.
 
 ## The flow
 
-1. The user, on a web pane: **Import Sign-in from Chrome…** (the header's ↗ menu, the palette).
-   The user's act only: the core refuses it from any other origin; no socket request starts it.
+1. The user, on a web pane: **Import Sign-in from Chrome…** (the pane header's ⋯ menu, the
+   palette). ↗ stays one click to open the page in the browser; the ⋯ app and slot panes already
+   have (`slot_panes.rs`, `MenuOf::Pane`) shows on web panes too, with this and Refresh. The user's
+   act only: the core refuses it from any other origin; no socket request starts it.
 2. ottospace lists Google Chrome's profiles (`~/Library/Application Support/Google/Chrome/*`,
    names from its `Local State`) and the sites each holds (`host_key`s, unencrypted). A dialog:
    the profile, and the sites, the pane's site (its registrable domain) ticked, the others not.
@@ -65,7 +67,7 @@ sites, and only their rows are read.
 6. The snapshot folder is deleted, on success, failure or cancel. At start, ottospace deletes a
    leftover one.
 7. The profile keeps a record, `<home>/web/profile-<name>.imports.json`: the source profile and
-   the sites, never a value. **Refresh from Chrome** (the same menu) imports those sites again.
+   the sites, never a value. **Refresh from Chrome** (the same ⋯ menu) imports those sites again.
 
 A toast says the outcome in counts: "Imported 14 cookies for 2 sites; 3 skipped". Never a site.
 
