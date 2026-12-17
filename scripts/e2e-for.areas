@@ -74,7 +74,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-agents/(src|tests/fakes)/                                  conversation|(?<!quit_)question|btw|cards|tool_rows|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|dial|follows_its_agent
 /src/(.*/)?(sessions|activity|cadence|station|snapshot|claude|codex|spent)(\.rs|/) session|dial|watched|tool_rows|native_conversation|page_header
 /src/(.*/)?(tasks|new_task|pickers|progress|list|later|later_start)(\.rs|/)                    tasks_|task_|new_task|boxs_pickers|a_done_row|inbox|later_asks|with_later
-/src/(.*/)?awake(\.rs|/)                                                       -
+/src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
 /src/(.*/)?decisions(\.rs|/)                                                 decisions
 /src/(.*/)?rank\.rs                                                          decisions
