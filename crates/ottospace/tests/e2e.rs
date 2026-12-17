@@ -1808,10 +1808,10 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     assert_eq!(reply["mode"], "list", "back to the list it was in");
     let t = task(&otto);
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("made up"), Some(true)), "{t}");
-    // Empty: the title again.
+    // Empty: the title again, the user's choice (no summarizer names it).
     rename(&otto, "cmd-a backspace enter");
     let t = task(&otto);
-    assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (None, None), "{t}");
+    assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (None, Some(true)), "{t}");
 }
 
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal

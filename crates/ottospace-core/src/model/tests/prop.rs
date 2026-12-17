@@ -4293,7 +4293,10 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed tab name is too long");
         }
         Some(MarkInput::Task { task, text }) => {
-            ensure!(m.tasks.get(*task).is_some(), "a name is typed for task {task}, which is gone");
+            ensure!(
+                m.list_rows().contains(&crate::list::ListRow::Task(*task)),
+                "a name is typed for task {task}, whose row is gone"
+            );
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed task name is too long");
         }
         Some(MarkInput::Worktree { repo, text }) => {
@@ -6641,9 +6644,9 @@ impl Run {
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
-            // A task's name being typed goes with its task (`settle_task_name`).
-            let gone =
-                gone || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if m.tasks.get(*task).is_none());
+            // A task's name being typed goes with its row (`settle_task_name`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.list_rows().contains(&crate::list::ListRow::Task(*task)));
             // A comment being typed goes with its selection (`settle_diff_comments`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));

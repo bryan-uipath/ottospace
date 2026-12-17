@@ -474,7 +474,8 @@ pub struct Task {
     /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The user typed its name (Rename Task): drawn with the flag off too; never named over.
+    /// The user chose its name (Rename on its row's menu; `name` none: its title): drawn with the
+    /// flag off too, never named over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renamed: bool,
     /// What was captured for it: each capture's file, as a path inside the materials folder,
@@ -589,7 +590,7 @@ impl Task {
 
     /// Its title is too long for its row, and it has no name yet.
     pub fn needs_name(&self) -> bool {
-        self.name.is_none() && self.title.chars().count() > NAME_FITS
+        self.name.is_none() && !self.renamed && self.title.chars().count() > NAME_FITS
     }
 
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.

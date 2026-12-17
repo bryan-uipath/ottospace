@@ -611,7 +611,7 @@ export interface Task {
   title_generated: boolean;
   /** A few words for a title too long for its row (`task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
   name?: string;
-  /** The user typed its name (Rename on its row's menu): drawn with `task_names` off too. Absent: not. */
+  /** The user chose its name (Rename on its row's menu; `name` absent: its title): drawn with `task_names` off too, never named over. Absent: not. */
   renamed?: boolean;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
@@ -1612,7 +1612,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
+  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */

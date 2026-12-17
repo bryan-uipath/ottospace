@@ -4,6 +4,7 @@
 use super::Model;
 use crate::edit::{Edit, Field};
 use crate::features::Feature;
+use crate::list::ListRow;
 use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
@@ -20,29 +21,33 @@ impl Model {
         self.mark_input = Some(MarkInput::Task { task: id, text });
     }
 
-    /// A name typed for a task that went meanwhile: the typing ends.
+    /// A name typed for a task whose row went meanwhile (gone, dismissed, folded away, the bar
+    /// closed): the typing ends, never typed into a field nobody sees.
     pub(crate) fn settle_task_name(&mut self) {
         if let Some(MarkInput::Task { task, .. }) = &self.mark_input
-            && self.tasks.get(*task).is_none()
+            && !self.list_rows().contains(&ListRow::Task(*task))
         {
             self.mark_input = None;
         }
     }
 
-    /// Keeps a typed name for task `id`, cleaned (`marks::clean`). Empty, or its title: the title
-    /// again, not named by the summarizer this run. The name drawn, unchanged: nothing.
+    /// Keeps a typed name for task `id`, cleaned (`marks::clean`). Empty, or its title: the title,
+    /// the user's choice, never named by the summarizer. The name drawn, unchanged: nothing. Both
+    /// compared as the field holds them: one line, at most `MAX_NAME` characters.
     pub(crate) fn task_rename(&mut self, id: TaskId, name: &str) {
         let named = self.features.on(Feature::TaskNames);
         let name = marks::clean(name);
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
-        if name == task.shown_name(named) && name != task.title {
+        let title = marks::clean(&task.title);
+        if name == marks::clean(task.shown_name(named)) && name != title {
             return;
         }
-        if name.is_empty() || name == task.title {
-            (task.name, task.renamed) = (None, false);
-            if !self.naming.contains(&id) {
-                self.naming.push(id);
+        if name.is_empty() || name == title {
+            // Its title as drawn already, unpinned: ↵ unchanged pins nothing.
+            if task.name.is_none() && !task.renamed {
+                return;
             }
+            (task.name, task.renamed) = (None, true);
             return;
         }
         (task.name, task.renamed) = (Some(name), true);
@@ -59,6 +64,7 @@ mod tests {
 
     fn model(title: &str) -> Model {
         let mut m = Model::default();
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
         m.update(Action::TaskAdd {
             title: title.into(),
             priority: 3,
@@ -90,11 +96,29 @@ mod tests {
         );
         m.update(Action::MarkCancel);
         rename(&mut m, "  Agent presence PRs\n ");
-        assert_eq!((shown(&m, false), m.mode()), ("Agent presence PRs".into(), Mode::Normal));
-        // Empty: the title again, and the summarizer is not asked for one this run.
+        assert_eq!((shown(&m, false), m.mode()), ("Agent presence PRs".into(), Mode::List));
+        // Empty: the title again, and the summarizer never names it, a late answer neither.
         rename(&mut m, "  ");
         assert_eq!(shown(&m, true), LONG);
         assert!(m.names_wanted().next().is_none());
+        m.update(Action::TaskNamed { id: 1, answer: Ok("Theirs".into()) }.sent_by(Origin::System));
+        assert_eq!(shown(&m, true), LONG);
+    }
+
+    /// Review: ↵ on a long title or one of two lines, unchanged, pinned the field's cut copy.
+    #[test]
+    fn return_on_a_long_or_two_line_title_unchanged_names_nothing() {
+        for title in [LONG, "fix\nthe login"] {
+            let mut m = model(title);
+            m.update(Action::TaskRename { id: 1 });
+            m.update(Action::MarkSubmit);
+            let task = m.tasks.get(1).unwrap();
+            assert_eq!((task.name.as_deref(), task.renamed), (None, false), "{title:?}");
+            // Its whole title typed back: the title, not a cut name.
+            rename(&mut m, "x");
+            rename(&mut m, title);
+            assert_eq!(shown(&m, false), title);
+        }
     }
 
     #[test]
@@ -124,9 +148,8 @@ mod tests {
         m.update(Action::TaskRename { id: 9 });
         assert!(m.mark_input.is_none());
         m.update(Action::TaskRename { id: 1 });
-        // Cleaned away meanwhile (`Tasks::clean`): the next update ends the typing.
-        m.tasks.list.clear();
-        m.update(Action::Tick { now: 5 });
+        // Dismissed meanwhile, by a client: its row goes, and so does the typing.
+        m.update(Action::TaskDismiss { id: 1 }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none());
     }
 }
