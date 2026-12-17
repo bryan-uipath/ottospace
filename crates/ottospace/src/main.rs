@@ -1461,7 +1461,7 @@ struct Workspace {
         Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant, std::time::Duration)>,
     >,
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
-    city_glide: RefCell<Vec<PaneId>>,
+    city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
     city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
@@ -2695,7 +2695,7 @@ impl Workspace {
                 // Starts at its first picture (`render_city`); under Reduce Motion it is in place at once.
                 Effect::CityGlide(pane) => {
                     if !dial::calm() {
-                        self.city_glide.borrow_mut().push(*pane);
+                        self.city_glide.borrow_mut().push((*pane, std::time::Instant::now()));
                     }
                 }
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
