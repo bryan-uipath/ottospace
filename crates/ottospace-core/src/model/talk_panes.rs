@@ -144,11 +144,16 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        // A task's conversation, the first content of its workspace: its city (an empty pane of its
-        // folder) opens to its right.
+        // Its agent's first start, this step, or once its new worktree is made: a new task.
+        let started =
+            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        let new = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
+        // A new task, first in its workspace: its city (an empty pane of its folder) opens to its right.
         let tab = self.tabs.get(self.active).map(|tab| tab.id);
-        if card.is_none()
-            && matches!((self.space(), &talk.task), (Owner::Task { .. }, Subject::Task(_)))
+        if new
+            && card.is_none()
+            && matches!(self.space(), Owner::Task { .. })
             && (shown.is_empty() || shown == empty.as_slice())
             && tab.is_some_and(|tab| self.empty_folder(super::city::At::Tab(tab)).is_some())
         {
@@ -171,12 +176,8 @@ impl Model {
         if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
             self.leave_visual(effects);
         }
-        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
-        // shell grows into its pane.
-        let started =
-            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
-        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
-        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
+        // A new task: the shell grows it into its pane.
+        if new {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));

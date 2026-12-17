@@ -19577,6 +19577,34 @@ mod tests {
         assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
     }
 
+    /// Tabs in panes: a new task's conversation opens with its checkout's city in a pane to its
+    /// right, the conversation focused. Opened again (⌘⇧R), or a task not new, it comes alone.
+    #[test]
+    fn with_tabs_in_panes_a_new_task_opens_its_city_to_its_right() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetRepos { repos: listed() });
+        let talk = |m: &Model| m.talk.as_ref().map(|talk| Kind::Conversation { subject: talk.task.clone() });
+        let shown = |m: &Model| -> Vec<Option<Kind>> {
+            let leaves = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
+            leaves.iter().map(|id| m.pane(*id).map(|p| p.kind.clone())).collect()
+        };
+        m.update(Action::OpenCompose { text: "fix zoom >app".into() });
+        m.update(Action::ComposeEnter);
+        assert_eq!(shown(&m), [talk(&m), Some(Kind::Empty)]);
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.clone()), talk(&m));
+        // The conversation closed and opened again: alone, the city pane stays where it is.
+        m.update(Action::Close { pane: m.talk.as_ref().and_then(|t| m.talk_pane(&t.task)) });
+        let city = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        m.update(Action::Close { pane: city.first().copied() });
+        m.update(Action::TalkToggle);
+        assert_eq!(shown(&m), [talk(&m)]);
+        // A captured task's row: no agent starts, no city.
+        let a = add_task(&mut m, "a", State::Captured);
+        m.update(Action::TaskTalk { id: a });
+        assert_eq!(shown(&m), [talk(&m)]);
+    }
+
     #[test]
     fn with_tabs_in_panes_a_new_task_grows_into_its_conversations_pane_and_only_a_new_one() {
         let mut m = Model::default();

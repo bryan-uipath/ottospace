@@ -1972,9 +1972,6 @@ src/main.rs:9:loop
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
         let talk = talk.expect("the task's conversation in a pane");
-        // Its city pane beside it closed: the conversation alone.
-        let city = m.panes.iter().find(|pane| pane.kind == Kind::Empty).map(|pane| pane.id);
-        m.update(Action::Close { pane: city });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
@@ -1983,37 +1980,6 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         assert_eq!(m.pane_opacity(talk), 0.7);
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
-    }
-
-    /// Tabs in panes: a task's conversation, first in its workspace, has its city in a pane to its
-    /// right, the conversation focused. Closed, it stays closed; a task of no folder gets none.
-    #[test]
-    fn a_tasks_conversation_opens_with_its_city_to_its_right() {
-        let mut m = task_in_app();
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
-        let kinds = |m: &Model| -> Vec<Kind> {
-            let leaves = m.layout.as_ref().map(|l| l.leaves()).unwrap_or_default();
-            leaves.iter().filter_map(|id| m.pane(*id).map(|p| p.kind.clone())).collect()
-        };
-        let talk = Kind::Conversation { subject: Subject::Task(1) };
-        assert_eq!(kinds(&m), [talk.clone(), Kind::Empty]);
-        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.clone()), Some(talk.clone()));
-        assert_eq!(dir(&m), Some("/code/app"), "the empty pane is the checkout's city");
-        let city = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
-        m.update(Action::Close { pane: city });
-        m.update(Action::Focus { pane: m.focused.unwrap_or_default() });
-        assert_eq!(kinds(&m), [talk]);
-        // No folder: the conversation alone.
-        m.update(Action::TaskFromLine {
-            line: "no folder".into(),
-            known: Default::default(),
-            open: false,
-            body: None,
-            by: None,
-        });
-        let task = m.tasks.list.iter().map(|t| t.id).max().unwrap_or_default();
-        m.update(Action::TaskTalk { id: task });
-        assert_eq!(kinds(&m), [Kind::Conversation { subject: Subject::Task(task) }]);
     }
 
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
