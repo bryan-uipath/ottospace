@@ -32,6 +32,8 @@ captured … never the screen, never a window it does not host". Capture itself 
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
 5. The overlay closes; the new-task box opens with the pill. ↵ files the task with the brief,
    fenced untrusted exactly as capture's.
+   Its repository is the listed one the window's title names as a whole word (a GitHub tab's
+   `UiPath/app`), unless one is chosen already; the `>` picker lists repositories, not worktrees.
 6. Esc ends it with nothing taken.
 
 ## The box rules (`ottospace_core::block`, built)
