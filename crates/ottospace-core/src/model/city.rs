@@ -1993,7 +1993,7 @@ src/main.rs:9:loop
         let talk = talk.expect("the task's conversation in a pane");
         // Its city pane beside it (`city_beside_task`) closed: the conversation alone.
         let city = m.panes.iter().find(|pane| pane.kind == Kind::City).map(|pane| pane.id);
-        m.update(Action::Close { pane: city });
+        m.update(Action::Close { pane: Some(city.expect("its city pane")) });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };

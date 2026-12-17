@@ -8232,9 +8232,12 @@ impl Model {
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
                 if !(fresh && taken && self.retry_worktree(&asked, effects)) {
-                    // Its task waits unstarted: no city is due it yet.
-                    let unstarted: Vec<TaskId> =
-                        self.making.iter().filter(|m| fresh && m.asked == asked).map(|m| m.task).collect();
+                    // Its task waits unstarted: no city is due it yet, unless its workspace was made.
+                    let has_space = |id: TaskId| self.tabs.iter().any(|tab| tab.space == Owner::Task { id });
+                    let unstarted: Vec<TaskId> = (self.making.iter())
+                        .filter(|m| fresh && m.asked == asked && !has_space(m.task))
+                        .map(|m| m.task)
+                        .collect();
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);

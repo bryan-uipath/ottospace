@@ -223,13 +223,11 @@ mod tests {
         assert!(!starts(&tick(&mut m, 6_000), id), "once");
     }
 
-    /// `city_beside_task` on, a listed `/r/app` on show and worktrees allowed.
+    /// `city_beside_task` on (the default), a listed `/r/app` on show and worktrees allowed.
     fn city_beside() -> Model {
         let mut m = Model::default();
         let all = crate::features::Features::all();
         m.update(Action::SetFeatures { features: all }.sent_by(Origin::System));
-        let setting = r#"{"city_beside_task": true}"#.into();
-        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
         let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
         let dirs = crate::repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
@@ -286,6 +284,32 @@ mod tests {
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
         m.later.arm(&task, 0);
+        let effects = tick(&mut m, 5_000);
+        let Some(asked) = effects.iter().find_map(|e| match e {
+            Effect::AddWorktree { path, .. } => Some(path.clone()),
+            _ => None,
+        }) else {
+            panic!("no worktree asked: {effects:?}")
+        };
+        let repos = m.repos.clone();
+        m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id });
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert!(city(&m).is_some(), "{:?}", m.panes);
+    }
+
+    /// Its workspace opened before its new worktree failed: still due its city at its first conversation pane.
+    #[test]
+    fn a_workspace_opened_before_a_failed_worktree_keeps_its_city_due() {
+        let mut m = city_beside();
+        let id = filed(&mut m, "in a fresh tree", 5_000, false);
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+        task.later = Some(Later::start_at(5_000, Some(fresh)));
+        let task = task.clone();
+        m.later.arm(&task, 0);
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id } });
+        assert_eq!(city(&m), None, "{:?}", m.panes);
         let effects = tick(&mut m, 5_000);
         let Some(asked) = effects.iter().find_map(|e| match e {
             Effect::AddWorktree { path, .. } => Some(path.clone()),
