@@ -1210,6 +1210,51 @@ pub enum Action {
         pane: PaneId,
         profile: Option<String>,
     },
+    /// The user's Import Sign-in from Chrome… on web pane `pane`: the import dialog
+    /// (`cookie_import`). Only the user's.
+    CookieImportOpen {
+        pane: PaneId,
+    },
+    /// What Chrome holds, for import `id`: its profiles, the one listed (`source`), that one's
+    /// sites, and the pane's own site. The shell's alone.
+    CookieImportListed {
+        id: u64,
+        sources: Vec<crate::cookie_import::SourceProfile>,
+        source: usize,
+        sites: Vec<String>,
+        pane_site: Option<String>,
+    },
+    /// The user's choice of another of Chrome's profiles in the dialog. Only the user's.
+    CookieImportSource {
+        index: usize,
+    },
+    /// The user's tick of a site in the dialog, on or off. Only the user's.
+    CookieImportTick {
+        site: String,
+    },
+    /// The dialog's Import: the ticked sites' rows read. Only the user's.
+    CookieImportGo,
+    /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
+    CookieImportRows {
+        id: u64,
+        rows: Vec<crate::cookie_import::Row>,
+        now: u64,
+    },
+    /// The writes of import `id` ended: `written` landed, `refused` refused, `fatal` its profile
+    /// ended first. The shell's alone.
+    CookieImportWritten {
+        id: u64,
+        written: usize,
+        refused: usize,
+        fatal: bool,
+    },
+    /// Nothing of Chrome's could be listed or read for import `id`. The shell's alone.
+    CookieImportFailed {
+        id: u64,
+        failed: crate::cookie_import::Failure,
+    },
+    /// Esc or Cancel in the dialog. Only the user's.
+    CookieImportClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept.
     WebPopOut {
@@ -2547,9 +2592,11 @@ pub enum Action {
         running: Vec<Running>,
     },
     /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
-    /// back on the rail at the next thing that needs the user. Only the user's.
+    /// back on the rail at the next thing that needs the user, or, `until` (ms since 1970) given, at
+    /// that time alone (Snooze's menu: 1 hour, tomorrow). Only the user's.
     TaskAwait {
         id: TaskId,
+        until: Option<u64>,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
     DoneUndo,
@@ -3470,6 +3517,12 @@ impl Action {
             | Action::CloneMove { .. }
             | Action::CloneChoose { .. }
             | Action::CloneClose { .. }
+            // And the cookie import dialog.
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -3554,6 +3607,10 @@ impl Action {
             | Action::RepoPickFolder
             | Action::CloneProgress { .. }
             | Action::CloneDone { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
@@ -4002,6 +4059,15 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -4743,6 +4809,30 @@ pub enum Effect {
     CloneCancel {
         id: u64,
     },
+    /// List Chrome's profiles, copy `source`'s cookie file (none: the last used) and list its
+    /// sites; then `CookieImportListed`. A copy that fails: `CookieImportListed` with no sites, then
+    /// `CookieImportFailed`, so another profile can be picked.
+    CookieSources {
+        id: u64,
+        source: Option<String>,
+    },
+    /// Ask the Keychain for Chrome's key and read the copy's rows of `sites`, keeping their values;
+    /// then `CookieImportRows`, or `CookieImportFailed`.
+    CookieRead {
+        id: u64,
+        source: String,
+        sites: Vec<String>,
+    },
+    /// Write `writes` (the kept rows' values) into web pane `pane`'s `profile`; then
+    /// `CookieImportWritten`.
+    CookieWrite {
+        id: u64,
+        pane: PaneId,
+        profile: Option<String>,
+        writes: Vec<crate::cookie_import::Write>,
+    },
+    /// The import ended: drop Chrome's copy and every value kept.
+    CookieImportEnd,
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -5333,6 +5423,7 @@ pub mod chat;
 pub mod city;
 mod clone;
 pub mod comment;
+mod cookie_import;
 mod dictate;
 pub mod diff_comments;
 pub mod editor;
@@ -5733,6 +5824,11 @@ pub struct Model {
     /// The clone dialog, while open. Never in the state: what is typed may name a private repository.
     #[serde(skip)]
     pub clone: Option<crate::clone::Dialog>,
+    /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
+    #[serde(skip)]
+    pub cookie_import: Option<crate::cookie_import::Dialog>,
+    #[serde(skip)]
+    cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
     #[serde(skip)]
     pub cloning: Option<crate::clone::Job>,
@@ -6155,6 +6251,8 @@ impl Default for Model {
             deleting: Vec::new(),
             swept: None,
             clone: None,
+            cookie_import: None,
+            cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
             clone_last: None,
@@ -6681,6 +6779,16 @@ impl Model {
             {
                 Some(chat::USERS_ALONE)
             }
+            // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Snooze(_))) =>
+            {
+                Some(finish::USERS_ALONE)
+            }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -6743,6 +6851,20 @@ impl Model {
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            // An import reads the user's Chrome and writes a profile's logins: the user's alone.
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+            Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::cookie_import::SHELLS_ALONE)
+            }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -8005,6 +8127,19 @@ impl Model {
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
+            Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            Action::CookieImportListed { id, sources, source, sites, pane_site } => {
+                self.cookie_import_listed(id, sources, source, sites, pane_site)
+            }
+            Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
+            Action::CookieImportTick { site } => self.cookie_import_tick(site),
+            Action::CookieImportGo => self.cookie_import_go(effects),
+            Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
+            Action::CookieImportWritten { id, written, refused, fatal } => {
+                self.cookie_import_written(id, written, refused, fatal, effects)
+            }
+            Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
+            Action::CookieImportClose => self.cookie_import_close(effects),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
                     && let Some(url) = web::web_url(url)
@@ -10326,6 +10461,9 @@ impl Model {
         if !self.features.on(Feature::DesktopTools) {
             self.desktop_off();
         }
+        if !self.features.on(Feature::CookieImport) {
+            self.cookie_import_off(effects);
+        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
@@ -11939,7 +12077,8 @@ impl Model {
     ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
-        if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
+        // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
+        if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
         }
         self.tasks.set_report(id, report);
@@ -12315,6 +12454,7 @@ impl Model {
     /// offer to undo has run out. The shell asks; it does not look at the times itself.
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
+            || self.finish.snoozed.iter().any(|snooze| snooze.until.is_some_and(|at| at <= now))
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
             || self.comments_discarded.iter().any(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
@@ -12355,8 +12495,10 @@ impl Model {
         let awake = self.awake_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
+            snoozed,
             offer,
             comments,
             clip,
@@ -12803,7 +12945,7 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until() {
+        let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12957,13 +13099,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until(), now));
+                    row.fact = Some(tasks::back(self.back_at(task), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
                     && (task.snoozed_until().is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until(), now));
+                    row.fact = Some(tasks::when(self.back_at(task), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
@@ -15099,6 +15241,15 @@ mod tests {
         Action::SetHeads { .. },
         Action::PrOpen { .. },
         Action::WebProfile { .. },
+        Action::CookieImportOpen { .. },
+        Action::CookieImportListed { .. },
+        Action::CookieImportSource { .. },
+        Action::CookieImportTick { .. },
+        Action::CookieImportGo,
+        Action::CookieImportRows { .. },
+        Action::CookieImportWritten { .. },
+        Action::CookieImportFailed { .. },
+        Action::CookieImportClose,
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -15633,6 +15784,15 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
+            Action::CookieImportOpen { pane: 1 },
+            Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
+            Action::CookieImportSource { index: 0 },
+            Action::CookieImportTick { site: text() },
+            Action::CookieImportGo,
+            Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
+            Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
+            Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
+            Action::CookieImportClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -15856,7 +16016,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None, past: Vec::new() },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskAwait { id: 1 },
+            Action::TaskAwait { id: 1, until: None },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
@@ -16776,6 +16936,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
@@ -26397,6 +26570,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),

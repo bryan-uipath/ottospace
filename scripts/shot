@@ -860,8 +860,8 @@ def build(tree, dest, target=None, args=()):
     say(f"building {tree} ...")
     env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if target else {}))
     out = subprocess.run(
-        ["cargo", "build", "-p", "ottospace", "--bin", "ottospace", "--message-format=json-render-diagnostics",
-         *args],
+        ["cargo", "build", "--locked", "-p", "ottospace", "--bin", "ottospace",
+         "--message-format=json-render-diagnostics", *args],
         cwd=tree, stdout=subprocess.PIPE, text=True, env=env,
     )
     if out.returncode != 0:
@@ -900,8 +900,7 @@ def build_ref(ref, scratch, args=(), side="before"):
                 if name == "ottospace-mac" or name.startswith("ottospace-mac-"):
                     shutil.rmtree(os.path.join(build_dir, name), ignore_errors=True)
     try:
-        # A committed tree: its Cargo.lock as is, never resolved again.
-        return build(tree, os.path.join(scratch, f"ottospace-{side}"), target, ("--locked", *args))
+        return build(tree, os.path.join(scratch, f"ottospace-{side}"), target, args)
     finally:
         subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", tree], check=False)
 

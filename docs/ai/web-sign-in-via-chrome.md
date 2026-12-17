@@ -70,9 +70,10 @@ sites, and only their values are decrypted.
    unspecified, as orca does (Chromium refuses it as it is).
 5. Written into the pane's profile (CEF's cookie manager, `set_cookie`), orca's merge:
    - A domain cookie (`host_key` starts with `.`) keeps its domain, its URL
-     `https://<domain without the dot>/`. A host-only one gets an empty domain and the URL
-     `https://<host>/`, so it is not widened to subdomains and a `__Host-` cookie stays valid. The
-     path is the cookie's own field.
+     `<scheme>://<domain without the dot>/`. A host-only one gets an empty domain and the URL
+     `<scheme>://<host>/`, so it is not widened to subdomains and a `__Host-` cookie stays valid.
+     The scheme is `https` for a secure cookie, `http` for one that is not, as orca's: Chromium
+     binds a cookie to the scheme it was set from. The path is the cookie's own field.
    - `httpOnly`, `secure`, `sameSite` and expiry are kept.
    - Each imported cookie overwrites the profile's one of its name, domain and path; the site's
      other cookies and other sites' stay.

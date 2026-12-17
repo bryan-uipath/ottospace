@@ -110,6 +110,12 @@ impl Gen<'_> {
         self.one_of(&real, Self::stray)
     }
 
+    /// The open cookie import's id half the time, else one stale or never made.
+    fn cookie_import_id(&mut self) -> u64 {
+        let real: Vec<u64> = self.m.cookie_import.iter().map(|d| d.id).collect();
+        self.one_of(&real, |g| g.rng.below(3) as u64)
+    }
+
     /// An app pane agent mode knows, more often than not.
     fn app_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.agent.panes.keys().copied().collect();
@@ -341,6 +347,7 @@ impl Gen<'_> {
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
             ),
+            9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
             2 if self.rng.coin() => MenuOf::RailTools,
@@ -1484,6 +1491,47 @@ const MAKERS: &[Make] = &[
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
     },
     |g| Action::WebPopOut { pane: g.pane() },
+    |g| Action::CookieImportOpen { pane: g.pane() },
+    |g| {
+        use crate::cookie_import::SourceProfile;
+        let sources =
+            (0..g.rng.below(3)).map(|i| SourceProfile { dir: format!("Profile {i}"), name: g.text() }).collect();
+        let sites = ["github.com", "example.com", "google.com"].map(String::from).to_vec();
+        let pane_site = g.rng.pick(&[None, Some("github.com".to_string()), Some("other.org".to_string())]);
+        Action::CookieImportListed { id: g.cookie_import_id(), sources, source: g.index(3), sites, pane_site }
+    },
+    |g| Action::CookieImportSource { index: g.index(3) },
+    |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportGo,
+    |g| {
+        use crate::cookie_import::{Row, SameSite};
+        let row = |g: &mut Gen| Row {
+            host: g.rng.pick(&[".github.com", "github.com", "accounts.google.com", "X..com"]).to_string(),
+            name: g.rng.pick(&["sid", "SIDCC"]).to_string(),
+            path: "/".into(),
+            secure: g.rng.coin(),
+            http_only: g.rng.coin(),
+            same_site: g.rng.pick(&[SameSite::None, SameSite::Lax]),
+            expires: g.rng.coin().then_some(1_800_000_000),
+            partitioned: g.rng.coin(),
+            decrypted: g.rng.coin(),
+            site: g.rng.pick(&[Some("github.com".to_string()), Some("google.com".to_string()), None]),
+        };
+        let rows = (0..g.rng.below(4)).map(|_| row(g)).collect();
+        Action::CookieImportRows { id: g.cookie_import_id(), rows, now: 1_799_999_999 + g.rng.below(3) as u64 }
+    },
+    |g| Action::CookieImportWritten {
+        id: g.cookie_import_id(),
+        written: g.rng.below(3),
+        refused: g.rng.below(3),
+        fatal: g.rng.coin(),
+    },
+    |g| {
+        use crate::cookie_import::Failure;
+        let failure = g.rng.pick(&[Failure::NoChrome, Failure::Unreadable, Failure::KeyDenied, Failure::ProfileGone]);
+        Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
+    },
+    |_| Action::CookieImportClose,
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -2502,7 +2550,12 @@ const MAKERS: &[Make] = &[
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
     |g| Action::TaskDone { id: g.task() },
-    |g| Action::TaskAwait { id: g.task() },
+    |g| {
+        // Half the time for a time, near or past the model's clock.
+        let until =
+            g.rng.coin().then(|| g.m.now.saturating_add(g.rng.below(4) as u64 * 3_600_000).saturating_sub(1_000));
+        Action::TaskAwait { id: g.task(), until }
+    },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
     |g| {
@@ -3021,6 +3074,7 @@ const WAYS_OUT: &[Action] = &[
     Action::ClosePicker,
     Action::ClosePalette,
     Action::CloneClose { cancel: false },
+    Action::CookieImportClose,
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -3716,7 +3770,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
     // A snoozed task's agent runs (put away, or opened since: a preview); once it has worked, only while it works.
-    for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
+    // One snoozed for a time sleeps through its agent's news and end, until its time.
+    for snooze in m.finish.snoozed.iter().filter(|snooze| snooze.until.is_some()) {
+        ensure!(snooze.until.is_some_and(|until| m.now < until), "task {}'s time snooze is over", snooze.task);
+    }
+    let untimed = m.finish.snoozed.iter().filter(|snooze| snooze.until.is_none());
+    for (id, worked) in untimed.map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
         ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
@@ -4611,6 +4670,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
             }
+            // A task's Snooze: while its header offers it.
+            MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
             // A pane's ⋯: on show, an app pane or a slot.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
@@ -7545,6 +7606,27 @@ impl Run {
                     ensure!(beside, "staged {remote:?} in {staging}, not beside {dest}");
                     ensure!(m.cloning.as_ref().is_some_and(|job| job.dest == *dest), "a clone with no job");
                 }
+                // Chrome is read only on the user's open, profile choice or Import; a profile is
+                // written only with the rows the shell read, into a web pane.
+                Effect::CookieSources { .. } => {
+                    let asked = matches!(action, Action::CookieImportOpen { .. } | Action::CookieImportSource { .. });
+                    ensure!(user && asked, "{origin:?}'s {action:?} listed Chrome");
+                }
+                Effect::CookieRead { sites, .. } => {
+                    ensure!(user && matches!(action, Action::CookieImportGo), "{origin:?}'s {action:?} read Chrome");
+                    let ticked = m.cookie_import.as_ref().is_some_and(|d| sites.iter().eq(d.ticked.iter()));
+                    ensure!(ticked && !sites.is_empty(), "read {sites:?}, not the ticked sites");
+                }
+                // Chrome's copy goes whenever an import ends, whoever ended it.
+                Effect::CookieImportEnd => {
+                    ensure!(m.cookie_import.is_none(), "{action:?} dropped Chrome's copy with the dialog open");
+                }
+                Effect::CookieWrite { pane, .. } => {
+                    let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
+                    ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
+                    let web = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+                    ensure!(web, "wrote cookies for pane {pane}, no web pane");
+                }
                 Effect::CloneCancel { id } => {
                     ensure!(user && matches!(action, Action::CloneClose { cancel: true }), "{origin:?} cancelled {id}");
                 }
@@ -7753,7 +7835,10 @@ impl Run {
                         (user
                             && matches!(
                                 action,
-                                Action::RepoRemove { .. } | Action::QuitConfirm | Action::TaskAwait { .. }
+                                Action::RepoRemove { .. }
+                                    | Action::QuitConfirm
+                                    | Action::TaskAwait { .. }
+                                    | Action::RowMenuChoose { .. }
                             ))
                             || answered
                             || cloned,
@@ -8458,6 +8543,8 @@ fn explore(bases: &'static [(&'static str, Setup)], sequences: u64, actions: usi
 /// (`ENUM_OF`). `UNKNOWN::` marks a variant in a field not listed there.
 fn code(sent: &Envelope) -> String {
     const STRUCTS: &[&str] = &[
+        "SourceProfile",
+        "Row",
         "Amount",
         "Repo",
         "RepoDir",
@@ -8567,6 +8654,8 @@ fn code(sent: &Envelope) -> String {
         ("show", "Show"),
         ("step", "DayStep"),
         ("failure", "Failure"),
+        ("failed", "crate::cookie_import::Failure"),
+        ("same_site", "crate::cookie_import::SameSite"),
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
@@ -9691,7 +9780,7 @@ fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::ComposeEnter.sent_by(Origin::User),
-        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
         Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -9735,7 +9824,7 @@ fn seed_34_done_ends_a_later() {
         Action::TaskTalk { id: 2 }.into(),
         Action::TalkStart.into(),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::TaskAwait { id: 2 }.into(),
+        Action::TaskAwait { id: 2, until: None }.into(),
         Action::TaskDone { id: 2 }.into(),
     ])
     .unwrap();
@@ -9828,7 +9917,7 @@ fn seed_140_a_held_task_is_not_snoozed() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskHold { id: 1 }.sent_by(Origin::User),
-        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
     ])
     .unwrap();
 }

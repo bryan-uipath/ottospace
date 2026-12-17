@@ -19088,12 +19088,31 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     let snooze = at(rect(&mid["rects"]["snooze"]), 0.5, 0.5);
     let reply = otto.click(snooze, 1);
     assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
+    // Its menu: how long; its first item, until it needs you.
     otto.user_click(snooze);
+    let menu = otto.drawn()["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels[..3], ["Until it needs you", "1 hour", "3 hours"], "{menu}");
+    assert!(labels[3].starts_with("Tomorrow "), "{menu}");
+    otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![]));
     assert_eq!(state["drawer"]["native"]["chats"]["1"]["native"], true, "its agent runs on");
     otto.wait_for("back when the turn ends", |o| (rail_of(o) == vec![json!(1)]).then_some(()));
     assert_eq!(task_state(&otto), json!("needs_you"));
+    // For 1 hour: off the rail, under Snoozed saying when it is back, though it needs you.
+    if otto.control_opt("task:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    otto.user_click(at(otto.control("talk:talk-snooze"), 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    otto.user_click(at(rect(&menu["items"][1]["rect"]), 0.5, 0.5));
+    let reply = otto.call(json!({"cmd": "state"}));
+    assert_eq!(rail_of(&otto), Vec::<Value>::new());
+    let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
+    let snoozed = sections.iter().find(|s| s["heading"] == "snoozed").expect("a Snoozed heading");
+    assert_eq!(snoozed["rows"][0]["fact"], "in 1h", "{snoozed}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
