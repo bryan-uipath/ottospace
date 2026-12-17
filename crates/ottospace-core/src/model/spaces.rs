@@ -432,6 +432,15 @@ impl Model {
     pub(crate) fn push_tab_behind(&mut self, of: Owner) -> usize {
         self.next_tab += 1;
         let title = self.free_title();
+        // `city_beside_task`: a task's workspace made (its first tab), started or not, is due its city.
+        if let Owner::Task { id } = of
+            && self.city_beside_task
+            && !self.tabs.iter().any(|tab| tab.space == of)
+            && !self.city_due.iter().any(|(due, _)| *due == id)
+        {
+            let shown = self.talk_pane(&Subject::Task(id)).is_some();
+            self.city_due.push((id, shown));
+        }
         self.add_space(&of);
         let at = self.space_end(&of);
         let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };

@@ -5755,7 +5755,8 @@ pub struct Model {
     /// `city_beside_task`: a new task's conversation pane opens with a city pane beside it.
     #[serde(skip)]
     pub(crate) city_beside_task: bool,
-    /// `city_beside_task`: each task started this run, and whether its first conversation pane had its city.
+    /// `city_beside_task`: each task started or given a workspace this run, and whether its first
+    /// conversation pane had its city.
     #[serde(skip)]
     pub(crate) city_due: Vec<(TaskId, bool)>,
     /// Sessions the user hid. Kept between runs, in their own file.
@@ -6241,7 +6242,7 @@ impl Default for Model {
             in_panes: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
-            city_beside_task: false,
+            city_beside_task: true,
             city_due: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
@@ -8231,9 +8232,12 @@ impl Model {
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
                 if !(fresh && taken && self.retry_worktree(&asked, effects)) {
-                    // Its task waits unstarted: no city is due it yet.
-                    let unstarted: Vec<TaskId> =
-                        self.making.iter().filter(|m| fresh && m.asked == asked).map(|m| m.task).collect();
+                    // Its task waits unstarted: no city is due it yet, unless its workspace was made.
+                    let has_space = |id: TaskId| self.tabs.iter().any(|tab| tab.space == Owner::Task { id });
+                    let unstarted: Vec<TaskId> = (self.making.iter())
+                        .filter(|m| fresh && m.asked == asked && !has_space(m.task))
+                        .map(|m| m.task)
+                        .collect();
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
@@ -14272,7 +14276,7 @@ impl Model {
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
-        self.city_beside_task = settings.city_beside_task.unwrap_or(false);
+        self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);

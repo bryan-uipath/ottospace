@@ -223,13 +223,11 @@ mod tests {
         assert!(!starts(&tick(&mut m, 6_000), id), "once");
     }
 
-    /// `city_beside_task` on, a listed `/r/app` on show and worktrees allowed.
+    /// `city_beside_task` on (the default), a listed `/r/app` on show and worktrees allowed.
     fn city_beside() -> Model {
         let mut m = Model::default();
         let all = crate::features::Features::all();
         m.update(Action::SetFeatures { features: all }.sent_by(Origin::System));
-        let setting = r#"{"city_beside_task": true}"#.into();
-        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
         let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
         let dirs = crate::repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
@@ -260,12 +258,15 @@ mod tests {
         assert_eq!(city(&m), None, "once");
     }
 
-    /// Its conversation seen before its start: that was its first pane, and no city comes later.
+    /// Its conversation opened before its start: its workspace made then, its city with it, started
+    /// or not; closed, none comes back at its start.
     #[test]
-    fn a_task_seen_before_its_start_has_no_city_later() {
+    fn a_task_opened_before_its_start_has_its_city_then_and_not_again() {
         let mut m = city_beside();
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         m.update(Action::TaskTalk { id });
+        let Some(pane) = city(&m) else { panic!("no city with its workspace: {:?}", m.panes) };
+        m.update(Action::Close { pane: Some(pane) });
         assert!(starts(&tick(&mut m, 5_000), id));
         m.update(Action::TalkToggle);
         m.update(Action::TalkToggle);
@@ -273,9 +274,9 @@ mod tests {
         assert_eq!(city(&m), None);
     }
 
-    /// Its new worktree failed: it waits unstarted, so its first open has no city.
+    /// Its new worktree failed: it waits unstarted, and its first open, making its workspace, has its city.
     #[test]
-    fn a_task_whose_worktree_failed_has_no_city() {
+    fn a_task_whose_worktree_failed_has_its_city_at_its_first_open() {
         let mut m = city_beside();
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
         let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
@@ -294,7 +295,33 @@ mod tests {
         m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
         m.update(Action::TaskTalk { id });
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
-        assert_eq!(city(&m), None);
+        assert!(city(&m).is_some(), "{:?}", m.panes);
+    }
+
+    /// Its workspace opened before its new worktree failed: still due its city at its first conversation pane.
+    #[test]
+    fn a_workspace_opened_before_a_failed_worktree_keeps_its_city_due() {
+        let mut m = city_beside();
+        let id = filed(&mut m, "in a fresh tree", 5_000, false);
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+        task.later = Some(Later::start_at(5_000, Some(fresh)));
+        let task = task.clone();
+        m.later.arm(&task, 0);
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id } });
+        assert_eq!(city(&m), None, "{:?}", m.panes);
+        let effects = tick(&mut m, 5_000);
+        let Some(asked) = effects.iter().find_map(|e| match e {
+            Effect::AddWorktree { path, .. } => Some(path.clone()),
+            _ => None,
+        }) else {
+            panic!("no worktree asked: {effects:?}")
+        };
+        let repos = m.repos.clone();
+        m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id });
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert!(city(&m).is_some(), "{:?}", m.panes);
     }
 
     #[test]

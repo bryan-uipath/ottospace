@@ -246,7 +246,7 @@ pub struct Settings {
     #[serde(default)]
     pub opacity: Option<f32>,
     /// A new task's conversation pane opens with its checkout's code city beside it, on the
-    /// right (`pane_tabs`). Default: false.
+    /// right (`pane_tabs`). Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
     /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
