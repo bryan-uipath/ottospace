@@ -1,0 +1,384 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Curtain: three designs</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #111214; color: #d8d8dc; font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding: 16px 20px 6px; display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header label, header button { font-size: 12px; }
+  button { background: #26272b; color: #ddd; border: 1px solid #3a3b40; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .hint { color: #8a8b92; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 18px; padding: 12px 20px 24px; }
+  .card.wide { grid-column: 1 / -1; max-width: 980px; }
+  .card h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; color: #a9aab0; font-size: 12px; }
+  .screen { position: relative; aspect-ratio: 16/10; border-radius: 8px; overflow: hidden; border: 1px solid #2c2d31; cursor: none; }
+  .screen.lifted { cursor: default; }
+  /* made-up workspace under the curtain */
+  .ws { position: absolute; inset: 0; display: grid; grid-template-columns: 26% 1fr; background: #1b1c20; font: 11px/1.5 ui-monospace, Menlo, monospace; }
+  .ws .side { background: #17181b; border-right: 1px solid #2a2b30; padding: 10px; }
+  .ws .side div { padding: 3px 6px; border-radius: 4px; color: #c9cad0; white-space: nowrap; overflow: hidden; }
+  .ws .side .on { background: #2b3550; }
+  .ws .term { padding: 10px 12px; color: #b9e0b0; white-space: pre; overflow: hidden; }
+  .curtain { position: absolute; inset: 0; }
+  .lifted .curtain, .lifted canvas { opacity: 0; pointer-events: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style></head>
+<body>
+<header>
+  <h1>Curtain: three designs</h1>
+  <label><input type="checkbox" id="rm"> Reduce Motion</label>
+  <label><input type="checkbox" id="pupils"> Pupils (off: shape only)</label>
+  <button id="reset">Draw all curtains again</button>
+  <span class="hint">Hover a screen, then move the pointer, press keys, type a PIN + Return (1234 is right), or click “Touch ID”. Made-up content.</span>
+</header>
+<div class="grid" id="grid"></div>
+<script>
+const WS_SIDE = ['● fix flaky login test', '◐ migrate settings store', '○ write release notes', '● review: tab drag', '◌ bump deps'];
+const WS_TERM = `$ cargo test -p demo-core
+   Compiling demo-core v0.1.0
+    Finished test [unoptimized] in 4.21s
+     Running unittests src/lib.rs
+test layout::splits_right ... ok
+test layout::closes_last ... ok
+test settings::round_trip ... ok
+test result: ok. 3 passed; 0 failed
+
+$ git status
+On branch fix-login
+Changes not staged for commit:
+  modified:   src/auth/session.rs
+  modified:   tests/login.rs`;
+
+// Each proposal's look and behaviour, as its author wrote it.
+const DESIGNS = [
+  { key: 'chosen', title: 'Chosen · Opus, eyes peeking', wide: true, peek: true,
+    curtain: el => { el.style.backdropFilter = 'blur(14px)'; el.style.background = 'rgba(0,0,0,.75)'; },
+    eye: '#ecebe8', pupil: '#16171b', brow: '#ecebe8', shape: 'round', rim: null,
+    dart: [1e9, 1e9], hold: [0, 0], saccade: 70, blink: [1e9, 1e9], blinkMs: 110, pair: 0,
+    pointerSquint: false, wrong: 'shake3side', counts: true,
+    caption: '', city: true, prompt: 'Touch ID · type PIN',
+    notes: ['Opus\'s curtain: blur + 75% black, counts always on, no caption', 'Behind it, a faint code city: agents hop between buildings, lighting the one they work on; the one that needs you pulses amber', 'Eyes hidden; every so often they fade in, look left, look right, blink, fade out (every 5–10 s here; slower for real)',
+            'Key or click: the eyes fade in at once, squinting, and follow the pointer while the prompt is up', 'No input for 5 s: the prompt goes and the eyes fade back out'] },
+  { key: 'opus', title: 'Opus · “Curtain”',
+    curtain: el => { el.style.backdropFilter = 'blur(14px)'; el.style.background = 'rgba(0,0,0,.75)'; },
+    eye: '#ecebe8', pupil: '#16171b', brow: '#ecebe8', shape: 'round', rim: null,
+    dart: [2000, 6000], hold: [600, 1600], saccade: 70, blink: [3000, 8000], blinkMs: 110, pair: 0.2,
+    pointerSquint: true, keyGlanceDown: true, wrong: 'shake3side', counts: true,
+    caption: 'not a lock · ⌃⌘Q locks the Mac', prompt: 'Touch ID · type PIN · Esc cancels',
+    notes: ['Blur + 75% black: shapes only, no readable text', 'Pointer: pupils follow, brows drop to a squint for 2 s',
+            'Key: squint and glance down at the keyboard', 'Wrong PIN: eye head-shake; 3rd wrong: long side-eye',
+            'Counts on by default; solid black after 30 min'] },
+  { key: 'fable', title: 'Fable 5.2 · “Curtain”',
+    curtain: el => { el.style.background = 'rgba(0,0,0,.9)'; },
+    eye: '#f4f4f6', pupil: '#101114', brow: '#f4f4f6', shape: 'oval', rim: '#f5a524',
+    dart: [800, 3500], hold: [500, 1200], saccade: 60, blink: [4000, 9000], blinkMs: 120, pair: 0.6,
+    pointerSquint: false, keyGlanceDown: false, keySnapToPointer: true, wrong: 'narrowShake', counts: true,
+    drift: true, doze: true,
+    caption: 'Curtain · this Mac is not locked · ⌃⌘Q locks it', prompt: 'Touch ID or PIN',
+    notes: ['90% black: shapes show, body text does not', 'Idle: often a left-right pair of darts; amber rims when suspicious',
+            'Key/click: lids drop to 40%, snap to pointer, then a slow side-eye', 'Face drifts each minute; dozes when idle (sped up here: 6 s / 20 s)',
+            'Counts on by default'] },
+  { key: 'astra', title: 'Astra 6.3 · “Watch Mode”',
+    curtain: el => { el.style.background = '#08090C'; },
+    eye: '#f3ead8', pupil: '#2b2b30', brow: '#f3ead8', shape: 'big', rim: null, angledBrows: true,
+    dart: [3000, 9000], hold: [700, 1800], saccade: 100, blink: [3000, 7000], blinkMs: 120, pair: 0.25, doubleTake: true,
+    pointerSquint: true, raiseBrow: true, keyCenter: true, wrong: 'slowBlink', counts: false, dimAfter: true, drift: true,
+    caption: 'Mac unlocked · Press Esc to return', prompt: 'Touch ID or password',
+    notes: ['Opaque near-black #08090C: nothing of the workspace shows', 'Warm-ivory eyes, independent angled brows, no head',
+            'Pointer: track, squint, raise one brow; key: snap to centre and narrow', 'Wrong: a slow, deeply unimpressed blink',
+            'Counts opt-in (off); face dims after a minute (sped up: 20 s). Its Esc caption predates your “not trivially dismissed”'] },
+];
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const ease = (cur, tgt, k) => cur + (tgt - cur) * k;
+let pointer = { x: -1, y: -1 };
+const reduce = () => document.getElementById('rm').checked;
+
+function makeScreen(d) {
+  const card = document.createElement('div'); card.className = d.wide ? 'card wide' : 'card';
+  card.innerHTML = `<h2>${d.title}</h2><div class="screen"><div class="ws"><div class="side">${WS_SIDE.map((t, i) => `<div class="${i == 1 ? 'on' : ''}">${t}</div>`).join('')}</div><div class="term">${WS_TERM}</div></div><div class="curtain"></div><canvas></canvas></div><ul>${d.notes.map(n => `<li>${n}</li>`).join('')}</ul>`;
+  document.getElementById('grid').appendChild(card);
+  const screen = card.querySelector('.screen'), cv = card.querySelector('canvas');
+  d.curtain(card.querySelector('.curtain'));
+  const s = { d, screen, cv, ctx: cv.getContext('2d'), gaze: { x: 0, y: 0 }, tgt: { x: 0, y: 0 },
+    lid: 0, lidTgt: 0, low: 0, lowTgt: 0, nextDart: 0, nextBlink: 0, blinkUntil: 0, pairAt: 0,
+    squintUntil: 0, sideUntil: 0, shakeUntil: 0, slowBlinkUntil: 0, wrongs: 0, pin: '', prompt: false,
+    lastInput: performance.now(), lifted: false, wink: 0, shownAt: performance.now(), curtainEl: card.querySelector('.curtain'), off: { x: 0, y: 0 }, offTgt: { x: 0, y: 0 }, nextDrift: 0,
+    browRaise: 0, hover: false, msg: '', peekA: 0, peekAt: 0, nextPeek: performance.now() + 1500, awakeUntil: 0, lastFrame: 0 };
+  screen.addEventListener('mouseenter', () => s.hover = true);
+  screen.addEventListener('mouseleave', () => s.hover = false);
+  screen.addEventListener('mousemove', () => stir(s, 'pointer'));
+  screen.addEventListener('click', e => {
+    if (s.lifted) return;
+    const r = cv.getBoundingClientRect();
+    if (s.prompt && s.touchRect && inRect(e.clientX - r.left, e.clientY - r.top, s.touchRect)) return unlock(s);
+    stir(s, 'key');
+  });
+  return s;
+}
+const inRect = (x, y, r) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+
+function stir(s, kind) {
+  const now = performance.now(); s.lastInput = now;
+  if (s.lifted) return;
+  if (kind === 'pointer') {
+    if (s.d.pointerSquint && now > s.squintUntil - 1500) s.squintUntil = now + 2000;
+    if (s.d.raiseBrow) s.browRaise = 1;
+  } else {
+    s.prompt = true; s.squintUntil = now + 2000;
+    if (s.d.peek) { s.awakeUntil = now + PEEK.awakeMs; s.peekAt = 0; }
+    if (s.d.keySnapToPointer) s.sideUntil = now + 3200;
+  }
+}
+
+// Fades: in, the curtain dims (700 ms) and the eyes follow (from 250 ms, over 500 ms);
+// out, after the wink, the eyes go (300 ms) and the curtain lifts (500 ms). Reduce Motion: at once.
+const FADE = { curtainIn: 700, eyesDelay: 250, eyesIn: 500, winkMs: 300, eyesOut: 300, curtainOut: 500 };
+function unlock(s) { if (s.wink) return; s.wink = performance.now(); s.msg = ''; s.prompt = false; s.pin = ''; }
+function fades(s, now) {
+  if (reduce()) return s.wink ? [0, 0] : [1, 1];
+  const clamp = v => Math.max(0, Math.min(1, v));
+  if (s.wink) {
+    const t = now - s.wink - FADE.winkMs;
+    return [1 - clamp(t / FADE.curtainOut), 1 - clamp(t / FADE.eyesOut)];
+  }
+  const t = now - s.shownAt;
+  return [clamp(t / FADE.curtainIn), clamp((t - FADE.eyesDelay) / FADE.eyesIn)];
+}
+
+// Peek: fade in (0–500 ms), look left, look right, blink, fade out (from 2900 ms).
+const PEEK = { left: 500, right: 1300, center: 2100, blink: 2300, out: 2900, total: 3400, every: [5000, 10000], awakeMs: 5000 };
+function peek(s, now, dt, rm, inside, r, cx, cy, W, H) {
+  const awake = now < s.awakeUntil;
+  if (awake) s.nextPeek = s.awakeUntil + rnd(...PEEK.every);
+  else if (!s.peekAt && now > s.nextPeek) { s.peekAt = now; s.peekBlinked = false; }
+  const t = s.peekAt ? now - s.peekAt : -1;
+  if (t > PEEK.total) { s.peekAt = 0; s.nextPeek = now + rnd(...PEEK.every); }
+  const want = awake || (s.peekAt && t < PEEK.out) ? 1 : 0;
+  const rate = awake ? 1 / 200 : 1 / 500;
+  s.peekA = rm ? want : Math.max(0, Math.min(1, s.peekA + Math.sign(want - s.peekA) * rate * dt));
+  if (!awake && s.prompt) { s.prompt = false; s.pin = ''; s.msg = ''; }
+  if (awake) s.tgt = inside ? { x: clampG((pointer.x - r.left - cx) / (W * .25)), y: clampG((pointer.y - r.top - cy) / (H * .25)) } : { x: 0, y: 0 };
+  else if (s.peekAt) {
+    s.tgt = { x: t < PEEK.left ? 0 : t < PEEK.right ? -1 : t < PEEK.center ? 1 : 0, y: 0 };
+    if (t > PEEK.blink && !s.peekBlinked) { s.blinkUntil = now + s.d.blinkMs; s.peekBlinked = true; }
+  }
+  return awake;
+}
+
+function wrong(s) {
+  const now = performance.now(); s.wrongs++; s.msg = 'wrong PIN';
+  if (s.d.wrong === 'slowBlink') s.slowBlinkUntil = now + 1400;
+  else { s.shakeUntil = now + 300; s.squintUntil = now + 2000; if (s.d.wrong === 'shake3side' && s.wrongs >= 3) s.sideUntil = now + 4000; }
+}
+
+document.addEventListener('keydown', e => {
+  const s = screens.find(s => s.hover); if (!s || s.lifted) return;
+  e.preventDefault(); stir(s, 'key');
+  if (/^[0-9]$/.test(e.key) && s.pin.length < 8) { s.pin += e.key; s.msg = ''; }
+  else if (e.key === 'Backspace') s.pin = s.pin.slice(0, -1);
+  else if (e.key === 'Enter') { if (s.pin === '1234') unlock(s); else wrong(s); s.pin = ''; }
+  else if (e.key === 'Escape') { s.prompt = false; s.pin = ''; s.msg = ''; }
+});
+document.addEventListener('mousemove', e => { pointer = { x: e.clientX, y: e.clientY }; });
+document.getElementById('reset').onclick = () => screens.forEach(s => {
+  Object.assign(s, { lifted: false, prompt: false, pin: '', wrongs: 0, wink: 0, msg: '', lastInput: performance.now(), shownAt: performance.now() });
+  s.screen.classList.remove('lifted');
+});
+
+function frame(s, now) {
+  const { d, cv, ctx } = s, rm = reduce();
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (s.lifted) return;
+  const [curtainA, eyesA] = fades(s, now);
+  s.curtainEl.style.opacity = curtainA;
+  if (s.wink && curtainA === 0) { s.lifted = true; s.screen.classList.add('lifted'); return; }
+
+  // Drift (burn-in), sped up for the demo.
+  if (d.drift && now > s.nextDrift) { s.offTgt = { x: rnd(-.08, .08) * W, y: rnd(-.06, .06) * H }; s.nextDrift = now + 6000; }
+  const dk = rm ? 1 : 0.02; s.off.x = ease(s.off.x, s.offTgt.x, dk); s.off.y = ease(s.off.y, s.offTgt.y, dk);
+  const idleMs = now - s.lastInput;
+  const dozing = d.doze && idleMs > 20000, dimmed = d.dimAfter && idleMs > 20000;
+
+  const cx = W / 2 + s.off.x, cy = H * (d.city ? .3 : .42) + s.off.y;
+  const r = cv.getBoundingClientRect();
+  const inside = pointer.x >= r.left && pointer.x <= r.right && pointer.y >= r.top && pointer.y <= r.bottom;
+
+  const dt = s.lastFrame ? now - s.lastFrame : 0; s.lastFrame = now;
+  const awake = d.peek && peek(s, now, dt, rm, inside, r, cx, cy, W, H);
+  // Gaze target: pointer when inside, else idle darts.
+  const squint = now < s.squintUntil || awake, side = now < s.sideUntil;
+  if (side) s.tgt = { x: d.keySnapToPointer && now < s.sideUntil - 2000 && inside ? clampG((pointer.x - r.left - cx) / (W * .25)) : 1, y: 0 };
+  else if (inside && (d.pointerSquint || d.key === 'fable' || d.raiseBrow)) {
+    s.tgt = { x: clampG((pointer.x - r.left - cx) / (W * .25)), y: clampG((pointer.y - r.top - cy) / (H * .25)) };
+    if (d.keyGlanceDown && squint && now - s.lastInput < 600 && s.prompt) s.tgt.y = 0.9;
+  } else if (!rm && now > s.nextDart) {
+    const x = Math.random() < .5 ? rnd(-1, -.6) : rnd(.6, 1);
+    s.tgt = { x, y: rnd(-.25, .25) };
+    if (Math.random() < d.pair) s.pairAt = now + rnd(...d.hold);
+    s.nextDart = now + rnd(...d.dart);
+  } else if (rm && !inside) s.tgt = { x: 0, y: 0 };
+  if (s.pairAt && now > s.pairAt) { s.tgt = { x: -s.tgt.x * (d.doubleTake ? .4 : 1), y: s.tgt.y }; s.pairAt = 0; }
+  if (d.keyCenter && squint && s.prompt && now - s.lastInput < 300) s.tgt = { x: 0, y: 0 };
+  if (d.peek) peek(s, now, 0, rm, inside, r, cx, cy, W, H);
+  const gk = rm ? 1 : Math.min(1, 16 / d.saccade * .6);
+  s.gaze.x = ease(s.gaze.x, s.tgt.x, gk); s.gaze.y = ease(s.gaze.y, s.tgt.y, gk);
+
+  // Lids: blink, squint, doze, slow unimpressed blink.
+  if (!rm && now > s.nextBlink) { s.blinkUntil = now + d.blinkMs; s.nextBlink = now + rnd(...d.blink); }
+  let top = 0, low = 0;
+  if (squint) { top = d.key === 'fable' ? .4 : .35; low = .18; }
+  if (d.key === 'astra' && squint) { top = .3; low = .22; }
+  if (dozing) { top = .92; low = .05; }
+  if (now < s.slowBlinkUntil) { const p = 1 - (s.slowBlinkUntil - now) / 1400; top = rm ? .5 : .2 + .7 * Math.sin(Math.PI * p); low = .1; }
+  if (!rm && now < s.blinkUntil) top = 1;
+  s.lid = rm ? top : ease(s.lid, top, .35); s.low = rm ? low : ease(s.low, low, .25);
+  s.browRaise = ease(s.browRaise, 0, .01);
+
+  // Shake.
+  let sx = 0;
+  if (!rm && now < s.shakeUntil) sx = Math.sin((s.shakeUntil - now) / 300 * Math.PI * 6) * W * .015;
+  const winking = s.wink && now - s.wink < FADE.winkMs + FADE.eyesOut;
+  const alpha = (dozing ? .5 : dimmed ? .45 : 1) * eyesA;
+
+  // The city steps back (dimmer) while the unlock prompt is up.
+  if (d.city) { s.cityA = ease(s.cityA ?? .6, s.prompt ? .18 : .6, rm ? 1 : .1); ctx.globalAlpha = eyesA * s.cityA; drawCity(ctx, s, now, W, H, rm); }
+  ctx.globalAlpha = alpha * (d.peek ? s.peekA : 1);
+  const eyeW = d.shape === 'big' ? W * .06 : d.shape === 'oval' ? W * .036 : W * .045;
+  const eyeH = d.shape === 'oval' ? W * .048 : d.shape === 'big' ? W * .05 : W * .045;
+  const gap = d.shape === 'big' ? W * .085 : W * .065;
+  const suspicious = squint || side || now < s.shakeUntil;
+  for (const sideSign of [-1, 1]) {
+    const ex = cx + sx + sideSign * gap, ey = cy;
+    const lidTop = winking && sideSign === 1 ? 1 : s.lid;
+    const lidLow = winking ? 0 : s.low;
+    if (!document.getElementById('pupils').checked) {
+      // Shape only: mood from the lids' slant, gaze from where the shape sits and which eye grows.
+      let slant = suspicious ? (sideSign === 1 ? .32 : .22) : d.angledBrows ? .08 : 0;
+      if (d.raiseBrow && sideSign === 1) slant -= s.browRaise * .5;
+      drawShape(ctx, d, ex, ey, eyeW, eyeH, s.gaze, lidTop, lidLow, slant, sideSign);
+      continue;
+    }
+    drawEye(ctx, d, ex, ey, eyeW, eyeH, s.gaze, lidTop, lidLow, suspicious);
+    // Brows.
+    ctx.strokeStyle = d.brow; ctx.lineWidth = Math.max(3, W * .007); ctx.lineCap = 'round';
+    const by = ey - eyeH - W * .018 + (squint ? W * .008 : 0) - (d.raiseBrow && sideSign === 1 ? s.browRaise * W * .02 : 0);
+    let tilt = 0;
+    if (d.angledBrows) tilt = squint ? .35 : .15; else if (squint) tilt = .22;
+    ctx.beginPath();
+    ctx.moveTo(ex - sideSign * eyeW * 1.05, by - tilt * eyeW * .5);
+    ctx.lineTo(ex + sideSign * eyeW * 1.05, by + tilt * eyeW * .5);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = alpha;
+  // Text under the face.
+  ctx.textAlign = 'center'; ctx.fillStyle = '#e9e9ec';
+  let ty = cy + eyeH + W * .06;
+  if (d.counts) { ctx.font = `600 ${W * .03}px -apple-system, system-ui`; ctx.fillText('3 working · 1 needs you', cx, ty); ty += W * .04; }
+  if (s.prompt) {
+    ctx.font = `${W * .018}px -apple-system, system-ui`; ctx.fillStyle = '#d0d0d6';
+    ctx.fillText(s.msg || d.prompt, cx, ty);
+    ty += W * .03;
+    ctx.font = `${W * .024}px -apple-system, system-ui`;
+    ctx.fillText(s.pin ? '●'.repeat(s.pin.length) : '○ ○ ○ ○', cx, ty);
+    ty += W * .022;
+    const bw = W * .14, bh = W * .035, bx = cx - bw / 2;
+    ctx.fillStyle = '#2d2e33'; roundRect(ctx, bx, ty, bw, bh, 6); ctx.fill();
+    ctx.fillStyle = '#e9e9ec'; ctx.font = `${W * .016}px -apple-system, system-ui`;
+    ctx.fillText('Touch ID', cx, ty + bh * .66);
+    s.touchRect = [bx, ty, bw, bh];
+  }
+  ctx.globalAlpha = alpha * .45; ctx.fillStyle = '#e9e9ec';
+  ctx.font = `${W * .016}px -apple-system, system-ui`;
+  if (d.caption) ctx.fillText(d.caption, cx, H - W * .03);
+  ctx.globalAlpha = 1;
+}
+const clampG = v => Math.max(-1, Math.min(1, v));
+function roundRect(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+function drawEye(ctx, d, ex, ey, rx, ry, gaze, lidTop, lidLow, suspicious) {
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2); ctx.clip();
+  const topY = ey - ry + 2 * ry * lidTop, lowY = ey + ry - 2 * ry * lidLow;
+  if (lowY > topY) {
+    ctx.save(); ctx.beginPath(); ctx.rect(ex - rx, topY, rx * 2, lowY - topY); ctx.clip();
+    ctx.fillStyle = d.eye; ctx.fillRect(ex - rx, ey - ry, rx * 2, ry * 2);
+    const pr = Math.min(rx, ry) * .42;
+    ctx.fillStyle = d.pupil; ctx.beginPath();
+    ctx.arc(ex + gaze.x * (rx - pr - 2), ey + gaze.y * (ry - pr - 2), pr, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  // Lid edges.
+  ctx.strokeStyle = d.eye; ctx.lineWidth = 2;
+  if (lidTop > .12 && lidTop < 1) { const hw = rx * Math.sqrt(Math.max(0, 1 - ((topY - ey) / ry) ** 2)); line(ctx, ex - hw, topY, ex + hw, topY); }
+  if (lidTop >= 1) { ctx.lineWidth = 3; line(ctx, ex - rx, ey, ex + rx, ey); }
+  if (d.rim && suspicious) { ctx.strokeStyle = d.rim; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(ex, ey, rx + 3, ry + 3, 0, 0, Math.PI * 2); ctx.stroke(); }
+}
+// Shape only: each eye an ellipse cut by a slanted lid. Mood = the slant; look = the eyes slide.
+function drawShape(ctx, d, ex, ey, rx, ry, gaze, lidTop, lidLow, slant, sideSign) {
+  ex += gaze.x * rx * .6; ey += gaze.y * ry * .3;
+  if (lidTop >= .98) { ctx.strokeStyle = d.eye; ctx.lineWidth = 4; ctx.lineCap = 'round'; line(ctx, ex - rx, ey, ex + rx, ey); return; }
+  const inner = ex - sideSign * rx, outer = ex + sideSign * rx;
+  const topY = ey - ry + 2 * ry * lidTop, lowY = ey + ry - 2 * ry * lidLow;
+  ctx.save(); ctx.beginPath();
+  ctx.moveTo(inner, topY + slant * ry); ctx.lineTo(outer, topY - slant * ry * .3);
+  ctx.lineTo(outer, lowY); ctx.lineTo(inner, lowY); ctx.closePath(); ctx.clip();
+  ctx.fillStyle = d.eye; ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+// A faint code city: buildings (made-up files) on an iso grid, agents hopping between them.
+const AGENTS = [{ c: '#7aa2ff' }, { c: '#8fe3b0' }, { c: '#c9a2ff' }, { c: '#f5a524', needs: true }];
+const CITY = { move: 900, dwell: [1200, 3200] };
+function drawCity(ctx, s, now, W, H, rm) {
+  const o = { x: W / 2, y: H * .68, t: W * .022 }, hMax = W * .075;
+  const iso = (i, j, z) => [o.x + (i - j) * o.t, o.y + (i + j) * o.t * .5 - z];
+  if (!s.city) {
+    s.city = [];
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 7; j++) if (Math.random() > .18) s.city.push({ i, j, h: .15 + rnd(0, 1) ** 2 * .85 });
+    s.city.sort((a, b) => a.i + a.j - b.i - b.j);
+    const pick = () => s.city[Math.floor(Math.random() * s.city.length)];
+    s.pick = pick;
+    s.agents = AGENTS.map(a => { const b = pick(); return { ...a, from: b, to: b, t0: now - CITY.move, dwell: rnd(...CITY.dwell) }; });
+  }
+  const top = b => iso(b.i + .5, b.j + .5, b.h * hMax);
+  // Where each agent is, and the building it lights while it works there.
+  const lit = new Map();
+  for (const a of s.agents) {
+    const t = now - a.t0, move = rm ? 0 : CITY.move;
+    if (!a.needs && t > move + a.dwell) { a.from = a.to; a.to = s.pick(); a.t0 = now; a.dwell = rnd(...CITY.dwell); }
+    const k = move ? Math.min(1, (now - a.t0) / move) : 1, e = k * k * (3 - 2 * k);
+    const [x0, y0] = top(a.from), [x1, y1] = top(a.to);
+    a.x = x0 + (x1 - x0) * e; a.y = y0 + (y1 - y0) * e - W * .03 - Math.sin(Math.PI * e) * W * .03;
+    a.working = k >= 1;
+    if (a.working) lit.set(a.to, a.c);
+  }
+  const face = (pts, fill) => { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach(([x, y], n) => n ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); };
+  for (const b of s.city) {
+    const z = b.h * hMax, i0 = b.i + .12, i1 = b.i + .88, j0 = b.j + .12, j1 = b.j + .88;
+    face([iso(i0, j1, 0), iso(i1, j1, 0), iso(i1, j1, z), iso(i0, j1, z)], '#252b39');
+    face([iso(i1, j0, 0), iso(i1, j1, 0), iso(i1, j1, z), iso(i1, j0, z)], '#1c212c');
+    face([iso(i0, j0, z), iso(i1, j0, z), iso(i1, j1, z), iso(i0, j1, z)], lit.get(b) || '#3a4256');
+  }
+  for (const a of s.agents) {
+    if (a.working) {
+      const [bx, by] = top(a.to);
+      ctx.strokeStyle = a.c; ctx.globalAlpha *= .6; ctx.lineWidth = 1.5; line(ctx, a.x, a.y, bx, by); ctx.globalAlpha /= .6;
+    }
+    if (a.needs && !rm) {
+      const p = (now % 1600) / 1600;
+      ctx.strokeStyle = a.c; ctx.lineWidth = 2; ctx.globalAlpha *= 1 - p;
+      ctx.beginPath(); ctx.arc(a.x, a.y, W * .008 + p * W * .02, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha /= Math.max(.001, 1 - p);
+    }
+    ctx.fillStyle = a.c; ctx.beginPath(); ctx.arc(a.x, a.y, W * .008, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function line(c, a, b, x, y) { c.beginPath(); c.moveTo(a, b); c.lineTo(x, y); c.stroke(); }
+
+const screens = DESIGNS.map(makeScreen);
+(function loop(now) { screens.forEach(s => frame(s, now)); requestAnimationFrame(loop); })(performance.now());
+</script>
+</body></html>
