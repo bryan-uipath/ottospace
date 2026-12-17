@@ -1,23 +1,30 @@
 // Parakeet TDT v3 (FluidAudio, CoreML on the Neural Engine): speech to text on this Mac, from a
-// model folder ottospace downloaded and checked. Offline mode: FluidAudio never fetches or deletes.
+// model folder ottospace downloaded and checked. Loaded from that folder alone: FluidAudio's
+// downloader is never called. Built without FluidAudio (a toolchain before Swift 6.2): a stub.
 
-import FluidAudio
 import Foundation
+#if canImport(FluidAudio)
+import FluidAudio
+#endif
 
-/// Loads the models in `dir`, a folder named `parakeet-tdt-0.6b-v3`: a handle, or null and
-/// `done(context, false, why)`. Waits on the load: off the main thread.
+/// Loads the models in `dir` (its `.mlmodelc` bundles and `parakeet_vocab.json`): a handle, or
+/// null and `done(context, false, why)`. Waits on the load: off the main thread.
 @_cdecl("ottospace_parakeet_load")
 public func ottospace_parakeet_load(
     _ dir: UnsafePointer<CChar>?, _ done: ListenDone, _ context: UnsafeMutableRawPointer?
 ) -> UnsafeMutableRawPointer? {
-    guard let path = named(dir) else { return nil }
+    #if canImport(FluidAudio)
+    guard let path = named(dir) else {
+        say("no model folder") { done(context, false, $0) }
+        return nil
+    }
+    // Its debug lines carry what was said: warnings alone, to the unified log, never the terminal.
+    AppLogger.minimumLevel = .warning
+    AppLogger.mirrorsToConsole = false
     let loaded: Result<AsrManager, Error> = blocking {
-        ModelHub.offlineMode = true
-        // Its debug lines carry what was said: warnings alone, to the unified log, never the terminal.
-        AppLogger.minimumLevel = .warning
-        AppLogger.mirrorsToConsole = false
         do {
-            let models = try await AsrModels.load(from: URL(fileURLWithPath: path, isDirectory: true), version: .v3)
+            // This folder exactly, its vocabulary checked; nothing fetched.
+            let models = try AsrModels.loadLocal(from: URL(fileURLWithPath: path, isDirectory: true), version: .v3)
             let manager = AsrManager()
             try await manager.loadModels(models)
             return .success(manager)
@@ -32,16 +39,21 @@ public func ottospace_parakeet_load(
         say(error.localizedDescription) { done(context, false, $0) }
         return nil
     }
+    #else
+    say("this build has no Parakeet (Swift 6.2 or later builds it)") { done(context, false, $0) }
+    return nil
+    #endif
 }
 
-/// `n` samples of 16 kHz mono Float32, decoded whole: `done(context, true, text)`, or
-/// `done(context, false, why)`. Waits: off the main thread.
+/// `n` samples of 16 kHz mono Float32 (at least 300 ms), decoded whole: `done(context, true, text)`,
+/// or `done(context, false, why)`. Waits: off the main thread.
 @_cdecl("ottospace_parakeet_decode")
 public func ottospace_parakeet_decode(
     _ handle: UnsafeMutableRawPointer?, _ samples: UnsafePointer<Float>?, _ n: Int, _ done: ListenDone,
     _ context: UnsafeMutableRawPointer?
 ) {
-    guard let handle, let samples,
+    #if canImport(FluidAudio)
+    guard let handle, let samples, n >= 0,
         let manager = Unmanaged<Box>.fromOpaque(handle).takeUnretainedValue().value as? AsrManager
     else { return say("no parakeet model") { done(context, false, $0) } }
     let sound = Array(UnsafeBufferPointer(start: samples, count: n))
@@ -58,6 +70,9 @@ public func ottospace_parakeet_decode(
     case .success(let text): say(text) { done(context, true, $0) }
     case .failure(let error): say(error.localizedDescription) { done(context, false, $0) }
     }
+    #else
+    say("this build has no Parakeet") { done(context, false, $0) }
+    #endif
 }
 
 /// Lets the models go.

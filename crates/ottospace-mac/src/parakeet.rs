@@ -1,6 +1,6 @@
 //! Parakeet TDT v3 (NVIDIA's, through FluidAudio on CoreML) through the Swift shim in
 //! `swift/listen`: loads a model folder ottospace downloaded and checked, and decodes 16 kHz mono
-//! sound whole. Nothing leaves the Mac, and FluidAudio fetches nothing (its offline mode).
+//! sound whole. Nothing leaves the Mac: FluidAudio loads that folder alone, and fetches nothing.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
@@ -15,6 +15,8 @@ unsafe extern "C" {
 
 /// Parakeet's rate.
 pub const RATE: usize = 16_000;
+/// FluidAudio refuses less than 300 ms: a shorter sound is padded with silence.
+const SHORTEST: usize = RATE * 3 / 10;
 
 /// The shim's answer, written by `answered` before the call returns.
 type Answer = Option<Result<String, String>>;
@@ -30,13 +32,13 @@ pub struct Parakeet {
     handle: *mut c_void,
 }
 
-// FluidAudio's `AsrManager` is an actor: its decodes take turns.
+// FluidAudio's `AsrManager` is an actor: concurrent decodes are isolated (they may interleave).
 unsafe impl Send for Parakeet {}
 unsafe impl Sync for Parakeet {}
 
 impl Parakeet {
-    /// The models in `dir`, a folder named `parakeet-tdt-0.6b-v3`. Waits on the load (seconds
-    /// cold, CoreML compiling for the Neural Engine): off the main thread.
+    /// The models in `dir` (`speech::PARAKEET`'s files). Waits on the load (seconds cold, CoreML
+    /// compiling for the Neural Engine): off the main thread.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let dir = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|_| "a NUL in the model's path")?;
         let mut answer: Answer = None;
@@ -50,6 +52,17 @@ impl Parakeet {
 
     /// What `sound` (16 kHz mono) says, decoded whole. Waits: off the main thread.
     pub fn decode(&self, sound: &[f32]) -> Result<String, String> {
+        if sound.is_empty() {
+            return Ok(String::new());
+        }
+        let mut padded;
+        let sound = if sound.len() < SHORTEST {
+            padded = sound.to_vec();
+            padded.resize(SHORTEST, 0.);
+            &padded[..]
+        } else {
+            sound
+        };
         let mut answer: Answer = None;
         unsafe {
             ottospace_parakeet_decode(
@@ -75,12 +88,12 @@ mod tests {
     use super::*;
 
     /// Parakeet hears a sentence `say` speaks. Run by hand, with the models in
-    /// `OTTOSPACE_PARAKEET_DIR` (a folder named `parakeet-tdt-0.6b-v3`):
+    /// `OTTOSPACE_PARAKEET_DIR`:
     /// `OTTOSPACE_PARAKEET_DIR=… cargo test -p ottospace-mac -- --ignored parakeet_hears`
     #[test]
     #[ignore]
     fn parakeet_hears_a_said_sentence() {
-        let Some(dir) = std::env::var_os("OTTOSPACE_PARAKEET_DIR") else { return };
+        let dir = std::env::var_os("OTTOSPACE_PARAKEET_DIR").expect("OTTOSPACE_PARAKEET_DIR: the models' folder");
         let wav = std::env::temp_dir().join(format!("parakeet-said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
         let spoke = std::process::Command::new("/usr/bin/say")
@@ -101,5 +114,8 @@ mod tests {
         eprintln!("loaded in {loaded:?}, decoded in {:?}: {text}", began.elapsed() - loaded);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
         assert_eq!(parakeet.decode(&[0.; RATE]).map(|text| text.trim().is_empty()), Ok(true), "silence says nothing");
+        // Shorter than FluidAudio takes: padded, never an error.
+        assert_eq!(parakeet.decode(&[0.; 100]).map(|text| text.trim().is_empty()), Ok(true));
+        assert_eq!(parakeet.decode(&[]), Ok(String::new()));
     }
 }
