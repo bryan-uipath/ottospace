@@ -320,7 +320,7 @@ From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, no
   `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
   (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept. Its encoder is
   `Encoder_v2` (`.int8V2`): the default `Encoder` corrupts tokens in some contexts (FluidAudio
-  #760); one left from an earlier build is removed at the first load.
+  #760); one left from an earlier build is removed before any download.
 - **Build**: Swift 6.2 (`Package@swift-6.2.swift`, for FluidAudio's traits); an older toolchain
   builds a stub that says so.
 - Measured 2026-12-17 (M-series, `say`'s sentence at 48 kHz): heard right, punctuated, its final

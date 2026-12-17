@@ -14,6 +14,11 @@ use crate::whisper::{self, Segment};
 /// Its files, to download into `<home>/models/parakeet-tdt-0.6b-v3`.
 pub(crate) fn files() -> model_files::Model {
     let folder = model_files::folder().map(|folder| folder.join(PARAKEET_FOLDER));
+    // The default encoder an earlier build downloaded (445 MB), replaced by `Encoder_v2`: gone
+    // before the download, so a full disk has its room.
+    if let Some(folder) = &folder {
+        let _ = std::fs::remove_dir_all(folder.join("Encoder.mlmodelc"));
+    }
     let files = folder.map(|folder| {
         let file = |file: &ottospace_core::speech::File| model_files::File {
             url: file.url(),
@@ -47,8 +52,6 @@ fn loaded() -> Result<Arc<Parakeet>, String> {
     let folder = model_files::folder().ok_or("the parakeet model has no folder: no OTTOSPACE_HOME")?;
     // Each file checked before the first load (a second, once): one not its SHA-256 goes, and the
     // next start downloads it again.
-    // The default encoder an earlier build downloaded (445 MB): `Encoder_v2` replaced it.
-    let _ = std::fs::remove_dir_all(folder.join(PARAKEET_FOLDER).join("Encoder.mlmodelc"));
     let files = files();
     files.drop_corrupt();
     if !files.present() {
