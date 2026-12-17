@@ -34,7 +34,7 @@ It never wakes a sleeping Mac, never stops lid-close sleep, never runs `pmset`.
 
 `ottospace-core::awake`, behind the experimental flag `awake`:
 
-- `Mode { Off, Auto, On { until } }` and `unlocked`, kept in settings as `awake` (`off`, `auto`:
+- `Mode { Off, Auto, On { until, hours } }` and `unlocked`, kept in settings as `awake` (`off`, `auto`:
   a timed On keeps Auto) and `awake_unlocked`. `Action::Awake` and `Action::AwakeUnlocked`: the
   user's pick (written back, `Effect::SaveAwake`) or the settings' (the shell's, kept while the
   flag is off); a client's is refused. `Action::SetPower { power }` (`Adapter`, `Battery`), the

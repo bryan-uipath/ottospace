@@ -349,6 +349,7 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 => MenuOf::Model(Subject::Task(self.task())),
+            7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
             2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
@@ -1719,7 +1720,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
     |g| {
         let until = g.time();
-        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until }];
+        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until, hours: 4 }];
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
@@ -4700,6 +4701,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
             }
+            MenuOf::Awake => m.features.on(Feature::Awake),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()

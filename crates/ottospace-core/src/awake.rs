@@ -22,10 +22,36 @@ pub enum Mode {
     /// While an agent works, on the adapter.
     #[default]
     Auto,
-    /// Until then (ms since 1970), battery too; Auto after.
+    /// Until then (ms since 1970), battery too; Auto after. `hours`: as picked, for its ✓.
     On {
         until: u64,
+        hours: u8,
     },
+}
+
+/// A row of the ☕ menu (`row_menu::MenuOf::Awake`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Off,
+    Auto,
+    /// On for this many hours.
+    Hours(u8),
+    /// Keep screen unlocked, turned over.
+    Unlocked,
+}
+
+/// The menu's rows, in order.
+pub const PICKS: [Pick; 6] = [Pick::Off, Pick::Auto, Pick::Hours(1), Pick::Hours(4), Pick::Hours(8), Pick::Unlocked];
+
+const HOUR: u64 = 3_600_000;
+
+/// Time left as the bar and the menu say it: `3h 12m`, `45m`, under a minute `1m`.
+pub fn left_text(ms: u64) -> String {
+    let minutes = ms.div_ceil(60_000);
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}m"),
+        (h, m) => format!("{h}h {m}m"),
+    }
 }
 
 /// The mode the settings file keeps (`awake`): a timed On is not kept across a restart.
@@ -98,10 +124,55 @@ impl Mode {
 }
 
 impl Awake {
+    /// What `pick` does at `now`: a mode, or the toggle turned over.
+    pub fn action(&self, pick: Pick, now: u64) -> crate::model::Action {
+        use crate::model::Action;
+        match pick {
+            Pick::Off => Action::Awake { mode: Mode::Off },
+            Pick::Auto => Action::Awake { mode: Mode::Auto },
+            Pick::Hours(hours) => {
+                Action::Awake { mode: Mode::On { until: now.saturating_add(u64::from(hours) * HOUR), hours } }
+            }
+            Pick::Unlocked => Action::AwakeUnlocked { on: !self.unlocked },
+        }
+    }
+
+    /// A timed On's time left at `now`.
+    pub fn left(&self, now: u64) -> Option<u64> {
+        match self.mode {
+            Mode::On { until, .. } => Some(until.saturating_sub(now)),
+            _ => None,
+        }
+    }
+
+    /// A row's words, the one in force checked, with why: `✓ Auto · 1 working · on power`,
+    /// `✓ On for 4 hours · 3h 12m left`, `✓ Keep screen unlocked`.
+    pub fn label(&self, pick: Pick, now: u64, working: usize) -> String {
+        let check = |on: bool| if on { "✓ " } else { "" };
+        match pick {
+            Pick::Off => format!("{}Off", check(self.mode == Mode::Off)),
+            Pick::Auto => {
+                let why = match (self.power, working) {
+                    (Power::Battery, _) => "paused on battery".to_string(),
+                    (Power::Adapter, 0) => "no agent working".to_string(),
+                    (Power::Adapter, n) => format!("{n} working · on power"),
+                };
+                format!("{}Auto · {why}", check(self.mode == Mode::Auto))
+            }
+            Pick::Hours(hours) => {
+                let unit = if hours == 1 { "hour" } else { "hours" };
+                let on = matches!(self.mode, Mode::On { hours: h, .. } if h == hours);
+                let left = self.left(now).filter(|_| on).map(|ms| format!(" · {} left", left_text(ms)));
+                format!("{}On for {hours} {unit}{}", check(on), left.unwrap_or_default())
+            }
+            Pick::Unlocked => format!("{}Keep screen unlocked", check(self.unlocked)),
+        }
+    }
+
     /// When the hold may end with no other change: a timed On's time, or Auto's grace.
     pub fn ends(&self) -> Option<u64> {
         match self.mode {
-            Mode::On { until } => Some(until),
+            Mode::On { until, .. } => Some(until),
             Mode::Auto if self.held != Hold::None => self.worked.map(|at| at.saturating_add(GRACE_MS)),
             Mode::Auto | Mode::Off => None,
         }
@@ -109,7 +180,7 @@ impl Awake {
 
     /// A timed On past its time turns to Auto.
     pub fn expire(&mut self, now: u64) {
-        if matches!(self.mode, Mode::On { until } if now >= until) {
+        if matches!(self.mode, Mode::On { until, .. } if now >= until) {
             self.mode = Mode::Auto;
         }
     }
@@ -195,7 +266,7 @@ mod tests {
 
     #[test]
     fn on_holds_on_battery_until_its_time_then_turns_to_auto() {
-        let mut a = Awake { mode: Mode::On { until: 10 * MIN }, power: Power::Battery, ..Awake::default() };
+        let mut a = Awake { mode: Mode::On { until: 10 * MIN, hours: 1 }, power: Power::Battery, ..Awake::default() };
         assert_eq!(a.judge(0, false), Hold::Unlocked);
         assert_eq!(a.judge(10 * MIN, false), Hold::None);
         assert_eq!(a.mode, Mode::Auto);
@@ -244,7 +315,7 @@ mod tests {
     #[test]
     fn only_the_user_picks_and_only_the_users_pick_is_saved() {
         let mut m = Model::default();
-        let socket = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::Socket));
+        let socket = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN, hours: 1 } }.sent_by(Origin::Socket));
         assert_eq!((m.awake.mode, holds(&socket)), (Mode::Auto, vec![]), "a client keeps no Mac awake");
         m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::Socket));
         assert!(m.awake.unlocked);
@@ -253,7 +324,7 @@ mod tests {
 
         let read = m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::System));
         assert!(!read.iter().any(|e| matches!(e, Effect::SaveAwake { .. })), "read from the file: not written back");
-        let picked = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        let picked = m.update(Action::Awake { mode: Mode::On { until: 10 * MIN, hours: 1 } }.sent_by(Origin::User));
         assert!(picked.contains(&Effect::SaveAwake { mode: Saved::Auto, unlocked: true }), "{picked:?}");
         assert_eq!(holds(&picked), [Hold::Unlocked], "held at once");
         let toggled = m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::User));
@@ -264,7 +335,7 @@ mod tests {
     #[test]
     fn the_flag_off_releases_the_hold_at_once_and_keeps_the_pick() {
         let mut m = Model::default();
-        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN, hours: 1 } }.sent_by(Origin::User));
         let off = crate::features::Features::all().with(Feature::Awake, false);
         let set = |features| Action::SetFeatures { features }.sent_by(Origin::System);
         assert_eq!(holds(&m.update(set(off.clone()))), [Hold::None]);
@@ -278,7 +349,7 @@ mod tests {
     #[test]
     fn a_tick_is_due_when_the_hold_may_end_with_nothing_else_due() {
         let mut m = Model::default();
-        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN, hours: 1 } }.sent_by(Origin::User));
         assert_eq!(m.next_due(), Some(10 * MIN));
         assert!(!m.due(10 * MIN - 1) && m.due(10 * MIN));
         assert_eq!(tick(&mut m, 10 * MIN), [Hold::None], "its time: Auto, nothing at work, released");
@@ -308,8 +379,26 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_checks_what_is_in_force_and_says_why() {
+        let mut a = Awake::default();
+        assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · 1 working · on power");
+        assert_eq!(a.label(Pick::Off, 0, 1), "Off");
+        assert_eq!(a.label(Pick::Unlocked, 0, 1), "✓ Keep screen unlocked");
+        a.power = Power::Battery;
+        assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · paused on battery");
+        let crate::model::Action::Awake { mode } = a.action(Pick::Hours(4), 0) else { panic!() };
+        assert_eq!(mode, Mode::On { until: 4 * HOUR, hours: 4 });
+        a.mode = mode;
+        assert_eq!(a.label(Pick::Hours(4), 48 * MIN, 0), "✓ On for 4 hours · 3h 12m left");
+        assert_eq!(a.label(Pick::Hours(1), 48 * MIN, 0), "On for 1 hour");
+        assert_eq!(a.label(Pick::Auto, 0, 0), "Auto · paused on battery");
+        assert_eq!(a.action(Pick::Unlocked, 0), crate::model::Action::AwakeUnlocked { on: false });
+        assert_eq!((left_text(30_000), left_text(45 * MIN)), ("1m".into(), "45m".into()));
+    }
+
+    #[test]
     fn a_timed_on_is_saved_as_auto() {
-        assert_eq!(Mode::On { until: 1 }.saved(), Saved::Auto);
+        assert_eq!(Mode::On { until: 1, hours: 1 }.saved(), Saved::Auto);
         assert_eq!(Mode::Off.saved(), Saved::Off);
     }
 }

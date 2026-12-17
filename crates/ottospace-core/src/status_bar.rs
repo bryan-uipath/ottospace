@@ -259,6 +259,8 @@ impl Usage {
 /// Each segment's width drawn whole and shortened, in points. One not shown: 0 and 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Widths {
+    /// A timed On's time left beside the ☕ (`awake`); the ☕ itself never goes.
+    pub awake_left: f32,
     /// The Mac's load (`Usage`), with its gap; it has no short form.
     pub usage: f32,
     pub folder: f32,
@@ -273,7 +275,9 @@ pub struct Widths {
 /// How the segments are drawn in the room the bar has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fit {
-    /// The Mac's load is left out: the first to go.
+    /// The ☕'s time left is left out: the first to go.
+    pub awake_left_hidden: bool,
+    /// The Mac's load is left out: next.
     pub usage_hidden: bool,
     /// The folder's name alone; cut further by the bar if still too wide.
     pub folder_name: bool,
@@ -282,9 +286,11 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 4.
+    /// How many steps it took: 0 (all whole) to 5.
     pub fn steps(&self) -> usize {
-        [self.usage_hidden, self.folder_name, self.meeting_short, self.agents_short].iter().filter(|s| **s).count()
+        let steps =
+            [self.awake_left_hidden, self.usage_hidden, self.folder_name, self.meeting_short, self.agents_short];
+        steps.iter().filter(|s| **s).count()
     }
 }
 
@@ -292,6 +298,9 @@ impl Fit {
 /// first, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
+    if w.awake_left > 0. && w.folder + w.meeting + w.agents + w.usage + w.awake_left > room {
+        return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
+    }
     if w.usage > 0. && w.folder + w.meeting + w.agents + w.usage > room {
         return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
     }
@@ -476,6 +485,7 @@ mod tests {
     }
 
     const WIDE: Widths = Widths {
+        awake_left: 0.,
         usage: 0.,
         folder: 200.,
         folder_name: 120.,
@@ -497,7 +507,13 @@ mod tests {
         assert_eq!(at(FOLDER_MIN + 50. + 180. - 1.), 3, "then `● 2 ● 1`");
         assert_eq!(
             fit(0., WIDE),
-            Fit { folder_name: true, meeting_short: true, agents_short: true, usage_hidden: false }
+            Fit {
+                folder_name: true,
+                meeting_short: true,
+                agents_short: true,
+                usage_hidden: false,
+                awake_left_hidden: false
+            }
         );
     }
 
@@ -543,5 +559,14 @@ mod tests {
         assert_eq!(fit(629., with), Fit { usage_hidden: true, ..Fit::default() }, "the load goes first");
         assert_eq!(fit(529., with), Fit { usage_hidden: true, folder_name: true, ..Fit::default() });
         assert_eq!(fit(629., with).steps(), 1);
+    }
+
+    #[test]
+    fn the_time_left_beside_the_cup_goes_before_the_load() {
+        let with = Widths { awake_left: 40., usage: 100., ..WIDE };
+        assert_eq!(fit(670., with), Fit::default(), "all whole");
+        assert_eq!(fit(669., with), Fit { awake_left_hidden: true, ..Fit::default() }, "the time left goes first");
+        let both = Fit { awake_left_hidden: true, usage_hidden: true, ..Fit::default() };
+        assert_eq!(fit(629., with), both, "then the load");
     }
 }

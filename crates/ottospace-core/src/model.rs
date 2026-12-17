@@ -6867,6 +6867,13 @@ impl Model {
             {
                 Some(finish::USERS_ALONE)
             }
+            // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
+            {
+                Some(crate::awake::USERS_ALONE)
+            }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -16238,7 +16245,7 @@ mod tests {
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
             Action::SetZone { zone: crate::later::Zone::default() },
-            Action::Awake { mode: crate::awake::Mode::On { until: 60_000 } },
+            Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
             Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
