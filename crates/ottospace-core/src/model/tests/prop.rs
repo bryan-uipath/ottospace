@@ -9288,28 +9288,22 @@ fn random_actions_keep_the_model_sound_for_long() {
 /// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
 #[test]
 fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let question = vec![crate::ask::tests::question(2, false)];
-    let ask = Said::Permission {
-        ticket: 1,
-        tool: "AskUserQuestion".into(),
-        label: "AskUserQuestion".into(),
-        detail: Text::new(""),
-        len: 0,
-        cut: false,
-        claim: Text::new(""),
-        questions: question,
-    };
     let running = |pane| Running { pane, program: None, background: false };
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
     replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        add("a", 2).into(),
+        add("b", 1).into(),
         Action::TaskTalk { id: 1 }.into(),
         Action::TaskTalk { id: 2 }.into(),
         Action::TalkStart.into(),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
-            .sent_by(Origin::System),
+        asks(2).sent_by(Origin::System),
         Action::DecisionsOpen.into(),
         set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::SpaceSelect { index: 0 }.into(),

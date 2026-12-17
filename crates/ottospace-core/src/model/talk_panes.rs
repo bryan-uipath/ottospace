@@ -181,20 +181,22 @@ impl Model {
             Some(Kind::Conversation { subject }) => Some(subject.clone()),
             _ => None,
         };
-        let stale: Vec<PaneId> = self
+        let mut stale: Vec<PaneId> = self
             .talk_panes_of(self.active)
             .into_iter()
-            .filter(|id| card.is_none() || of(self, id) != card)
+            .filter(|id| of(self, id) != card)
             .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
             .collect();
-        match talk {
-            Some(talk) if self.talk_pane(&talk.task).is_none() => {
-                for pane in self.panes.iter_mut().filter(|p| stale.contains(&p.id)) {
-                    pane.kind = Kind::Conversation { subject: talk.task.clone() };
-                }
+        // One stale pane becomes the shown card's; any others close, so it never has two.
+        if let Some(talk) = talk.filter(|talk| self.talk_pane(&talk.task).is_none())
+            && !stale.is_empty()
+        {
+            let first = stale.remove(0);
+            if let Some(pane) = self.panes.iter_mut().find(|p| p.id == first) {
+                pane.kind = Kind::Conversation { subject: talk.task };
             }
-            _ => self.close_talk_panes(stale, effects),
         }
+        self.close_talk_panes(stale, effects);
     }
 
     /// The conversation panes of tab `at`, kept behind or not.
