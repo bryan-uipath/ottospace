@@ -312,7 +312,8 @@ impl Model {
         let material =
             Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at };
         bar.materials.push(material);
-        bar.typing = true;
+        // A new capture is no answer to "Discard?": the next Esc asks again.
+        (bar.typing, bar.asked) = (true, false);
         effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
     }
 
@@ -397,7 +398,6 @@ impl Model {
             }
             Action::OpenCompose { .. } => Action::CaptureTitle,
             Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: false },
-            Action::CloseCompose | Action::CaptureCancel if asked => Action::CaptureDiscard { yes: true },
             action => action,
         };
         // Anything else done to the draft is not an answer: the question goes.

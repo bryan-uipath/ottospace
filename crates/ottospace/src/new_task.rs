@@ -63,6 +63,8 @@ impl Workspace {
                 Action::FieldEdit { edit }
             }
             "enter" => Action::ComposeEnter,
+            // Held down, Esc is one press: its repeat must not answer the draft's "Discard?".
+            "escape" if event.is_held => return cx.stop_propagation(),
             "escape" => Action::ComposeEscape,
             "tab" if m.shift => Action::ComposePickerStep { delta: -1 },
             "tab" => Action::ComposeComplete,
