@@ -909,32 +909,8 @@ impl Workspace {
             };
             div().text_xs().text_color(rgb(theme::MUTED)).child(waiting)
         });
-        // The file it is written to, a click from read-only in a viewer: the path says it all.
-        // A long folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
-        let file = self.listen_path().map(|path| {
-            let home = config::user_home();
-            let folder =
-                path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
-            let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-            div()
-                .id("listen-file")
-                .flex_none()
-                .flex()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .px_3()
-                .py_1()
-                .border_b_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .cursor_pointer()
-                .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
-                .child(div().flex_none().child(name.into_owned()))
-                .child(self.controls.mark("listen-file"))
-                .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
-        });
+        // The file it is written to.
+        let file = self.listen_path().map(|path| self.listen_file_row(path, cx));
         // The last line at the foot: what does not fit goes off the top.
         let body = div()
             .flex_1()
@@ -960,6 +936,41 @@ impl Workspace {
         file.writer.as_ref().ok().map(|writer| writer.path.as_path())
     }
 
+    /// The transcript's file, a click from read-only in a viewer: the path says it all. A long
+    /// folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
+    fn listen_file_row(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Stateful<Div> {
+        let home = config::user_home();
+        let folder =
+            path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
+        let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        div()
+            .id("listen-file")
+            .flex_none()
+            .flex()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
+            .child(div().flex_none().child(name.into_owned()))
+            .child(self.controls.mark("listen-file"))
+            .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
+    }
+
+    /// The file of the transcript shown: the one on's, else the finished one open read-only.
+    fn listen_shown_file(&self) -> Option<std::path::PathBuf> {
+        if self.model.listen.on.is_some() {
+            return self.listen_path().map(std::path::Path::to_path_buf);
+        }
+        Some(config::transcripts_dir()?.join(self.model.transcripts.open.as_ref()?))
+    }
+
     /// The user's click on the file's path: it opens read-only in a viewer. Only the user's: the
     /// viewer's pane would put the path on the socket, which never has it (`docs/ai/transcripts.md`).
     fn listen_open_file(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -968,7 +979,7 @@ impl Workspace {
             return cx.notify();
         }
         // Absolute: a relative OTTOSPACE_HOME writes to a relative path, and a viewer takes none.
-        let path = self.listen_path().and_then(|path| std::path::absolute(path).ok());
+        let path = self.listen_shown_file().and_then(|path| std::path::absolute(path).ok());
         let Some(path) = path.map(|path| path.to_string_lossy().into_owned()) else { return };
         if let Some(why) = crate::viewer::open_refusal(&path) {
             self.error = Some(why.into());
@@ -995,7 +1006,9 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx))),
             false => self.drawer_collapse("listen-collapse", cx),
         };
-        let header = header.child(collapse.ml_auto());
+        // Over the left rail: the sidebar's pin, beside the panes or over them, as a section.
+        let pin = self.model.tools_left().then(|| self.sidebar_pin_button(cx));
+        let header = header.child(div().ml_auto().flex().items_center().children(pin).child(collapse));
         let header = header.id("drawer-head");
         div()
             .id("listen")
@@ -1122,6 +1135,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(format!("{} · {when}", past.app)))
             .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("read-only"))
             .child(self.controls.mark("listen-past-view"));
+        let file = self.listen_shown_file().map(|path| self.listen_file_row(&path, cx));
         let lines = self.listen_past.lines(name);
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
@@ -1152,7 +1166,12 @@ impl Workspace {
             .flex_col()
             .gap_1()
             .children(rows);
-        Some(self.listen_panel(width, header, self.bars.area("listen-past", body, theme::RAISED), cx))
+        let body = div().flex_1().min_h_0().flex().flex_col().children(file).child(self.bars.area(
+            "listen-past",
+            body,
+            theme::RAISED,
+        ));
+        Some(self.listen_panel(width, header, body, cx))
     }
 
     /// "Transcribe a window…": the apps that can play sound, read off the main thread (in a test

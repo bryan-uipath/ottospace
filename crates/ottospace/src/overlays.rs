@@ -127,12 +127,12 @@ impl Workspace {
         // Pinned, the sidebar is beside the panes (`docked`), no overlay: it neither slides nor floats.
         let pinned = self.model.sidebar_pinned;
         let section = self.model.sidebar.filter(|_| !pinned);
-        // The transcript over the left rail (`tools_left`): never with a section open.
-        let transcript = self.model.transcript_left();
+        // The transcript over the left rail (`tools_left`): never with a section open. Pinned, docked too.
+        let transcript = self.model.transcript_left() && !pinned;
         let (left, right) = (section.is_some() || transcript, drawer.is_some());
         let none_kept = self.slides.section.is_none() && !self.slides.transcript;
-        // Pinned, a section neither slides nor floats; the transcript still does.
-        let docked = pinned && !transcript && !self.slides.transcript;
+        // Pinned, neither slides nor floats; a transcript floated before still slides back.
+        let docked = pinned && !self.slides.transcript;
         let ((l, left_moves), (r, right_moves)) = (
             self.slides.left.step(left, calm || docked || (!left && none_kept), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
@@ -226,9 +226,10 @@ impl Workspace {
         edge.on_drag(crate::DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::EmptyView))
     }
 
-    /// The pinned sidebar's width while it is open beside the panes.
+    /// The pinned sidebar's width while it (a section or the transcript) is open beside the panes.
     pub(crate) fn docked(&self) -> Option<f32> {
-        (self.model.sidebar_pinned && self.model.sidebar.is_some()).then_some(self.slides.sidebar)
+        let open = self.model.sidebar.is_some() || self.model.transcript_left();
+        (self.model.sidebar_pinned && open).then_some(self.slides.sidebar)
     }
 
     /// Whether an open overlay is drawn at `position`: what is under it there is hidden.

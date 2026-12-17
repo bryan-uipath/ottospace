@@ -11554,12 +11554,20 @@ impl Render for Workspace {
             None if bar_over.is_some() => self.slides.sidebar * left_in,
             None => 0.,
         };
-        // Pinned and open: the bar beside the panes, which make room for it.
-        let docked = self.model.sidebar.filter(|_| self.docked().is_some()).map(|section| {
-            let bar = self.render_bar(section, cx).into_any_element();
-            // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
-            div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true)))
+        // Pinned and open: the bar or the transcript beside the panes, which make room for it.
+        let docked = self.docked().and_then(|width| match self.model.sidebar {
+            Some(section) => Some(self.render_bar(section, cx).into_any_element()),
+            // What the drawer noted it drew (`kept`) stays its own, as in `overlays_drawn`.
+            None => {
+                let kept = self.slides.kept.get();
+                let body = self.render_listen_view(width, cx);
+                self.slides.kept.set(kept);
+                body
+            }
         });
+        // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
+        let docked = docked
+            .map(|bar| div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true))));
         // The top row's room for its spaces: over the centre and the drawer, less the lights, the +,
         // the buttons and the agent chip.
         let centre = f32::from(window.viewport_size().width) - left;

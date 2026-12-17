@@ -248,6 +248,9 @@ mod tests {
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::ListenShow { on: true });
         assert_eq!((m.sidebar, m.listen.shown, m.sidebar_pinned), (None, true, true));
+        // Pinned, a click outside leaves the transcript open, as a section.
+        m.update(Action::OverlayDismiss);
+        assert!(m.transcript_left());
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
         m.update(Action::SidebarPin);

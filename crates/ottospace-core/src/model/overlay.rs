@@ -122,7 +122,8 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
-        if self.tools_left() {
+        // Pinned, the transcript stays too, as a section does.
+        if self.tools_left() && !self.sidebar_pinned {
             self.listen.shown = false;
         }
         self.fold_drawer(effects);

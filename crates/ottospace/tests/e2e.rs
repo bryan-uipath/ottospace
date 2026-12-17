@@ -570,6 +570,16 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
             .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
             .then_some(())
     });
+    // Pinned, as a section: beside the panes, which make room, and a click on a pane leaves it open.
+    let floating = otto.bounds(&[1])[0];
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    let docked = otto.bounds(&[1])[0];
+    assert!(docked[0] > floating[0] + 100., "the pane makes room: {floating:?} → {docked:?}");
+    let r = otto.user_click(at(docked, 0.5, 0.5));
+    assert_eq!(r["state"]["sidebar_pinned"], true);
+    assert_eq!(otto.drawn()["drawer"]["transcript_left"], true, "pinned, it stays");
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    assert_eq!(otto.bounds(&[1])[0], floating);
     otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
 }
@@ -22017,6 +22027,14 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
     let mut state = otto.call(json!({"cmd": "state"}));
     state["listen_lines"] = Value::Null;
     assert!(!state.to_string().contains("made-up words"), "the file's text reached the state");
+    // Its file a click from a viewer, where ⌃G edits it.
+    let opened = otto.user_click(at(otto.listen_rect("listen-file"), 0.5, 0.5));
+    let viewer = opened["state"]["panes"].as_array().unwrap().iter().find(|p| p["kind"]["type"] == "file").cloned();
+    let viewer = viewer.unwrap_or_else(|| panic!("no viewer: {}", opened["state"]["panes"]));
+    let shown = std::fs::canonicalize(viewer["kind"]["path"].as_str().unwrap()).unwrap();
+    assert_eq!(shown, std::fs::canonicalize(home.join("transcripts").join(&name)).unwrap());
+    otto.user_key("cmd-shift-r");
+    otto.listen_rect("listen-past-view");
     otto.user_click(at(otto.listen_rect("listen-back"), 0.5, 0.5));
     // Put away, the file gone meanwhile, opened again: Today is read anew, not what it last listed.
     otto.user_key("cmd-shift-r");
