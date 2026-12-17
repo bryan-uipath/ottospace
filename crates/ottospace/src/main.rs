@@ -11450,6 +11450,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Skill(_)
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)

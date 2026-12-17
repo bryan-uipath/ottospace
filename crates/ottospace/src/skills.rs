@@ -161,14 +161,12 @@ impl Workspace {
         let home = config::user_home();
         let short = |path: &str| crate::routines::short(path, &home);
         let (name, tip, control) = match (scope, self.model.skills.dir.as_deref()) {
-            (Scope::Workspace, Some(dir)) => (
-                ottospace_core::repos::name_of(dir),
-                format!("{}/.claude/skills, .codex/skills, .agents/skills", short(dir)),
-                "workspace",
-            ),
-            _ => {
-                ("Global".to_string(), "~/.claude/skills, ~/.codex/skills, ~/.agents/skills, plugins".into(), "global")
+            // A worktree's skills under its repository's name.
+            (Scope::Workspace, Some(dir)) => {
+                let name = self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
+                (name, format!("{}: .claude/skills, .codex/skills, .agents/skills", short(dir)), "workspace")
             }
+            _ => ("Global".to_string(), "Your home's skills folders and installed plugins".into(), "global"),
         };
         let control = format!("skill-group:{control}");
         let selected = self.model.list == Some(listed);

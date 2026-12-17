@@ -70,8 +70,8 @@ pub struct Skills {
     /// The workspace folder the list is of, if any.
     pub dir: Option<String>,
     pub listed: Vec<Skill>,
-    /// The scopes folded under their heading.
-    pub folded: Vec<Scope>,
+    /// The groups folded under their heading: a workspace's by its folder, Global as None.
+    pub folded: Vec<Option<String>>,
 }
 
 /// A row as the state gives it: never a name, description or path.
@@ -102,14 +102,23 @@ impl Skills {
 
     /// Whether `scope`'s skills are folded under its heading.
     pub fn is_folded(&self, scope: Scope) -> bool {
-        self.folded.contains(&scope)
+        self.folded.contains(&self.fold_key(scope))
     }
 
     /// Folds `scope` under its heading, or unfolds it.
     pub fn fold(&mut self, scope: Scope) {
-        match self.folded.iter().position(|f| *f == scope) {
+        let key = self.fold_key(scope);
+        match self.folded.iter().position(|f| *f == key) {
             Some(at) => drop(self.folded.remove(at)),
-            None => self.folded.push(scope),
+            None => self.folded.push(key),
+        }
+    }
+
+    /// What a fold is kept by: the workspace's folder, so another repository's group is not folded too.
+    fn fold_key(&self, scope: Scope) -> Option<String> {
+        match scope {
+            Scope::Workspace => self.dir.clone(),
+            Scope::Global => None,
         }
     }
 
@@ -237,6 +246,19 @@ mod tests {
         assert_eq!((m.list_rows(), m.list), (vec![global.clone()], Some(0)));
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!(m.list_rows().len(), 3, "↵ on the heading unfolds it");
+        // A workspace's fold is its own: another repository's group stays open.
+        let ws = |dir: &str| Action::SetSkills {
+            on: true,
+            dir: Some(dir.into()),
+            listed: vec![skill("w", Group::Claude, Scope::Workspace)],
+        };
+        m.update(ws("/app").sent_by(Origin::System));
+        m.update(Action::SkillGroupFold { scope: Scope::Workspace });
+        assert!(m.skills.is_folded(Scope::Workspace));
+        m.update(ws("/lib").sent_by(Origin::System));
+        assert!(!m.skills.is_folded(Scope::Workspace));
+        m.update(ws("/app").sent_by(Origin::System));
+        assert!(m.skills.is_folded(Scope::Workspace), "back in app: folded as left");
         // No home: the section closes.
         m.update(Action::SetSkills { on: false, dir: None, listed: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Skills));
