@@ -100,6 +100,9 @@ pub enum Kind {
     /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
     /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
     Inspector { of: PaneId },
+    /// The code city of its tab's folder, as an empty place draws it, without the hints
+    /// (`Action::CityPane`). Its tab draws no second city behind its panes (`behind_tab`).
+    City,
 }
 
 impl Kind {
@@ -119,6 +122,7 @@ impl Kind {
             Kind::Page { .. } => "page",
             Kind::Conversation { .. } => "conversation",
             Kind::Inspector { .. } => "inspector",
+            Kind::City => "city",
         }
     }
 }
@@ -524,6 +528,9 @@ pub enum PickItem {
     Web,
     /// "File…": the open panel, then the file in a viewer.
     File,
+    /// "Code city": a city pane of the checkout on show (`Action::CityPane`). Listed only where
+    /// there is one.
+    City,
     /// A running app, by name. Choosing it lists its windows: the picker's second step.
     App {
         name: String,
@@ -582,6 +589,7 @@ impl PickItem {
             PickItem::Terminal => "Terminal",
             PickItem::Web => "Web page",
             PickItem::File => "File…",
+            PickItem::City => "Code city",
             PickItem::NewWindow { .. } => "New window",
             PickItem::App { name } | PickItem::Closed { name, .. } | PickItem::Sound { name, .. } => name,
             PickItem::Window { title, .. } if title.is_empty() => "Untitled window",
@@ -1210,6 +1218,51 @@ pub enum Action {
         pane: PaneId,
         profile: Option<String>,
     },
+    /// The user's Import Sign-in from Chrome… on web pane `pane`: the import dialog
+    /// (`cookie_import`). Only the user's.
+    CookieImportOpen {
+        pane: PaneId,
+    },
+    /// What Chrome holds, for import `id`: its profiles, the one listed (`source`), that one's
+    /// sites, and the pane's own site. The shell's alone.
+    CookieImportListed {
+        id: u64,
+        sources: Vec<crate::cookie_import::SourceProfile>,
+        source: usize,
+        sites: Vec<String>,
+        pane_site: Option<String>,
+    },
+    /// The user's choice of another of Chrome's profiles in the dialog. Only the user's.
+    CookieImportSource {
+        index: usize,
+    },
+    /// The user's tick of a site in the dialog, on or off. Only the user's.
+    CookieImportTick {
+        site: String,
+    },
+    /// The dialog's Import: the ticked sites' rows read. Only the user's.
+    CookieImportGo,
+    /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
+    CookieImportRows {
+        id: u64,
+        rows: Vec<crate::cookie_import::Row>,
+        now: u64,
+    },
+    /// The writes of import `id` ended: `written` landed, `refused` refused, `fatal` its profile
+    /// ended first. The shell's alone.
+    CookieImportWritten {
+        id: u64,
+        written: usize,
+        refused: usize,
+        fatal: bool,
+    },
+    /// Nothing of Chrome's could be listed or read for import `id`. The shell's alone.
+    CookieImportFailed {
+        id: u64,
+        failed: crate::cookie_import::Failure,
+    },
+    /// Esc or Cancel in the dialog. Only the user's.
+    CookieImportClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept.
     WebPopOut {
@@ -1338,6 +1391,18 @@ pub enum Action {
     /// a notice whose time is up goes.
     Tick {
         now: u64,
+    },
+    /// The ☕ menu's pick (the user's), or the settings' `awake` (the shell's, at launch).
+    Awake {
+        mode: crate::awake::Mode,
+    },
+    /// The ☕ menu's Keep screen unlocked, or the settings' `awake_unlocked`.
+    AwakeUnlocked {
+        on: bool,
+    },
+    /// The power source, at launch and on each change. The shell's alone.
+    SetPower {
+        power: crate::awake::Power,
     },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
@@ -1810,10 +1875,12 @@ pub enum Action {
     BugCancel,
     /// Send: the report becomes a task in a new worktree of the repository, with its brief.
     /// `build`, `os`: what the shell says of itself; `log`: the event log's last lines as written.
+    /// `later`: Save for Later, filed with its brief, its worktree and agent at the user's start.
     BugSend {
         build: String,
         os: String,
         log: Vec<String>,
+        later: bool,
     },
     /// What `developer.ottospace_repo` names, as the shell found it. `None`: it is not set.
     BugRepo {
@@ -1967,6 +2034,11 @@ pub enum Action {
     /// show), beside the focused pane. Only a checkout the Repos section lists.
     ExplorerOpen {
         root: Option<String>,
+        axis: Axis,
+    },
+    /// The palette's Code City: a pane of the code city of the checkout on show, beside the
+    /// focused pane. Only where a checkout the Repos section lists is on show.
+    CityPane {
         axis: Axis,
     },
     /// What the shell listed of folder `dir` (from the root, `""` itself) of explorer `pane`;
@@ -2394,6 +2466,9 @@ pub enum Action {
     RemoteCity {
         task: TaskId,
     },
+    /// A remote device read the routines: their folder is read while it follows
+    /// (`remote_city::FOLLOW_MS`), as with the section open. Only a device with `read`.
+    RemoteRoutines,
     /// A key or click on the shown question card (`ask::Act`), `ticket` as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
@@ -2535,9 +2610,11 @@ pub enum Action {
         running: Vec<Running>,
     },
     /// Snooze in the header or the offer, while its agent runs: off the rail, its agent left running;
-    /// back on the rail at the next thing that needs the user. Only the user's.
+    /// back on the rail at the next thing that needs the user, or, `until` (ms since 1970) given, at
+    /// that time alone (Snooze's menu: 1 hour, tomorrow). Only the user's.
     TaskAwait {
         id: TaskId,
+        until: Option<u64>,
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
     DoneUndo,
@@ -2628,6 +2705,37 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
+    /// The desktop's windows as the shell read them (`desktop_tools`). Only the shell's (System).
+    DesktopWindows {
+        windows: Vec<desktop::Window>,
+    },
+    /// The user's level for every window of `app` (`desktop::Window::app`): what agents may do
+    /// there. Only the user's.
+    DesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
+    /// `window` to `region` of `display` (by its place in the displays; none: its own). An agent's
+    /// needs `desktop_arrange`, and never moves the window the user is in.
+    WindowPlace {
+        window: u32,
+        display: Option<usize>,
+        region: desktop::Region,
+    },
+    /// `windows` side by side across `display` (none: the first one's), in that order. As
+    /// `WindowPlace` for who may.
+    WindowTile {
+        windows: Vec<u32>,
+        display: Option<usize>,
+    },
+    /// Opens `app` (a bundle id or a name), its first new window to `region` if one is named. An
+    /// agent's needs `desktop_arrange`.
+    AppOpen {
+        app: String,
+        region: Option<desktop::Region>,
+    },
+    /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
+    LayoutUndo,
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -2705,6 +2813,22 @@ pub enum Action {
     /// the user wants of that agent (`compose_agent`). Filed, an agent writes its file. Only the user's.
     AgentDraft {
         name: Option<String>,
+    },
+    /// A job the dispatcher ran that used a tool (a remote device's say, dictation's command):
+    /// filed as a done task in the Dispatcher group, its session (`session`, Claude's, in `folder`)
+    /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
+    /// (`Origin::System`).
+    DispatcherJob {
+        title: String,
+        session: String,
+        folder: String,
+    },
+    /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
+    /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
+    /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
+    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    AgentOpen {
+        name: String,
     },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
@@ -3277,6 +3401,7 @@ impl Action {
         matches!(
             self,
             Action::Split { .. }
+                | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
@@ -3412,6 +3537,12 @@ impl Action {
             | Action::CloneMove { .. }
             | Action::CloneChoose { .. }
             | Action::CloneClose { .. }
+            // And the cookie import dialog.
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -3496,6 +3627,10 @@ impl Action {
             | Action::RepoPickFolder
             | Action::CloneProgress { .. }
             | Action::CloneDone { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
@@ -3505,6 +3640,7 @@ impl Action {
             | Action::RepoNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
+            | Action::AgentOpen { .. }
             | Action::WorktreeAdded { .. }
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
@@ -3661,7 +3797,11 @@ impl Action {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
-            | Action::QuickPill { .. } => false,
+            | Action::RemoteRoutines
+            | Action::QuickPill { .. }
+            | Action::Awake { .. }
+            | Action::AwakeUnlocked { .. }
+            | Action::SetPower { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
@@ -3692,6 +3832,12 @@ impl Action {
             | Action::FillDisplay
             | Action::FillEnded
             | Action::SetDisplays { .. }
+            | Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -3714,6 +3860,7 @@ impl Action {
             | Action::CalendarRetry
             | Action::CopyPath { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -3813,6 +3960,7 @@ impl Action {
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
+            | Action::CityPane { .. }
             | Action::ExplorerListed { .. }
             | Action::ExplorerMarks { .. }
             | Action::ExplorerKey { .. }
@@ -3913,7 +4061,16 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::SetZone { .. } => None,
+            // The settings' pick is kept while the flag is off; the hold is none then (`judge_awake`).
+            Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
+                None
+            }
+            Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -3921,7 +4078,17 @@ impl Action {
             | Action::RemoteSendNow { .. }
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
-            | Action::RemoteCity { .. } => Some(Feature::Remote),
+            | Action::RemoteCity { .. }
+            | Action::RemoteRoutines => Some(Feature::Remote),
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -3942,7 +4109,10 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
-            Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } | Action::AgentFold { .. } => {
+            Action::ToggleSection { section: Section::Agents }
+            | Action::AgentDraft { .. }
+            | Action::AgentOpen { .. }
+            | Action::AgentFold { .. } => {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
@@ -4331,6 +4501,7 @@ impl Action {
             | Action::WorkbookUndo
             | Action::SetAgents { .. }
             | Action::AgentEvents { .. }
+            | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -4417,6 +4588,7 @@ impl Action {
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
+            | Action::CityPane { .. }
             | Action::ExplorerListed { .. }
             | Action::ExplorerMarks { .. }
             | Action::ExplorerKey { .. }
@@ -4596,6 +4768,15 @@ pub enum Effect {
     SaveTasksView {
         view: TasksView,
     },
+    /// Hold this power assertion from now on, in place of the last (`awake`).
+    KeepAwake {
+        hold: crate::awake::Hold,
+    },
+    /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
+    SaveAwake {
+        mode: crate::awake::Saved,
+        unlocked: bool,
+    },
     /// The user's ⌥↵ in the box's agent list: write `default_agent` in the settings file.
     SaveDefaultAgent {
         agent: String,
@@ -4654,6 +4835,30 @@ pub enum Effect {
     CloneCancel {
         id: u64,
     },
+    /// List Chrome's profiles, copy `source`'s cookie file (none: the last used) and list its
+    /// sites; then `CookieImportListed`. A copy that fails: `CookieImportListed` with no sites, then
+    /// `CookieImportFailed`, so another profile can be picked.
+    CookieSources {
+        id: u64,
+        source: Option<String>,
+    },
+    /// Ask the Keychain for Chrome's key and read the copy's rows of `sites`, keeping their values;
+    /// then `CookieImportRows`, or `CookieImportFailed`.
+    CookieRead {
+        id: u64,
+        source: String,
+        sites: Vec<String>,
+    },
+    /// Write `writes` (the kept rows' values) into web pane `pane`'s `profile`; then
+    /// `CookieImportWritten`.
+    CookieWrite {
+        id: u64,
+        pane: PaneId,
+        profile: Option<String>,
+        writes: Vec<crate::cookie_import::Write>,
+    },
+    /// The import ended: drop Chrome's copy and every value kept.
+    CookieImportEnd,
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -4716,6 +4921,12 @@ pub enum Effect {
     ChooseFile {
         axis: Axis,
         new_tab: bool,
+    },
+    /// Write `text` to `path`, a built-in agent's file in the agents folder, unless a file is there
+    /// already (`AgentOpen`): its folder made first.
+    AgentSeed {
+        path: String,
+        text: String,
     },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
@@ -4906,6 +5117,14 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
+    /// Move and size each desktop window (`desktop_tools`), never raising it.
+    MoveWindows {
+        moves: Vec<desktop::Move>,
+    },
+    /// Open `app` (a bundle id or a name) as it opens itself (`desktop_tools`).
+    OpenApp {
+        app: String,
+    },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
         pane: PaneId,
@@ -4974,6 +5193,11 @@ pub enum Effect {
     },
     /// Show `path` in Finder, selected: the user's own act (a row's menu).
     Reveal {
+        path: String,
+    },
+    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
+    /// own act (a page's title menu).
+    OpenFileInBrowser {
         path: String,
     },
     /// Host a window of this app: the one titled `title`, else as `marks::pick_window` says; an
@@ -5199,6 +5423,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod decisions;
+pub mod desktop;
 pub mod displays;
 mod filed;
 pub mod focus;
@@ -5210,6 +5435,7 @@ pub mod remote_brief;
 pub mod remote_changes;
 pub mod remote_city;
 pub mod remote_prs;
+pub mod remote_routines;
 pub mod remote_say;
 pub mod spaces;
 pub mod stacks;
@@ -5229,6 +5455,7 @@ pub mod chat;
 pub mod city;
 mod clone;
 pub mod comment;
+mod cookie_import;
 mod dictate;
 pub mod diff_comments;
 pub mod editor;
@@ -5286,6 +5513,10 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
+    /// The desktop's windows, each app's grant and the arrange switch (`desktop_tools`). Not in
+    /// the state yet: titles are the user's.
+    #[serde(skip)]
+    pub(crate) desktop: desktop::Desktop,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -5533,6 +5764,13 @@ pub struct Model {
     /// `opacity`, kept in range (`Settings::opacity`).
     #[serde(skip)]
     opacity: f32,
+    /// `city_beside_task`: a new task's conversation pane opens with a city pane beside it.
+    #[serde(skip)]
+    pub(crate) city_beside_task: bool,
+    /// `city_beside_task`: each task started or given a workspace this run, and whether its first
+    /// conversation pane had its city.
+    #[serde(skip)]
+    pub(crate) city_due: Vec<(TaskId, bool)>,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -5625,6 +5863,11 @@ pub struct Model {
     /// The clone dialog, while open. Never in the state: what is typed may name a private repository.
     #[serde(skip)]
     pub clone: Option<crate::clone::Dialog>,
+    /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
+    #[serde(skip)]
+    pub cookie_import: Option<crate::cookie_import::Dialog>,
+    #[serde(skip)]
+    cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
     #[serde(skip)]
     pub cloning: Option<crate::clone::Job>,
@@ -5755,7 +5998,7 @@ pub struct Model {
     ending: Vec<Subject>,
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
-    by_user: bool,
+    pub(crate) by_user: bool,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -5787,6 +6030,9 @@ pub struct Model {
     /// The system's time zone (`SetZone`).
     #[serde(skip)]
     pub zone: crate::later::Zone,
+    /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
+    #[serde(skip)]
+    pub awake: crate::awake::Awake,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -5840,6 +6086,9 @@ pub struct Model {
     /// The tasks whose city a device read, and when (`remote_city`): their checkouts are read.
     #[serde(skip)]
     pub(crate) remote_cities: Vec<(TaskId, u64)>,
+    /// When a device last read the routines (`remote_routines`): their folder is read.
+    #[serde(skip)]
+    pub(crate) remote_routines_at: Option<u64>,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -5931,6 +6180,7 @@ impl Default for Model {
             live: None,
             fill_display: false,
             displays: Vec::new(),
+            desktop: desktop::Desktop::default(),
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -5978,7 +6228,7 @@ impl Default for Model {
             terminals: Vec::new(),
             home: None,
             // Done is at the bottom, folded: what is finished is counted, not listed.
-            collapsed: vec![Heading::Done, Heading::Sessions],
+            collapsed: vec![Heading::Done, Heading::Dispatcher, Heading::Sessions],
             tasks_view: TasksView::State,
             folded_projects: Vec::new(),
             open_done: Vec::new(),
@@ -6004,6 +6254,8 @@ impl Default for Model {
             in_panes: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
+            city_beside_task: true,
+            city_due: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -6040,6 +6292,8 @@ impl Default for Model {
             deleting: Vec::new(),
             swept: None,
             clone: None,
+            cookie_import: None,
+            cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
             clone_last: None,
@@ -6108,6 +6362,7 @@ impl Default for Model {
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
+            awake: crate::awake::Awake::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6133,6 +6388,7 @@ impl Default for Model {
             reviews: Default::default(),
             changes: Default::default(),
             remote_cities: Vec::new(),
+            remote_routines_at: None,
             change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
@@ -6295,6 +6551,9 @@ impl Model {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
         if let Some(why) = remote::refusal(action, origin) {
+            return Some(why);
+        }
+        if let Some(why) = self.desktop_refusal(action, origin) {
             return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
@@ -6506,7 +6765,7 @@ impl Model {
             | Action::RoutineArm { .. }
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-            Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+            Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
             Action::SetRoutineArms { .. }
             | Action::SetRoutineNotes { .. }
             | Action::RoutineArmsChanged
@@ -6516,6 +6775,10 @@ impl Model {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
+            Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                Some(crate::awake::USERS_ALONE)
+            }
+            Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -6543,6 +6806,13 @@ impl Model {
             Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                 Some("only ottospace reads settings.json")
             }
+            // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Title(_), .. } => Some(crate::row_menu::TITLE_USERS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Title(_))) =>
+            {
+                Some(crate::row_menu::TITLE_USERS)
+            }
             // A pane's ⋯ holds its slot's acts: the user's alone, as the dialog is.
             Action::RowMenu { row: crate::row_menu::MenuOf::Pane(_), .. } => Some(crate::slot::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -6556,6 +6826,16 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_))) =>
             {
                 Some(chat::USERS_ALONE)
+            }
+            // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Snooze(_))) =>
+            {
+                Some(finish::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -6631,6 +6911,20 @@ impl Model {
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            // An import reads the user's Chrome and writes a profile's logins: the user's alone.
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+            Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::cookie_import::SHELLS_ALONE)
+            }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -6860,6 +7154,7 @@ impl Model {
             // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                 Some(chat::RUNNERS_ALONE)
@@ -7171,6 +7466,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
+        let sent = self.agent_open_route(sent);
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -7267,6 +7563,7 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         let shown = self.layout.as_ref().map(Node::leaves);
+        self.note_city_due(&effects);
         self.settle_talk_pane(&mut effects);
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
@@ -7654,6 +7951,7 @@ impl Model {
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ if action.feature() == Some(Feature::DesktopTools) => self.desktop_act(action, origin, &mut effects),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -7822,7 +8120,8 @@ impl Model {
             | Action::RemoteSendNow { .. }
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
-            | Action::RemoteCity { .. } => {}
+            | Action::RemoteCity { .. }
+            | Action::RemoteRoutines => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -7867,6 +8166,9 @@ impl Model {
             Action::RepoRemove { path } => self.repo_remove(&path, effects),
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
+            Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
+            Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
@@ -7888,6 +8190,19 @@ impl Model {
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
+            Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            Action::CookieImportListed { id, sources, source, sites, pane_site } => {
+                self.cookie_import_listed(id, sources, source, sites, pane_site)
+            }
+            Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
+            Action::CookieImportTick { site } => self.cookie_import_tick(site),
+            Action::CookieImportGo => self.cookie_import_go(effects),
+            Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
+            Action::CookieImportWritten { id, written, refused, fatal } => {
+                self.cookie_import_written(id, written, refused, fatal, effects)
+            }
+            Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
+            Action::CookieImportClose => self.cookie_import_close(effects),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
                     && let Some(url) = web::web_url(url)
@@ -7943,6 +8258,13 @@ impl Model {
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
                 if !(fresh && taken && self.retry_worktree(&asked, effects)) {
+                    // Its task waits unstarted: no city is due it yet, unless its workspace was made.
+                    let has_space = |id: TaskId| self.tabs.iter().any(|tab| tab.space == Owner::Task { id });
+                    let unstarted: Vec<TaskId> = (self.making.iter())
+                        .filter(|m| fresh && m.asked == asked && !has_space(m.task))
+                        .map(|m| m.task)
+                        .collect();
+                    self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -7951,6 +8273,7 @@ impl Model {
                 self.tasks.restore(tasks, floor);
                 // Tasks read again are not the ones that waited: none starts by an answer for those.
                 self.making.clear();
+                self.city_due.clear();
                 self.settle_links();
                 // A tab of a task that is not among them is a tab of no task: `update` unlinks it.
             }
@@ -7979,7 +8302,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
-            Action::TaskUndo => self.tasks.undo(),
+            Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
@@ -8005,6 +8328,7 @@ impl Model {
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
+                self.judge_awake(effects);
                 let alerts = self.calendar.tick(now);
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
@@ -8873,8 +9197,12 @@ impl Model {
                     self.mark_remove(id);
                 }
             }
-            Action::OpenPicker { axis, new_tab, items } => {
+            Action::OpenPicker { axis, new_tab, mut items } => {
                 self.leave(effects);
+                // No checkout on show, or a new tab (it keeps no checkout): no city to open.
+                if new_tab || self.checkout_to_open(None, "", &mut Vec::new()).is_none() {
+                    items.retain(|item| *item != PickItem::City);
+                }
                 let installed = offered(&self.installed.0, &self.installed.1, &items);
                 let (query, transcribe, start) = (Field::new("", MAX_FILTER), false, None);
                 let app = None;
@@ -8981,6 +9309,12 @@ impl Model {
                     Some(PickItem::Window { app, window, .. }) => self.pick_window(&picker, app, window, effects),
                     Some(PickItem::NewWindow { app, bundle, menu_item }) => {
                         self.pick_new_window(&picker, app, bundle, menu_item, effects)
+                    }
+                    // The user's alone, as a palette command: a client opens no city.
+                    Some(PickItem::City) => {
+                        if self.by_user {
+                            self.city_pane(picker.axis, effects);
+                        }
                     }
                     // The shell asks which file (the open panel), then sends `OpenFile` as the user's.
                     Some(PickItem::File) => {
@@ -9417,7 +9751,7 @@ impl Model {
                     self.sidebar,
                     Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
                 ) => {}
-            Action::ListUndo => self.tasks.undo(),
+            Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
                 if let Some(id) = self.marks.find(&mark) {
                     self.mark_remove(id);
@@ -9490,6 +9824,7 @@ impl Model {
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
+            Action::CityPane { axis } => self.city_pane(axis, effects),
             Action::ExplorerListed { pane, dir, entries, cut } => self.explorer_listed(pane, dir, entries, cut),
             Action::ExplorerMarks { pane, marks, lines } => self.explorer_marks(pane, marks, lines),
             Action::ExplorerKey { key } => self.explorer_key(&key, effects),
@@ -9547,7 +9882,7 @@ impl Model {
             Action::BugRemove { mark } => drop(self.bug.as_mut().map(|report| report.remove(mark))),
             Action::BugApps { on } => drop(self.bug.as_mut().map(|report| report.apps = on.unwrap_or(!report.apps))),
             Action::BugCancel => self.bug_drop(effects),
-            Action::BugSend { build, os, log } => self.bug_send(&build, &os, &log, effects),
+            Action::BugSend { build, os, log, later } => self.bug_send(&build, &os, &log, later, effects),
             // Gone: the report goes with it (`settle_bug`).
             Action::BugRepo { facts } => self.bug_repo = facts.as_ref().and_then(crate::bug::repo_of),
             Action::CaptureTaken { draft, material, picture, stale } => {
@@ -9955,6 +10290,13 @@ impl Model {
             Action::FillDisplay => self.fill_window(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
+            // Carried out in `update`, with its origin.
+            Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo => {}
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -10009,6 +10351,21 @@ impl Model {
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
+            Action::Awake { mode } => {
+                self.awake.mode = mode;
+                self.save_awake(effects);
+                self.judge_awake(effects);
+            }
+            Action::AwakeUnlocked { on } => {
+                self.awake.unlocked = on;
+                self.save_awake(effects);
+                self.judge_awake(effects);
+            }
+            Action::SetPower { power } if !self.by_user => {
+                self.awake.power = power;
+                self.judge_awake(effects);
+            }
+            Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -10104,7 +10461,10 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features, effects),
+            Action::SetFeatures { features } => {
+                self.set_features(features, effects);
+                self.judge_awake(effects);
+            }
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -10181,6 +10541,12 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::DesktopTools) {
+            self.desktop_off();
+        }
+        if !self.features.on(Feature::CookieImport) {
+            self.cookie_import_off(effects);
+        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
@@ -10248,6 +10614,12 @@ impl Model {
         inside.then(|| found.cwd.clone())
     }
 
+    /// Where a task's session started, if in the worktree the task made, of a listed repository.
+    fn made_cwd(&self, task: &Task, found: &Found) -> Option<String> {
+        let made = task.made.as_ref().filter(|made| self.repo_listed(&made.repo))?;
+        sessions::below(&found.cwd, &made.path).then(|| found.cwd.clone())
+    }
+
     /// How a conversation's agent would come up now, and where: a task's session gone on with,
     /// else a new one by its `@agent` (none: the default agent); a listed session's gone on
     /// with. `None`: a saved agent, a session at work elsewhere, or one no built-in runner can
@@ -10276,7 +10648,8 @@ impl Model {
                         // all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
-                            Some(s) => Some(self.resume_dir(s)?),
+                            // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
+                            Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.dir().cloned(),
                         };
                         resume(&link.runner, &link.id, self.picked_model(subject)).map(|r| (r, cwd))
@@ -10667,8 +11040,18 @@ impl Model {
             }
             _ => start,
         };
+        // A bug report saved for later: its worktree first, its agent then (`bug_saved_start`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
+            _ => start,
+        };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
+        // Its own worktree gone: back first, then its session goes on there (`readded`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.regain_worktree(*id, effects),
+            _ => start,
+        };
         let brief = match &subject {
             Subject::Task(id) => match self.tasks.get(*id) {
                 Some(task) => task.materials_dir().map(str::to_string),
@@ -10764,6 +11147,10 @@ impl Model {
         brief: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
+        // A bug report saved for later starts only in its own worktree, once made (`worktree_made`).
+        if subject.task().and_then(|id| self.tasks.get(id)).is_some_and(Self::bug_saved) {
+            return;
+        }
         let runner = match &start {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
@@ -11117,7 +11504,8 @@ impl Model {
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
                 | Kind::Conversation { .. }
-                | Kind::Inspector { .. } => {}
+                | Kind::Inspector { .. }
+                | Kind::City => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -11785,7 +12173,8 @@ impl Model {
     ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
-        if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
+        // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
+        if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
         }
         self.tasks.set_report(id, report);
@@ -12161,6 +12550,7 @@ impl Model {
     /// offer to undo has run out. The shell asks; it does not look at the times itself.
     pub fn due(&self, now: u64) -> bool {
         self.tasks.due(now)
+            || self.finish.snoozed.iter().any(|snooze| snooze.until.is_some_and(|at| at <= now))
             || self.undo_offer.is_some_and(|offer| offer.until <= now)
             || self.comments_discarded.iter().any(|gone| gone.until <= now)
             || self.clip.as_ref().is_some_and(|clip| !clip.shows(now))
@@ -12174,6 +12564,7 @@ impl Model {
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
+            || self.awake_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -12197,10 +12588,13 @@ impl Model {
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         let later = self.later_next();
+        let awake = self.awake_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
+            snoozed,
             offer,
             comments,
             clip,
@@ -12212,6 +12606,7 @@ impl Model {
             routine,
             later,
             names,
+            awake,
         ]
         .into_iter()
         .flatten()
@@ -12626,6 +13021,7 @@ impl Model {
         let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
+                Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
                 // Snoozed in its header: off Needs you until its agent's news. With `later`, also
                 // while its turn runs (its row keeps the running dot).
@@ -12637,15 +13033,15 @@ impl Model {
         }
         // Snoozed for a time (its row's Snooze, `s`): out of the inbox, listed here, soonest back first.
         let mut timed: Vec<&Task> =
-            self.tasks.list.iter().filter(|t| t.snoozed_until.is_some() && t.undone()).collect();
-        timed.sort_by_key(|task| (task.snoozed_until, task.id));
+            self.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone()).collect();
+        timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
             places.push(TaskPlace { heading: snoozed, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until {
+        let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12799,13 +13195,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until, now));
+                    row.fact = Some(tasks::back(self.back_at(task), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
-                    && (task.snoozed_until.is_some() || self.snoozed(task.id))
+                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until, now));
+                    row.fact = Some(tasks::when(self.back_at(task), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
@@ -12916,12 +13312,12 @@ impl Model {
             // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
             state: if self.features.on(Feature::Later)
                 && task.state.group().is_some_and(|g| g != tasks::Group::Done)
-                && (task.snoozed_until.is_some()
+                && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
             {
                 "Later"
-            } else if task.snoozed_until.is_some() {
+            } else if task.snoozed_until().is_some() {
                 "Snoozed"
             } else {
                 task.group().map_or("Not listed", tasks::Group::title)
@@ -13859,6 +14255,7 @@ impl Model {
             Kind::Page { .. } => Some("a page"),
             Kind::Conversation { .. } => Some("a conversation"),
             Kind::Inspector { .. } => Some("the accessibility inspector"),
+            Kind::City => Some("a code city"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -13897,6 +14294,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13912,8 +14310,10 @@ impl Model {
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
+        self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -14938,6 +15338,7 @@ mod tests {
         Action::RepoNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
+        Action::AgentOpen { .. },
         Action::WorktreeEdit { .. },
         Action::WorktreeAdded { .. },
         Action::WorktreeFailed { .. },
@@ -14945,6 +15346,15 @@ mod tests {
         Action::SetHeads { .. },
         Action::PrOpen { .. },
         Action::WebProfile { .. },
+        Action::CookieImportOpen { .. },
+        Action::CookieImportListed { .. },
+        Action::CookieImportSource { .. },
+        Action::CookieImportTick { .. },
+        Action::CookieImportGo,
+        Action::CookieImportRows { .. },
+        Action::CookieImportWritten { .. },
+        Action::CookieImportFailed { .. },
+        Action::CookieImportClose,
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -15114,6 +15524,7 @@ mod tests {
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
         Action::ExplorerOpen { .. },
+        Action::CityPane { .. },
         Action::ExplorerListed { .. },
         Action::ExplorerMarks { .. },
         Action::ExplorerKey { .. },
@@ -15174,6 +15585,12 @@ mod tests {
         Action::FillDisplay,
         Action::FillEnded,
         Action::SetDisplays { .. },
+        Action::DesktopWindows { .. },
+        Action::DesktopGrant { .. },
+        Action::WindowPlace { .. },
+        Action::WindowTile { .. },
+        Action::AppOpen { .. },
+        Action::LayoutUndo,
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -15199,6 +15616,9 @@ mod tests {
         Action::SetRoutineArms { .. },
         Action::SetLaterArms { .. },
         Action::SetZone { .. },
+        Action::Awake { .. },
+        Action::AwakeUnlocked { .. },
+        Action::SetPower { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15212,6 +15632,7 @@ mod tests {
         Action::CalendarRetry,
         Action::CopyPath { .. },
         Action::AgentEvents { .. },
+        Action::DispatcherJob { .. },
         Action::AgentSendFailed { .. },
         Action::ImagePaste { .. },
         Action::ImageRemove { .. },
@@ -15266,6 +15687,7 @@ mod tests {
         Action::RemoteSnooze { .. },
         Action::RemoteTask { .. },
         Action::RemoteCity { .. },
+        Action::RemoteRoutines,
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
@@ -15461,6 +15883,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
+            Action::AgentOpen { name: text() },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
@@ -15468,6 +15891,15 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
+            Action::CookieImportOpen { pane: 1 },
+            Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
+            Action::CookieImportSource { index: 0 },
+            Action::CookieImportTick { site: text() },
+            Action::CookieImportGo,
+            Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
+            Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
+            Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
+            Action::CookieImportClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -15605,7 +16037,7 @@ mod tests {
             Action::BugRemove { mark: 1 },
             Action::BugApps { on: None },
             Action::BugCancel,
-            Action::BugSend { build: text(), os: text(), log: Vec::new() },
+            Action::BugSend { build: text(), os: text(), log: Vec::new(), later: false },
             Action::BugRepo { facts: None },
             Action::CaptureTaken { draft: text(), material: 1, picture: true, stale: false },
             Action::CaptureFacts { facts: Vec::new() },
@@ -15650,6 +16082,7 @@ mod tests {
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
+            Action::CityPane { axis: Axis::Right },
             Action::ExplorerListed { pane: 1, dir: String::new(), entries: None, cut: false },
             Action::ExplorerMarks { pane: 1, marks: vec![], lines: vec![] },
             Action::ExplorerKey { key: "down".into() },
@@ -15692,7 +16125,7 @@ mod tests {
             Action::SessionRead { runner: "claude".into(), id: String::new(), found: None, past: Vec::new() },
             Action::TaskStop { id: Subject::Task(1) },
             Action::TaskDone { id: 1 },
-            Action::TaskAwait { id: 1 },
+            Action::TaskAwait { id: 1, until: None },
             Action::DoneUndo,
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
@@ -15717,6 +16150,12 @@ mod tests {
             Action::FillDisplay,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
+            Action::DesktopWindows { windows: Vec::new() },
+            Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
+            Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::WindowTile { windows: vec![1, 2], display: None },
+            Action::AppOpen { app: "Notes".into(), region: None },
+            Action::LayoutUndo,
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -15740,6 +16179,9 @@ mod tests {
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
             Action::SetZone { zone: crate::later::Zone::default() },
+            Action::Awake { mode: crate::awake::Mode::On { until: 60_000 } },
+            Action::AwakeUnlocked { on: false },
+            Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -15755,6 +16197,7 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
+            Action::DispatcherJob { title: text(), session: text(), folder: text() },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -15904,6 +16347,7 @@ mod tests {
             Action::RemoteSnooze { task: 1, until: 9 },
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
+            Action::RemoteRoutines,
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -16505,7 +16949,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -16521,8 +16965,13 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)
@@ -16573,6 +17022,10 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                        Some(crate::awake::USERS_ALONE)
+                    }
+                    Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -16592,6 +17045,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
@@ -19922,9 +20388,9 @@ mod tests {
         m.update(Action::ListSnooze { until: 9 });
         let snoozed = vec![heading(Heading::NeedsYou), task(1), heading(Heading::Later), task(3)];
         assert_eq!((m.list_rows(), m.list), (snoozed, Some(3)));
-        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until), Some(9));
+        assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until()), Some(9));
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until)), Some((State::Parked, None)));
+        assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until())), Some((State::Parked, None)));
         // ↵ on a task shows its space and its chat, starting nothing.
         m.update(Action::ListMove { delta: -2 });
         assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
@@ -21662,7 +22128,7 @@ mod tests {
             (
                 vec![needs.clone(), running.clone(), task(3)],
                 Some(2),
-                &[Heading::Done, Heading::Sessions, Heading::NeedsYou][..]
+                &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou][..]
             )
         );
         // All folded is no dead end: a heading is a row, and ↵ on it unfolds it. The selection stays on it.
@@ -21674,9 +22140,12 @@ mod tests {
             (vec![needs.clone(), running.clone(), task(3)], Some(1), Mode::List)
         );
         m.update(Action::ListChoose { axis: Right });
-        assert_eq!(m.collapsed.as_slice(), &[Heading::Done, Heading::Sessions, Heading::NeedsYou, Heading::Running]);
+        assert_eq!(
+            m.collapsed.as_slice(),
+            &[Heading::Done, Heading::Dispatcher, Heading::Sessions, Heading::NeedsYou, Heading::Running]
+        );
         m.update(Action::ToggleGroup { heading: Heading::NeedsYou });
-        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 3));
+        assert_eq!((sections(&m)[0].2.len(), m.collapsed.len()), (2, 4));
     }
 
     #[test]
@@ -23764,7 +24233,7 @@ mod tests {
         for task in &mut m.tasks.list {
             task.finished_at = Some(if task.title == "recent" { now - 6 * day } else { now - 8 * day });
         }
-        m.tasks.list[4].snoozed_until = Some(now + day);
+        m.tasks.list[4].later = Some(crate::later::Later::back_at(now + day));
         m.update(Action::SpaceOpen { space: Owner::Task { id: 3 } });
         // The first tick: none clears in the minute after it, a restored layout's tabs not back yet.
         m.update(Action::Tick { now: now - tasks::CLEAR_AFTER_START_MS }.sent_by(Origin::System));
@@ -23811,7 +24280,7 @@ mod tests {
         m.update(Action::TaskSnooze { id: 1, until: 9_000 });
         m.update(Action::TaskHold { id: 2 });
         m.update(Action::TaskUndo);
-        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until), None);
+        assert_eq!(m.tasks.get(1).and_then(|t| t.snoozed_until()), None);
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskDismiss { id: 2 });
         m.update(Action::TaskUndo);
@@ -26115,7 +26584,7 @@ mod tests {
                     | Action::RoutineArm { .. }
                     | Action::RoutinesPause { .. }
                     | Action::RoutineStop { .. } => Some(crate::routines::USERS_ALONE),
-                    Action::AgentDraft { .. } => Some(agents::DRAFT_USERS_ALONE),
+                    Action::AgentDraft { .. } | Action::AgentOpen { .. } => Some(agents::DRAFT_USERS_ALONE),
                     Action::CalendarRetry => Some(calendar::USERS_RETRY),
                     Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
                     _ if talks(action) => Some(chat::USERS_ALONE),
@@ -26131,8 +26600,13 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
                         Some(chat::RUNNERS_ALONE)
@@ -26183,6 +26657,10 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                        Some(crate::awake::USERS_ALONE)
+                    }
+                    Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -26202,6 +26680,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),

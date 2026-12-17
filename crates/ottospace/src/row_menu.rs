@@ -31,6 +31,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
+        MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.
@@ -40,6 +41,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
+        MenuOf::Title(pane) => Some(format!("title:{pane}")),
         _ => None,
     }
 }
@@ -329,12 +331,18 @@ impl Workspace {
             MenuOf::Pane(id) => Some(id),
             _ => None,
         };
+        let title = match menu.row {
+            MenuOf::Title(id) => Some(id),
+            _ => None,
+        };
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
             // A model's: its short name (a label, `haiku-5.5`), its check too.
             let label = match item {
-                ottospace_core::row_menu::Item::Model(_) => self.model.menu_label(*item),
+                ottospace_core::row_menu::Item::Model(_) | ottospace_core::row_menu::Item::Snooze(_) => {
+                    self.model.menu_label(*item)
+                }
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
@@ -342,7 +350,7 @@ impl Workspace {
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
             "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
-            "open_tab": open_tab, "explorer": explorer, "rail_tools": rail_tools,
+            "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
             "selected": menu.selected, "items": items
         })
     }

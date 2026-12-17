@@ -2,7 +2,8 @@
 # four, then seven: made-up terminal lines in each. Then ↵ into the selected tile. `--record` films
 # the zoom out and back in. Then the canvas: nearer, a little farther than fitted, as far as it goes,
 # and a tile dragged down out of the grid.
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","text":"clear; echo cargo test: 14 passed\r"}
 {"cmd":"key","keys":"cmd-d","as":"user"}

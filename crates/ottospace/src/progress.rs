@@ -419,7 +419,7 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
         .list
         .iter()
         // The listed tasks, those snoozed for a time (under Snoozed) too.
-        .filter(|task| task.group().is_some() || (task.snoozed_until.is_some() && task.undone()))
+        .filter(|task| task.group().is_some() || (task.snoozed_until().is_some() && task.undone()))
         .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();
     serde_json::json!({

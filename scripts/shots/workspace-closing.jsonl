@@ -1,8 +1,11 @@
 # Two workspaces closed one after the other: a toast offers the latest back; a third
 # still open.
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"click":"space-hide:0"}
 {"click":"space-hide:0"}
 {"settle":300}

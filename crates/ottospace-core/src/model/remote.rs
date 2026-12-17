@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde::Serialize;
 
 use super::{Action, Effect, Kind, Model, Origin, Owner, PaneId};
+use crate::compose;
 use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
 use crate::transcript::{self, Call, Entry, Notice};
@@ -42,6 +43,7 @@ pub fn sent_by_devices(action: &Action) -> bool {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
+            | Action::RemoteRoutines
     )
 }
 
@@ -60,7 +62,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             }
             Action::RemoteTask { .. } if grants.start => None,
             Action::RemoteInput { .. } if grants.control => None,
-            Action::RemoteCity { .. } if grants.read => None,
+            Action::RemoteCity { .. } | Action::RemoteRoutines if grants.read => None,
             _ => Some(REFUSED),
         },
         _ if sent_by_devices(action) => Some(REMOTES_ALONE),
@@ -89,6 +91,8 @@ pub enum Refused {
     Full,
     /// The task is done: only the user opens it again.
     Done,
+    /// The task is filed to start at a time: only the user changes it.
+    Timed,
     /// No turn runs: nothing to stop.
     Idle,
     /// Nothing to send now: no queue, a card waits, or its agent does not run.
@@ -180,6 +184,10 @@ pub struct Waiting {
 pub enum Line {
     User {
         text: String,
+        /// The tags its task took from the line it was filed from (`>app`, `@opus`), out of
+        /// `text`: the first message's pills, as the Mac draws them (`compose::parts`).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     Assistant {
         text: String,
@@ -443,7 +451,10 @@ impl Model {
                 continue;
             }
             let line = match &items[at].entry {
-                Entry::User { text, .. } => Some(Line::User { text: text.text().to_string() }),
+                Entry::User { text, .. } => Some(match chat.asked.as_ref().filter(|(id, _)| *id == items[at].id) {
+                    Some((_, parts)) => user_line(parts),
+                    None => Line::User { text: text.text().to_string(), tags: Vec::new() },
+                }),
                 Entry::Assistant { text, streaming } => {
                     Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
                 }
@@ -516,7 +527,7 @@ impl Model {
         panes
     }
 
-    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `prs`, `agents`,
+    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `prs`, `agents`, `routines`,
     /// `conversation/<task>`,
     /// `workspace/<task>`, each with a value that changes when it does. Terminals are the shell's.
     pub fn remote_digest(&self) -> Vec<(String, u64)> {
@@ -527,6 +538,7 @@ impl Model {
             ("status".into(), self.remote_status_topic(cards.len())),
             ("prs".into(), hash(&self.remote_prs())),
             ("agents".into(), hash(&self.remote_agents())),
+            ("routines".into(), hash(&self.remote_routines())),
         ];
         for (_, task) in self.task_inbox() {
             let chat = self.chat(&Subject::Task(task.id)).map(|chat| {
@@ -622,7 +634,11 @@ impl Model {
 
     /// Whether a device's snooze of task `task` would be taken: an open task.
     pub fn remote_snooze_check(&self, task: TaskId) -> Result<(), Refused> {
-        if self.tasks.live(task).ok_or(Refused::NotFound)?.undone() { Ok(()) } else { Err(Refused::Done) }
+        let task = self.tasks.live(task).ok_or(Refused::NotFound)?;
+        if task.later.as_ref().is_some_and(|later| later.then == crate::later::Then::Start) {
+            return Err(Refused::Timed);
+        }
+        if task.undone() { Ok(()) } else { Err(Refused::Done) }
     }
 
     /// Task `task`'s agent asks nothing: it runs in `bypassPermissions`, or would start so.
@@ -728,9 +744,25 @@ impl Model {
                 }
             }
             Action::RemoteCity { task } => self.remote_city_follow(task),
+            Action::RemoteRoutines => self.remote_routines_at = Some(self.now),
             _ => {}
         }
     }
+}
+
+/// The first message as its parts: its words, the tags taken out (`>app fix it` is `fix it`, `>app`).
+fn user_line(parts: &[compose::Part]) -> Line {
+    let (mut text, mut tags) = (String::new(), Vec::new());
+    for part in parts {
+        match part {
+            compose::Part::Text(words) if text.ends_with(' ') => text.push_str(words.trim_start_matches(' ')),
+            compose::Part::Text(words) => text.push_str(words),
+            compose::Part::Tag { word, .. } => tags.push(word.clone()),
+        }
+    }
+    // Only what a tag left: the first line's indentation stays (`#web\n    echo` is `    echo`).
+    let text = text.trim_start_matches(' ').trim_start_matches(['\n', '\r']).trim_end();
+    Line::User { text: text.to_string(), tags }
 }
 
 #[cfg(test)]
@@ -882,6 +914,41 @@ mod tests {
     }
 
     #[test]
+    fn the_first_message_comes_without_its_tags_and_with_them_apart() {
+        // A task filed as `>app fix the login`: its first message is asked as the Mac draws it.
+        let mut m = Model::default();
+        let id = m.tasks.add("fix the login".into(), 1, State::Running);
+        let mut chat = super::super::chat::Chat::new(Subject::Task(id));
+        chat.transcript.send(">app fix the login", 1);
+        chat.transcript.send("and >web too", 2);
+        let first = chat.transcript.items().next().map(|item| item.id).unwrap();
+        let tag = |word: &str| compose::Part::Tag { mark: '>', word: word.into() };
+        chat.asked = Some((first, vec![tag(">app"), compose::Part::Text(" fix the login".into())]));
+        m.chats.push(chat);
+        let entries = m.remote_conversation(id).unwrap().entries;
+        let user = |text: &str, tags: &[&str]| Line::User {
+            text: text.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        };
+        // A later message is as written: only the first was filed from a line.
+        assert_eq!(entries, [user("fix the login", &[">app"]), user("and >web too", &[])]);
+        let json = serde_json::to_value(&entries).unwrap();
+        assert!(json[1].get("tags").is_none(), "{json}");
+        // A tag between words leaves one space; a tag's own line leaves the next one's indentation.
+        let mid = [compose::Part::Text("fix ".into()), tag(">app"), compose::Part::Text(" now".into())];
+        assert_eq!(user_line(&mid), user("fix now", &[">app"]));
+        let own = [tag(">app"), compose::Part::Text("\n    echo one\n    echo two".into())];
+        assert_eq!(user_line(&own), user("    echo one\n    echo two", &[">app"]));
+        // A `>word` its task kept as text stays in the text: only the repository it took is a tag.
+        let task: crate::tasks::Task = serde_json::from_value(serde_json::json!({
+            "id": 1, "title": "explain echo hello >out", "repo": "/code/app", "state": "captured", "filed": 1
+        }))
+        .unwrap();
+        let parts = compose::parts(">app explain echo hello >out", &task);
+        assert_eq!(user_line(&parts), user("explain echo hello >out", &[">app"]));
+    }
+
+    #[test]
     fn a_device_answers_a_card_once_with_answers_that_fit() {
         let mut m = asking();
         // Too few answers, an option out of range, two picks on a single-select question: refused.
@@ -908,7 +975,7 @@ mod tests {
         let before = m.remote_digest();
         assert_eq!(
             before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
-            ["tasks", "cards", "status", "prs", "agents", "conversation/1", "workspace/1", "brief/1"]
+            ["tasks", "cards", "status", "prs", "agents", "routines", "conversation/1", "workspace/1", "brief/1"]
         );
         assert_eq!(m.remote_digest(), before);
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));
@@ -1100,15 +1167,19 @@ mod tests {
         });
         m.update(Action::TaskHold { id: 2 });
         m.update(snooze.sent_by(device));
-        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until()), Some(5_000));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(2).map(|task| task.state), Some(State::Triaged), "the hold taken back");
-        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until), Some(5_000));
+        assert_eq!(m.tasks.get(1).and_then(|task| task.snoozed_until()), Some(5_000));
         for state in [State::Done, State::Cleaned] {
             m.tasks.list[0].state = state;
             assert_eq!(m.remote_snooze_check(1), Err(Refused::Done));
         }
         assert_eq!(m.remote_snooze_check(9), Err(Refused::NotFound));
+        // A task filed to start at a time: the user's alone to change.
+        m.tasks.list[0].state = State::Captured;
+        m.tasks.list[0].later = Some(crate::later::Later::start_at(9_000, None));
+        assert_eq!(m.remote_snooze_check(1), Err(Refused::Timed));
     }
 
     #[test]

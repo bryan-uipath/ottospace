@@ -981,7 +981,9 @@ impl Model {
             | Kind::WebTools { .. }
             | Kind::Page { .. }
             | Kind::Conversation { .. }
-            | Kind::Inspector { .. } => RecordKind::Empty,
+            | Kind::Inspector { .. }
+            // Restored as an empty pane: it draws the same city, with its hints.
+            | Kind::City => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));

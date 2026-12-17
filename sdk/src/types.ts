@@ -209,13 +209,24 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "agents"
-  | "later";
+  | "later"
+  | "say_warm"
+  | "cookie_import";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
 export interface CloneDrawn {
   dialog: { rows: string[]; selected: number; destination: string | null; said: string | null } | null;
   job: { repo: string; dest: string; line: string; cancelled: boolean } | null;
+}
+/** The cookie import's dialog in counts, in a test run: never a site or a profile's name. */
+export interface CookieImportDrawn {
+  stage: "listing" | "picking" | "reading" | "writing";
+  sources: number;
+  source: number;
+  sites: number;
+  ticked: number;
+  said: string | null;
 }
 /** Who has the keyboard. */
 export type Mode =
@@ -268,7 +279,15 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
+export type Heading =
+  | "needs_you"
+  | "running"
+  | "snoozed"
+  | "later"
+  | "done_today"
+  | "done"
+  | "dispatcher"
+  | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -322,6 +341,8 @@ export type PaneKind =
   | { type: "web_tools"; of: number }
   /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
   | { type: "inspector"; of: number }
+  /** The code city of its tab's checkout (the palette's Code City). */
+  | { type: "city" }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
   /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
@@ -555,10 +576,10 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task's time to start (`later` flag): `when.at` in milliseconds since 1970; a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
-  then: "start";
+  then: "start" | "back";
   worktree?: { repo: string; seed: number };
   missed?: boolean;
 }
@@ -569,9 +590,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Milliseconds since 1970, or null. */
-  snoozed_until: number | null;
-  /** It starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -632,6 +651,8 @@ export interface Task {
   routine_draft?: boolean;
   /** Filed from an agent's line (the Agents section's + or a row's ✎): its agent writes that agent's file, `""` a new one's. Absent: none. */
   agent_draft?: string;
+  /** A bug report saved for later: its start makes its worktree first. */
+  bug_saved?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1296,7 +1317,7 @@ export interface AgentRow {
   detail: string;
   /** It runs nothing: `detail` says why. */
   broken: boolean;
-  /** Its tasks not done. */
+  /** Its tasks not done; the dispatcher's, its latest jobs that ran a tool. */
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
@@ -1598,6 +1619,8 @@ export type PickItem =
   | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
+  /** "Code city": a city pane of the checkout on show; listed only where there is one. */
+  | { type: "city" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
   | { type: "app"; name: string }
   /** The second step's first row: a new window of `app`, opened by its recipe, owned. */
@@ -1877,16 +1900,20 @@ export interface RowMenu {
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
+  /** A file pane's title (a viewer's, or a page an agent opened), by pane: Copy path, Reveal in Finder, Open in browser. */
+  title: PaneId | null;
   /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks, the transcript (tabs in panes). */
   rail_tools: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript";
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript"
+      | "open_in_browser"
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2851,6 +2878,8 @@ export interface Snapshot {
    * are on, the full destination, what it says) and the clone on its way. Repository names are never in an
    * ordinary reply. */
   clone: CloneDrawn | null;
+  /** Test runs only (else null): Import Sign-in from Chrome's dialog while open, in counts. */
+  cookie_import: CookieImportDrawn | null;
   /** The accessibility inspector, or null: counts and roles only, never the app's text. */
   inspector: Inspector | null;
   /** The open text field, or null. `state.compose` and `state.picker.query` stay its text. */

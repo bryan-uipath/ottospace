@@ -23,10 +23,10 @@ use crate::{Hosted, Workspace, capture, dialog, ui};
 const LISTED: usize = 5;
 
 impl Workspace {
-    /// ⋯ in an app pane's or a slot's header: its menu (`MenuOf::Pane`).
+    /// ⋯ in a pane's header while its menu offers something (`MenuOf::Pane`): an app pane's or a
+    /// slot's, a web pane's import.
     pub(crate) fn slot_dots(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let kind = self.model.pane(pane).map(|p| &p.kind)?;
-        if !matches!(kind, Kind::App { .. } | Kind::Slot { .. }) {
+        if self.model.menu_items(&MenuOf::Pane(pane)).is_empty() {
             return None;
         }
         let id = format!("slot-dots:{pane}");

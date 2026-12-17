@@ -467,9 +467,9 @@ impl Workspace {
                 }
                 None
             }
-            // An agent's ✎, by its name: the box for the change, the user's own act.
+            // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
             ("agent-edit", _) => {
-                self.agent_draft(Some(name.to_string()), window, cx);
+                self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
                 None
             }
             // A routine's ▶, by its row's place: Run now, the user's own act.
@@ -640,6 +640,10 @@ impl Workspace {
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
+                    // A file pane's title: its menu, the keys on its first item.
+                    ("title", Some(pane)) => {
+                        self.open_row_menu(ottospace_core::row_menu::MenuOf::Title(pane), true, window, cx)
+                    }
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),
                     ("mark-rename", Some(mark)) => self.edit_mark(mark, Field::Name, window, cx),

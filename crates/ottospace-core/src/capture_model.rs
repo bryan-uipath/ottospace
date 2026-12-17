@@ -137,7 +137,8 @@ impl Model {
             | Kind::WebTools { .. }
             | Kind::Page { .. }
             | Kind::Conversation { .. }
-            | Kind::Inspector { .. } => None,
+            | Kind::Inspector { .. }
+            | Kind::City => None,
             Kind::Terminal => Some(Source::Terminal {
                 cwd: read.and_then(|f| f.cwd.clone()).or_else(|| pane.cwd.clone()),
                 program: read.and_then(|f| f.program.clone()),
