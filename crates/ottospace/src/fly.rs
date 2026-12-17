@@ -117,8 +117,14 @@ impl Workspace {
             }
             _ => {}
         }
-        // The conversation's page not painted yet (the web build): the ghost stays landed over it.
-        let waits = self.chat_page_subject().is_some() && !self.chat_page_shown();
+        // Its pane left the screen (another tab or space): the ghost goes with it, never over another.
+        if into.is_some_and(|pane| !self.model.shown_panes().contains(&pane)) {
+            self.fly.now = None;
+            return None;
+        }
+        // Its pane's page not painted yet (the web build): the ghost stays landed over it.
+        let page = self.chat_page_subject().and_then(|subject| self.model.talk_pane(&subject));
+        let waits = into.is_some() && page == into && !self.chat_page_shown();
         let flying = self.fly.now.as_mut()?;
         let t = flying.since.map_or(0., |since| since.elapsed().as_secs_f32() * 1000.);
         if flying.shown.is_none() && !waits {

@@ -1,6 +1,6 @@
 # Tabs in panes, the web build: ⌘N's box, ↵: the box grows into the new task's pane, which shows
 # its page; never the native conversation first. With --record, the grow is filmed. Made-up lines.
-{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"pane_tabs"}}
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
 {"click":"top:new_workspace"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
