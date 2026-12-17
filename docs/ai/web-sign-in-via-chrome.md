@@ -48,13 +48,11 @@ sites, and only their values are decrypted.
 
 ## The flow
 
-1. The user, on a web pane of a named profile: **Import Sign-in from Chrome…** (the pane header's ⋯ menu, the
+1. The user, on a web pane: **Import Sign-in from Chrome…** (the pane header's ⋯ menu, the
    palette). ↗ stays one click to open the page in the browser; the ⋯ app and slot panes already
    have (`slot_panes.rs`, `MenuOf::Pane`) shows on web panes too, with this and Refresh. The user's
-   act only: the core refuses it from any other origin; no socket request starts it. On a pane of
-   the default profile (CEF's global context: no `cache_path`, kept in memory) the item says
-   "Import Sign-in into a New Profile…": a profile is made first, as New Profile… makes one, and
-   the pane moves to it (which sets its agent level Off today, `model/web.rs`, as any switch does).
+   act only: the core refuses it from any other origin; no socket request starts it. Into the
+   pane's profile, the default one too (CEF's global context, on disk in `<home>/web/Default`).
 2. Opening the dialog is the user's act of reading Chrome. ottospace lists Google Chrome's profiles
    (the keys of `Local State`'s `profile.info_cache`, names from it), snapshots the chosen one's
    cookie file (`Network/Cookies`, else `Cookies`) and its `-wal` into a 0700 folder of its own
@@ -63,30 +61,40 @@ sites, and only their values are decrypted.
    the sites, the pane's site (its registrable domain) ticked, the others not. The sites are never
    in the state or the event log (a toast's text is in every reply).
 3. Import is the consent; ottospace then asks the Keychain for `Chrome Safe Storage` (macOS
-   prompts unless the user chose Always Allow before). The key is held only for the import, never
-   written.
+   prompts unless the user chose Always Allow before; an ad hoc signed build is a new app to the
+   Keychain after each update, so it prompts again), off the main thread: the read waits while the
+   prompt is up. The key is held only for the import, never written.
 4. Only ticked sites' rows are decrypted. They are planned in the core, given the time in the
    action that carries them (`now`): skipped as above, a partitioned (CHIPS) cookie too (CEF's
-   cookie has no partition key), each skip counted.
+   cookie has no partition key), each skip counted. `SameSite=None` without `secure` becomes
+   unspecified, as orca does (Chromium refuses it as it is).
 5. Written into the pane's profile (CEF's cookie manager, `set_cookie`), orca's merge:
    - A domain cookie (`host_key` starts with `.`) keeps its domain, its URL
-     `https://<domain without the dot><path>`. A host-only one gets an empty domain and the URL
-     `https://<host><path>`, so it is not widened to subdomains and a `__Host-` cookie stays valid.
+     `https://<domain without the dot>/`. A host-only one gets an empty domain and the URL
+     `https://<host>/`, so it is not widened to subdomains and a `__Host-` cookie stays valid. The
+     path is the cookie's own field.
    - `httpOnly`, `secure`, `sameSite` and expiry are kept.
    - Each imported cookie overwrites the profile's one of its name, domain and path; the site's
      other cookies and other sites' stay.
-   - First the profile's cookies of the ticked sites are read (`visit_url_cookies`) and kept in
-     memory. A write CEF refuses at once (`set_cookie` returns false, no callback comes) or whose
-     callback says it failed undoes the import: the written cookies deleted, the kept ones written
-     back. The pane reloads only after all succeeded. The store is flushed.
-   - Every named profile's context sets `persist_session_cookies` when made, so an imported
-     session cookie outlives a quit. A side effect, accepted: any session login in a named profile
+   - A write CEF refuses (`set_cookie` returns false at once, no callback comes; or its callback
+     says it failed) is counted and skipped, the others go on, as orca does: the profile's cookie in
+     that slot stays as it was. No undo: one refused row would otherwise block its site for good,
+     and an undo could overwrite a login another pane of the profile made meanwhile. Only a fatal
+     error (the context gone) stops the import, and the toast says how far it got.
+   - Then shadows go, as orca's: the profile's cookies of the ticked sites are read
+     (`visit_all_cookies`, filtered by site: `visit_url_cookies` misses subdomains and deeper
+     paths), and one of a landed cookie's name that a request would send with it (another domain
+     spelling or path) is deleted, so a stale `sid` is not sent first.
+   - The pane reloads after the writes. The store is flushed.
+   - Every profile's context, the global one too (`Settings`), sets `persist_session_cookies`, so
+     an imported session cookie outlives a quit. A side effect, accepted: any session login
      outlives a quit, as in Chrome with "Continue where you left off".
 6. The snapshot folder is deleted when the dialog closes, on success, failure or cancel. At start,
    ottospace deletes a leftover one.
-7. The profile keeps a record, `<home>/web/profile-<name>.imports.json`, orca's: the source
-   profile, and per site each written cookie's name, domain, path, expiry and a short hash of its
-   value, never a value. **Refresh from Chrome** (the same ⋯ menu) imports those sites again; a
+7. The profile keeps a record (`<home>/web/profile-<name>.imports.json`, the default's
+   `default.imports.json`), orca's: the source profile, and per site every cookie the profile then
+   holds for it (read as above, not only those written): name, domain, path, expiry, `httpOnly`
+   and a short hash of its value, never a value. **Refresh from Chrome** (the same ⋯ menu) imports those sites again; a
    site whose cookies changed in the pane since (a sign-in there) is unticked, so Refresh never
    replaces a newer login unasked.
 
@@ -101,7 +109,7 @@ A toast says the outcome in counts: "Imported 14 cookies for 2 sites; 3 skipped"
 | Actions `CookieImportStart`, `CookieImportPick`, `CookieImportDone`, `CookieImportFailed`, `CookieRefresh`; refusals by origin; a new feature `cookie_import` (`web_panes` is retired); a property-test maker each | `ottospace-core` |
 | The Keychain key (Security.framework) | `ottospace-mac` |
 | Snapshot, SQLite read, decrypt | the shell's `cookie_import.rs`, read-only; tested on a fixture database encrypted with a known key |
-| `set_cookie`, the dialog, reload | the shell (`web.rs`) |
+| `set_cookie`, `visit_all_cookies`, the dialog, reload | the shell (`web.rs`) |
 
 ## Limits
 
@@ -140,14 +148,17 @@ A toast says the outcome in counts: "Imported 14 cookies for 2 sites; 3 skipped"
 - Core: the plan (scope, skips, host-only vs domain, replacement); only the user's origin starts,
   imports or refreshes.
 - Reader: the fixture decrypted, a wrong key refused by the host hash, a WAL-only row found.
-- e2e, under `OTTOSPACE_E2E_WEB`: the fixture's cookies reach the pane's profile; Cancel and a
-  failed write leave none; Refresh imports again. The state's `counts.cookies_imported`,
+- e2e, under `OTTOSPACE_E2E_WEB`: the fixture's cookies reach the pane's profile; Cancel leaves
+  none; a refused write is counted and leaves that slot's cookie as it was; a stale same-name
+  cookie on a subdomain or deeper path is removed; an import survives a restart; Refresh imports
+  again and keeps a site changed in the pane. The state's `counts.cookies_imported`,
   `cookies_skipped` and `cookies_failed` (test runs only) say so; never a cookie or a site.
 
 ## Slices
 
 1. By hand: GitHub, Jira and Google cookies decrypted from Chrome, set in a CEF profile, the
-   session holds. If not, stop.
+   session holds, a session cookie survives a quit with `persist_session_cookies`, and whether the
+   Keychain's Always Allow lasts over an update. If the session does not hold, stop.
 2. Core: the spec, the plan, the actions and refusals, tests.
 3. Reader: snapshot and decrypt, the fixture test.
 4. Shell: the Keychain, the dialog, `set_cookie`, reload, the e2e test.
