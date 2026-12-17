@@ -9051,9 +9051,7 @@ impl Workspace {
     /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
     /// full path on hover (`~/Desktop/shot.png`), and a click opens its menu (`MenuOf::Title`).
     fn header_title(&self, id: PaneId, title: String, cx: &mut Context<Self>) -> AnyElement {
-        let Some((path, _)) = self.model.title_path(id) else { return cut_text(title).into_any_element() };
-        let home = std::env::var("HOME").ok();
-        let tip: SharedString = ottospace_core::talk::tilde(path, home.as_deref()).into();
+        let Some(tip) = self.title_tip(id) else { return cut_text(title).into_any_element() };
         let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Title(id));
         let control = format!("title:{id}");
         div()
@@ -9075,6 +9073,12 @@ impl Workspace {
                 this.open_row_menu(MenuOf::Title(id), false, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// A file pane's full path for its title's tooltip, home as `~`. None: no file's pane.
+    pub(crate) fn title_tip(&self, id: PaneId) -> Option<SharedString> {
+        let home = std::env::var("HOME").ok();
+        self.model.title_path(id).map(|(path, _)| ottospace_core::talk::tilde(path, home.as_deref()).into())
     }
 
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement {
@@ -9169,6 +9173,11 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
+                    // Its title's menu open: the pane is focused already, and a Focus would close the
+                    // menu the title's click then opens again, not toggles shut.
+                    if this.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Title(id)) {
+                        return;
+                    }
                     this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
                 }),
             )

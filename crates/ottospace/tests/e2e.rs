@@ -16217,12 +16217,12 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
     assert!(b[0][0] > b[1][0], "right of it: {b:?}");
 }
 
-/// A file pane's title is a button: the user's click opens its menu, Copy path copies the full
-/// path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
+/// A file pane's title is a button: the user's click opens its menu, a second click shuts it, Copy
+/// path copies the full path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
 /// also Open in browser, which a test run counts and never opens.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_file_panes_title_click_copies_its_full_path() {
+fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browser() {
     let root = support::temp(&format!("ottospace-e2e-title-menu-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let root = root.canonicalize().unwrap();
@@ -16255,6 +16255,11 @@ fn a_file_panes_title_click_copies_its_full_path() {
     otto.call(json!({"cmd": "open_file", "path": md}));
     let menu = open(&json!({"type": "file", "path": md}));
     assert_eq!(items(&menu), ["copy_path", "reveal"]);
+    // Clicked again: shut, not opened again.
+    let id = menu["title"].as_u64().unwrap();
+    otto.user_click(at(otto.control(&format!("title:{id}")), 0.3, 0.5));
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "toggled shut");
+    let menu = open(&json!({"type": "file", "path": md}));
     let copied = otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     assert_eq!(copied["copied"], md.to_str().unwrap(), "the full path");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");

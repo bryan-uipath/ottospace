@@ -640,6 +640,10 @@ impl Workspace {
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
+                    // A file pane's title: its menu, the keys on its first item.
+                    ("title", Some(pane)) => {
+                        self.open_row_menu(ottospace_core::row_menu::MenuOf::Title(pane), true, window, cx)
+                    }
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),
                     ("mark-rename", Some(mark)) => self.edit_mark(mark, Field::Name, window, cx),
