@@ -106,7 +106,7 @@ impl Pages {
         false
     }
 
-    pub(crate) fn start(&mut self) {}
+    pub(crate) fn start(&mut self, _persist: bool) {}
 
     pub(crate) fn sync(
         &mut self,
@@ -1579,14 +1579,16 @@ mod cef_pages {
         /// Starts Chromium, once, on the main thread after GPUI made `NSApp` (its class speaks
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
-        /// its profile then in the folder it names (`OTTOSPACE_HOME`).
-        pub(crate) fn start(&mut self) {
+        /// its profile then in the folder it names (`OTTOSPACE_HOME`). `persist`: every profile keeps
+        /// its session cookies over a quit (`cookie_import`: an imported sign-in's are often session ones).
+        pub(crate) fn start(&mut self, persist: bool) {
             if let Pages::Idle = self {
-                *self = Pages::started();
+                PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
+                *self = Pages::started(persist);
             }
         }
 
-        fn started() -> Self {
+        fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
                 return Pages::Off("A test run starts no browser");
             }
@@ -1612,12 +1614,18 @@ mod cef_pages {
             let _ = std::fs::create_dir_all(&root);
             let root = std::fs::canonicalize(&root).unwrap_or(root);
             let _ = ROOT.set(root.clone());
-            let settings = Settings {
+            let mut settings = Settings {
                 root_cache_path: root.to_string_lossy().as_ref().into(),
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
             };
+            // The default profile's folder named, as CEF asks for its session cookies to persist:
+            // where it already is (`<home>/web/Default`).
+            if persist {
+                settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
+                settings.persist_session_cookies = 1;
+            }
             let args = Args::new();
             let started = initialize(
                 Some(args.as_main_args()),
@@ -2821,6 +2829,9 @@ mod cef_pages {
         }
     }
 
+    /// Whether profiles keep session cookies over a quit, as `Pages::start` was told.
+    static PERSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
     fn context(name: &str) -> Option<RequestContext> {
         if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
@@ -2831,6 +2842,7 @@ mod cef_pages {
         let settings = RequestContextSettings {
             size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
             cache_path: path.to_string_lossy().as_ref().into(),
+            persist_session_cookies: PERSIST.load(std::sync::atomic::Ordering::Relaxed).into(),
             ..Default::default()
         };
         let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
