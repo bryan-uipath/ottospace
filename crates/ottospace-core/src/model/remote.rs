@@ -42,6 +42,7 @@ pub fn sent_by_devices(action: &Action) -> bool {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
+            | Action::RemoteRoutines
     )
 }
 
@@ -60,7 +61,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             }
             Action::RemoteTask { .. } if grants.start => None,
             Action::RemoteInput { .. } if grants.control => None,
-            Action::RemoteCity { .. } if grants.read => None,
+            Action::RemoteCity { .. } | Action::RemoteRoutines if grants.read => None,
             _ => Some(REFUSED),
         },
         _ if sent_by_devices(action) => Some(REMOTES_ALONE),
@@ -518,7 +519,7 @@ impl Model {
         panes
     }
 
-    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `prs`, `agents`,
+    /// What a device can see change, by topic: `tasks`, `cards`, `status`, `prs`, `agents`, `routines`,
     /// `conversation/<task>`,
     /// `workspace/<task>`, each with a value that changes when it does. Terminals are the shell's.
     pub fn remote_digest(&self) -> Vec<(String, u64)> {
@@ -529,6 +530,7 @@ impl Model {
             ("status".into(), self.remote_status_topic(cards.len())),
             ("prs".into(), hash(&self.remote_prs())),
             ("agents".into(), hash(&self.remote_agents())),
+            ("routines".into(), hash(&self.remote_routines())),
         ];
         for (_, task) in self.task_inbox() {
             let chat = self.chat(&Subject::Task(task.id)).map(|chat| {
@@ -734,6 +736,7 @@ impl Model {
                 }
             }
             Action::RemoteCity { task } => self.remote_city_follow(task),
+            Action::RemoteRoutines => self.remote_routines_at = Some(self.now),
             _ => {}
         }
     }
@@ -914,7 +917,7 @@ mod tests {
         let before = m.remote_digest();
         assert_eq!(
             before.iter().map(|(topic, _)| topic.as_str()).collect::<Vec<_>>(),
-            ["tasks", "cards", "status", "prs", "agents", "conversation/1", "workspace/1", "brief/1"]
+            ["tasks", "cards", "status", "prs", "agents", "routines", "conversation/1", "workspace/1", "brief/1"]
         );
         assert_eq!(m.remote_digest(), before);
         m.update(answer(vec![vec![0], vec![1]]).sent_by(Origin::Remote(ALL)));

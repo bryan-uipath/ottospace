@@ -2337,6 +2337,7 @@ const MAKERS: &[Make] = &[
     },
     // A device reads a task's city (or a stray one's).
     |g| Action::RemoteCity { task: g.task() },
+    |_| Action::RemoteRoutines,
     // Decisions: open, and keys on the card it shows (else a stray one).
     |_| Action::DecisionsOpen,
     |g| {
@@ -6478,6 +6479,7 @@ impl Run {
                     | Action::RemoteSnooze { .. }
                     | Action::RemoteTask { .. }
                     | Action::RemoteCity { .. }
+                    | Action::RemoteRoutines
             )
         {
             ensure!(
