@@ -39,6 +39,9 @@ let toastTimer;
 function toast(text, bad) {
   document.querySelector('.toast')?.remove();
   const el = h('div', { class: bad ? 'toast bad' : 'toast', role: 'status' }, text);
+  // Over the composer when one shows, else at the bottom: never over the header's tabs.
+  const dock = ui?.dock.firstElementChild?.getBoundingClientRect().height || 0;
+  if (dock) el.style.bottom = `${dock + 8}px`;
   document.body.append(el);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), 3500);
@@ -641,7 +644,8 @@ function chat(id) {
   if (!c.entries.length && !c.queued.length && !card) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
   let shown = false; // what it does now is already a row
   for (const e of c.entries) {
-    if (e.kind === 'user') body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'You'), e.text));
+    // Its tags (`>app`) as the Mac's pills, beside the label.
+    if (e.kind === 'user') body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'You', (e.tags || []).map((t) => h('span', { class: 'tag' }, t))), e.text));
     else if (e.kind === 'assistant') body.push(h('div', { class: 'say' }, prose(e.text)));
     else if (e.kind === 'note') body.push(h('div', { class: 'note' }, e.text));
     else if (e.kind === 'notice') body.push(notice(e.notice));

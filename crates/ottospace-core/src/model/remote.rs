@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde::Serialize;
 
 use super::{Action, Effect, Kind, Model, Origin, Owner, PaneId};
+use crate::compose;
 use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
 use crate::transcript::{self, Call, Entry, Notice};
@@ -183,6 +184,10 @@ pub struct Waiting {
 pub enum Line {
     User {
         text: String,
+        /// The tags its task took from the line it was filed from (`>app`, `@opus`), out of
+        /// `text`: the first message's pills, as the Mac draws them (`compose::parts`).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     Assistant {
         text: String,
@@ -446,7 +451,10 @@ impl Model {
                 continue;
             }
             let line = match &items[at].entry {
-                Entry::User { text, .. } => Some(Line::User { text: text.text().to_string() }),
+                Entry::User { text, .. } => Some(match chat.asked.as_ref().filter(|(id, _)| *id == items[at].id) {
+                    Some((_, parts)) => user_line(parts),
+                    None => Line::User { text: text.text().to_string(), tags: Vec::new() },
+                }),
                 Entry::Assistant { text, streaming } => {
                     Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
                 }
@@ -742,6 +750,19 @@ impl Model {
     }
 }
 
+/// The first message as its parts: its words, the tags taken out (`>app fix it` is `fix it`, `>app`).
+fn user_line(parts: &[compose::Part]) -> Line {
+    let (mut text, mut tags) = (String::new(), Vec::new());
+    for part in parts {
+        match part {
+            compose::Part::Text(words) if text.ends_with(' ') => text.push_str(words.trim_start_matches(' ')),
+            compose::Part::Text(words) => text.push_str(words),
+            compose::Part::Tag { word, .. } => tags.push(word.clone()),
+        }
+    }
+    Line::User { text: text.trim().to_string(), tags }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,6 +909,32 @@ mod tests {
         assert_eq!(m.remote_conversation(2), None);
         let json = serde_json::to_value(&talk.entries).unwrap();
         assert_eq!(json[0]["kind"], "assistant");
+    }
+
+    #[test]
+    fn the_first_message_comes_without_its_tags_and_with_them_apart() {
+        // A task filed as `>app fix the login`: its first message is asked as the Mac draws it.
+        let mut m = Model::default();
+        let id = m.tasks.add("fix the login".into(), 1, State::Running);
+        let mut chat = super::super::chat::Chat::new(Subject::Task(id));
+        chat.transcript.send(">app fix the login", 1);
+        chat.transcript.send("and >web too", 2);
+        let first = chat.transcript.items().next().map(|item| item.id).unwrap();
+        let tag = |word: &str| compose::Part::Tag { mark: '>', word: word.into() };
+        chat.asked = Some((first, vec![tag(">app"), compose::Part::Text(" fix the login".into())]));
+        m.chats.push(chat);
+        let entries = m.remote_conversation(id).unwrap().entries;
+        let user = |text: &str, tags: &[&str]| Line::User {
+            text: text.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        };
+        // A later message is as written: only the first was filed from a line.
+        assert_eq!(entries, [user("fix the login", &[">app"]), user("and >web too", &[])]);
+        let json = serde_json::to_value(&entries).unwrap();
+        assert!(json[1].get("tags").is_none(), "{json}");
+        // A tag between words leaves one space.
+        let mid = [compose::Part::Text("fix ".into()), tag(">app"), compose::Part::Text(" now".into())];
+        assert_eq!(user_line(&mid), user("fix now", &[">app"]));
     }
 
     #[test]

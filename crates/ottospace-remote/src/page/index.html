@@ -131,6 +131,7 @@ pre { font: 13px/1.5 var(--mono); color: var(--fg-2); background: var(--raised);
 .you { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 12px 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lbl { display: flex; align-items: center; gap: 6px; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; white-space: nowrap; }
 .you.queued { border-style: dashed; color: var(--muted); }
+.you .lbl .tag { text-transform: none; letter-spacing: 0; color: var(--brand-hi); border-color: var(--border-2); }
 .you.queued .lbl button { margin-left: auto; font: 500 13px var(--sans); letter-spacing: 0; text-transform: none; color: var(--brand-hi); min-height: 28px; margin-top: -6px; margin-bottom: -6px; }
 .note { font: 12px var(--mono); color: var(--subtle); text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note.bad { color: var(--err); }
@@ -244,7 +245,7 @@ pre { font: 13px/1.5 var(--mono); color: var(--fg-2); background: var(--raised);
 .sheet .set button { border-top: 1px solid var(--border); }
 .sheet button:active { background: var(--overlay); }
 .sheet .cancel { background: var(--raised); border: 1px solid var(--border-2); border-radius: 12px; font-weight: 600; }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--top) + 56px); z-index: 6; background: var(--overlay); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 14px; font-size: 14px; max-width: 90vw;
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + 16px); z-index: 6; background: var(--overlay); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 14px; font-size: 14px; max-width: 90vw;
   box-shadow: 0 6px 24px rgba(0, 0, 0, .4); }
 .toast.bad { color: var(--err); }
 @media (prefers-reduced-motion: reduce) {
