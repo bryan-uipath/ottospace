@@ -2,6 +2,5 @@
 # Before: refused, an empty player at 0:00.
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"open_file","path":"{ROOT}/demo.html"}
-{"settle":2500}
-{"sleep_ms":2000}
+{"settle":4500}
 {"shot":"playing"}

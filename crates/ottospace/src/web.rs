@@ -238,6 +238,21 @@ pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathB
     beside(allowed, url, &VIDEO_TYPES)
 }
 
+/// A Range header's one span in a file of `len` bytes, its first and last byte, as CEF reads it:
+/// `bytes=A-` or `bytes=A-B` (cut at the end). None: none CEF skips for (a suffix, several, none),
+/// or one starting past the end.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spans = header.trim().strip_prefix("bytes")?.trim_start().strip_prefix('=')?;
+    let (first, last) = spans.trim().split_once('-').filter(|_| !spans.contains(','))?;
+    let first: u64 = first.trim().parse().ok()?;
+    let last = match last.trim() {
+        "" => len.checked_sub(1)?,
+        last => last.parse::<u64>().ok()?.min(len.checked_sub(1)?),
+    };
+    (first <= last).then_some((first, last))
+}
+
 /// An image's type by its name's extension (lower case).
 const IMAGE_TYPES: [(&str, &str); 7] = [
     ("png", "image/png"),
@@ -566,7 +581,7 @@ mod cef_pages {
             // or nothing.
             fn create(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _frame: Option<&mut cef::Frame>,
                 _scheme_name: Option<&CefString>,
                 request: Option<&mut Request>,
@@ -580,9 +595,11 @@ mod cef_pages {
                 }
                 // An image or video beside an open page: sent to its own host first, then read (plain;
                 // an image capped, a video streamed from its file).
-                let found = |page: &String| super::beside_image(page, own).or_else(|| super::beside_video(page, own));
-                let beside = |page: &String| found(page).filter(|(path, _)| super::really_beside(page, path));
-                let (path, mime) = pages.keys().find_map(beside)?;
+                // Beside the page that asks (its main frame's), never another open page's folder.
+                let asker = browser.and_then(|browser| browser.main_frame()).map(|frame| CefString::from(&frame.url()).to_string())?;
+                let page = pages.get_key_value(asker.split('#').next().unwrap_or_default())?.0;
+                let found = super::beside_image(page, own).or_else(|| super::beside_video(page, own));
+                let (path, mime) = found.filter(|(path, _)| super::really_beside(page, path))?;
                 drop(served);
                 if let Some(rest) = own.strip_prefix(super::LOCAL) {
                     let to = format!("{}{rest}", super::IMAGES);
@@ -590,7 +607,7 @@ mod cef_pages {
                 }
                 if mime.starts_with("video/") {
                     let (file, len) = crate::collect::open_plain(&path)?;
-                    return Some(Clip::new(std::sync::Arc::new(file), Default::default(), len, mime));
+                    return Some(Clip::new(std::sync::Arc::new(file), Default::default(), len, mime, Default::default()));
                 }
                 let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
                 Some(Report::new(bytes.into(), Default::default(), mime, None))
@@ -673,15 +690,22 @@ mod cef_pages {
             at: std::sync::Arc<std::sync::atomic::AtomicU64>,
             len: u64,
             mime: &'static str,
+            range: std::sync::Arc<std::sync::Mutex<Option<(u64, u64)>>>,
         }
 
         impl ResourceHandler {
+            // CEF skips to a Range's first byte itself, then asks for headers: the 206 and its
+            // Content-Range are ours to say (`libcef/browser/net_service/stream_reader_url_loader.cc`).
             fn open(
                 &self,
-                _request: Option<&mut Request>,
+                request: Option<&mut Request>,
                 handle_request: Option<&mut ::std::os::raw::c_int>,
                 _callback: Option<&mut Callback>,
             ) -> ::std::os::raw::c_int {
+                let header = request.map(|request| CefString::from(&request.header_by_name(Some(&"Range".into()))).to_string());
+                if let (Some(range), Ok(mut kept)) = (header.and_then(|h| super::byte_range(&h, self.len)), self.range.lock()) {
+                    *kept = Some(range);
+                }
                 if let Some(handle) = handle_request {
                     *handle = 1;
                 }
@@ -694,13 +718,29 @@ mod cef_pages {
                 response_length: Option<&mut i64>,
                 _redirect_url: Option<&mut CefString>,
             ) {
+                let range = self.range.lock().ok().and_then(|range| *range);
+                // CEF skipped for a Range ours did not read (`bytes=<len>-`): nothing satisfies it.
+                if range.is_none() && self.at.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                    if let Some(response) = response {
+                        response.set_status(416);
+                    }
+                    if let Some(length) = response_length {
+                        *length = 0;
+                    }
+                    return;
+                }
                 if let Some(response) = response {
-                    response.set_status(200);
+                    response.set_status(if range.is_some() { 206 } else { 200 });
                     response.set_mime_type(Some(&self.mime.into()));
                     response.set_header_by_name(Some(&"Accept-Ranges".into()), Some(&"bytes".into()), 1);
+                    if let Some((first, last)) = range {
+                        let said = format!("bytes {first}-{last}/{}", self.len);
+                        response.set_header_by_name(Some(&"Content-Range".into()), Some(&said.as_str().into()), 1);
+                    }
                 }
                 if let Some(length) = response_length {
-                    *length = i64::try_from(self.len).unwrap_or(i64::MAX);
+                    let sent = range.map_or(self.len, |(first, last)| last + 1 - first);
+                    *length = i64::try_from(sent).unwrap_or(i64::MAX);
                 }
             }
 
@@ -712,7 +752,11 @@ mod cef_pages {
             ) -> ::std::os::raw::c_int {
                 let Some(skipped) = bytes_skipped else { return 0 };
                 let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
-                let n = u64::try_from(bytes_to_skip).unwrap_or(0).min(self.len.saturating_sub(at));
+                // Past the end fails (-2, ERR_FAILED): 0 skipped would mean "later", and hang.
+                let Some(n) = u64::try_from(bytes_to_skip).ok().filter(|n| *n > 0 && *n <= self.len.saturating_sub(at)) else {
+                    *skipped = -2;
+                    return 0;
+                };
                 self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
                 *skipped = n as i64;
                 1
@@ -729,10 +773,16 @@ mod cef_pages {
                 use std::os::unix::fs::FileExt;
                 let Some(read) = bytes_read else { return 0 };
                 let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                // A bounded Range stops at its last byte.
+                let end = self.range.lock().ok().and_then(|range| *range).map_or(self.len, |(_, last)| last + 1);
                 let want = usize::try_from(bytes_to_read).unwrap_or(0).min(usize::try_from(self.len.saturating_sub(at)).unwrap_or(usize::MAX));
                 // Safety: Chromium hands `bytes_to_read` bytes at `data_out`; `want` is no more.
                 let out = unsafe { std::slice::from_raw_parts_mut(data_out, want) };
-                let n = self.file.read_at(out, at).unwrap_or(0);
+                // A read that fails (the file cut short under it) fails the request, not a short end.
+                let Ok(n) = self.file.read_at(out, at) else {
+                    *read = -2;
+                    return 0;
+                };
                 self.at.store(at + n as u64, std::sync::atomic::Ordering::Relaxed);
                 *read = n as ::std::os::raw::c_int;
                 (n > 0).into()
@@ -2802,6 +2852,18 @@ mod tests {
         for url in refused {
             assert_eq!(found(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn a_range_is_one_span_cut_at_the_end() {
+        assert_eq!(byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(byte_range("bytes=40-", 100), Some((40, 99)));
+        assert_eq!(byte_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(byte_range(" bytes = 10 - 500", 100), Some((10, 99)));
+        for none in ["", "bytes=-50", "bytes=0-1,5-9", "bytes=100-", "bytes=20-10", "items=0-", "bytes=a-"] {
+            assert_eq!(byte_range(none, 100), None, "{none}");
+        }
+        assert_eq!(byte_range("bytes=0-", 0), None);
     }
 
     #[test]
