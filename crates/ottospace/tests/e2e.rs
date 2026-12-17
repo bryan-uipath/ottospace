@@ -22181,13 +22181,20 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_transcript_names_the_recogniser_hearing_it() {
-    // Apple's by default; Whisper and its model when the flag and the settings choose it.
+    // Apple's by default; Whisper and its model, or Parakeet, when its flag and the settings choose it.
     let whisper = r#"{"repos": [], "restore_layout": false, "features": {"whisper": true},
         "speech": {"engine": "whisper", "whisper_model": "base.en"}}"#;
+    let parakeet = r#"{"repos": [], "restore_layout": false, "features": {"parakeet": true},
+        "speech": {"engine": "parakeet"}}"#;
+    // Asked for with its flag off: Apple's.
+    let parakeet_off = r#"{"repos": [], "restore_layout": false, "speech": {"engine": "parakeet"}}"#;
     let default = r#"{"repos": [], "restore_layout": false}"#;
-    for (name, settings, want) in
-        [("ear-apple", default, "listen-ear:apple"), ("ear-whisper", whisper, "listen-ear:whisper:base.en")]
-    {
+    for (name, settings, want) in [
+        ("ear-apple", default, "listen-ear:apple"),
+        ("ear-whisper", whisper, "listen-ear:whisper:base.en"),
+        ("ear-parakeet", parakeet, "listen-ear:parakeet"),
+        ("ear-parakeet-off", parakeet_off, "listen-ear:apple"),
+    ] {
         let otto = listen_otto_with(name, LISTEN_FIXTURE, settings);
         otto.call(json!({"cmd": "split"}));
         otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));

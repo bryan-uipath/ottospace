@@ -199,6 +199,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "page_stopped" => &["page", "stop", "end"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
+        // A speech model's name; never why (its error may name a path).
+        "whisper_failed" | "parakeet_failed" => &["model"],
         // Asked at a transcript's or dictation's start.
         "speech_ready" => &["status", "up_min", "ports"],
         // The picker's list of an app's windows: how many, and why each other was left out.
@@ -475,6 +477,8 @@ mod tests {
             ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
+            ("whisper_failed", json!({ "model": "base.en" })),
+            ("parakeet_failed", json!({ "model": "parakeet-tdt-0.6b-v3" })),
             ("speech_ready", json!({ "status": "Installed", "up_min": 130, "ports": 1504 })),
             (
                 "place",
@@ -527,7 +531,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 38, "{text}");
+        assert_eq!(text.lines().count(), 40, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

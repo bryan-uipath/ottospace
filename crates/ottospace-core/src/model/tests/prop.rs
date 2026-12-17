@@ -6839,7 +6839,10 @@ impl Run {
         if takes && refused.is_none() {
             ensure!(m.tasks.list.len() == task_ids.len() && m.compose.is_some(), "↵ on a row to take filed a task");
         }
-        if let Some((mark, name, _)) = taken.filter(|_| refused.is_none()) {
+        // A name over `MAX_TAG` is no tag (`compose::knows`): it stays in the title.
+        if let Some((mark, name, _)) =
+            taken.filter(|(_, name, _)| refused.is_none() && name.chars().count() <= tasks::MAX_TAG)
+        {
             // Up to the word taken: of two `>repo` the last counts, and one may follow.
             let upto = m.compose.as_ref().map(|field| &field.text()[..field.cursor()]).unwrap_or_default();
             let draft = m.draft(upto);
@@ -9309,6 +9312,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// With tabs in panes, the user's click on the rail cell of a conversation in its pane toggled it
+/// closed and opened the box in the collapsed drawer (seed 341). The drawer stays collapsed.
+#[test]
+fn a_rail_click_on_a_conversation_in_its_pane_leaves_the_drawer_collapsed() {
+    replay(&[
+        set_features(&["pane_tabs", "place_box"]).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.into(),
+        Action::RailSelect { item: RailItem::Task { id: 1 } }.into(),
+    ])
+    .unwrap();
+}
+
 /// Decisions came on show with its card's conversation collapsed: its pane beside the card
 /// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
 #[test]
@@ -9335,6 +9350,20 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
         Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
         Action::ZoomOut.into(),
         Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A repository named over `MAX_TAG` (its name 994 chars) completed after `>`: the check wanted it read
+/// as the line's repository, but a name that long is no tag by rule (seed 70).
+#[test]
+fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
+    let repo = Repo { name: "q".repeat(994), path: "/code/app-2".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::SetRepos { repos: vec![repo] }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
+        Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
+        Action::ComposeComplete.sent_by(Origin::System),
     ])
     .unwrap();
 }

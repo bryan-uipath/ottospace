@@ -7645,9 +7645,12 @@ impl Model {
         let Envelope { action, origin } = sent;
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
-        // before the box's line is put aside, which would show the item under it.
+        // before the box's line is put aside, which would show the item under it. A conversation in its
+        // pane (`pane_tabs`) leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
         let action = match action {
-            Action::RailSelect { item } if user && self.rail_shown() == Some(item) => Action::TalkToggle,
+            Action::RailSelect { item } if user && self.rail_shown() == Some(item) && !self.drawer_collapsed() => {
+                Action::TalkToggle
+            }
             action => action,
         };
         let mut effects = Vec::new();
