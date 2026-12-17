@@ -14,6 +14,6 @@ incremental = false
 global-min-publish-age = "7 days"
 
 [resolver]
-# `rust-version` (Cargo.toml) is a floor for building, not a cap on updates: newest compatible
-# versions, as without it.
+# `rust-version` (Cargo.toml) is a floor for building, not a cap on updates: newest versions,
+# whatever their own rust-version. Run `cargo update` on the latest stable.
 incompatible-rust-versions = "allow"

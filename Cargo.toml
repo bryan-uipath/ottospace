@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
-# rustc 1.100: its Cargo reads .cargo/config.toml's cooldown (`global-min-publish-age`), an older one ignores it.
+# Builds need rustc 1.100. The cooldown (.cargo/config.toml) needs Cargo 1.100: an older one ignores it.
 rust-version = "1.100"
 
 # Unused code warns here and fails CI, which runs clippy with `-D unused`: a half-written
