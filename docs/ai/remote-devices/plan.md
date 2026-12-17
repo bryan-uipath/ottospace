@@ -651,7 +651,8 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
 - Routine names, cron patterns and next fires leave the Mac on `GET routines` (2026-12-16): each
   routine's label, its repository's name, whether it is armed, its latest run's task, state and
-  level. Never its file, model, agent or body (the prompt).
+  level. Never its file, model, agent or body (the prompt). A device's read also has the Mac read
+  the routines folder while it follows (ten minutes from its last read), the section open or not.
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
   summarizer.

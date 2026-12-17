@@ -106,7 +106,8 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.routines.last, self.routines.dir) = (None, dir.clone());
         }
-        let open = self.model.sidebar == Some(Section::Routines);
+        // A device following them reads them as the open section does.
+        let open = self.model.sidebar == Some(Section::Routines) || self.model.remote_routines_followed();
         let opened = open && !self.routines.open;
         self.routines.open = open;
         let now = now_ms();

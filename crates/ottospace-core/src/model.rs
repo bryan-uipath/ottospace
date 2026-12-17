@@ -2403,6 +2403,9 @@ pub enum Action {
     RemoteCity {
         task: TaskId,
     },
+    /// A remote device read the routines: their folder is read while it follows
+    /// (`remote_city::FOLLOW_MS`), as with the section open. Only a device with `read`.
+    RemoteRoutines,
     /// A key or click on the shown question card (`ask::Act`), `ticket` as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
@@ -3717,6 +3720,7 @@ impl Action {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
+            | Action::RemoteRoutines
             | Action::QuickPill { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
@@ -3996,7 +4000,8 @@ impl Action {
             | Action::RemoteSendNow { .. }
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
-            | Action::RemoteCity { .. } => Some(Feature::Remote),
+            | Action::RemoteCity { .. }
+            | Action::RemoteRoutines => Some(Feature::Remote),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -5946,6 +5951,9 @@ pub struct Model {
     /// The tasks whose city a device read, and when (`remote_city`): their checkouts are read.
     #[serde(skip)]
     pub(crate) remote_cities: Vec<(TaskId, u64)>,
+    /// When a device last read the routines (`remote_routines`): their folder is read.
+    #[serde(skip)]
+    pub(crate) remote_routines_at: Option<u64>,
     /// What the status bar says of `settings.json` (`settings_line`).
     #[serde(skip)]
     settings_file: crate::settings::Watch,
@@ -6241,6 +6249,7 @@ impl Default for Model {
             reviews: Default::default(),
             changes: Default::default(),
             remote_cities: Vec::new(),
+            remote_routines_at: None,
             change_asks: 0,
             settings_file: crate::settings::Watch::default(),
             editing: None,
@@ -7926,7 +7935,8 @@ impl Model {
             | Action::RemoteSendNow { .. }
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
-            | Action::RemoteCity { .. } => {}
+            | Action::RemoteCity { .. }
+            | Action::RemoteRoutines => {}
             // An empty pane alone in its tab is the tab's empty state: ⌘D fills it, as a tab with
             // no pane (`empty::Surface::LonePane`).
             Action::Split { axis, kind }
@@ -15419,6 +15429,7 @@ mod tests {
         Action::RemoteSnooze { .. },
         Action::RemoteTask { .. },
         Action::RemoteCity { .. },
+        Action::RemoteRoutines,
         Action::TalkDenyNote,
         Action::TalkEscape,
         Action::TalkInterrupt,
@@ -16067,6 +16078,7 @@ mod tests {
             Action::RemoteSnooze { task: 1, until: 9 },
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
+            Action::RemoteRoutines,
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();

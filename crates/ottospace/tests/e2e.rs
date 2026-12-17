@@ -3872,6 +3872,50 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A remote device reads the routines as the Routines section lists them: each one's schedule and
+/// whether it is armed, never its file or body. Made-up routine files.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_the_routines_never_their_files() {
+    use ottospace_remote::client::Client;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"restore_layout": false, "sessions": false, "repos": [],
+        "features": {"remote": true, "routines": true}, "remote": {"port": port}});
+    let home = user_folder("remote-routines", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cron = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 0 1 1 *\"\n---\nMade-up body.\n";
+    std::fs::write(dir.join("made-up-ci.md"), cron).unwrap();
+    let event = "---\npermission_mode: bypassPermissions\ntrigger:\n  event: made-up\n  check_every: 30m\n---\n";
+    std::fs::write(dir.join("watcher.md"), event).unwrap();
+    let otto = Otto::launch_with("remote-routines", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+
+    let read = otto.wait_for("two routines", |_| {
+        let (status, body) = device.get("routines").unwrap();
+        (status == 200 && body["routines"].as_array().is_some_and(|r| r.len() == 2)).then_some(body)
+    });
+    assert_eq!((&read["on"], &read["paused"], &read["broken"]), (&json!(true), &json!(false), &json!(0)), "{read}");
+    let rows = read["routines"].as_array().unwrap();
+    let ci = rows.iter().find(|r| r["name"] == "made-up-ci").expect("made-up-ci");
+    assert_eq!(
+        (&ci["kind"], &ci["schedule"], &ci["armed"]),
+        (&json!("cron"), &json!("0 0 1 1 *"), &json!("off")),
+        "{ci}"
+    );
+    assert!(ci["next_fire"].as_u64().is_some(), "{ci}");
+    let watcher = rows.iter().find(|r| r["kind"] == "event").expect("the event one");
+    assert_eq!(watcher["bypass"], true, "{watcher}");
+    let text = read.to_string();
+    assert!(!text.contains("Made-up body") && !text.contains(".md"), "no body or file: {read}");
+    assert_eq!(device.post("routines", &json!({})).unwrap().0, 405);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
 /// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
 /// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or

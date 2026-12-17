@@ -424,7 +424,11 @@ impl Workspace {
             // As read for the Repos section: the device's read runs no gh.
             Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
             Ask::Agents => ok(json!({ "agents": model.remote_agents() })),
-            Ask::Routines => ok(json!(model.remote_routines())),
+            Ask::Routines => {
+                // Followed: their folder is read, the section open or not (`Model::remote_routines_followed`).
+                self.dispatch(Action::RemoteRoutines, Origin::Remote(grants), window, cx);
+                ok(json!(self.model.remote_routines()))
+            }
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }

@@ -76,11 +76,20 @@ impl Model {
         let broken = if on { self.routines.broken.len() } else { 0 };
         RemoteRoutines { on, paused: self.routines.paused, routines, broken }
     }
+
+    /// A device read the routines within `FOLLOW_MS`: their folder is read as with the section
+    /// open. Never with `remote` off.
+    pub fn remote_routines_followed(&self) -> bool {
+        self.features.on(Feature::Remote)
+            && self.remote_routines_at.is_some_and(|at| self.now.saturating_sub(at) < super::remote_city::FOLLOW_MS)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::remote::{Grants, refusal};
+    use crate::model::remote_city::FOLLOW_MS;
     use crate::model::{Action, Origin};
     use crate::routines::{Broken, Routine};
 
@@ -136,6 +145,29 @@ mod tests {
         // Never the file, its model or its body.
         let json = serde_json::to_string(&m.remote_routines()).unwrap();
         assert!(!json.contains("/r/") && !json.contains("astra") && !json.contains("Made up"), "{json}");
+    }
+
+    #[test]
+    fn a_devices_read_has_the_folder_read_while_it_follows() {
+        const READ: Grants = Grants { read: true, answer: false, start: false, control: false };
+        let mut m = listed();
+        let follow = Action::RemoteRoutines;
+        assert_eq!(refusal(&follow, Origin::Remote(READ)), None);
+        assert!(refusal(&follow, Origin::Remote(Grants::default())).is_some());
+        assert!(refusal(&follow, Origin::Socket).is_some());
+        assert!(!m.remote_routines_followed());
+        m.update(follow.clone().sent_by(Origin::Remote(READ)));
+        assert!(m.remote_routines_followed());
+        // Past `FOLLOW_MS` with no read: let go.
+        m.now += FOLLOW_MS;
+        assert!(!m.remote_routines_followed());
+        // `remote` off: nothing is read for a device.
+        m.update(follow.sent_by(Origin::Remote(READ)));
+        m.update(
+            Action::SetFeatures { features: crate::features::Features::all().with(Feature::Remote, false) }
+                .sent_by(Origin::System),
+        );
+        assert!(!m.remote_routines_followed());
     }
 
     #[test]

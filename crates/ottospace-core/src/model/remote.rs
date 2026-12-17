@@ -42,6 +42,7 @@ pub fn sent_by_devices(action: &Action) -> bool {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
+            | Action::RemoteRoutines
     )
 }
 
@@ -60,7 +61,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             }
             Action::RemoteTask { .. } if grants.start => None,
             Action::RemoteInput { .. } if grants.control => None,
-            Action::RemoteCity { .. } if grants.read => None,
+            Action::RemoteCity { .. } | Action::RemoteRoutines if grants.read => None,
             _ => Some(REFUSED),
         },
         _ if sent_by_devices(action) => Some(REMOTES_ALONE),
@@ -735,6 +736,7 @@ impl Model {
                 }
             }
             Action::RemoteCity { task } => self.remote_city_follow(task),
+            Action::RemoteRoutines => self.remote_routines_at = Some(self.now),
             _ => {}
         }
     }
