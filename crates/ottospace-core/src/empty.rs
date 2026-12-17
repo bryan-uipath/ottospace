@@ -28,6 +28,8 @@ pub enum Hint {
     /// ⌘D: a terminal that fills a tab with no pane, or an empty pane alone in it. Beside a
     /// pane it splits, never fills.
     Terminal,
+    /// ⌘B: a web page, its address to type; fills as ⌘D does (⌘⇧B: below).
+    Web,
     /// ⌘O: a file explorer of the place's checkout, in the place. Only where it has one.
     Explorer,
     /// ⌘N: a new task, in the workspace on show.
@@ -42,6 +44,7 @@ impl Hint {
         match self {
             Hint::OpenApp => Command::PickPane,
             Hint::Terminal => Command::SplitRight,
+            Hint::Web => Command::NewWebPage,
             Hint::Explorer => Command::FileExplorer,
             Hint::NewTask => Command::NewTask,
             Hint::Conversation => Command::DrawerToggle,
@@ -53,6 +56,7 @@ impl Hint {
         match self {
             Hint::OpenApp => "Open an app",
             Hint::Terminal => "Terminal",
+            Hint::Web => "Browser",
             Hint::Explorer => "File explorer",
             Hint::NewTask => "New task",
             Hint::Conversation => "Reopen conversation",
@@ -64,6 +68,7 @@ impl Hint {
         match self {
             Hint::OpenApp => "open_app",
             Hint::Terminal => "terminal",
+            Hint::Web => "web",
             Hint::Explorer => "explorer",
             Hint::NewTask => "new_task",
             Hint::Conversation => "conversation",
@@ -94,13 +99,13 @@ pub struct Empty {
 }
 
 /// Every hint, in the order every list keeps.
-pub const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Explorer, Hint::NewTask];
+pub const ALL: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Web, Hint::Explorer, Hint::NewTask];
 /// `ALL` but the explorer: a place with no checkout.
-const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::NewTask];
+const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Web, Hint::NewTask];
 
 /// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder:
 /// `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
-/// hint only where its action fills that place: beside a pane ⌘D splits it and ⌘N fills
+/// hint only where its action fills that place: beside a pane ⌘D and ⌘B split it and ⌘N fills
 /// nothing, so a pane among others shows ⌘E and ⌘O (the explorer opens in an empty pane), and
 /// one alone in its tab all, as the tab would. ⌘O only with a checkout. Home has no folder, so never a city nor an explorer.
 pub fn empty(surface: Surface, size: (f32, f32), city: bool, folder: bool) -> Empty {
@@ -140,7 +145,7 @@ mod tests {
         assert_eq!(empty(Surface::Pane, big, false, false).hints, [Hint::OpenApp]);
         assert_eq!(empty(Surface::LonePane, big, false, false).hints, NO_FOLDER, "alone in its tab: as the tab");
         let labels: Vec<&str> = ALL.iter().map(|hint| hint.label()).collect();
-        assert_eq!(labels, ["Open an app", "Terminal", "File explorer", "New task"]);
+        assert_eq!(labels, ["Open an app", "Terminal", "Browser", "File explorer", "New task"]);
     }
 
     /// A place with a checkout offers its explorer (⌘O), where the explorer opens in it: a tab,
