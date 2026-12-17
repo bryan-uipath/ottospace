@@ -1,6 +1,6 @@
 //! The Skills section (`skills` flag): each skill the agents can load, as the shell last read
 //! it (`ottospace-routines::skills`): the global ones in the user's home and the current
-//! workspace's folder, by runner. Read-only: a row opens its `SKILL.md` in a viewer.
+//! workspace's folder, by scope then runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
 use serde::Serialize;
 
@@ -70,6 +70,8 @@ pub struct Skills {
     /// The workspace folder the list is of, if any.
     pub dir: Option<String>,
     pub listed: Vec<Skill>,
+    /// The scopes folded under their heading.
+    pub folded: Vec<Scope>,
 }
 
 /// A row as the state gives it: never a name, description or path.
@@ -92,10 +94,38 @@ impl Skills {
             skill.description = clean(&skill.description);
             skill.why = skill.why.as_deref().map(clean);
         }
-        // Group, then the workspace's before the global ones, then by name.
-        listed.sort_by_key(|s| (s.runner, s.scope, s.name.to_lowercase(), s.at.clone()));
+        // The workspace's before the global ones, then by runner, then by name.
+        listed.sort_by_key(|s| (s.scope, s.runner, s.name.to_lowercase(), s.at.clone()));
         listed.truncate(MAX_SKILLS);
         (self.dir, self.listed) = (dir, listed);
+    }
+
+    /// Whether `scope`'s skills are folded under its heading.
+    pub fn is_folded(&self, scope: Scope) -> bool {
+        self.folded.contains(&scope)
+    }
+
+    /// Folds `scope` under its heading, or unfolds it.
+    pub fn fold(&mut self, scope: Scope) {
+        match self.folded.iter().position(|f| *f == scope) {
+            Some(at) => drop(self.folded.remove(at)),
+            None => self.folded.push(scope),
+        }
+    }
+
+    /// List mode's rows: each scope's heading, then its skills unless it is folded.
+    pub fn list_rows(&self) -> Vec<crate::list::ListRow> {
+        use crate::list::ListRow;
+        let mut rows = Vec::new();
+        for (at, skill) in self.listed.iter().enumerate() {
+            if at == 0 || self.listed[at - 1].scope != skill.scope {
+                rows.push(ListRow::SkillGroup(skill.scope));
+            }
+            if !self.is_folded(skill.scope) {
+                rows.push(ListRow::Skill(skill.at.clone()));
+            }
+        }
+        rows
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -148,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn skills_are_by_group_then_the_workspaces_first_then_by_name() {
+    fn skills_are_the_workspaces_first_then_by_group_then_by_name() {
         let mut skills = Skills::default();
         let listed = vec![
             skill("zeta", Group::Claude, Scope::Global),
@@ -160,7 +190,7 @@ mod tests {
         ];
         skills.set(Some("/r".into()), listed);
         let names: Vec<&str> = skills.listed.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["any", "ws", "Beta", "zeta", "codex", "x:b"]);
+        assert_eq!(names, ["ws", "any", "Beta", "zeta", "codex", "x:b"]);
         assert_eq!(skills.dir.as_deref(), Some("/r"));
     }
 
@@ -193,11 +223,20 @@ mod tests {
         m.update(set(vec![skill("b", Group::Codex, Scope::Global), skill("a", Group::Claude, Scope::Global)]));
         m.update(open.clone());
         assert_eq!(m.sidebar, Some(Section::Skills));
-        assert_eq!(m.list_rows(), [ListRow::Skill("/Claude/a".into()), ListRow::Skill("/Codex/b".into())]);
-        // ↵ opens the row's SKILL.md in a viewer: the second row's.
+        let global = ListRow::SkillGroup(Scope::Global);
+        let rows = [global.clone(), ListRow::Skill("/Claude/a".into()), ListRow::Skill("/Codex/b".into())];
+        assert_eq!(m.list_rows(), rows);
+        // ↵ opens the row's SKILL.md in a viewer: the second skill's.
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert!(m.panes.iter().any(|p| matches!(&p.kind, Kind::File { path } if path == "/s/b/SKILL.md")));
+        // Folding its heading hides its skills; the selection goes to the heading.
+        m.update(open.clone());
+        m.update(Action::ListMove { delta: 1 });
+        m.update(Action::SkillGroupFold { scope: Scope::Global });
+        assert_eq!((m.list_rows(), m.list), (vec![global.clone()], Some(0)));
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        assert_eq!(m.list_rows().len(), 3, "↵ on the heading unfolds it");
         // No home: the section closes.
         m.update(Action::SetSkills { on: false, dir: None, listed: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Skills));
@@ -272,8 +311,8 @@ mod tests {
         m.update(set().sent_by(Origin::System));
         m.update(Action::ToggleSection { section: Section::Skills });
         m.update(Action::ListMove { delta: 1 });
-        assert_eq!(m.list, Some(1));
+        assert_eq!(m.list, Some(2));
         m.update(set().sent_by(Origin::System));
-        assert_eq!(m.list, Some(1), "still on Claude's row");
+        assert_eq!(m.list, Some(2), "still on Claude's row");
     }
 }

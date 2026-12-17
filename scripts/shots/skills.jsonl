@@ -1,5 +1,5 @@
 # Skills (`skills` flag): a made-up home with Agents, Claude and Codex skills, two of them links to
-# another runner's (dimmed), and a plugin's. The rail's Skills cell opens the list.
+# another runner's (dimmed), and a plugin's, under Global. The rail's Skills cell opens the list.
 {"env":{"OTTOSPACE_FEATURES":"skills","OTTOSPACE_SKILLS_HOME":"{ROOT}/user"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"skills"}
@@ -10,3 +10,12 @@
 {"hover":{"rect":"skills_bar.rows.3.row"}}
 {"settle":800}
 {"shot":"hover"}
+# A tab in a repository with a skill of its own: its group, by the repository's name, over Global.
+{"write": "repos/app/.claude/skills/ship-it/SKILL.md", "text": "---\nname: ship-it\ndescription: Ship this repository's release.\n---\n\nMade up.\n"}
+{"commit": "repos/app"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"until": "skills_bar.rows", "len": 10}
+{"settle": 300}
+{"shot": "workspace"}

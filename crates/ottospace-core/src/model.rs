@@ -2691,6 +2691,10 @@ pub enum Action {
     RoutineGroupFold {
         repo: Option<String>,
     },
+    /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
+    SkillGroupFold {
+        scope: crate::skills::Scope,
+    },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, in a build that draws pages).
     PageOpen {
@@ -3551,6 +3555,7 @@ impl Action {
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
+            | Action::SkillGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::ViewerTab { .. }
@@ -3934,7 +3939,7 @@ impl Action {
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
-            Action::ToggleSection { section: Section::Skills } => Some(Feature::Skills),
+            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Agents } | Action::AgentDraft { .. } | Action::AgentFold { .. } => {
                 Some(Feature::Agents)
             }
@@ -8710,6 +8715,15 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
                 }
             }
+            Action::SkillGroupFold { scope } => {
+                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+                self.skills.fold(scope);
+                if let Some(row) = selected {
+                    let rows = self.list_rows();
+                    let head = ListRow::SkillGroup(scope);
+                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
+                }
+            }
             // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
                 let key = name.to_lowercase();
@@ -8810,6 +8824,7 @@ impl Model {
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
+                Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
@@ -12205,7 +12220,14 @@ impl Model {
             return self.calendar.first_row(self.now);
         }
         let heading = |row: &ListRow| {
-            matches!(row, ListRow::Heading(_) | ListRow::RepoHead(_) | ListRow::RepoGroup(_) | ListRow::RoutineGroup(_))
+            matches!(
+                row,
+                ListRow::Heading(_)
+                    | ListRow::RepoHead(_)
+                    | ListRow::RepoGroup(_)
+                    | ListRow::RoutineGroup(_)
+                    | ListRow::SkillGroup(_)
+            )
         };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
     }
@@ -13520,7 +13542,7 @@ impl Model {
                 }
                 rows
             }
-            Some(Section::Skills) => self.skills.listed.iter().map(|s| ListRow::Skill(s.at.clone())).collect(),
+            Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
@@ -15154,6 +15176,7 @@ mod tests {
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
+        Action::SkillGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::SetRoutineNotes { .. },
@@ -15698,6 +15721,7 @@ mod tests {
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
+            Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
