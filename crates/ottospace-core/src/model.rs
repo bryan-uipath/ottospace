@@ -10583,6 +10583,12 @@ impl Model {
         inside.then(|| found.cwd.clone())
     }
 
+    /// Where a task's session started, if in the worktree the task made, of a listed repository.
+    fn made_cwd(&self, task: &Task, found: &Found) -> Option<String> {
+        let made = task.made.as_ref().filter(|made| self.repo_listed(&made.repo))?;
+        sessions::below(&found.cwd, &made.path).then(|| found.cwd.clone())
+    }
+
     /// How a conversation's agent would come up now, and where: a task's session gone on with,
     /// else a new one by its `@agent` (none: the default agent); a listed session's gone on
     /// with. `None`: a saved agent, a session at work elsewhere, or one no built-in runner can
@@ -10611,7 +10617,8 @@ impl Model {
                         // all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
-                            Some(s) => Some(self.resume_dir(s)?),
+                            // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
+                            Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.dir().cloned(),
                         };
                         resume(&link.runner, &link.id, self.picked_model(subject)).map(|r| (r, cwd))
@@ -11009,6 +11016,11 @@ impl Model {
         };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
+        // Its own worktree gone: back first, then its session goes on there (`readded`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.regain_worktree(*id, effects),
+            _ => start,
+        };
         let brief = match &subject {
             Subject::Task(id) => match self.tasks.get(*id) {
                 Some(task) => task.materials_dir().map(str::to_string),
