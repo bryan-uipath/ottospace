@@ -262,6 +262,12 @@ impl Model {
         self.pane(id).is_some_and(|pane| matches!(pane.kind, crate::Kind::Empty | crate::Kind::City))
     }
 
+    /// The tab on show shows a city pane (one kept behind in a stack does not count).
+    pub(crate) fn city_pane_shown(&self) -> bool {
+        let leaves = self.layout.as_ref().map(|tree| tree.leaves()).unwrap_or_default();
+        leaves.into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+    }
+
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
     pub(super) fn city_pane(&mut self, axis: Axis, effects: &mut Vec<Effect>) {
         if self.checkout_to_open(None, "No checkout on show to draw a city of", effects).is_some() {
@@ -314,8 +320,7 @@ impl Model {
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
         // A city pane on show is the tab's city: none a second time behind.
-        let city = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == crate::Kind::City);
-        if tree.leaves().iter().any(city) {
+        if self.city_pane_shown() {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)

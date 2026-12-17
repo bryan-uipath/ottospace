@@ -177,12 +177,12 @@ impl Model {
         effects.push(Effect::Opened(id));
     }
 
-    /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab has
-    /// one or no checkout to draw. The caller sets the focus after.
+    /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
+    /// shows one, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId) {
-        let has_city = (self.with_stacked(self.leaves_of(self.active)).iter())
-            .any(|p| self.pane(*p).is_some_and(|p| p.kind == Kind::City));
-        if !self.city_beside_task || has_city || self.empty_folder(super::city::At::Pane(id)).is_none() {
+        // Not while a live window is on show: the conversation waits behind it, and the city would split it.
+        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown();
+        if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
         self.add(Kind::City, Some(id), Axis::Right);

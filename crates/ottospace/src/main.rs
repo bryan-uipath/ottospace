@@ -9447,9 +9447,9 @@ impl Workspace {
                 Kind::Decision => self.decision_body(cx),
                 // Its tab's city, as an empty place's, without the hints over it.
                 Kind::City => {
-                    let lattice = div().absolute().size_full().into_any_element();
-                    let city =
-                        self.render_city(home::Floor::Pane(id), ottospace_core::model::city::At::Pane(id), lattice, cx);
+                    let floor = home::Floor::Pane(id);
+                    let at = ottospace_core::model::city::At::Pane(id);
+                    let city = self.render_city(floor, at, self.lattice(floor), cx);
                     div().relative().size_full().overflow_hidden().child(city).into_any_element()
                 }
                 _ => {
@@ -11512,7 +11512,8 @@ impl Render for Workspace {
         self.caps_drawn.set(held);
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
-            home::Floor::Pane(id) => self.model.pane(id).is_some(),
+            // An empty pane's alone: one filled since (a city pane) keeps no hints' bounds.
+            home::Floor::Pane(id) => self.model.pane(id).is_some_and(|p| p.kind == Kind::Empty),
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
