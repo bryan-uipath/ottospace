@@ -16565,6 +16565,178 @@ fn a_typed_file_path_loads_in_chromium_and_runs() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
+/// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
+/// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.
+fn made_up_chrome(dir: &Path) {
+    let state = r#"{"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Work"}}}}"#;
+    std::fs::create_dir_all(dir.join("Default/Network")).unwrap();
+    std::fs::write(dir.join("Local State"), state).unwrap();
+    let db = rusqlite::Connection::open(dir.join("Default/Network/Cookies")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+         INSERT INTO meta VALUES('version', '24');
+         CREATE TABLE cookies(host_key TEXT, name TEXT, path TEXT, is_secure INTEGER, is_httponly INTEGER,
+           samesite INTEGER, expires_utc INTEGER, encrypted_value BLOB, value TEXT);
+         INSERT INTO cookies VALUES('127.0.0.1', 'sid', '/', 0, 1, 1, 13537929600000000, x'', 'fresh');
+         INSERT INTO cookies VALUES('127.0.0.1', 'tab', '/', 0, 0, 1, 0, x'', 's');
+         INSERT INTO cookies VALUES('127.0.0.1', 'old', '/', 0, 0, 1, 12611692800000000, x'', 'gone');
+         INSERT INTO cookies VALUES('other.dev', 'id', '/', 1, 1, 1, 13537929600000000, x'', 'never');",
+    )
+    .unwrap();
+}
+
+/// A page server on 127.0.0.1: each request's path and `Cookie` header, kept; its first answer sets
+/// a stale `sid` at `/x`, as a pane's own sign-in before the import would.
+fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let (mut path, mut cookie) = (String::new(), String::new());
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                if let Some(rest) = line.strip_prefix("GET ") {
+                    path = rest.split(' ').next().unwrap_or_default().to_string();
+                }
+                if let Some(rest) = line.strip_prefix("Cookie: ") {
+                    cookie = rest.trim().to_string();
+                }
+                line.clear();
+            }
+            let first = kept.lock().unwrap().is_empty();
+            let set = if first { "Set-Cookie: sid=stale; Path=/x\r\n" } else { "" };
+            kept.lock().unwrap().push((path, cookie));
+            let body = "<h1>made-up page</h1>";
+            let _ = write!(
+                &stream,
+                "HTTP/1.1 200 OK\r\n{set}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (port, seen)
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), the user's Import Sign-in
+/// from Chrome (the web pane's ⋯, `cookie_import`) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
+/// the pane's site is ticked, Import writes its live cookies into the pane's profile and skips the
+/// expired one, the pane's stale `sid` at another path goes, and the page reloads sending the
+/// imported ones alone. The session cookie outlives a restart. The toast says counts; the state
+/// never a site.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_profile() {
+    let Some(bin) = web_bin() else { return };
+    let home = user_folder("cookie-import", "{}");
+    let chrome = home.join("chrome");
+    made_up_chrome(&chrome);
+    let (port, seen) = cookie_server();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WEB", "1"),
+        ("OTTOSPACE_FEATURES", "cookie_import"),
+        ("OTTOSPACE_CHROME_HOME", chrome.to_str().unwrap()),
+        ("OTTOSPACE_CHROME_KEY", "made-up-password"),
+    ];
+    let url = format!("http://127.0.0.1:{port}/x/");
+    // The page in a web pane: the user's ⌘⇧-click on its address, printed in a terminal.
+    let open_page = |otto: &Otto| {
+        otto.call(json!({"cmd": "split"}));
+        otto.call(json!({"cmd": "type", "pane": 1, "text": format!("printf 'see {url} now\\n'\r")}));
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^see http"}));
+        let state = otto.drawn();
+        let lines = state["terminals"]["1"]["lines"].as_array().unwrap();
+        let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
+        let (bounds, cell) =
+            (rect(&state["bounds"]["1"]), (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap()));
+        let reply = click_with(
+            otto,
+            [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)],
+            &["cmd", "shift"],
+            true,
+        );
+        reply["state"]["focused"].as_u64().unwrap()
+    };
+    let mut otto = launch_web(&bin, "cookie-import", &env);
+    let page = open_page(&otto);
+    let got =
+        |path: &str| seen.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, c)| c.clone()).collect::<Vec<_>>();
+    otto.wait_for("the page's first load", |_| (!got("/x/").is_empty()).then_some(()));
+    // ⋯, then its one item.
+    otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let dialog = |o: &Otto| o.call(json!({"cmd": "state"}))["cookie_import"].clone();
+    let listed = otto.wait_for("Chrome listed", |o| (dialog(o)["stage"] == "picking").then(|| dialog(o)));
+    assert_eq!(
+        (&listed["sources"], &listed["sites"], &listed["ticked"]),
+        (&json!(1), &json!(2), &json!(1)),
+        "{listed}"
+    );
+    let loads = got("/x/").len();
+    otto.user_click(at(otto.control("cookie:import"), 0.5, 0.5));
+    let toast = otto.wait_for("the import's toast", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["cookie_import"].is_null()).then(|| top_card(&state)["text"].as_str().map(str::to_string)).flatten()
+    });
+    assert_eq!(toast, "Imported 2 cookies for 1 site; 1 skipped");
+    let sent = otto.wait_for("the reload", |_| got("/x/").get(loads).cloned());
+    let mut cookies = sent.split("; ").collect::<Vec<_>>();
+    cookies.sort();
+    assert_eq!(cookies, ["sid=fresh", "tab=s"], "the stale sid at /x gone, the imported ones sent");
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    for word in ["other.dev", "fresh", "never"] {
+        assert!(!said.contains(word), "{word} in the state");
+    }
+    // Quit and start again: the imported session cookie is still sent.
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+    let before = got("/x/").len();
+    let otto = launch_web(&bin, "cookie-import", &env);
+    open_page(&otto);
+    let sent = otto.wait_for("the page after a restart", |_| got("/x/").get(before).cloned());
+    assert!(sent.split("; ").any(|c| c == "tab=s"), "the session cookie lost over a quit: {sent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A build with no browser (this one: `cargo e2e`'s lite build) offers the import on a web pane's ⋯
+/// but never reads Chrome: the dialog says why, and there is nothing to import.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn without_a_browser_the_cookie_import_reads_no_chrome() {
+    let home = user_folder("cookie-import-lite", "{}");
+    let chrome = home.join("chrome");
+    made_up_chrome(&chrome);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "cookie_import"),
+        ("OTTOSPACE_CHROME_HOME", chrome.to_str().unwrap()),
+        ("OTTOSPACE_CHROME_KEY", "made-up-password"),
+    ];
+    let env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let otto = launch_env("cookie-import-lite", &env);
+    let page = click_with(&otto, printed_link(&otto), &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let dialog = otto.wait_for("the refusal", |o| {
+        let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
+        (dialog["stage"] == "picking").then_some(dialog)
+    });
+    assert_eq!(dialog["said"], "This build has no browser to import into: Chrome was not read");
+    assert_eq!((&dialog["sources"], &dialog["sites"]), (&json!(0), &json!(0)), "{dialog}");
+    let copies = std::fs::read_dir(home.join("web")).into_iter().flatten().flatten();
+    assert!(copies.into_iter().all(|e| !e.file_name().to_string_lossy().starts_with("cookie-import-")), "a copy made");
+    otto.user_key("escape");
+    otto.wait_for("closed", |o| o.call(json!({"cmd": "state"}))["cookie_import"].is_null().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A conversation in the web bundle `bin`, `features` on,
 /// its stand-in agent fed `fixtures`: its first reply in. Its root and the agent's record.
 fn web_chat(

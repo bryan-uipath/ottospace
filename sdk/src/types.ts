@@ -219,6 +219,15 @@ export interface CloneDrawn {
   dialog: { rows: string[]; selected: number; destination: string | null; said: string | null } | null;
   job: { repo: string; dest: string; line: string; cancelled: boolean } | null;
 }
+/** The cookie import's dialog in counts, in a test run: never a site or a profile's name. */
+export interface CookieImportDrawn {
+  stage: "listing" | "picking" | "reading" | "writing";
+  sources: number;
+  source: number;
+  sites: number;
+  ticked: number;
+  said: string | null;
+}
 /** Who has the keyboard. */
 export type Mode =
   | "normal"
@@ -1893,7 +1902,7 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript"
@@ -2863,6 +2872,8 @@ export interface Snapshot {
    * are on, the full destination, what it says) and the clone on its way. Repository names are never in an
    * ordinary reply. */
   clone: CloneDrawn | null;
+  /** Test runs only (else null): Import Sign-in from Chrome's dialog while open, in counts. */
+  cookie_import: CookieImportDrawn | null;
   /** The accessibility inspector, or null: counts and roles only, never the app's text. */
   inspector: Inspector | null;
   /** The open text field, or null. `state.compose` and `state.picker.query` stay its text. */

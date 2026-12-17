@@ -56,6 +56,32 @@ pub(crate) enum ChatHost {
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
+/// A cookie to write into a profile (`cookie_import`): `domain` none for a host-only one, set
+/// from `url`'s host; `expires` in seconds since 1970, none for a session cookie.
+// Read by Chromium's side, a build with `--features web`, alone.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) struct CookieOut {
+    pub(crate) url: String,
+    pub(crate) name: String,
+    pub(crate) value: String,
+    pub(crate) domain: Option<String>,
+    pub(crate) path: String,
+    pub(crate) secure: bool,
+    pub(crate) http_only: bool,
+    pub(crate) same_site: ottospace_core::cookie_import::SameSite,
+    pub(crate) expires: Option<u64>,
+    /// Its domain as the profile keeps it (`host_key`: `.github.com`, or the host alone): a
+    /// shadow is told from it.
+    pub(crate) kept_as: String,
+}
+
+/// An import's writes done: landed, refused, and whether it stopped (no profile to write in).
+pub(crate) struct Written {
+    pub(crate) written: usize,
+    pub(crate) refused: usize,
+    pub(crate) fatal: bool,
+}
+
 /// Why a web pane shows no page.
 fn unavailable(why: &str, url: &str) -> AnyElement {
     div()
@@ -80,7 +106,7 @@ impl Pages {
         false
     }
 
-    pub(crate) fn start(&mut self) {}
+    pub(crate) fn start(&mut self, _persist: bool) {}
 
     pub(crate) fn sync(
         &mut self,
@@ -92,6 +118,16 @@ impl Pages {
 
     pub(crate) fn profiles(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// No browser: nothing written.
+    pub(crate) fn write_cookies(
+        &self,
+        _profile: Option<&str>,
+        cookies: Vec<CookieOut>,
+        done: Box<dyn FnOnce(Written)>,
+    ) {
+        done(Written { written: 0, refused: cookies.len(), fatal: true });
     }
 
     pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
@@ -1543,14 +1579,16 @@ mod cef_pages {
         /// Starts Chromium, once, on the main thread after GPUI made `NSApp` (its class speaks
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
-        /// its profile then in the folder it names (`OTTOSPACE_HOME`).
-        pub(crate) fn start(&mut self) {
+        /// its profile then in the folder it names (`OTTOSPACE_HOME`). `persist`: every profile keeps
+        /// its session cookies over a quit (`cookie_import`: an imported sign-in's are often session ones).
+        pub(crate) fn start(&mut self, persist: bool) {
             if let Pages::Idle = self {
-                *self = Pages::started();
+                PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
+                *self = Pages::started(persist);
             }
         }
 
-        fn started() -> Self {
+        fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
                 return Pages::Off("A test run starts no browser");
             }
@@ -1576,12 +1614,18 @@ mod cef_pages {
             let _ = std::fs::create_dir_all(&root);
             let root = std::fs::canonicalize(&root).unwrap_or(root);
             let _ = ROOT.set(root.clone());
-            let settings = Settings {
+            let mut settings = Settings {
                 root_cache_path: root.to_string_lossy().as_ref().into(),
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
             };
+            // The default profile's folder named, as CEF asks for its session cookies to persist:
+            // where it already is (`<home>/web/Default`).
+            if persist {
+                settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
+                settings.persist_session_cookies = 1;
+            }
             let args = Args::new();
             let started = initialize(
                 Some(args.as_main_args()),
@@ -2145,6 +2189,59 @@ mod cef_pages {
             names
         }
 
+        /// `cookies` written into profile `profile` (none: the default, CEF's global context),
+        /// orca's merge: each over the one of its name, domain and path; a refused one counted and
+        /// skipped. Then a cookie of a landed one's name that a request would send with it (another
+        /// domain spelling or path over the same host: a shadow) is deleted, never one in a refused
+        /// write's slot; the store flushed, and `done` told.
+        pub(crate) fn write_cookies(
+            &self,
+            profile: Option<&str>,
+            cookies: Vec<super::CookieOut>,
+            done: Box<dyn FnOnce(super::Written)>,
+        ) {
+            let context = match (self.running(), profile) {
+                (false, _) => None,
+                (true, Some(name)) => context(name),
+                (true, None) => request_context_get_global_context(),
+            };
+            let Some(manager) = context.and_then(|context| context.cookie_manager(None)) else {
+                return done(super::Written { written: 0, refused: cookies.len(), fatal: true });
+            };
+            // The loop holds one count, so the last callback cannot end the job before it is all asked.
+            let job = Rc::new(RefCell::new(CookieJob {
+                manager: manager.clone(),
+                pending: 1,
+                written: 0,
+                refused: 0,
+                landed: Vec::new(),
+                kept: Vec::new(),
+                done: Some(done),
+            }));
+            for out in cookies {
+                let cookie = Cookie {
+                    name: out.name.as_str().into(),
+                    value: out.value.as_str().into(),
+                    domain: out.domain.as_deref().unwrap_or_default().into(),
+                    path: out.path.as_str().into(),
+                    secure: out.secure.into(),
+                    httponly: out.http_only.into(),
+                    has_expires: out.expires.is_some().into(),
+                    expires: Basetime { val: out.expires.map_or(0, chromium_time) },
+                    same_site: same_site(out.same_site),
+                    ..Default::default()
+                };
+                let key = (out.name, out.kept_as, out.path);
+                job.borrow_mut().pending += 1;
+                // Answered by its callback, or else as refused when CEF lets it go (refused at once,
+                // or its pipe dropped): never left pending.
+                let answer = Rc::new(CookieAnswer { job: job.clone(), key, answered: std::cell::Cell::new(false) });
+                let mut callback = CookieSet::new(answer);
+                manager.set_cookie(Some(&out.url.as_str().into()), Some(&cookie), Some(&mut callback));
+            }
+            cookie_settled(&job);
+        }
+
         /// A DevTools method (`Accessibility.getFullAXTree`) on pane `pane`'s page: its result on the
         /// channel. None: no page open there.
         pub(crate) fn devtools(
@@ -2603,6 +2700,138 @@ mod cef_pages {
         static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
     }
 
+    /// One import's writes on their way (`Pages::write_cookies`), on the main thread.
+    struct CookieJob {
+        manager: CookieManager,
+        /// Writes asked and not answered, and the asking loop's own one.
+        pending: usize,
+        written: usize,
+        refused: usize,
+        /// Each landed cookie's name, domain as kept, and path; and each refused one's, whose
+        /// slot keeps the profile's own cookie.
+        landed: Vec<(String, String, String)>,
+        kept: Vec<(String, String, String)>,
+        done: Option<Box<dyn FnOnce(super::Written)>>,
+    }
+
+    type Job = Rc<RefCell<CookieJob>>;
+
+    /// Seconds since 1970 as Chromium's time: microseconds since 1601.
+    fn chromium_time(secs: u64) -> i64 {
+        ((secs + crate::cookie_import::EPOCH_1601) * 1_000_000) as i64
+    }
+
+    fn same_site(same_site: ottospace_core::cookie_import::SameSite) -> CookieSameSite {
+        use ottospace_core::cookie_import::SameSite;
+        match same_site {
+            SameSite::Unspecified => CookieSameSite::UNSPECIFIED,
+            SameSite::None => CookieSameSite::NO_RESTRICTION,
+            SameSite::Lax => CookieSameSite::LAX_MODE,
+            SameSite::Strict => CookieSameSite::STRICT_MODE,
+        }
+    }
+
+    /// One write's answer, given once: by its callback, or as refused when the last hold on it goes.
+    struct CookieAnswer {
+        job: Job,
+        key: (String, String, String),
+        answered: std::cell::Cell<bool>,
+    }
+
+    impl CookieAnswer {
+        fn give(&self, landed: bool) {
+            if self.answered.replace(true) {
+                return;
+            }
+            {
+                let mut job = self.job.borrow_mut();
+                if landed {
+                    job.written += 1;
+                    job.landed.push(self.key.clone());
+                } else {
+                    job.refused += 1;
+                    job.kept.push(self.key.clone());
+                }
+            }
+            cookie_settled(&self.job);
+        }
+    }
+
+    impl Drop for CookieAnswer {
+        fn drop(&mut self) {
+            self.give(false);
+        }
+    }
+
+    wrap_set_cookie_callback! {
+        struct CookieSet { answer: Rc<CookieAnswer> }
+
+        impl SetCookieCallback {
+            fn on_complete(&self, success: ::std::os::raw::c_int) {
+                self.answer.give(success == 1);
+            }
+        }
+    }
+
+    /// One write answered (or the loop done): at the last, the shadows go.
+    fn cookie_settled(job: &Job) {
+        let last = {
+            let mut job = job.borrow_mut();
+            job.pending -= 1;
+            job.pending == 0
+        };
+        if !last {
+            return;
+        }
+        let manager = job.borrow().manager.clone();
+        let mut visitor = CookieShadows::new(job.clone(), Rc::new(CookieEnd(job.clone())));
+        // The visitor is let go when the visit ends, or at once if there is none: `CookieEnd` then ends the job.
+        manager.visit_all_cookies(Some(&mut visitor));
+    }
+
+    wrap_cookie_visitor! {
+        struct CookieShadows { job: Job, end: Rc<CookieEnd> }
+
+        impl CookieVisitor {
+            fn visit(
+                &self,
+                cookie: Option<&Cookie>,
+                _count: ::std::os::raw::c_int,
+                _total: ::std::os::raw::c_int,
+                delete_cookie: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                let (Some(cookie), Some(delete)) = (cookie, delete_cookie) else { return 1 };
+                let key = (cookie.name.to_string(), cookie.domain.to_string(), cookie.path.to_string());
+                let job = self.job.borrow();
+                let shadows = job.landed.iter().any(|landed| landed.0 == key.0 && crate::cookie_import::overlap(landed, &key));
+                if shadows && !job.landed.contains(&key) && !job.kept.contains(&key) {
+                    *delete = 1;
+                }
+                1
+            }
+        }
+    }
+
+    /// The job's end, when the last visitor holding it is let go: the store flushed, `done` told.
+    struct CookieEnd(Job);
+
+    impl Drop for CookieEnd {
+        fn drop(&mut self) {
+            let (done, written) = {
+                let mut job = self.0.borrow_mut();
+                job.manager.flush_store(None);
+                (job.done.take(), super::Written { written: job.written, refused: job.refused, fatal: false })
+            };
+            if let Some(done) = done {
+                done(written);
+            }
+            super::PAINTED.ring();
+        }
+    }
+
+    /// Whether profiles keep session cookies over a quit, as `Pages::start` was told.
+    static PERSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
     fn context(name: &str) -> Option<RequestContext> {
         if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
@@ -2613,6 +2842,7 @@ mod cef_pages {
         let settings = RequestContextSettings {
             size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
             cache_path: path.to_string_lossy().as_ref().into(),
+            persist_session_cookies: PERSIST.load(std::sync::atomic::Ordering::Relaxed).into(),
             ..Default::default()
         };
         let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;

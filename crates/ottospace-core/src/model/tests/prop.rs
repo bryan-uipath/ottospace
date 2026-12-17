@@ -1530,7 +1530,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::cookie_import::Failure;
-        let failure = g.rng.pick(&[Failure::NoChrome, Failure::Unreadable, Failure::KeyDenied, Failure::ProfileGone]);
+        let failure = g.rng.pick(&[
+            Failure::NoChrome,
+            Failure::Unreadable,
+            Failure::KeyDenied,
+            Failure::ProfileGone,
+            Failure::NoBrowser,
+        ]);
         Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
     },
     |_| Action::CookieImportClose,
@@ -7626,7 +7632,13 @@ impl Run {
                 // Chrome is read only on the user's open, profile choice or Import; a profile is
                 // written only with the rows the shell read, into a web pane.
                 Effect::CookieSources { .. } => {
-                    let asked = matches!(action, Action::CookieImportOpen { .. } | Action::CookieImportSource { .. });
+                    // Its ⋯ item too (`RowMenuChoose`).
+                    let asked = matches!(
+                        action,
+                        Action::CookieImportOpen { .. }
+                            | Action::CookieImportSource { .. }
+                            | Action::RowMenuChoose { .. }
+                    );
                     ensure!(user && asked, "{origin:?}'s {action:?} listed Chrome");
                 }
                 Effect::CookieRead { sites, .. } => {

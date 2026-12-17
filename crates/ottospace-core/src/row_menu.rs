@@ -87,6 +87,8 @@ pub enum Item {
     OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
     Snooze(For),
+    /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
+    CookieImport,
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -151,6 +153,7 @@ impl Item {
             Item::Snooze(For::Hour) => "snooze_hour",
             Item::Snooze(For::Hours3) => "snooze_3_hours",
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
+            Item::CookieImport => "cookie_import",
         }
     }
 
@@ -195,6 +198,7 @@ impl Item {
             Item::Snooze(For::Hour) => "1 hour",
             Item::Snooze(For::Hours3) => "3 hours",
             Item::Snooze(For::Tomorrow) => "Tomorrow",
+            Item::CookieImport => "Import Sign-in from Chrome…",
         }
     }
 }
@@ -333,6 +337,9 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
+                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
+                    &[Item::CookieImport]
+                }
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page's also opened in the browser.
@@ -557,6 +564,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotGiveBack) => return Some(Action::SlotGiveBack { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
+            (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
@@ -638,6 +646,7 @@ impl Model {
             | Action::SlotGiveBack { .. }
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
+            Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             _ => {}
         }
     }
