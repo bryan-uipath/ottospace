@@ -6,7 +6,7 @@
 const S = {
   grants: {}, seq: 0, epoch: null, live: false,
   tasks: [], repos: [], cards: [], status: null, prs: null, agents: null,
-  conv: {}, brief: {}, changes: {}, diff: {}, work: {}, screens: {},
+  conv: {}, brief: {}, changes: {}, diff: {}, work: {}, screens: {}, screenSeq: {},
   open: {}, calls: {}, picks: {}, pane: {},
 };
 let route = parse();
@@ -31,7 +31,7 @@ async function api(path, body) {
   const res = await fetch(path, init);
   let json = null;
   try { json = await res.json(); } catch { /* an empty body */ }
-  if (!res.ok) throw new Error((json && json.error) || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error((json && json.error) || `HTTP ${res.status}`), { status: res.status });
   return json;
 }
 
@@ -52,6 +52,7 @@ async function act(path, body, done) {
     return json;
   } catch (err) {
     toast(err.message, true);
+    if (err.status === 403) grants();
     return null;
   }
 }
@@ -81,7 +82,7 @@ const ICONS = {
   mcp: ['M6 1.5v4M10 1.5v4M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v3'], ask: [{ c: [8, 8, 6] }, 'M6.2 6.3a1.9 1.9 0 0 1 3.7.5c0 1.3-1.9 1.6-1.9 2.7M8 11.6h0'],
   pr: [{ c: [4, 3.5, 1.5] }, { c: [4, 12.5, 1.5] }, { c: [12, 12.5, 1.5] }, 'M4 5v6M12 11V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6'],
   merged: [{ c: [4, 3.5, 1.6] }, { c: [4, 12.5, 1.6] }, { c: [12, 8, 1.6] }, 'M4 5.1v5.8M4 5.1c0 2 2 2.9 4 2.9h2.4'],
-  clock: [{ c: [8, 8, 6] }, 'M8 4.5V8l2.5 1.5'],
+  clock: [{ c: [8, 8, 6] }, 'M8 4.5V8l2.5 1.5'], skill: ['M8 1.5l1.6 4.3 4.4.2-3.4 2.8 1.2 4.3L8 10.6l-3.8 2.5 1.2-4.3L2 6l4.4-.2z'],
 };
 function icon(name, size = 20, cls) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -101,7 +102,9 @@ function icon(name, size = 20, cls) {
   return svg;
 }
 
-const TOOL_ICONS = new Map([['Bash', 'shell'], ['Read', 'read'], ['Edit', 'edit'], ['Write', 'edit'], ['MultiEdit', 'edit'], ['NotebookEdit', 'edit'],
+// As the core's `chat_page::tool_icon`, plus `mcp__*` and AskUserQuestion.
+const TOOL_ICONS = new Map([['Bash', 'shell'], ['PowerShell', 'shell'], ['BashOutput', 'shell'], ['KillShell', 'shell'],
+  ['Read', 'read'], ['NotebookRead', 'read'], ['LS', 'read'], ['Skill', 'skill'], ['Edit', 'edit'], ['Write', 'edit'], ['MultiEdit', 'edit'], ['NotebookEdit', 'edit'],
   ['Grep', 'search'], ['Glob', 'search'], ['WebFetch', 'web'], ['WebSearch', 'web'], ['Task', 'agent'], ['Agent', 'agent'], ['AskUserQuestion', 'ask']]);
 function toolIcon(tool) { return String(tool).startsWith('mcp__') ? 'mcp' : TOOL_ICONS.get(tool) || 'tool'; }
 
@@ -124,6 +127,8 @@ function task(id) { return S.tasks.find((t) => t.id === id); }
 
 // A task's terminals, and the one on show: what is drawn and what input goes to.
 function terminals(id) { return (S.work[id]?.panes || []).flatMap((p) => p.tabs).filter((t) => t.kind === 'terminal'); }
+// The terminal picked (or typed into) closed: input waits for another pick.
+function lostPane(id) { return S.pane[id] != null && !terminals(id).some((t) => t.id === S.pane[id]); }
 function shownPane(id) {
   const terms = terminals(id);
   return (terms.find((t) => t.id === S.pane[id]) || terms[0])?.id ?? null;
@@ -208,10 +213,10 @@ function store(key, data) {
     }
     case 'workspace':
       S.work[id] = data;
-      // Its tabs carry their screens: older pushed ones go.
-      for (const t of terminals(id)) delete S.screens[t.id];
+      // Its tabs carry their screens: pushed ones older than it go.
+      for (const t of terminals(id)) if (!(S.screenSeq[t.id] > data.seq)) delete S.screens[t.id];
       break;
-    case 'terminal': S.screens[id] = data; break;
+    case 'terminal': S.screens[id] = data; S.screenSeq[id] = data.seq; break;
     case 'tools': if (S.open[`${id}/${sub}`]) S.calls[`${id}/${sub}`] = data; break;
     default: S[kind][id] = data;
   }
@@ -231,18 +236,24 @@ async function load(key) {
 // Reads the view's keys (those `changed` makes stale, when given) and paints once.
 async function refresh(changed) {
   // A full read's workspace carries each terminal's screen.
-  const list = loads().filter((k) => (changed ? changed.includes(source(k)) : !k.startsWith('terminal/')));
+  // A live socket pushes each terminal's screen: no read of it.
+  const list = loads().filter((k) => (changed && !(S.live && k.startsWith('terminal/')) ? changed.includes(source(k)) : !k.startsWith('terminal/')));
   if (!list.length) return;
   const done = await Promise.allSettled(list.map(load));
+  // A checkout or file no longer there (404) says so in its view, not as a toast.
+  done.forEach((d, i) => {
+    const [kind, id] = list[i].split('/');
+    if (d.status === 'rejected' && d.reason.status === 404 && (kind === 'changes' || kind === 'diff')) S[kind][id] = { gone: true, path: route.path };
+  });
   // An open group whose calls cannot be read (it is gone) says nothing.
-  const bad = done.find((d, i) => d.status === 'rejected' && !list[i].startsWith('tools/'));
+  const bad = done.find((d, i) => d.status === 'rejected' && !list[i].startsWith('tools/') && !S[list[i].split('/')[0]]?.[list[i].split('/')[1]]?.gone);
   if (bad) toast(bad.reason.message, true);
   paint();
 }
 
 // What belongs to an epoch (tickets, groups, panes) goes with it.
 function forget() {
-  S.picks = {}; S.screens = {}; S.open = {}; S.calls = {}; S.pane = {};
+  S.picks = {}; S.screens = {}; S.screenSeq = {}; S.open = {}; S.calls = {}; S.pane = {}; S.work = {}; S.cards = [];
 }
 
 // ---- live: the WebSocket, else long polls of `changes`
@@ -278,14 +289,16 @@ function connect() {
   const timer = setTimeout(() => { if (!hello) ws.close(); }, 5000);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === 'hello') { hello = everHello = true; tries = 0; setLive(true); }
+    if (msg.type === 'hello') { hello = everHello = true; tries = 0; setLive(true); grants(); }
     else if (msg.type === 'changes') changed(msg);
     else if (msg.type === 'terminal') {
       // Newer than any read of it still on its way.
       const key = `terminal/${msg.pane}`;
       asked[key] = applied[key] = (asked[key] || 0) + 1;
       S.screens[msg.pane] = msg.screen;
-      if (route.view === 'term') paint();
+      S.screenSeq[msg.pane] = msg.seq;
+      // Only the screen is drawn again: a whole repaint would replace a button under a finger.
+      if (route.view === 'term' && shownPane(route.task) === msg.pane) ui?.main.querySelector('.term')?.replaceWith(screen(msg.screen));
     }
   };
   ws.onclose = () => {
@@ -335,6 +348,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden || !ui) return;
   // Back from sleep: what changed meanwhile, then live again.
   refresh();
+  grants();
   tries = 0;
   clearTimeout(again);
   if (!socket && !polling) listen();
@@ -540,9 +554,9 @@ function prose(text) {
 }
 
 function inline(text) {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((bit) =>
-    bit.startsWith('`') && bit.length > 2 ? h('code', null, bit.slice(1, -1))
-      : bit.startsWith('**') && bit.length > 4 ? h('b', null, bit.slice(2, -2)) : bit);
+  // Matches sit at odd indices; an unmatched ` or ** stays as written.
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((bit, i) =>
+    i % 2 === 0 ? bit : bit[0] === '`' ? h('code', null, bit.slice(1, -1)) : h('b', null, bit.slice(2, -2)));
 }
 
 function notice(n) {
@@ -618,6 +632,7 @@ function chat(id) {
 function changesView(id) {
   const c = S.changes[id];
   if (!c) return [h('p', { class: 'empty' }, 'Loading…')];
+  if (c.gone) return [h('p', { class: 'empty' }, 'No checkout to read for this task.')];
   if (!c.files.length) return [h('p', { class: 'empty' }, `No changes from ${c.base || 'its base'}.`)];
   const body = [h('div', { class: 'meta-line' }, h('span', null, `${plural(c.totals.files, 'file')} changed from ${c.base}`),
     h('span', { class: 'path' }), h('span', { class: 'add' }, `+${c.totals.added}`), h('span', { class: 'rem' }, `−${c.totals.removed}`))];
@@ -636,10 +651,11 @@ function changesView(id) {
 
 function diffView(id) {
   const d = S.diff[id];
-  const f = S.changes[id]?.files.find((x) => x.path === route.path);
+  const f = S.changes[id]?.files?.find((x) => x.path === route.path);
   const body = [h('div', { class: 'meta-line' }, h('span', { class: 'path' }, route.path),
     f && !f.binary ? [h('span', { class: 'add' }, `+${f.added}`), h('span', { class: 'rem' }, `−${f.removed}`)] : null)];
   if (!d || d.path !== route.path) return body.concat(h('p', { class: 'empty' }, 'Loading…'));
+  if (d.gone) return body.concat(h('p', { class: 'empty' }, 'No longer changed.'));
   if (d.binary) return body.concat(h('p', { class: 'empty' }, 'A binary file.'));
   body.push(h('div', { class: 'diff' }, h('div', null, d.hunks.map((hk, i) => [
     i || hk.skipped ? h('div', { class: 'hunk' }, hk.skipped ? `⋯ ${plural(hk.skipped, 'line')} skipped` : '⋯') : null,
@@ -665,8 +681,9 @@ function termView(id) {
   const terms = terminals(id);
   const pane = shownPane(id);
   if (pane == null) return [h('p', { class: 'empty' }, 'No terminal in this task.')];
+  const pick = (t) => { S.pane[id] = t.id; paint(); load(`terminal/${t.id}`).then(paint, () => {}); };
   return [
-    terms.length > 1 ? h('div', { class: 'seg panes' }, terms.map((t) => h('button', { 'aria-selected': String(t.id === pane), onclick: () => { S.pane[id] = t.id; paint(); } }, t.title))) : null,
+    terms.length > 1 || lostPane(id) ? h('div', { class: 'seg panes' }, terms.map((t) => h('button', { 'aria-selected': String(t.id === pane && !lostPane(id)), onclick: () => pick(t) }, t.title))) : null,
     screen(S.screens[pane] || terms.find((t) => t.id === pane).screen)];
 }
 
@@ -694,10 +711,12 @@ function newTask() {
   text.addEventListener('input', sync);
   setTimeout(() => text.focus());
   const fill = () => {
-    if (repo.options.length === S.repos.length + 1) return;
+    if (repo.dataset.list === S.repos.join('\n')) return;
+    repo.dataset.list = S.repos.join('\n');
     const was = repo.value;
     repo.replaceChildren(h('option', { value: '' }, 'No repository'), ...S.repos.map((r) => h('option', { value: r }, r.split('/').pop())));
     repo.value = S.repos.includes(was) ? was : '';
+    name.textContent = repo.selectedOptions[0].textContent;
     chip.hidden = !S.repos.length;
   };
   return { fill, body: [h('h2', null, 'What should the agent do?'), h('div', { class: 'compose' }, text, h('div', { class: 'foot' }, chip, h('span'), start))] };
@@ -717,11 +736,16 @@ function dock(id) {
   if (route.view === 'term') {
     if (!S.grants.control) return null;
     const input = field({ placeholder: 'Type a command', 'aria-label': 'Terminal input', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
-    const sync = () => { button.disabled = busy || shownPane(id) == null; };
+    const sync = () => {
+      button.disabled = busy || shownPane(id) == null || lostPane(id);
+      input.placeholder = lostPane(id) ? 'That terminal closed: pick another' : 'Type a command';
+    };
+    // What's typed is for the terminal on show, even if another is shown first later.
+    input.addEventListener('input', () => { if (S.pane[id] == null) S.pane[id] = shownPane(id); });
     const button = h('button', {
       class: 'round', 'aria-label': 'Enter', onclick: async () => {
         const pane = shownPane(id);
-        if (busy || pane == null) return;
+        if (busy || pane == null || lostPane(id)) return;
         const sent = input.value;
         busy = true;
         sync();
@@ -835,6 +859,16 @@ window.addEventListener('hashchange', () => {
   paint();
   refresh().then(bottom);
 });
+
+// The Mac's grants change without a restart: read again on hello, waking, a 403. A change
+// builds the composer again.
+async function grants() {
+  let machine;
+  try { machine = await api('machine'); } catch { return; }
+  const was = JSON.stringify(S.grants);
+  S.grants = machine.grants || {};
+  if (JSON.stringify(S.grants) !== was && ui) { ui.dockKey = null; paint(); }
+}
 
 async function start() {
   try {
