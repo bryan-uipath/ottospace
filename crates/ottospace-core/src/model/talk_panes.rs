@@ -150,7 +150,8 @@ impl Model {
             |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
         let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
         let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
-        // `city_beside_task`: its checkout's city on the right, at its first pane since it started.
+        // `city_beside_task`: its checkout's city on the right, at its first pane since it started or
+        // its workspace was made.
         // Beside a Decisions card that pane has none, and its chance is spent.
         if let Subject::Task(task) = talk.task
             && let Some(due) = self.city_due.iter_mut().find(|(id, given)| *id == task && !given)

@@ -1688,7 +1688,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
-| `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `false` |
+| `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
 
@@ -2067,8 +2067,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
 - **Code city** in ⌘E's list (only with a checkout on show), or **Code City** in the palette or the View menu, opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
-  it back as an empty pane. `city_beside_task: true` opens one right of a new task's conversation
-  pane (tabs in panes).
+  it back as an empty pane. A new task's workspace opens one right of its conversation pane
+  (tabs in panes; `city_beside_task: false`: none).
 - While Go to lists a checkout's files, its city on show lights the best matches, the
   highlighted one brighter, and is not dimmed.
 - Pointing at a building shows a beam: a thin line straight up from its top to a dot, with the

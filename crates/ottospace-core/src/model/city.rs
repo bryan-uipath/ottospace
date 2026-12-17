@@ -1991,6 +1991,9 @@ src/main.rs:9:loop
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
         let talk = talk.expect("the task's conversation in a pane");
+        // Its city pane beside it (`city_beside_task`) closed: the conversation alone.
+        let city = m.panes.iter().find(|pane| pane.kind == Kind::City).map(|pane| pane.id);
+        m.update(Action::Close { pane: city });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
@@ -2053,9 +2056,9 @@ src/main.rs:9:loop
     }
 
     /// `city_beside_task`: a new task's conversation pane opens with its checkout's city on the
-    /// right, the conversation focused. Off (the default): none.
+    /// right, the conversation focused: by default. Off: none.
     #[test]
-    fn a_new_task_opens_its_city_beside_its_conversation_when_set() {
+    fn a_new_task_opens_its_city_beside_its_conversation_unless_off() {
         let start = |setting: &str| {
             let mut m = Model::default();
             m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
@@ -2077,11 +2080,11 @@ src/main.rs:9:loop
         };
         let kinds =
             |m: &Model| m.leaves_of(m.active).into_iter().map(|id| m.pane(id).unwrap().kind.name()).collect::<Vec<_>>();
-        let m = start(r#"{"city_beside_task": true}"#);
+        let m = start("{}");
         assert_eq!(kinds(&m), ["conversation", "city"]);
         assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.name()), Some("conversation"));
         assert!(m.behind_tab().is_none());
-        let m = start("{}");
+        let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
     }
 
