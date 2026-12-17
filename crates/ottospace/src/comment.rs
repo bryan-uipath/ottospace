@@ -559,26 +559,15 @@ impl Workspace {
                 .bg(rgba((theme::PRIMARY << 8) | 0x1a))
         });
         let comment = self.model.comment.as_ref();
-        let (reading, building) = (comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let reading = comment.is_some_and(|c| c.reading);
         let refining = comment.is_some_and(|c| c.refining);
         // Drawn on the user's screen only: the app's name is never in the state.
         let app = self.comments.known.as_ref().map(|known| known.source.name());
         let app = app.unwrap_or_else(|| "the app".into());
-        let words: String = match (building, reading || refining) {
+        let words: String = match (refining, reading) {
             (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
             (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
-        };
-        let chip = |words: String| {
-            div()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .bg(rgb(theme::RAISED))
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .text_color(rgb(theme::TEXT))
-                .child(words)
         };
         // While its tree is refined, in place of an outline that would be wrong: the window under
         // the pointer framed, dashed, and a 🧐 beside the pointer.
@@ -597,15 +586,27 @@ impl Workspace {
         });
         let inside = |[x, y]: [f64; 2]| x >= cover.x && x < cover.x + cover.w && y >= cover.y && y < cover.y + cover.h;
         let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
-            div()
-                .absolute()
-                .left(px((x - cover.x) as f32 + 14.))
-                .top(px((y - cover.y) as f32 + 10.))
-                .text_xl()
-                .child("🧐")
+            // Below right of the pointer; flipped to its other side near the display's edge.
+            const ROOM: f64 = 40.;
+            let (x, y) = (x - cover.x, y - cover.y);
+            let x = if x + 14. + ROOM > cover.w { x - 14. - ROOM } else { x + 14. };
+            let y = if y + 10. + ROOM > cover.h { y - 10. - ROOM } else { y + 10. };
+            div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
         });
-        let pill = (at == 0)
-            .then(|| div().absolute().top(px(12.)).w_full().flex().justify_center().child(chip(words).text_xs()));
+        let pill = (at == 0).then(|| {
+            div().absolute().top(px(12.)).w_full().flex().justify_center().child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(rgb(theme::RAISED))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(words),
+            )
+        });
         div()
             .id(("comment-panel", at))
             .size_full()
