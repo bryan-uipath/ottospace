@@ -1211,6 +1211,22 @@
   let drew = null;
   // The rows' order last placed (`window.chat`).
   let placed = "";
+  // A `data-first` row drawn once has its size remembered (`contain-intrinsic-size: auto`): skipped
+  // from then on. One round at a time: a hidden page's pushes (no frames) keep no replaced rows.
+  let clearing = false;
+  function firstsDrawn() {
+    if (clearing) return;
+    clearing = true;
+    requestAnimationFrame(() => {
+      // Laid out in this frame, cleared at the next; one made meanwhile waits for another round.
+      const drawn = [...stream.querySelectorAll(":scope > [data-first]")];
+      requestAnimationFrame(() => {
+        clearing = false;
+        drawn.forEach(e => delete e.dataset.first);
+        if (stream.querySelector(":scope > [data-first]")) firstsDrawn();
+      });
+    });
+  }
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
@@ -1232,7 +1248,7 @@
     document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
-    const made = [];
+    let made = false;
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);
@@ -1248,7 +1264,7 @@
       rows.set(id, { el: e, r });
       // Laid out whole until drawn once (`data-first`): skipped, it would measure 60px here (anchor,
       // foot). Not a whole new transcript's: the latest are followed, the rest stay skipped.
-      if (!anew) { e.dataset.first = ""; made.push(e); }
+      if (!anew) { e.dataset.first = ""; made = true; }
     }
     const order = patch.order.map(String);
     const on = new Set(order);
@@ -1297,8 +1313,7 @@
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
-    // Drawn once, its size is remembered (`contain-intrinsic-size: auto`): skipped from then on.
-    if (made.length) requestAnimationFrame(() => requestAnimationFrame(() => made.forEach(e => delete e.dataset.first)));
+    if (made) firstsDrawn();
     latest();
     report();
     const serial = patch.serial;
