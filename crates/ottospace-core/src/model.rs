@@ -1210,6 +1210,51 @@ pub enum Action {
         pane: PaneId,
         profile: Option<String>,
     },
+    /// The user's Import Sign-in from Chrome… on web pane `pane`: the import dialog
+    /// (`cookie_import`). Only the user's.
+    CookieImportOpen {
+        pane: PaneId,
+    },
+    /// What Chrome holds, for import `id`: its profiles, the one listed (`source`), that one's
+    /// sites, and the pane's own site. The shell's alone.
+    CookieImportListed {
+        id: u64,
+        sources: Vec<crate::cookie_import::SourceProfile>,
+        source: usize,
+        sites: Vec<String>,
+        pane_site: Option<String>,
+    },
+    /// The user's choice of another of Chrome's profiles in the dialog. Only the user's.
+    CookieImportSource {
+        index: usize,
+    },
+    /// The user's tick of a site in the dialog, on or off. Only the user's.
+    CookieImportTick {
+        site: String,
+    },
+    /// The dialog's Import: the ticked sites' rows read. Only the user's.
+    CookieImportGo,
+    /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
+    CookieImportRows {
+        id: u64,
+        rows: Vec<crate::cookie_import::Row>,
+        now: u64,
+    },
+    /// The writes of import `id` ended: `written` landed, `refused` refused, `fatal` its profile
+    /// ended first. The shell's alone.
+    CookieImportWritten {
+        id: u64,
+        written: usize,
+        refused: usize,
+        fatal: bool,
+    },
+    /// Nothing of Chrome's could be listed or read for import `id`. The shell's alone.
+    CookieImportFailed {
+        id: u64,
+        failed: crate::cookie_import::Failure,
+    },
+    /// Esc or Cancel in the dialog. Only the user's.
+    CookieImportClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept.
     WebPopOut {
@@ -3469,6 +3514,12 @@ impl Action {
             | Action::CloneMove { .. }
             | Action::CloneChoose { .. }
             | Action::CloneClose { .. }
+            // And the cookie import dialog.
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -3553,6 +3604,10 @@ impl Action {
             | Action::RepoPickFolder
             | Action::CloneProgress { .. }
             | Action::CloneDone { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
             | Action::RepoRemove { .. }
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
@@ -3999,6 +4054,15 @@ impl Action {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. } => Some(Feature::Remote),
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
@@ -4740,6 +4804,30 @@ pub enum Effect {
     CloneCancel {
         id: u64,
     },
+    /// List Chrome's profiles, copy `source`'s cookie file (none: the last used) and list its
+    /// sites; then `CookieImportListed`. A copy that fails: `CookieImportListed` with no sites, then
+    /// `CookieImportFailed`, so another profile can be picked.
+    CookieSources {
+        id: u64,
+        source: Option<String>,
+    },
+    /// Ask the Keychain for Chrome's key and read the copy's rows of `sites`, keeping their values;
+    /// then `CookieImportRows`, or `CookieImportFailed`.
+    CookieRead {
+        id: u64,
+        source: String,
+        sites: Vec<String>,
+    },
+    /// Write `writes` (the kept rows' values) into web pane `pane`'s `profile`; then
+    /// `CookieImportWritten`.
+    CookieWrite {
+        id: u64,
+        pane: PaneId,
+        profile: Option<String>,
+        writes: Vec<crate::cookie_import::Write>,
+    },
+    /// The import ended: drop Chrome's copy and every value kept.
+    CookieImportEnd,
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -5329,6 +5417,7 @@ pub mod chat;
 pub mod city;
 mod clone;
 pub mod comment;
+mod cookie_import;
 mod dictate;
 pub mod diff_comments;
 pub mod editor;
@@ -5729,6 +5818,11 @@ pub struct Model {
     /// The clone dialog, while open. Never in the state: what is typed may name a private repository.
     #[serde(skip)]
     pub clone: Option<crate::clone::Dialog>,
+    /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
+    #[serde(skip)]
+    pub cookie_import: Option<crate::cookie_import::Dialog>,
+    #[serde(skip)]
+    cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
     #[serde(skip)]
     pub cloning: Option<crate::clone::Job>,
@@ -6148,6 +6242,8 @@ impl Default for Model {
             deleting: Vec::new(),
             swept: None,
             clone: None,
+            cookie_import: None,
+            cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
             clone_last: None,
@@ -6745,6 +6841,20 @@ impl Model {
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            // An import reads the user's Chrome and writes a profile's logins: the user's alone.
+            Action::CookieImportOpen { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportGo
+            | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+            Action::CookieImportListed { .. }
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::cookie_import::SHELLS_ALONE)
+            }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -8006,6 +8116,19 @@ impl Model {
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
+            Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            Action::CookieImportListed { id, sources, source, sites, pane_site } => {
+                self.cookie_import_listed(id, sources, source, sites, pane_site)
+            }
+            Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
+            Action::CookieImportTick { site } => self.cookie_import_tick(site),
+            Action::CookieImportGo => self.cookie_import_go(effects),
+            Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
+            Action::CookieImportWritten { id, written, refused, fatal } => {
+                self.cookie_import_written(id, written, refused, fatal, effects)
+            }
+            Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
+            Action::CookieImportClose => self.cookie_import_close(effects),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
                     && let Some(url) = web::web_url(url)
@@ -10326,6 +10449,9 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::DesktopTools) {
             self.desktop_off();
+        }
+        if !self.features.on(Feature::CookieImport) {
+            self.cookie_import_off(effects);
         }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -15104,6 +15230,15 @@ mod tests {
         Action::SetHeads { .. },
         Action::PrOpen { .. },
         Action::WebProfile { .. },
+        Action::CookieImportOpen { .. },
+        Action::CookieImportListed { .. },
+        Action::CookieImportSource { .. },
+        Action::CookieImportTick { .. },
+        Action::CookieImportGo,
+        Action::CookieImportRows { .. },
+        Action::CookieImportWritten { .. },
+        Action::CookieImportFailed { .. },
+        Action::CookieImportClose,
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -15637,6 +15772,15 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
+            Action::CookieImportOpen { pane: 1 },
+            Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
+            Action::CookieImportSource { index: 0 },
+            Action::CookieImportTick { site: text() },
+            Action::CookieImportGo,
+            Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
+            Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
+            Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
+            Action::CookieImportClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -16779,6 +16923,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
@@ -26400,6 +26557,19 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::CookieImportOpen { .. }
+                    | Action::CookieImportSource { .. }
+                    | Action::CookieImportTick { .. }
+                    | Action::CookieImportGo
+                    | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::CookieImportListed { .. }
+                    | Action::CookieImportRows { .. }
+                    | Action::CookieImportWritten { .. }
+                    | Action::CookieImportFailed { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(crate::cookie_import::SHELLS_ALONE)
+                    }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),

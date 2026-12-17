@@ -110,6 +110,12 @@ impl Gen<'_> {
         self.one_of(&real, Self::stray)
     }
 
+    /// The open cookie import's id half the time, else one stale or never made.
+    fn cookie_import_id(&mut self) -> u64 {
+        let real: Vec<u64> = self.m.cookie_import.iter().map(|d| d.id).collect();
+        self.one_of(&real, |g| g.rng.below(3) as u64)
+    }
+
     /// An app pane agent mode knows, more often than not.
     fn app_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.agent.panes.keys().copied().collect();
@@ -1485,6 +1491,47 @@ const MAKERS: &[Make] = &[
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
     },
     |g| Action::WebPopOut { pane: g.pane() },
+    |g| Action::CookieImportOpen { pane: g.pane() },
+    |g| {
+        use crate::cookie_import::SourceProfile;
+        let sources =
+            (0..g.rng.below(3)).map(|i| SourceProfile { dir: format!("Profile {i}"), name: g.text() }).collect();
+        let sites = ["github.com", "example.com", "google.com"].map(String::from).to_vec();
+        let pane_site = g.rng.pick(&[None, Some("github.com".to_string()), Some("other.org".to_string())]);
+        Action::CookieImportListed { id: g.cookie_import_id(), sources, source: g.index(3), sites, pane_site }
+    },
+    |g| Action::CookieImportSource { index: g.index(3) },
+    |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportGo,
+    |g| {
+        use crate::cookie_import::{Row, SameSite};
+        let row = |g: &mut Gen| Row {
+            host: g.rng.pick(&[".github.com", "github.com", "accounts.google.com", "X..com"]).to_string(),
+            name: g.rng.pick(&["sid", "SIDCC"]).to_string(),
+            path: "/".into(),
+            secure: g.rng.coin(),
+            http_only: g.rng.coin(),
+            same_site: g.rng.pick(&[SameSite::None, SameSite::Lax]),
+            expires: g.rng.coin().then_some(1_800_000_000),
+            partitioned: g.rng.coin(),
+            decrypted: g.rng.coin(),
+            site: g.rng.pick(&[Some("github.com".to_string()), Some("google.com".to_string()), None]),
+        };
+        let rows = (0..g.rng.below(4)).map(|_| row(g)).collect();
+        Action::CookieImportRows { id: g.cookie_import_id(), rows, now: 1_799_999_999 + g.rng.below(3) as u64 }
+    },
+    |g| Action::CookieImportWritten {
+        id: g.cookie_import_id(),
+        written: g.rng.below(3),
+        refused: g.rng.below(3),
+        fatal: g.rng.coin(),
+    },
+    |g| {
+        use crate::cookie_import::Failure;
+        let failure = g.rng.pick(&[Failure::NoChrome, Failure::Unreadable, Failure::KeyDenied, Failure::ProfileGone]);
+        Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
+    },
+    |_| Action::CookieImportClose,
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -3026,6 +3073,7 @@ const WAYS_OUT: &[Action] = &[
     Action::ClosePicker,
     Action::ClosePalette,
     Action::CloneClose { cancel: false },
+    Action::CookieImportClose,
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -7556,6 +7604,27 @@ impl Run {
                     ensure!(beside, "staged {remote:?} in {staging}, not beside {dest}");
                     ensure!(m.cloning.as_ref().is_some_and(|job| job.dest == *dest), "a clone with no job");
                 }
+                // Chrome is read only on the user's open, profile choice or Import; a profile is
+                // written only with the rows the shell read, into a web pane.
+                Effect::CookieSources { .. } => {
+                    let asked = matches!(action, Action::CookieImportOpen { .. } | Action::CookieImportSource { .. });
+                    ensure!(user && asked, "{origin:?}'s {action:?} listed Chrome");
+                }
+                Effect::CookieRead { sites, .. } => {
+                    ensure!(user && matches!(action, Action::CookieImportGo), "{origin:?}'s {action:?} read Chrome");
+                    let ticked = m.cookie_import.as_ref().is_some_and(|d| sites.iter().eq(d.ticked.iter()));
+                    ensure!(ticked && !sites.is_empty(), "read {sites:?}, not the ticked sites");
+                }
+                // Chrome's copy goes whenever an import ends, whoever ended it.
+                Effect::CookieImportEnd => {
+                    ensure!(m.cookie_import.is_none(), "{action:?} dropped Chrome's copy with the dialog open");
+                }
+                Effect::CookieWrite { pane, .. } => {
+                    let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
+                    ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
+                    let web = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+                    ensure!(web, "wrote cookies for pane {pane}, no web pane");
+                }
                 Effect::CloneCancel { id } => {
                     ensure!(user && matches!(action, Action::CloneClose { cancel: true }), "{origin:?} cancelled {id}");
                 }
@@ -8472,6 +8541,8 @@ fn explore(bases: &'static [(&'static str, Setup)], sequences: u64, actions: usi
 /// (`ENUM_OF`). `UNKNOWN::` marks a variant in a field not listed there.
 fn code(sent: &Envelope) -> String {
     const STRUCTS: &[&str] = &[
+        "SourceProfile",
+        "Row",
         "Amount",
         "Repo",
         "RepoDir",
@@ -8581,6 +8652,8 @@ fn code(sent: &Envelope) -> String {
         ("show", "Show"),
         ("step", "DayStep"),
         ("failure", "Failure"),
+        ("failed", "crate::cookie_import::Failure"),
+        ("same_site", "crate::cookie_import::SameSite"),
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),

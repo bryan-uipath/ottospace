@@ -2809,6 +2809,11 @@ impl Workspace {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
                 Effect::CloneCancel { id } => self.cloner.cancel(*id),
+                // No shell sends `CookieImportOpen` yet (the reader and dialog come next), so none of these comes.
+                Effect::CookieSources { .. }
+                | Effect::CookieRead { .. }
+                | Effect::CookieWrite { .. }
+                | Effect::CookieImportEnd => {}
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));

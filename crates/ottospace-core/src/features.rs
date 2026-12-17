@@ -48,10 +48,11 @@ pub enum Feature {
     SayWarm,
     DesktopTools,
     Awake,
+    CookieImport,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 20] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -71,6 +72,7 @@ pub const ALL: [Feature; 19] = [
     Feature::SayWarm,
     Feature::DesktopTools,
     Feature::Awake,
+    Feature::CookieImport,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -129,6 +131,7 @@ impl Feature {
             Feature::SayWarm => "say_warm",
             Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
+            Feature::CookieImport => "cookie_import",
         }
     }
 
@@ -141,7 +144,8 @@ impl Feature {
             | Feature::Later
             | Feature::SayWarm
             | Feature::DesktopTools
-            | Feature::Awake => Stage::Experimental,
+            | Feature::Awake
+            | Feature::CookieImport => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -183,6 +187,7 @@ impl Feature {
             Feature::SayWarm => "Say's router kept running",
             Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
+            Feature::CookieImport => "Import sign-ins from Chrome",
         }
     }
 
@@ -251,6 +256,9 @@ impl Feature {
             Feature::DesktopTools => {
                 "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
             }
+            Feature::CookieImport => {
+                "Unfinished, nothing to use yet: importing the sites you tick from a Chrome profile into a web pane's profile (docs/ai/web-sign-in-via-chrome.md)"
+            }
         }
     }
 
@@ -280,6 +288,7 @@ impl Feature {
             Feature::SayWarm => "feature off: say_warm",
             Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
+            Feature::CookieImport => "feature off: cookie_import",
         }
     }
 }
@@ -403,6 +412,7 @@ mod tests {
             Feature::SayWarm,
             Feature::DesktopTools,
             Feature::Awake,
+            Feature::CookieImport,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -453,7 +463,8 @@ mod tests {
                 Feature::Later,
                 Feature::SayWarm,
                 Feature::DesktopTools,
-                Feature::Awake
+                Feature::Awake,
+                Feature::CookieImport
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -476,10 +487,11 @@ mod tests {
                 .with(Feature::Later, true)
                 .with(Feature::SayWarm, true)
                 .with(Feature::DesktopTools, true)
-                .with(Feature::Awake, true),
+                .with(Feature::Awake, true)
+                .with(Feature::CookieImport, true),
             Features::all()
         );
-        let list = " awake,desktop_tools,say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " cookie_import,awake,desktop_tools,say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -535,7 +547,8 @@ mod tests {
                     ("later", false),
                     ("say_warm", false),
                     ("desktop_tools", false),
-                    ("awake", false)
+                    ("awake", false),
+                    ("cookie_import", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -560,7 +573,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake, cookie_import"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
