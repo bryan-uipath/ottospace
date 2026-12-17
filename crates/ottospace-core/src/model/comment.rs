@@ -172,8 +172,29 @@ impl Model {
         else {
             return;
         };
+        let guess = match &under.source {
+            Source::App { title, .. } => self.repo_in_title(title),
+            Source::Terminal { .. } => None,
+        };
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
         self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
+        // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
+        // repository, unless one is chosen already.
+        let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
+        if !chosen {
+            self.compose_picked.repo = guess;
+        }
+    }
+
+    /// The listed repository `title` names as a whole word, the longest name of those it names:
+    /// `flow-workbench` in `Fix … · UiPath/flow-workbench`, never in `flow-workbench-2`.
+    fn repo_in_title(&self, title: &str) -> Option<String> {
+        let words: Vec<&str> = title
+            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.')))
+            .map(|word| word.trim_matches('.'))
+            .collect();
+        let named = self.repos.iter().filter(|repo| words.iter().any(|word| word.eq_ignore_ascii_case(&repo.name)));
+        named.rev().max_by_key(|repo| repo.name.len()).map(|repo| repo.name.clone())
     }
 
     /// `pid`'s accessibility mode filled its tree: the window under the pointer, if its, is read
@@ -404,6 +425,31 @@ mod tests {
             assert_eq!(m.compose.as_ref().map(|line| line.text()), Some(""));
             assert!(m.picker.is_none() && m.compose_keys(), "picker: {picker}");
             assert_eq!(m.capture.as_ref().map(|bar| bar.materials.len()), Some(1));
+        }
+    }
+
+    #[test]
+    fn a_take_picks_the_repository_its_window_title_names() {
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        for (title, want) in [
+            ("Fix setup · Pull Request #7440 · UiPath/flow-workbench", Some("flow-workbench")),
+            ("app-2 — README.md", Some("app-2")),
+            ("#general", None),
+        ] {
+            let mut m = start();
+            let repos = vec![repo("app"), repo("app-2"), repo("flow-workbench")];
+            m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+            let mut w = window(7, false);
+            w.source = Source::App { name: "Chrome".into(), bundle: None, title: title.into() };
+            point(&mut m, [150., 120.], Some(w));
+            tree_of(&mut m, 7);
+            m.update(Action::CommentTake);
+            assert_eq!(m.compose_draft().and_then(|draft| draft.repo).as_deref(), want, "{title}");
         }
     }
 

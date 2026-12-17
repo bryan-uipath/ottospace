@@ -21321,6 +21321,17 @@ mod tests {
 
     /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
     /// off the line, and a typed tag of theirs goes when they choose.
+    /// A worktree typed on the line is not a picker row of its own, yet the list shows it chosen.
+    #[test]
+    fn a_worktree_typed_shows_chosen_in_the_repository_list() {
+        let mut m = composing();
+        keys(&mut m, "fix >app-2 ");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let menu = m.picker_menu().expect("the repository list");
+        let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(2)));
+    }
+
     #[test]
     fn the_pickers_show_the_default_agent_and_follow_the_line_both_ways() {
         let mut m = composing();
@@ -21335,11 +21346,11 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(1)));
+        assert_eq!((names, menu.selected), (vec!["no repository", "app"], Some(1)), "repositories, not worktrees");
         // A row taken is the picker's: the typed tag goes from the line; the list closes.
-        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposeAccept { index: 0 });
         assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
-        assert_eq!(choices(&m).place.as_deref(), Some("app-2"));
+        assert_eq!(choices(&m).place.as_deref(), None);
         // A tag typed again wins over the picker's choice.
         keys(&mut m, ">app ");
         assert_eq!(choices(&m).place.as_deref(), Some("app"));
@@ -21475,8 +21486,10 @@ mod tests {
         let found = compose::PathFound { typed: "./README.md".into(), resolved: "/code/app/README.md".into() };
         m.update(Action::SetKnown { line, typing: None, names: None, paths: vec![found], entries: vec![] });
         assert!(m.compose_read());
-        m.update(Action::ComposePick { mark: '>', name: Some("app-2".into()) });
-        assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/app-2")));
+        let web = Repo { name: "web".into(), path: "/code/web".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: [listed(), vec![web]].concat() }.sent_by(Origin::System));
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/web")));
     }
 
     /// ⌥↵ in the agent list makes the highlighted one the default, written as the user's own act;
