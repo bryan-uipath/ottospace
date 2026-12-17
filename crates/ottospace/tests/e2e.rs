@@ -1934,6 +1934,36 @@ fn cmd_o_in_a_placed_new_task_box_opens_the_explorer() {
     assert_eq!((explorers(&filled), &filled["compose_placed"]), (1, &json!(false)), "{}", filled["state"]["panes"]);
 }
 
+/// ⌘⇧O opens the File explorer below the focused pane, as ⌘⇧D a terminal.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn cmd_shift_o_opens_the_explorer_below() {
+    let root = support::temp(&format!("ottospace-e2e-explorer-below-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("explorer-below", &settings);
+    let otto = Otto::launch_with(
+        "explorer-below",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+    );
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    let opened = otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    let terminal = opened["state"]["focused"].as_u64().unwrap();
+    let pressed = otto.user_key("cmd-shift-o");
+    let panes = pressed["state"]["panes"].as_array().unwrap();
+    let explorer = panes.iter().find(|p| p["kind"]["type"] == "explorer").expect("an explorer")["id"].as_u64().unwrap();
+    let b = otto.bounds(&[terminal, explorer]);
+    // Same column, the explorer under the terminal.
+    assert_eq!(b[0][0], b[1][0], "{b:?}");
+    assert!(b[1][1] >= b[0][1] + b[0][3] - 1.0, "{b:?}");
+}
+
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
 /// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
 /// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has

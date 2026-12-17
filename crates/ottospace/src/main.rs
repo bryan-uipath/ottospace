@@ -1022,6 +1022,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-p", commands::CommandPalette, None),
         KeyBinding::new("cmd-p", commands::GoToPlace, None),
         KeyBinding::new("cmd-o", commands::FileExplorer, None),
+        KeyBinding::new("cmd-shift-o", commands::FileExplorerBelow, None),
         KeyBinding::new("cmd-,", commands::EditSettings, None),
         KeyBinding::new("cmd-w", ClosePane, None),
         KeyBinding::new("cmd-alt-left", FocusLeft, None),
@@ -11311,6 +11312,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::FileExplorerBelow, window, cx| {
+                this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
