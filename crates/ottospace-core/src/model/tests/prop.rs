@@ -9312,6 +9312,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// With tabs in panes, the user's click on the rail cell of a conversation in its pane toggled it
+/// closed and opened the box in the collapsed drawer (seed 341). The drawer stays collapsed.
+#[test]
+fn a_rail_click_on_a_conversation_in_its_pane_leaves_the_drawer_collapsed() {
+    replay(&[
+        set_features(&["pane_tabs", "place_box"]).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.into(),
+        Action::RailSelect { item: RailItem::Task { id: 1 } }.into(),
+    ])
+    .unwrap();
+}
+
 /// Decisions came on show with its card's conversation collapsed: its pane beside the card
 /// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
 #[test]
