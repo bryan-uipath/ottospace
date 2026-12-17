@@ -2,7 +2,8 @@
 # marking is the box, centred, the capture a pill. Made-up lines.
 {"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo build failed: login loop\r"}
 {"settle":500}

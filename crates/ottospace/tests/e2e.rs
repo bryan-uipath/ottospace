@@ -318,9 +318,12 @@ fn with_both_previews_a_tasks_conversation_fills_its_place_and_no_box_covers_it(
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     let otto = Otto::launch_with("pane-tabs-header", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    // No +: a new workspace would be out of sight. ⌘T on Welcome makes one.
+    assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no +");
     for _ in 0..3 {
-        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+        new_workspace_from_home(&otto);
     }
+    assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no + on a workspace");
     // Drawn: the selected workspace alone; the others are reached with ⌘P and Tasks.
     let drawn = |reply: &Value| -> Vec<usize> {
         let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
@@ -21464,6 +21467,12 @@ fn go_home(otto: &Otto) -> Value {
     otto.user_key("cmd-shift-p g o space t o space w e l c o m e enter")
 }
 
+/// With tabs in panes, which draw no +: the user's ⌘T on Welcome, a new workspace.
+fn new_workspace_from_home(otto: &Otto) -> Value {
+    go_home(otto);
+    otto.user_key("cmd-t")
+}
+
 /// The kept workspaces' names, as the state lists them.
 fn workspace_names(reply: &Value) -> Vec<String> {
     let rows = reply["workbooks"].as_array().cloned().unwrap_or_default();
@@ -21988,7 +21997,7 @@ fn with_tabs_in_panes_the_dot_of_a_space_not_drawn_is_on_the_header() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_rect("listen-header:1");
-    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    new_workspace_from_home(&otto);
     let drawn = otto.drawn();
     let ids = drawn["listen_rects"].as_object().map(|ids| ids.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
     let dots: Vec<String> = ids.into_iter().filter(|id| id.starts_with("listen-dot")).collect();

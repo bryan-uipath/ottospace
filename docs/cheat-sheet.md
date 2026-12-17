@@ -54,7 +54,7 @@ ottospace            # opens on the Repos list
 | Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
 | Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
-| New workspace | + on the top row |
+| New workspace | + on the top row (`pane_tabs` off); with it, ⌘T on Welcome |
 | Hide the task on show (a workspace: close it) | ⌘⌃W, or (`pane_tabs` off) its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
@@ -123,7 +123,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 
 | I want to | Do |
 |---|---|
-| Make a new, empty one | + on the top row: "Workspace 2", one empty tab, selected. It never takes the tab on show |
+| Make a new, empty one | + on the top row (`pane_tabs` off; with it, ⌘T on Welcome): "Workspace 2", one empty tab, selected. It never takes the tab on show |
 | Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere and keeps its place. Esc puts it back |
 | Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
 | Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |

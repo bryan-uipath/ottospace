@@ -4,7 +4,8 @@
 # the sidebar collapsed by its rail icon (its header has no arrow), both rails left.
 # Made-up task; the fixture's lines stand in for the sound.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
