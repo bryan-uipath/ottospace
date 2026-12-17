@@ -944,6 +944,7 @@ impl Workspace {
             let (label, id) = match ear {
                 Ear::Apple => ("Apple".to_string(), "apple".to_string()),
                 Ear::Whisper(model) => (format!("Whisper {}", model.name), format!("whisper:{}", model.name)),
+                Ear::Parakeet => ("Parakeet v3".to_string(), "parakeet".to_string()),
             };
             // Marked only in a test run: a mark is a sneak target, and the chip does nothing.
             let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();

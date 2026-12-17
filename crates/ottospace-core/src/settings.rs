@@ -142,7 +142,7 @@ pub struct Settings {
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
-    /// What hears transcripts and dictation (`whisper` flag): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    /// What hears transcripts and dictation (`whisper`, `parakeet` flags): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
@@ -1706,7 +1706,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));

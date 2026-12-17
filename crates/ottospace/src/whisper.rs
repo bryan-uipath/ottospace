@@ -2,9 +2,9 @@
 //! `ottospace_mac::speech::Recogniser` is, it answers with the same `Heard`. Whisper does not
 //! stream: a worker decodes the sound since the last final line again each `STEP` (a volatile
 //! line), and makes it final at a pause or at `LONGEST`. Its model is downloaded once, by the
-//! user's own start, checked against its SHA-256 (`ottospace_core::speech::MODELS`).
+//! user's own start, checked against its SHA-256 (`ottospace_core::speech::MODELS`). Parakeet's
+//! recogniser (`parakeet.rs`) is this worker with its own decoder.
 
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -14,7 +14,7 @@ use ottospace_core::speech::Model;
 use ottospace_mac::speech::Heard;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-use crate::listen_meter;
+use crate::{listen_meter, model_files};
 
 /// Whisper's rate.
 const RATE: usize = 16_000;
@@ -28,6 +28,9 @@ const LONGEST: usize = RATE * 20;
 const SILENCE: f32 = 0.006;
 
 type Sink = Box<dyn Fn(Heard) + Send + Sync>;
+
+/// What a worker decodes with: 16 kHz sound to its segments.
+pub(crate) type Decode = Box<dyn FnMut(&[f32]) -> Result<Vec<Segment>, String> + Send>;
 
 /// What the feeder hands the worker.
 #[derive(Default)]
@@ -48,29 +51,43 @@ impl Recogniser {
     /// A recogniser of `rate` Hz mono samples with `model`, loaded once and kept (a dictation's
     /// start does not wait for it again). Waits on the load: off the main thread.
     pub(crate) fn new(model: Model, rate: f64, on: impl Fn(Heard) + Send + Sync + 'static) -> Result<Self, String> {
+        let language = model.english().then_some("en");
+        Self::with(
+            || context(model),
+            rate,
+            on,
+            move |context| {
+                let mut state = context.create_state().map_err(|why| format!("whisper: {why}"))?;
+                Ok(Box::new(move |sound: &[f32]| decode(&mut state, language, sound)))
+            },
+        )
+    }
+
+    /// A recogniser of what `load` loads (waited on here), decoding with what `decoder` makes of
+    /// it on the worker's thread.
+    pub(crate) fn with<T: Send + 'static>(
+        load: impl FnOnce() -> Result<T, String>,
+        rate: f64,
+        on: impl Fn(Heard) + Send + Sync + 'static,
+        decoder: impl FnOnce(T) -> Result<Decode, String> + Send + 'static,
+    ) -> Result<Self, String> {
         // Counted from before the load: a quit meanwhile waits for it to let the model go.
         WORKERS.fetch_add(1, Ordering::SeqCst);
-        let context = context(model).and_then(|context| match CLOSING.load(Ordering::SeqCst) {
+        let loaded = load().and_then(|loaded| match CLOSING.load(Ordering::SeqCst) {
             true => Err("ottospace is quitting".to_string()),
-            false => Ok(context),
+            false => Ok(loaded),
         });
-        let context = match context {
-            Ok(context) => context,
+        let loaded = match loaded {
+            Ok(loaded) => loaded,
             Err(why) => {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 return Err(why);
             }
         };
         let shared: Shared = Arc::default();
-        let worker = Worker {
-            shared: shared.clone(),
-            context,
-            language: model.english().then_some("en"),
-            rate,
-            on: Box::new(on),
-        };
+        let worker = Worker { shared: shared.clone(), rate, on: Box::new(on) };
         let spawned = std::thread::Builder::new().name("whisper".into()).spawn(move || {
-            worker.run();
+            worker.run(decoder(loaded));
             WORKERS.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(why) = spawned {
@@ -140,18 +157,16 @@ fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
 
 struct Worker {
     shared: Shared,
-    context: Arc<WhisperContext>,
-    language: Option<&'static str>,
     rate: f64,
     on: Sink,
 }
 
 impl Worker {
-    fn run(self) {
-        let mut state = match self.context.create_state() {
-            Ok(state) => state,
+    fn run(self, decoder: Result<Decode, String>) {
+        let mut decode = match decoder {
+            Ok(decode) => decode,
             Err(why) => {
-                (self.on)(Heard::Failed(format!("whisper: {why}")));
+                (self.on)(Heard::Failed(why));
                 (self.on)(Heard::Finished);
                 return;
             }
@@ -190,20 +205,20 @@ impl Worker {
                 Ok(())
             } else if let Some(cut) = pause_end(&line).filter(|_| !ended) {
                 // A pause between the decodes ends its line there; the rest waits.
-                self.finals(&mut state, &line[..cut], line_at, false, &mut guessed).map(|_| {
+                self.finals(&mut decode, &line[..cut], line_at, false, &mut guessed).map(|_| {
                     line.drain(..cut);
                     line_at += cut;
                     decoded = 0;
                 })
             } else if ended || line.len() >= LONGEST {
                 // Cut mid-speech: its last segment waits for the rest of its words.
-                self.finals(&mut state, &line, line_at, !ended, &mut guessed).map(|gone| {
+                self.finals(&mut decode, &line, line_at, !ended, &mut guessed).map(|gone| {
                     line.drain(..gone);
                     line_at += gone;
                     decoded = 0;
                 })
             } else {
-                decode(&mut state, self.language, &line).map(|segments| {
+                decode(&line).map(|segments| {
                     let text = segments.into_iter().map(|segment| segment.text).collect::<Vec<_>>().join(" ");
                     if !text.is_empty() || guessed {
                         let (start_ms, end_ms) = (samples_ms(line_at), samples_ms(line_at + line.len()));
@@ -231,13 +246,13 @@ impl Worker {
     /// how many samples they took. With none, a guess on show is cleared.
     fn finals(
         &self,
-        state: &mut whisper_rs::WhisperState,
+        decode: &mut Decode,
         sound: &[f32],
         at: usize,
         keep_last: bool,
         guessed: &mut bool,
     ) -> Result<usize, String> {
-        let segments = decode(state, self.language, sound)?;
+        let segments = decode(sound)?;
         let keep_last = keep_last && segments.len() > 1;
         let finals = if keep_last { &segments[..segments.len() - 1] } else { &segments[..] };
         let at = |ms: u64| ms + samples_ms(at);
@@ -273,11 +288,11 @@ fn pause_end(sound: &[f32]) -> Option<usize> {
     None
 }
 
-struct Segment {
-    text: String,
+pub(crate) struct Segment {
+    pub(crate) text: String,
     /// From the decoded sound's start.
-    start_ms: u64,
-    end_ms: u64,
+    pub(crate) start_ms: u64,
+    pub(crate) end_ms: u64,
 }
 
 fn decode(state: &mut whisper_rs::WhisperState, language: Option<&str>, sound: &[f32]) -> Result<Vec<Segment>, String> {
@@ -327,7 +342,7 @@ fn loud(sound: &[f32]) -> bool {
     sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= SILENCE)
 }
 
-fn samples_ms(samples: usize) -> u64 {
+pub(crate) fn samples_ms(samples: usize) -> u64 {
     (samples * 1_000 / RATE) as u64
 }
 
@@ -374,95 +389,17 @@ impl Resampler {
 
 /// Where `model` is kept: `<home>/models/ggml-<name>.bin`. None with no folder (a test run that names none).
 pub(crate) fn path(model: Model) -> Option<PathBuf> {
-    crate::config::get().home.as_ref().map(|home| home.join("models").join(model.file()))
+    model_files::folder().map(|folder| folder.join(model.file()))
 }
 
-/// The model is in: its file there, at its size (its checksum was checked when it came).
-pub(crate) fn present(model: Model) -> bool {
-    path(model).and_then(|path| path.metadata().ok()).is_some_and(|meta| meta.len() == model.bytes)
-}
-
-/// One download at a time: a second start waits, then finds it in.
-static DOWNLOADING: Mutex<()> = Mutex::new(());
-/// Why the last download failed, for a start that did not wait for it (`fetch`).
-static FAILED: Mutex<Option<String>> = Mutex::new(None);
-
-/// For a start that cannot wait (a dictation): what to tell the user. The last download's
-/// failure, once; else a download begun in the background, or the one under way.
-pub(crate) fn fetch(model: Model) -> String {
-    if let Some(why) = FAILED.lock().ok().and_then(|mut failed| failed.take()) {
-        return format!("the Whisper model did not download ({why}): try again to download it again");
-    }
-    if DOWNLOADING.try_lock().is_ok() {
-        std::thread::spawn(move || {
-            if let (Err(why), Ok(mut failed)) = (download(model), FAILED.lock()) {
-                *failed = Some(why);
-            }
-        });
-    }
-    format!("the Whisper model ({} MB) is downloading: try again once it is in", model.bytes / 1_000_000)
-}
-
-/// Downloads `model` from Hugging Face with `/usr/bin/curl` (`https:` only), checks its SHA-256,
-/// and puts it in place. Never in a test run. Waits: off the main thread.
-pub(crate) fn download(model: Model) -> Result<(), String> {
-    if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        return Err("the whisper model is not here (a test run downloads none)".into());
-    }
-    let _one = DOWNLOADING.lock().map_err(|_| "a whisper download failed".to_string())?;
-    if present(model) {
-        return Ok(());
-    }
-    let path = path(model).ok_or("the whisper model has no folder")?;
-    let folder = path.parent().ok_or("the whisper model has no folder")?;
-    std::fs::create_dir_all(folder).map_err(|why| format!("{}: {why}", folder.display()))?;
-    let part = path.with_extension("part");
-    let status = std::process::Command::new("/usr/bin/curl")
-        .args(["-q", "--fail", "--silent", "--show-error", "--location"])
-        .args(["--proto", "=https", "--proto-redir", "=https"])
-        .args(["--max-filesize", &model.bytes.to_string()])
-        // A stalled transfer gives up: under 10 kB/s for a minute.
-        .args(["--connect-timeout", "30", "--speed-limit", "10000", "--speed-time", "60"])
-        .arg("--output")
-        .arg(&part)
-        .arg(model.url())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .status()
-        .map_err(|why| format!("curl did not start: {why}"))?;
-    let checked = if status.success() { checksum(&part) } else { Err(format!("the download failed ({status})")) };
-    match checked {
-        Ok(sum) if sum == model.sha256 => {
-            std::fs::rename(&part, &path).map_err(|why| format!("{}: {why}", path.display()))
-        }
-        Ok(_) => {
-            let _ = std::fs::remove_file(&part);
-            Err("the downloaded whisper model is not the one expected (its SHA-256 differs)".into())
-        }
-        Err(why) => {
-            let _ = std::fs::remove_file(&part);
-            Err(why)
-        }
-    }
-}
-
-fn checksum(path: &std::path::Path) -> Result<String, String> {
-    use sha2::Digest;
-    let mut file = std::fs::File::open(path).map_err(|why| format!("{}: {why}", path.display()))?;
-    let mut sum = sha2::Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        let n = file.read(&mut buffer).map_err(|why| format!("{}: {why}", path.display()))?;
-        if n == 0 {
-            break;
-        }
-        sum.update(&buffer[..n]);
-    }
-    Ok(sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+/// `model`'s one file, to download.
+pub(crate) fn files(model: Model) -> model_files::Model {
+    let file = |path| model_files::File { url: model.url(), path, bytes: model.bytes, sha256: model.sha256 };
+    model_files::Model { name: "Whisper", files: path(model).map(|path| vec![file(path)]) }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -503,9 +440,17 @@ mod tests {
     #[test]
     #[ignore]
     fn whisper_hears_a_said_sentence() {
-        let Some(home) = std::env::var_os("OTTOSPACE_HOME") else { return };
         let model = ottospace_core::speech::model("base.en").expect("base.en");
-        download(model).expect("the model");
+        hears_a_said_sentence(files(model), |rate, on| Recogniser::new(model, rate, on));
+    }
+
+    /// A recogniser `make` makes, once `model` is in `OTTOSPACE_HOME/models`, hears a sentence.
+    pub(crate) fn hears_a_said_sentence(
+        model: model_files::Model,
+        make: impl FnOnce(f64, Box<dyn Fn(Heard) + Send + Sync>) -> Result<Recogniser, String>,
+    ) {
+        let home = std::env::var_os("OTTOSPACE_HOME").expect("OTTOSPACE_HOME: where the model goes");
+        model_files::download(&model).expect("the model");
         let wav = PathBuf::from(home).join(format!("said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
         let spoke = std::process::Command::new("/usr/bin/say")
@@ -519,8 +464,7 @@ mod tests {
         let samples: Vec<f32> =
             bytes[data..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         let (send, heard) = std::sync::mpsc::channel();
-        let ear =
-            Recogniser::new(model, 48_000., move |line| drop(send.send((Instant::now(), line)))).expect("a recogniser");
+        let ear = make(48_000., Box::new(move |line| drop(send.send((Instant::now(), line))))).expect("a recogniser");
         let began = std::time::Instant::now();
         for buffer in samples.chunks(480) {
             ear.feed(buffer);

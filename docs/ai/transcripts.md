@@ -22,7 +22,7 @@ video player. Not built. Nothing here was recorded: see [Feasibility](#feasibili
    meeting ends (§1b); never because a client asked. A client's `close` of the source pane is
    refused while it is on.
 2. **Nothing leaves the Mac.** Audio and text go to no network, no cloud recognizer. No model
-   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) by ottospace
+   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) and Parakeet's (§3b) by ottospace
    from a fixed list, its SHA-256 checked (owner, 2026-12-10: "download on user click"). A recognizer that may use a server (`SFSpeechRecognizer` without
    `requiresOnDeviceRecognition`) is never used.
 3. **Always shown while on.** The menu bar's dot always (from slice 2, where real audio
@@ -298,6 +298,26 @@ voice and transcribing app windows". Speaker detection waits for a later slice.
   downloads none.
 - Measured 2026-12-10 (M-series, `base.en`, `say`'s sentence at 48 kHz): heard right, its lines
   within 0.4 s of the input's end, model cold; 0.1 s warm.
+
+## 3b. Parakeet (built, `parakeet` flag)
+
+From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, not the app.
+
+- **Choice**: Parakeet while the `parakeet` flag is on and settings say
+  `"speech": {"engine": "parakeet"}`; Apple's otherwise (`speech::engine`).
+- **Runtime**: NVIDIA's Parakeet TDT v3 (25 European languages, punctuation), by FluidAudio 0.18.6
+  (Apache-2.0, CoreML on the Neural Engine) in the Swift shim (`ottospace_mac::parakeet`), ASR only.
+  It loads its folder alone (`AsrModels.loadLocal`): FluidAudio's downloader is never called. It
+  is Whisper's worker with Parakeet's decoder (`parakeet.rs`): the same steps, pauses and cuts, a
+  line one segment. Under 300 ms is padded with silence.
+- **Model**: `speech::PARAKEET`, 21 files (483 MB) at one commit of
+  `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
+  (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept.
+- **Build**: Swift 6.2 (`Package@swift-6.2.swift`, for FluidAudio's traits); an older toolchain
+  builds a stub that says so.
+- Measured 2026-12-17 (M-series, `say`'s sentence at 48 kHz): heard right, punctuated, its final
+  0.6 s after the input's end; model load 16 s cold (CoreML compiles), 0.3 s warm; a 6 s clip
+  decodes in 60 ms.
 
 ## 4. Model
 

@@ -1,17 +1,18 @@
-//! The recogniser a start uses, as the core chooses it (`speech::engine`): Apple's or Whisper's
-//! (`whisper.rs`), fed alike and answering alike. Transcripts and dictation both start one.
+//! The recogniser a start uses, as the core chooses it (`speech::engine`): Apple's, Whisper's
+//! (`whisper.rs`) or Parakeet's (`parakeet.rs`), fed alike and answering alike. Transcripts and dictation both start one.
 
 use ottospace_core::features::Features;
 use ottospace_core::speech::{self, Engine, Model};
 use ottospace_mac::speech::{self as apple, Heard};
 
-use crate::{event_log, speech_helper, whisper};
+use crate::{event_log, model_files, parakeet, speech_helper, whisper};
 
 /// Which recogniser: read on the main thread at a start, then carried to the threads that wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ear {
     Apple,
     Whisper(Model),
+    Parakeet,
 }
 
 impl Ear {
@@ -21,6 +22,16 @@ impl Ear {
         match speech::engine(settings.speech.as_ref(), features) {
             Engine::Apple => Ok(Ear::Apple),
             Engine::Whisper => speech::whisper_model(settings.speech.as_ref()).map(Ear::Whisper),
+            Engine::Parakeet => Ok(Ear::Parakeet),
+        }
+    }
+
+    /// The model ottospace downloads for it; Apple's is the system's.
+    pub(crate) fn files(self) -> Option<model_files::Model> {
+        match self {
+            Ear::Apple => None,
+            Ear::Whisper(model) => Some(whisper::files(model)),
+            Ear::Parakeet => Some(parakeet::files()),
         }
     }
 }
@@ -51,6 +62,9 @@ impl Recogniser {
                     event_log::event("whisper_failed", serde_json::json!({ "model": model.name, "why": why }));
                 })
             }
+            Ear::Parakeet => parakeet::recogniser(rate, on).map(Recogniser::Whisper).inspect_err(|why| {
+                event_log::event("parakeet_failed", serde_json::json!({ "why": why }));
+            }),
         }
     }
 
@@ -63,7 +77,7 @@ impl Recogniser {
     ) -> Result<Self, String> {
         match ear {
             Ear::Apple => speech_helper::Recogniser::new(rate, on, log).map(Recogniser::Helper),
-            Ear::Whisper(_) => Self::new(ear, rate, on, log),
+            Ear::Whisper(_) | Ear::Parakeet => Self::new(ear, rate, on, log),
         }
     }
 

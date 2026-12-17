@@ -6839,7 +6839,10 @@ impl Run {
         if takes && refused.is_none() {
             ensure!(m.tasks.list.len() == task_ids.len() && m.compose.is_some(), "↵ on a row to take filed a task");
         }
-        if let Some((mark, name, _)) = taken.filter(|_| refused.is_none()) {
+        // A name over `MAX_TAG` is no tag (`compose::knows`): it stays in the title.
+        if let Some((mark, name, _)) =
+            taken.filter(|(_, name, _)| refused.is_none() && name.chars().count() <= tasks::MAX_TAG)
+        {
             // Up to the word taken: of two `>repo` the last counts, and one may follow.
             let upto = m.compose.as_ref().map(|field| &field.text()[..field.cursor()]).unwrap_or_default();
             let draft = m.draft(upto);
@@ -9335,6 +9338,20 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
         Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
         Action::ZoomOut.into(),
         Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A repository named over `MAX_TAG` (994 chars) completed after `>`: the check wanted it read
+/// as the line's repository, but a name that long is no tag by rule (seed 70).
+#[test]
+fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
+    let repo = Repo { name: "q".repeat(994), path: "/code/app-2".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::SetRepos { repos: vec![repo] }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
+        Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
+        Action::ComposeComplete.sent_by(Origin::System),
     ])
     .unwrap();
 }

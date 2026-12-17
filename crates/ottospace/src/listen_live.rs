@@ -1,6 +1,6 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
 //! (`ottospace_mac::app_audio`), fed to the recogniser the settings choose (`ear.rs`): Apple's
-//! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
+//! on-device one (`ottospace_mac::speech`), Whisper (`whisper.rs`) or Parakeet (`parakeet.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
 //! the level for the meter alone.
@@ -17,7 +17,7 @@ use ottospace_mac::app_audio::{self, AppAudio};
 use ottospace_mac::speech::{self, Status};
 
 use crate::ear::{Ear, Recogniser};
-use crate::{event_log, listen_meter, speech_helper, whisper};
+use crate::{event_log, listen_meter, speech_helper};
 
 /// How often the log counts what the stream gave; no sound in the first, from an app that was
 /// playing, is a `listen_quiet`.
@@ -97,10 +97,10 @@ pub(crate) fn available() -> Option<bool> {
 
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
-    if let Ear::Whisper(model) = ear {
-        let present = whisper::present(model);
+    if let Some(files) = ear.files() {
+        let present = files.present();
         if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
-            return Err("the whisper model is not here (a test run downloads none)".into());
+            return Err(format!("the {} model is not here (a test run downloads none)", files.name.to_lowercase()));
         }
         return Ok(present);
     }
@@ -122,10 +122,10 @@ pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
     }
 }
 
-/// Asks the system to download the model (Whisper's: downloads it), and waits for it. Off the main thread.
+/// Asks the system to download the model (Whisper's or Parakeet's: downloads it), and waits for it. Off the main thread.
 pub(crate) fn install(ear: Ear) -> Result<(), String> {
-    if let Ear::Whisper(model) = ear {
-        return whisper::download(model);
+    if let Some(files) = ear.files() {
+        return crate::model_files::download(&files);
     }
     speech_helper::install()
 }
