@@ -9009,6 +9009,16 @@ impl Otto {
         self.user_start()
     }
 
+    /// As `start_task` in a web run, once the page's composer is drawn (or the page stopped): the
+    /// native Start a late page shows can be replaced between press and release, starting nothing.
+    fn start_task_page(&self, task: u64) -> Value {
+        self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
+        self.wait_for("the page drawn, or stopped", |o| {
+            (o.control_opt("talk:composer").is_some() || talk_stop(o).is_some()).then_some(())
+        });
+        self.user_start()
+    }
+
     /// `keys` pressed as the user's own, not a client's.
     fn user_key(&self, keys: &str) -> Value {
         self.call(json!({"cmd": "key", "keys": keys, "as": "user"}))
@@ -16058,7 +16068,11 @@ fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.start_task(1);
+    if web {
+        otto.start_task_page(1)
+    } else {
+        otto.start_task(1)
+    };
     let chat = otto.wait_for("the turn's end", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
         let shell = chat["transcript"]["entries"].as_array()?.iter().any(|e| e["tool"] == "Bash");
@@ -16614,7 +16628,11 @@ fn web_started(
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.start_task(1);
+    if web.is_empty() {
+        otto.start_task(1)
+    } else {
+        otto.start_task_page(1)
+    };
     (otto, root, record)
 }
 
@@ -16717,7 +16735,8 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     otto.user_key("g o enter");
     let cut = otto.wait_for("a cut card", |o| card(o).filter(|c| c["cut"] == true));
     assert_eq!(cut["allowable"], false);
-    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    // The card is in the state before the page reports its controls.
+    otto.user_click(at(otto.wait_for("the card's Allow drawn", |o| o.control_opt("talk:chat-allow")), 0.5, 0.5));
     otto.user_key("a");
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
