@@ -620,8 +620,10 @@ impl Model {
             effects.push(crate::model::Effect::CopyText { text });
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). Only the user chooses from a menu.
-        if self.beside_box(&action) == Some(true) {
+        // as for the same act by a click (`beside_box`). Renames only: other items stay as they were.
+        let renames =
+            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        if renames && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
         }
         match action {
