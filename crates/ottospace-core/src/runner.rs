@@ -286,7 +286,17 @@ const CODEX: RunnerSpec = RunnerSpec {
     display: "Codex",
     glyph: "◇",
     icon: "icons/runner-codex.svg",
-    models: &["gpt-6-astra"],
+    // Codex's `/model` list (its `models_cache.json`, `visibility: list`), in its order.
+    models: &[
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+    ],
     ids_named: false,
     terminal: Terminal {
         program: "codex",
