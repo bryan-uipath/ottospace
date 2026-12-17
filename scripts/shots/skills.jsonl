@@ -16,6 +16,7 @@
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"cmd": "section", "section": "skills"}
 {"until": "skills_bar.rows", "len": 10}
 {"settle": 300}
 {"shot": "workspace"}
