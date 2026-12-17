@@ -1,0 +1,14 @@
+# Rename from a workspace's right click on the top row while the new-task box is open: the name
+# is typed in its item, the box's line put aside. On a build before the fix, nothing is typed.
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"cmd":"compose","text":"half a made-up task"}
+{"settle":200}
+{"shot":"box"}
+{"click":{"rect":"space_rects.1"},"at":[0.5,0.5],"button":"right"}
+{"settle":200}
+{"shot":"menu"}
+{"click":{"rect":"row_menu.items.0.rect"}}
+{"keys_typed":"Plan"}
+{"settle":200}
+{"shot":"renaming"}

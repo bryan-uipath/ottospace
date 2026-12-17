@@ -1784,6 +1784,33 @@ fn a_tab_is_renamed_in_place_from_its_right_click_or_a_double_click() {
     assert_eq!(tab(&otto), (id, auto));
 }
 
+/// With the new task open, Rename from a tab's right click still types the name: the box's line
+/// goes aside, kept for its next opening.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn rename_from_a_menu_beside_the_new_task_types_the_name() {
+    let otto = Otto::launch("rename-beside-box");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "new_tab"}));
+    let state = otto.call(json!({"cmd": "state"}))["state"].clone();
+    let id = state["tabs"][state["active"].as_u64().unwrap() as usize]["id"].as_u64().unwrap();
+    // Its place read first: sneak mode, which reads it, is the user's alone over the box.
+    let p = at(otto.control(&format!("tab:{id}")), 0.4, 0.5);
+    otto.call(json!({"cmd": "compose", "text": "half"}));
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = rect(&otto.drawn()["row_menu"]["items"][0]["rect"]);
+    otto.user_click(at(item, 0.5, 0.5));
+    let reply = otto.user_key("p l a n enter");
+    let state = &reply["state"];
+    let title = state["tabs"].as_array().unwrap().iter().find(|t| t["id"] == id).map(|t| t["title"].clone());
+    assert_eq!(title, Some(json!("plan")), "{}", state["mark_input"]);
+    // The line is kept: the box opens with it again.
+    let reply = otto.call(json!({"cmd": "compose", "text": ""}));
+    assert_eq!(reply["state"]["compose"], "half");
+}
+
 /// A right click on a task's row: Rename types its name in the row; ↵ keeps it, drawn with
 /// `task_names` off; empty gives the title back.
 #[test]
