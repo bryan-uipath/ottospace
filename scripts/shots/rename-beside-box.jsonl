@@ -1,14 +1,16 @@
-# Rename from a workspace's right click on the top row while the new-task box is open: the name
-# is typed in its item, the box's line put aside. On a build before the fix, nothing is typed.
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
+# Rename from a task row's right click while the new-task box is open: the name is typed in the
+# row, the box's line put aside. On a build before the fix, the keys type into the box's line.
+{"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
+{"cmd":"section","section":"tasks"}
+{"settle":200}
 {"cmd":"compose","text":"half a made-up task"}
-{"settle":200}
-{"shot":"box"}
-{"click":{"rect":"space_rects.1"},"at":[0.5,0.5],"button":"right"}
-{"settle":200}
+{"settle":300}
+# The task row's point (sneak, which names controls, is refused over the box).
+{"cmd":"mouse","action":"down","x":180,"y":139,"button":"right","as":"user"}
+{"cmd":"mouse","action":"up","x":180,"y":139,"button":"right","as":"user"}
+{"settle":300}
 {"shot":"menu"}
 {"click":{"rect":"row_menu.items.0.rect"}}
-{"keys_typed":"Plan"}
-{"settle":200}
+{"keys_typed":"Snooze focus"}
+{"settle":300}
 {"shot":"renaming"}
