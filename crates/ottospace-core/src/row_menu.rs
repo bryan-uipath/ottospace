@@ -667,6 +667,7 @@ impl Model {
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             _ => {}
         }
     }

@@ -399,6 +399,21 @@ mod tests {
     }
 
     #[test]
+    fn the_users_pick_in_the_menu_holds_and_a_clients_opens_none() {
+        use crate::model::{Action, Effect, Envelope, Origin};
+        use crate::row_menu::MenuOf;
+        let mut m = Model::default();
+        let open = Action::RowMenu { row: MenuOf::Awake, dots: None, keys: false };
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+        m.update(Envelope { action: open, origin: Origin::User });
+        let effects = m.update(Envelope { action: Action::RowMenuChoose { index: Some(3) }, origin: Origin::User });
+        assert_eq!(m.awake.mode, Mode::On { until: 4 * HOUR, hours: 4 });
+        assert!(m.row_menu.is_none());
+        assert!(effects.contains(&Effect::KeepAwake { hold: Hold::Unlocked }), "{effects:?}");
+        assert!(effects.contains(&Effect::SaveAwake { mode: Saved::Auto, unlocked: true }), "{effects:?}");
+    }
+
+    #[test]
     fn a_timed_on_is_saved_as_auto() {
         assert_eq!(Mode::On { until: 1, hours: 1 }.saved(), Saved::Auto);
         assert_eq!(Mode::Off.saved(), Saved::Off);
