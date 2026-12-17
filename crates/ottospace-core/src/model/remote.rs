@@ -760,7 +760,9 @@ fn user_line(parts: &[compose::Part]) -> Line {
             compose::Part::Tag { word, .. } => tags.push(word.clone()),
         }
     }
-    Line::User { text: text.trim().to_string(), tags }
+    // Only what a tag left: the first line's indentation stays (`#web\n    echo` is `    echo`).
+    let text = text.trim_start_matches(' ').trim_start_matches(['\n', '\r']).trim_end();
+    Line::User { text: text.to_string(), tags }
 }
 
 #[cfg(test)]
@@ -932,9 +934,18 @@ mod tests {
         assert_eq!(entries, [user("fix the login", &[">app"]), user("and >web too", &[])]);
         let json = serde_json::to_value(&entries).unwrap();
         assert!(json[1].get("tags").is_none(), "{json}");
-        // A tag between words leaves one space.
+        // A tag between words leaves one space; a tag's own line leaves the next one's indentation.
         let mid = [compose::Part::Text("fix ".into()), tag(">app"), compose::Part::Text(" now".into())];
         assert_eq!(user_line(&mid), user("fix now", &[">app"]));
+        let own = [tag(">app"), compose::Part::Text("\n    echo one\n    echo two".into())];
+        assert_eq!(user_line(&own), user("    echo one\n    echo two", &[">app"]));
+        // A `>word` its task kept as text stays in the text: only the repository it took is a tag.
+        let task: crate::tasks::Task = serde_json::from_value(serde_json::json!({
+            "id": 1, "title": "explain echo hello >out", "repo": "/code/app", "state": "captured", "filed": 1
+        }))
+        .unwrap();
+        let parts = compose::parts(">app explain echo hello >out", &task);
+        assert_eq!(user_line(&parts), user("explain echo hello >out", &[">app"]));
     }
 
     #[test]

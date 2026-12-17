@@ -39,9 +39,6 @@ let toastTimer;
 function toast(text, bad) {
   document.querySelector('.toast')?.remove();
   const el = h('div', { class: bad ? 'toast bad' : 'toast', role: 'status' }, text);
-  // Over the composer when one shows, else at the bottom: never over the header's tabs.
-  const dock = ui?.dock.firstElementChild?.getBoundingClientRect().height || 0;
-  if (dock) el.style.bottom = `${dock + 8}px`;
   document.body.append(el);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), 3500);
@@ -862,6 +859,9 @@ function paint() {
     fill(ui.dock, ui.docked?.el);
   }
   ui.docked?.sync();
+  // Toasts sit over the composer when one shows (`--dock`), else at the bottom: never over the tabs.
+  const docked = ui.dock.firstElementChild?.getBoundingClientRect().height;
+  document.documentElement.style.setProperty('--dock', docked ? `${docked - 8}px` : '');
   if (route.view === 'new') {
     fill(ui.head, bar(backButton('#/'), 'New task'));
     if (!ui.form) {
