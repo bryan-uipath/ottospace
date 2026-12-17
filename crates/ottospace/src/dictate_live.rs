@@ -70,11 +70,12 @@ pub(crate) fn model_in(stop: &AtomicBool, ear: Ear) -> Result<(), String> {
     if let Ear::Whisper(model) = ear {
         return Err(whisper::fetch(model));
     }
-    if speech::status(None) == speech::Status::Downloading {
+    // A new process's answers: this one's can go stale (`speech_helper`).
+    if crate::speech_helper::status()? == speech::Status::Downloading {
         return Err(DOWNLOADING.into());
     }
     let (send, answer) = std::sync::mpsc::channel();
-    speech::install(None, move |done| drop(send.send(done)));
+    std::thread::spawn(move || drop(send.send(crate::speech_helper::install())));
     let until = std::time::Instant::now() + INSTALL_WAIT;
     loop {
         match answer.recv_timeout(std::time::Duration::from_millis(50)) {

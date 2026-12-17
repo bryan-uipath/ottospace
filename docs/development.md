@@ -8,7 +8,7 @@ Architecture rules and the test loops in full: [AGENTS.md](../AGENTS.md).
 Requirements:
 
 - macOS 14 or later.
-- A Rust toolchain (edition 2024).
+- Rust 1.100 or later: `rust-version` checks rustc; Cargo before 1.100 ignores the dependency cooldown.
 - The two permissions in [the reference](reference.md#requirements-and-permissions).
 
 Build and run:

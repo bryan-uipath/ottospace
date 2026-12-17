@@ -1,7 +1,8 @@
 # The box's ✎ (⌘⇧M): the box tucks away, the pane in use freezes and is marked
 # up with no bar; ↵ is the box again with the capture as a pill, its marked part cropped.
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo 'cart total: 42.00 (2 codes applied, 1 ignored)'\r"}
 {"cmd":"key","keys":"cmd-n","as":"user"}

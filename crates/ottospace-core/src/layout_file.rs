@@ -159,6 +159,9 @@ pub struct Drawer {
     /// The tasks whose agent ran in the drawer: gone on with at the next start (`resume_agents`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub running: Vec<TaskId>,
+    /// The tasks snoozed in their header for a time, and when they are back (ms since 1970).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snoozed: Vec<(TaskId, u64)>,
 }
 
 fn width() -> f32 {
@@ -185,6 +188,7 @@ impl Default for Drawer {
             dials: Vec::new(),
             away: Vec::new(),
             running: Vec::new(),
+            snoozed: Vec::new(),
         }
     }
 }
@@ -551,6 +555,7 @@ impl Model {
                 .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
                 .collect(),
             running: self.running_tasks(),
+            snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
         // Not the Calendar, Agents, Projects, Routines, Skills or Changes: a build without it could not read the file back.
         let section = self.sidebar.filter(|s| {
@@ -829,9 +834,12 @@ impl Model {
         let dials: Vec<_> = dials.collect();
         let away: Vec<TaskId> = layout.drawer.away.iter().copied().filter(live).collect();
         let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(live).collect();
+        let snoozed: Vec<(TaskId, u64)> =
+            layout.drawer.snoozed.iter().copied().filter(|(task, _)| live(task)).collect();
         self.restore_views(views);
         self.restore_dials(dials);
         self.finish.away = away;
+        self.restore_snoozes(snoozed);
         self.resume_left = running;
         // The selected space's conversation, shown to go on with: never started here.
         self.drawer_open = layout.drawer.open;
@@ -1606,6 +1614,13 @@ mod tests {
         assert_eq!(file.drawer.away, [1]);
         let (back, _) = restored(&away, file, &[], false);
         assert!(back.put_away(1) && back.rail().is_empty() && back.front(&Owner::Task { id: 1 }).is_none());
+        // A snooze for a time keeps its time across a restart: off the rail until then.
+        let mut timed = workspace();
+        timed.restore_snoozes(vec![(1, 9_000_000), (99, 9_000_000)]);
+        let file = parse(&write(&timed.layout_file(&[], &[], 0))).unwrap();
+        assert_eq!(file.drawer.snoozed, [(1, 9_000_000)], "a task that is gone is not kept");
+        let (back, _) = restored(&timed, file, &[], false);
+        assert_eq!((back.put_away(1), back.snooze_until(1)), (true, Some(9_000_000)));
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
         // The app pane waits for its window: no app is started for it.
         let hosts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).collect();

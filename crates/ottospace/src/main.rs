@@ -164,6 +164,7 @@ mod slot_icon;
 mod slot_panes;
 mod sneak;
 mod sneak_apps;
+mod speech_helper;
 mod stall;
 mod status_bar;
 mod syntax;
@@ -1021,6 +1022,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-p", commands::CommandPalette, None),
         KeyBinding::new("cmd-p", commands::GoToPlace, None),
         KeyBinding::new("cmd-o", commands::FileExplorer, None),
+        KeyBinding::new("cmd-shift-o", commands::FileExplorerBelow, None),
         KeyBinding::new("cmd-,", commands::EditSettings, None),
         KeyBinding::new("cmd-w", ClosePane, None),
         KeyBinding::new("cmd-alt-left", FocusLeft, None),
@@ -1579,6 +1581,8 @@ struct Workspace {
     listen_meter: Option<listen_meter::Meter>,
     /// The transcript whose speech model the system is downloading, for its label.
     listen_downloading: Option<String>,
+    /// The transcript starting and the recogniser it chose, for its chip until its streams run.
+    listen_starting: Option<(String, ear::Ear)>,
     /// Today's files of `transcripts_dir` as last handed to the core, and the one open read-only.
     listen_past: listen::Past,
     focus: FocusHandle,
@@ -1734,6 +1738,7 @@ impl Workspace {
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
+                remote::quit();
                 // Its agents end with it: none is left on a session, to hold it from the next run.
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
                 this.drawer.native.clear();
@@ -2341,6 +2346,7 @@ impl Workspace {
             listen_ending: Vec::new(),
             listen_meter: None,
             listen_downloading: None,
+            listen_starting: None,
             listen_past: listen::Past::default(),
             focus,
             _subscriptions: subscriptions,
@@ -2757,7 +2763,11 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
+                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
+                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
+                // Not carried out yet: the assertion and the settings come next (`docs/ai/awake.md`).
+                Effect::KeepAwake { .. } | Effect::SaveAwake { .. } => {}
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -2802,6 +2812,11 @@ impl Workspace {
                     self.cloner.start(*id, *provider, remote.clone(), staging.clone(), dest.clone(), *make_dir)
                 }
                 Effect::CloneCancel { id } => self.cloner.cancel(*id),
+                // No shell sends `CookieImportOpen` yet (the reader and dialog come next), so none of these comes.
+                Effect::CookieSources { .. }
+                | Effect::CookieRead { .. }
+                | Effect::CookieWrite { .. }
+                | Effect::CookieImportEnd => {}
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -2981,6 +2996,13 @@ impl Workspace {
                 Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                // A built-in's file as it runs now: never over one already there.
+                Effect::AgentSeed { path, text } => {
+                    let path = Path::new(path);
+                    let _ = path.parent().map(std::fs::create_dir_all);
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
+                }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -7793,7 +7815,7 @@ impl Workspace {
                 }
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
-            Section::Agents => self.agent_draft(None, window, cx),
+            Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
             _ => {}
         }
     }
@@ -9993,23 +10015,26 @@ Open the conversation (⌘⇧R)"
         let chip = self.agent_chip(TOP_BAR, Some(whole), cx).filter(|_| reserve > 0.).map(|(badge, whole)| {
             div().relative().flex_1().min_w(px(reserve)).h_full().flex().child(badge).child(whole)
         });
-        let new_space = div()
-            .id("new-workspace")
-            .flex_none()
-            .w(px(28.))
-            .h(px(24.))
-            .mx_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_color(rgb(theme::MUTED))
-            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
-            .child("+")
-            .child(self.controls.mark("top:new_workspace"))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New workspace".into()))))
-            .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)));
+        // With tabs in panes the row shows the selected workspace alone: a new one would be out of sight.
+        let new_space = (!header).then(|| {
+            div()
+                .id("new-workspace")
+                .flex_none()
+                .w(px(28.))
+                .h(px(24.))
+                .mx_1()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(rgb(theme::MUTED))
+                .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
+                .child("+")
+                .child(self.controls.mark("top:new_workspace"))
+                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("New workspace".into()))))
+                .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)))
+        });
         // The traffic lights sit over the left column: room for them only where it is narrower.
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
@@ -10077,7 +10102,7 @@ Open the conversation (⌘⇧R)"
             .children(lone_dot)
             // The header's own controls, then the row's: a rule between.
             .when(header, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).ml_1().bg(rgb(theme::BORDER))))
-            .child(new_space)
+            .children(new_space)
             .children(chip)
             .child(self.render_top_buttons(cx));
         // A mark breathes: a redraw in 66 ms (15 a second is smooth for a 2.4 s breath, and not a
@@ -11185,7 +11210,7 @@ impl Workspace {
                 if files {
                     this.dispatch(Action::GoToSplit, this.input, window, cx);
                 } else if this.model.bug.is_some() {
-                    this.bug_send(window, cx);
+                    this.bug_send(false, window, cx);
                 } else if this.model.talk_sends() && this.model.talk_typing() {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
@@ -11340,6 +11365,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::FileExplorerBelow, window, cx| {
+                this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
@@ -11861,6 +11889,10 @@ fn main() {
     // Hidden: a session's file replayed through the city's live path, to debug a quiet city.
     if args.get(1).is_some_and(|a| a == "city-replay") {
         city_replay::main(&args[2..]);
+    }
+    // Hidden: Apple's recogniser in a child of its own, one per transcript (`speech_helper`).
+    if args.get(1).is_some_and(|a| a == "speech-helper") {
+        speech_helper::main(&args[2..]);
     }
     // Brings back windows stranded off screen; no app need run.
     if args.get(1).is_some_and(|a| a == "rescue") {

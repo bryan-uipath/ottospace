@@ -33,10 +33,22 @@ impl Model {
         effects.push(self.save_later());
     }
 
-    /// Task `id`'s time is taken back: the person started it. Its arm goes.
+    /// The user's Undo. A time to start it puts back that has passed meanwhile is missed: never
+    /// a start late, unasked.
+    pub(crate) fn later_undo(&mut self) {
+        let Some(id) = self.tasks.undo() else { return };
+        let now = self.now;
+        let task = self.tasks.list.iter_mut().find(|task| task.id == id);
+        let passed = |later: &&mut Later| later.then == Then::Start && later.at().is_some_and(|at| at <= now);
+        if let Some(later) = task.and_then(|task| task.later.as_mut()).filter(passed) {
+            later.missed = true;
+        }
+    }
+
+    /// Task `id`'s time is taken back: the person started it. Its arm goes; a snooze stays.
     pub(crate) fn later_drop(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            task.later = None;
+            task.later = task.later.take().filter(|later| later.then == Then::Back);
         }
         if self.later.disarm(id) {
             effects.push(self.save_later());
@@ -261,6 +273,38 @@ mod tests {
         // The first's agent ends: the second's turn.
         m.update(Action::AgentExited { task: crate::talk::Subject::Task(first) }.sent_by(Origin::System));
         assert!(starts(&tick(&mut m, 6_000), second));
+    }
+
+    #[test]
+    fn a_snooze_starts_nothing_and_never_touches_an_arm() {
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
+        let arms = m.later.arms.clone();
+        // Snoozed past its time to start: the snooze replaces it.
+        let effects = m.update(Action::TaskSnooze { id, until: 8_000 }.sent_by(Origin::User));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::SaveLaterArms { .. })), "{effects:?}");
+        let effects = tick(&mut m, 5_000);
+        assert!(!starts(&effects, id) && m.later.arms == arms, "{effects:?}");
+        assert!(m.tasks.get(id).is_some_and(|t| t.later == Some(Later::back_at(8_000))), "not missed: a snooze");
+        // Undo puts its time to start back: passed meanwhile, it is missed, never started late.
+        m.update(Action::TaskUndo.sent_by(Origin::User));
+        assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+        assert!(!starts(&tick(&mut m, 5_100), id));
+        // Undone before its time: still armed as it was, it starts then.
+        let early = filed(&mut m, "early", 7_000, true);
+        m.update(Action::TaskSnooze { id: early, until: 8_000 }.sent_by(Origin::User));
+        m.update(Action::TaskUndo.sent_by(Origin::User));
+        assert!(m.later.armed(m.tasks.get(early).unwrap()) && starts(&tick(&mut m, 7_000), early));
+        // A snooze back at its time: in view, nothing started, no arm needed.
+        let other = m.tasks.add("look again".into(), 3, State::Running);
+        m.update(Action::TaskSnooze { id: other, until: 9_000 }.sent_by(Origin::User));
+        let effects = tick(&mut m, 9_000);
+        assert!(!starts(&effects, other) && m.tasks.get(other).is_some_and(|t| t.later.is_none()), "{effects:?}");
+        // The person's start keeps a snooze: only a time to start is taken back.
+        m.update(Action::TaskSnooze { id: other, until: 20_000 }.sent_by(Origin::User));
+        m.later_drop(other, &mut Vec::new());
+        assert_eq!(m.tasks.get(other).and_then(|t| t.snoozed_until()), Some(20_000));
     }
 
     #[test]
