@@ -7171,7 +7171,11 @@ impl Run {
                     let asked = matches!(&action, Action::ViewerEdit { .. })
                         || matches!(&action, Action::ViewerKey { key } if key == "ctrl-g");
                     let viewed = kinds_before.iter().any(|(_, kind)| *kind == Kind::File { path: path.clone() });
-                    ensure!(opened && terminal && asked && viewed, "{origin:?}'s {action:?} edited {path:?} in {pane}");
+                    let text = crate::viewer::shows(path) != crate::viewer::Shows::Image;
+                    ensure!(
+                        opened && terminal && asked && viewed && text,
+                        "{origin:?}'s {action:?} edited {path:?} in {pane}"
+                    );
                 }
                 Effect::ChooseFile { .. } => {
                     ensure!(matches!(action, Action::PickerChoose { .. }), "{action:?} asked for a file");

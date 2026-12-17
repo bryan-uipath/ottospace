@@ -9140,8 +9140,8 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit: the user's editor on its file, beside it (⌃G).
-        let edit = matches!(pane.kind, Kind::File { .. }).then(|| {
+        // A viewer's Edit: the user's editor on its file, beside it (⌃G). None on a picture.
+        let edit = self.model.viewer_editable(id).then(|| {
             div()
                 .id(("edit", id))
                 .flex_none()
