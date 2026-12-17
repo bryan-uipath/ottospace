@@ -737,9 +737,8 @@ impl Workspace {
         }
         let buttons = self.model.finish(subject).filter(|_| subject.task().is_some());
         if buttons.is_some_and(|b| b.snooze) {
-            controls.push(control("talk-snooze", "Snooze", None, crate::finish::SNOOZE_TIP.into(), ControlLook::Plain));
-            let tip = crate::finish::SNOOZE_MORE_TIP.into();
-            controls.push(control("talk-snooze-more", "▾", None, tip, ControlLook::Plain));
+            let tip = crate::finish::SNOOZE_TIP.into();
+            controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));
         }
         // Stop while a turn runs (esc), as the native header's.
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);

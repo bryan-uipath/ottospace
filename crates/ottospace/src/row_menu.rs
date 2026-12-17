@@ -31,7 +31,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
-        MenuOf::Snooze(_) => Some("talk:talk-snooze-more".into()),
+        MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.

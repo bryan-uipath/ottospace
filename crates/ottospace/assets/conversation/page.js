@@ -936,18 +936,6 @@
     return a;
   }
 
-  // The header's buttons; Snooze and its ▾ joined, one split button.
-  function acts(row, controls) {
-    for (const c of controls) {
-      if (c.id === "talk-snooze-more") continue;
-      const more = c.id === "talk-snooze" && controls.find(m => m.id === "talk-snooze-more");
-      if (!more) { row.appendChild(act(c)); continue; }
-      const split = row.appendChild(el("span", "split"));
-      split.appendChild(act(c));
-      split.appendChild(act(more));
-    }
-  }
-
   // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
   // (the header is their only place), ⌄ opens it.
   function compact(h) {
@@ -957,7 +945,7 @@
     const s = h.status;
     row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
-    acts(row, h.controls.filter(c => c.id === "talk-snooze" || c.id === "talk-snooze-more" || c.id === "talk-done"));
+    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
     row.appendChild(open);
     const bar = ctxBar(h);
@@ -993,7 +981,8 @@
       const term = seg.appendChild(headCtl(el("span", h.view ? null : "off", "Terminal"), "view-terminal"));
       term.title = "Show this conversation natively, or in the CLI's own terminal";
     }
-    acts(r3.appendChild(el("span", "acts")), h.controls);
+    const acts = r3.appendChild(el("span", "acts"));
+    for (const c of h.controls) acts.appendChild(act(c));
     return box;
   }
 
