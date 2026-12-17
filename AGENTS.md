@@ -324,11 +324,13 @@ Design note: `docs/ai/attention/plan.md`.
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
     `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
     `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
+    `counts.city_glides`: the glides of a new task's city pane in from where its city stood across
+    the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none
     once its calls end, none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna, or an agent's mood, asked for (none once they end, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
-    city's camera is in flight); `counts.city_frames`: frames a camera's reset asked for while easing
+    city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
     Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
     `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A

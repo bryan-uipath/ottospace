@@ -1463,7 +1463,13 @@ struct Workspace {
     city_drag: Option<city::CityDrag>,
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
-    city_ease: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant)>>,
+    /// A city's camera easing to the model's: its place, the view it eases from, since when, over how long.
+    city_ease: Cell<
+        Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant, std::time::Duration)>,
+    >,
+    /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
+    city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
+    city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -2286,6 +2292,8 @@ impl Workspace {
             city_drag: None,
             middle_held: false,
             city_ease: Cell::new(None),
+            city_glide: RefCell::new(Vec::new()),
+            city_glides: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_frames: Cell::new(0),
@@ -2703,6 +2711,12 @@ impl Workspace {
                 Effect::Placed { .. } => {}
                 // Played where the step was sent (`fly_after`).
                 Effect::TaskFill(_) => {}
+                // Starts at its first picture (`render_city`); under Reduce Motion it is in place at once.
+                Effect::CityGlide(pane) => {
+                    if !dial::calm() {
+                        self.city_glide.borrow_mut().push((*pane, std::time::Instant::now()));
+                    }
+                }
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
                     if self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal) {
@@ -5488,6 +5502,8 @@ impl Workspace {
                 "city_glimmer_frames": self.city_glimmer_frames(),
                 // Frames a city's camera asked for easing back after a reset: none at rest, none under Reduce Motion.
                 "city_frames": self.city_frames.get(),
+                // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
+                "city_glides": self.city_glides.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.

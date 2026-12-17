@@ -2013,9 +2013,11 @@ src/main.rs:9:loop
         let terminal = m.focused.unwrap();
         m.update(Action::SettingsRead { text: r#"{"opacity": 0.8}"#.into(), written: true }.sent_by(Origin::System));
         assert!(m.city_behind().is_some());
-        m.update(Action::CityPane { axis: Axis::Right });
+        let opened = m.update(Action::CityPane { axis: Axis::Right });
         let city = m.focused.unwrap();
         assert_eq!(m.pane(city).map(|p| &p.kind), Some(&Kind::City));
+        // The user's own city pane opens where asked: no glide, which is a new task's.
+        assert!(!opened.iter().any(|e| matches!(e, Effect::CityGlide(_))));
         assert_eq!(m.city_at(At::Pane(city)).map(|c| c.dir), Some("/code/app"));
         assert!(m.empty_places().contains(&At::Pane(city)));
         // One city: the pane's. The terminal is opaque again.
@@ -2073,9 +2075,10 @@ src/main.rs:9:loop
             ] {
                 opened = m.update(act.sent_by(Origin::User));
             }
-            // The shell is told of every pane opened: the city's too.
+            // The shell is told of every pane opened: the city's too, and that it glides in.
             let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
-            assert!(city.is_none_or(|city| opened.contains(&Effect::Opened(city))));
+            let told = |city| [Effect::Opened(city), Effect::CityGlide(city)].iter().all(|e| opened.contains(e));
+            assert!(city.is_none_or(told));
             m
         };
         let kinds =

@@ -7154,6 +7154,12 @@ impl Run {
                         kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
                     ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
                 }
+                // Glides only into a city pane this step opened, new beside a task's conversation.
+                Effect::CityGlide(pane) => {
+                    let city = m.pane(*pane).is_some_and(|p| p.kind == Kind::City);
+                    let new = !kinds_before.iter().any(|(id, _)| id == pane);
+                    ensure!(city && new && m.city_beside_task, "{origin:?}'s {action:?} glided pane {pane}");
+                }
                 Effect::Opened(pane) => {
                     ensure!(m.pane(*pane).is_some(), "pane {pane} was opened and is not there");
                     self.shell.panes.retain(|id| id != pane);

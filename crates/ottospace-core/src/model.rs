@@ -4720,6 +4720,9 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Opened(PaneId),
+    /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
+    /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
+    CityGlide(PaneId),
     /// A task started now has its conversation in pane `0`: the new-task box grows into it
     /// (`pane_tabs`, `docs/ai/pane-tabs.md`, "The new task's animation").
     TaskFill(PaneId),
