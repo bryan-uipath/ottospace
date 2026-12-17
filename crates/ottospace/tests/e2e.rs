@@ -9957,7 +9957,7 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     let none = otto.raw(&json!({"cmd": "task_brief", "id": plain}).to_string());
     assert!(none["error"].as_str().is_some_and(|why| why.contains("has no materials")), "{none}");
 
-    // A draft that is cancelled leaves nothing: Esc asks first, and ↵ says yes.
+    // A draft that is cancelled leaves nothing: Esc asks first, and Esc again says yes.
     let reply = otto.call(json!({"cmd": "capture_start"}));
     let dir = PathBuf::from(reply["capture"]["dir"].as_str().expect("the draft's folder"));
     pictured(&otto);
@@ -9972,9 +9972,9 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     assert_eq!(key("enter")["mode"], "compose", "↵ in annotate mode goes to the title");
     let reply = key("escape");
     assert_eq!((&reply["state"]["capture"]["asked"], dir.is_dir()), (&json!(true), true));
-    assert_eq!(key("escape")["state"]["capture"]["asked"], false, "Esc keeps it");
+    assert_eq!(key("enter")["state"]["capture"]["asked"], false, "↵ keeps it");
     key("escape");
-    let reply = key("enter");
+    let reply = key("escape");
     assert_eq!((&reply["state"]["capture"], &reply["mode"], dir.exists()), (&Value::Null, &json!("normal"), false));
     // `names_in` sorts, and the task's folder name is random: it may sort before the old one.
     let mut left = ["1-0ldw0rd0ldw0rd".to_string(), name.to_string()];

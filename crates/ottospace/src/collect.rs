@@ -1059,8 +1059,8 @@ impl Workspace {
             _ => None,
         };
         let buttons = bar.asked.then(|| {
-            let discard = self.capture_button("discard", "Discard (↵)".into(), false, cx);
-            div().flex().gap_2().child(discard).child(self.capture_button("keep", "Keep (esc)".into(), false, cx))
+            let discard = self.capture_button("discard", "Discard (esc)".into(), false, cx);
+            div().flex().gap_2().child(discard).child(self.capture_button("keep", "Keep (↵)".into(), false, cx))
         });
         let asks = buttons.map(|buttons| {
             let n = bar.materials.len();
