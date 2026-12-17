@@ -8976,8 +8976,9 @@ impl Otto {
     }
 
     /// The user's click on the drawer's Start agent (Resume session): a selection starts nothing.
+    /// Waits for it: a page opening under its cover marks no control yet.
     fn user_start(&self) -> Value {
-        self.user_click(at(self.control("talk:talk-start"), 0.5, 0.5))
+        self.user_click(at(self.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start")), 0.5, 0.5))
     }
 
     fn user_click(&self, p: [f64; 2]) -> Value {
