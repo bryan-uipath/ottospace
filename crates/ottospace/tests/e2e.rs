@@ -23086,7 +23086,7 @@ fn made_up_gif(path: &Path, frames: u8, side: u32) {
 
 /// A picture in the viewer: an animated GIF plays (frames counted while on show), pauses with its
 /// control, zooms with ⌘= and fits again with ⌘0; under Reduce Motion it stands on its first
-/// frame. A header past the pixel cap, or a broken file, is said, never decoded.
+/// frame. It has no Edit. A header past the pixel cap, or a broken file, is said, never decoded.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
@@ -23120,6 +23120,10 @@ fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
     let frames = paused["counts"]["picture_frames"].as_u64();
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert_eq!(state(&otto)["counts"]["picture_frames"].as_u64(), frames);
+    // A picture opens in no editor: no Edit drawn, ⌃G opens no pane.
+    assert_eq!(otto.control_opt(&format!("viewer-edit:{id}")), None);
+    let panes = pane_ids(&state(&otto)).len();
+    assert_eq!(pane_ids(&otto.user_key("ctrl-g")).len(), panes);
     // A BMP whose header claims 20,000 × 20,000: too many pixels, said. A cut one: broken.
     let mut bmp = Vec::new();
     image::ImageEncoder::write_image(

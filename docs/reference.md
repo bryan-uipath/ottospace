@@ -1272,7 +1272,7 @@ you go there.
   instead of a new one opening. A markdown file opened at a line shows its source. The mark stays
   until the viewer is asked for other lines or another file; Esc takes it off.
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
-  terminal beside it.
+  terminal beside it. Not on a picture.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line
