@@ -166,6 +166,9 @@ Design note: `docs/ai/attention/plan.md`.
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
+- `OTTOSPACE_POWER` (`{"source":"battery"}`, else the adapter) is what powers the Mac for Stay awake,
+  read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
+  assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_CHROME_HOME` (a made-up Chrome folder: `Local State` and a profile's cookie file) and
