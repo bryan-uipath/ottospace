@@ -1,0 +1,6 @@
+# The `@` dropdown's Codex models: each one Codex's `/model` lists.
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"review the export @codex-"}
+{"until":"compose_menu.rows","exists":true}
+{"settle":500}
+{"shot":"codex"}
