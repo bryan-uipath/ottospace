@@ -88,7 +88,7 @@ pub(crate) struct Comments {
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
     /// What the panels last drew: the outline, and whether it read, built or refined.
-    drawn: (Option<Frame>, bool, bool, bool),
+    drawn: (Option<Frame>, bool, bool, bool, Option<[f64; 2]>),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
     /// A take of ottospace's own window waits for its picture, taken before the box opens over it.
     taking: bool,
@@ -241,7 +241,9 @@ impl Workspace {
         let comment = self.model.comment.as_ref();
         let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
         let state = |f: fn(&ottospace_core::model::comment::Comment) -> bool| comment.is_some_and(f);
-        let drawn = (outline, state(|c| c.reading), state(|c| c.building), state(|c| c.refining));
+        // While refining, the pointer too: its 🧐 follows it.
+        let pointer = self.comments.last.filter(|_| state(|c| c.refining));
+        let drawn = (outline, state(|c| c.reading), state(|c| c.building), state(|c| c.refining), pointer);
         if drawn != self.comments.drawn && comment.is_some() {
             self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
@@ -563,13 +565,10 @@ impl Workspace {
         let app = self.comments.known.as_ref().map(|known| known.source.name());
         let app = app.unwrap_or_else(|| "the app".into());
         let words: String = match (building, reading || refining) {
-            (true, _) => format!("Comment · refining {app}'s accessibility tree…"),
+            (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
             (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
         };
-        // While its tree is refined, the window under the pointer is marked where the user looks:
-        // a dashed frame and what it waits for, in place of an outline that would be wrong.
-        let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
         let chip = |words: String| {
             div()
                 .px_3()
@@ -581,36 +580,29 @@ impl Workspace {
                 .text_color(rgb(theme::TEXT))
                 .child(words)
         };
-        let waiting = window.filter(|f| f.intersects(&cover)).map(|f| {
-            let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
-            let frame = div()
+        // While its tree is refined, in place of an outline that would be wrong: the window under
+        // the pointer framed, dashed, and a 🧐 beside the pointer.
+        let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
+        let frame = window.filter(|f| f.intersects(&cover)).map(|f| {
+            div()
                 .absolute()
-                .left(px(x))
-                .top(px(y))
+                .left(px((f.x - cover.x) as f32))
+                .top(px((f.y - cover.y) as f32))
                 .w(px(f.w as f32))
                 .h(px(f.h as f32))
                 .rounded(px(theme::RADIUS_SM))
                 .border_2()
                 .border_dashed()
-                .border_color(rgb(theme::PRIMARY));
-            // Centred in the part of the window on this display, so it is never off screen.
-            let (x0, y0) = (f.x.max(cover.x) - cover.x, f.y.max(cover.y) - cover.y);
-            let (x1, y1) = ((f.x + f.w).min(cover.x + cover.w) - cover.x, (f.y + f.h).min(cover.y + cover.h) - cover.y);
-            let label = match building {
-                true => format!("Refining {app}'s accessibility tree…"),
-                false => format!("Checking {app}'s accessibility tree…"),
-            };
-            let label = div()
+                .border_color(rgb(theme::PRIMARY))
+        });
+        let inside = |[x, y]: [f64; 2]| x >= cover.x && x < cover.x + cover.w && y >= cover.y && y < cover.y + cover.h;
+        let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
+            div()
                 .absolute()
-                .left(px(x0 as f32))
-                .top(px(y0 as f32))
-                .w(px((x1 - x0) as f32))
-                .h(px((y1 - y0) as f32))
-                .flex()
-                .justify_center()
-                .items_center()
-                .child(chip(label).text_sm());
-            [frame, label]
+                .left(px((x - cover.x) as f32 + 14.))
+                .top(px((y - cover.y) as f32 + 10.))
+                .text_xl()
+                .child("🧐")
         });
         let pill = (at == 0)
             .then(|| div().absolute().top(px(12.)).w_full().flex().justify_center().child(chip(words).text_xs()));
@@ -636,7 +628,8 @@ impl Workspace {
                 }
             }))
             .children(outline)
-            .children(waiting.into_iter().flatten())
+            .children(frame)
+            .children(monocle)
             .children(pill)
             .into_any_element()
     }
