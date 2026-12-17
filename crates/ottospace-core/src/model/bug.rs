@@ -52,9 +52,11 @@ impl Model {
         if report.marks.is_empty() {
             return;
         }
-        let Some(root) = self.repo_dirs.worktrees.clone() else {
+        let root = self.repo_dirs.worktrees.clone();
+        // Send needs a folder for worktrees now; Save for Later at its start (`bug_saved_start`).
+        if root.is_none() && !later {
             return effects.push(Effect::Notice { text: bug::NO_WORKTREES.into() });
-        };
+        }
         let Some(report) = self.bug.take() else { return };
         let (title, generated) = report.title();
         let id = self.file(title, 2, State::Captured);
@@ -69,12 +71,12 @@ impl Model {
         let brief = bug::brief(id, &report, build, os, log);
         let blank = report.blanked();
         effects.push(Effect::BugFiled { word: report.word, dir, blank, brief: Box::new(brief) });
-        if later {
+        let Some(root) = root.filter(|_| !later) else {
             if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
                 task.bug_saved = true;
             }
             return effects.push(Effect::Notice { text: bug::SAVED.into() });
-        }
+        };
         let subject = Subject::Task(id);
         // No agent to start (no runner): the task is filed, its conversation shown.
         if self.agent_start(&subject).is_none() {
@@ -86,22 +88,22 @@ impl Model {
     }
 
     /// The user's start of a bug report saved for later: git makes its worktree first, and its
-    /// agent starts there (`worktree_made`). No folder for worktrees: said, and nothing starts.
-    /// False: not a saved report's start.
+    /// agent starts there (`worktree_made`, which ends `bug_saved`). Until then nothing starts it:
+    /// git failing, or no runner, leaves it saved. No folder for worktrees: said. True: nothing to start now.
     pub(super) fn bug_saved_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let saved = self.tasks.get(id).filter(|task| Self::bug_saved(task));
         let Some(repo) = saved.and_then(|task| task.repo.clone()) else { return false };
+        if self.making.iter().any(|making| making.task == id) {
+            return true;
+        }
         let Some(root) = self.repo_dirs.worktrees.clone() else {
             effects.push(Effect::Notice { text: bug::NO_WORKTREES_START.into() });
             return true;
         };
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            task.bug_saved = false;
+        if self.agent_start(&Subject::Task(id)).is_none() {
+            return true;
         }
-        // No agent to start (no runner): it starts in place, as a sent one would.
-        if self.agent_start(&Subject::Task(id)).is_some() {
-            self.make_bug_worktree(id, repo, root, effects);
-        }
+        self.make_bug_worktree(id, repo, root, effects);
         false
     }
 
@@ -346,11 +348,10 @@ mod tests {
         assert_eq!((task.state, task.bug_saved, task.repo.as_deref()), (State::Captured, true, Some(REPO)));
         let heading = m.task_sections(m.now).into_iter().find(|s| s.rows.iter().any(|r| r.id == 1)).map(|s| s.heading);
         assert_eq!(heading, Some(crate::tasks::Heading::Later));
-        // Nothing but the user's start starts it: never in the repository's own checkout.
-        assert!(m.agent_start(&Subject::Task(1)).is_none());
-        // Opened, it waits; started, git makes its worktree first.
+        // Opened, it waits, its drawer offering Start; started, git makes its worktree first.
         let effects = m.update(Action::TaskTalk { id: 1 });
         assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+        assert_eq!((m.talk_resumes(), m.unstarted(&Subject::Task(1))), (Some(false), true));
         let effects = m.update(Action::TalkStart);
         let path = "/home/.ottospace/worktrees/ottospace/bug-the-tab-row-k3f9";
         let asked = Effect::AddWorktree {
@@ -362,7 +363,13 @@ mod tests {
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })));
-        assert!(!m.tasks.get(1).is_some_and(|task| task.bug_saved));
+        // Git fails: it stays saved, and a start asks git again, never starting in the checkout.
+        let failed = Action::WorktreeFailed { asked: path.into(), fresh: true, taken: false, repos: vec![] };
+        m.update(failed.sent_by(Origin::System));
+        assert!(m.tasks.get(1).is_some_and(|task| task.bug_saved));
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.contains(&asked), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })));
         let made = Action::WorktreeAdded {
             repo: REPO.into(),
             path: path.into(),
@@ -375,6 +382,7 @@ mod tests {
             _ => None,
         });
         assert_eq!(started, Some((Some(path.into()), Some(format!("1-{WORD}")))));
+        assert!(m.tasks.get(1).is_some_and(|task| !task.bug_saved));
     }
 
     #[test]
@@ -382,8 +390,9 @@ mod tests {
         let mut m = model();
         m.update(start());
         m.update(Action::BugWhole);
-        m.update(send_as(true));
         m.update(Action::SetRepoDirs { dirs: Default::default() });
+        // Saved with no folder for worktrees: that is asked for at its start.
+        assert!(m.update(send_as(true)).contains(&Effect::Notice { text: bug::SAVED.into() }));
         m.update(Action::TaskTalk { id: 1 });
         let effects = m.update(Action::TalkStart);
         assert!(effects.contains(&Effect::Notice { text: bug::NO_WORKTREES_START.into() }), "{effects:?}");

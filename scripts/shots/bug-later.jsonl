@@ -1,4 +1,4 @@
-# A bug report saved for later (`later` flag): the bar's Save for Later, then the task waiting
+# A bug report saved for later (`later` flag): the bar's Save for Later clicked, the task waiting
 # under Later in Tasks, its worktree and agent not started. The checkout is made up.
 {"env":{"OTTOSPACE_FEATURES":"later"}}
 {"commit":"repos/canvas"}
@@ -12,7 +12,6 @@
 {"cmd":"key","keys":"t h e space t a b s space f l i c k e r","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":300}
-{"shot":"bar"}
 {"click":{"rect":"bug.controls.bug:later"}}
 {"settle":500}
 {"section":"tasks"}

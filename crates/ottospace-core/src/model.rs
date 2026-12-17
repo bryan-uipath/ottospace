@@ -10239,8 +10239,6 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
-            // A bug report saved for later: only the user's start, in its own worktree (`bug_saved_start`).
-            Subject::Task(id) if self.tasks.get(*id).is_some_and(Self::bug_saved) => None,
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
@@ -10746,6 +10744,10 @@ impl Model {
         brief: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
+        // A bug report saved for later starts only in its own worktree, once made (`worktree_made`).
+        if subject.task().and_then(|id| self.tasks.get(id)).is_some_and(Self::bug_saved) {
+            return;
+        }
         let runner = match &start {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,

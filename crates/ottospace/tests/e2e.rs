@@ -23865,7 +23865,7 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn bug_save_for_later_files_a_task_with_its_brief_and_starts_nothing() {
+fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_start() {
     let (_repo, home) = bug_setup("later");
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
     let otto = Otto::launch_with("bug-later", &env);
@@ -23887,11 +23887,17 @@ fn bug_save_for_later_files_a_task_with_its_brief_and_starts_nothing() {
     let file = task["materials"][0].as_str().expect("its brief's folder").to_string();
     let dir = home.join("materials").join(file.split('/').next().unwrap());
     otto.wait_for("the brief", |_| dir.join("brief.md").is_file().then_some(()));
-    // No worktree asked for, no conversation opened: it waits for the user's start.
-    std::thread::sleep(Duration::from_millis(400));
+    // No worktree asked for: it waits for the user's start.
+    assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
     assert!(!home.join("worktrees").exists(), "a worktree for a saved report");
-    let state = otto.call(json!({"cmd": "state"}));
-    assert!(state["bug"]["report"].is_null(), "{}", state["bug"]);
+    // Opened, its drawer offers Start; the user's click asks git for its worktree first.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
+    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
+    otto.user_start();
+    let tag = &dir.file_name().unwrap().to_str().unwrap().split_once('-').unwrap().1[..4];
+    let worktree = home.canonicalize().unwrap().join(format!("worktrees/ottospace/bug-tabs-flicker-{tag}"));
+    otto.wait_for("the worktree", |_| worktree.join(".git").is_file().then_some(()));
 }
 
 /// A city's first picture rises (or, where a frame of the rise is too slow, fades in) over the

@@ -390,7 +390,7 @@ impl Model {
             self.default_follows(id, &was, &path);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            (task.repo, task.folder) = (Some(path), None);
+            (task.repo, task.folder, task.bug_saved) = (Some(path), None, false);
         }
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
