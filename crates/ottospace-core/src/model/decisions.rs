@@ -159,7 +159,7 @@ impl Model {
         let now = self.now;
         let free = |id: TaskId| {
             let task = self.tasks.live(id).filter(|task| task.state != State::Done);
-            let snoozed = task.and_then(|task| task.snoozed_until).is_some_and(|until| until > now);
+            let snoozed = task.and_then(|task| self.back_at(task)).is_some_and(|until| until > now);
             task.is_some() && !snoozed && !self.put_away(id)
         };
         let card = |chat: &chat::Chat| {

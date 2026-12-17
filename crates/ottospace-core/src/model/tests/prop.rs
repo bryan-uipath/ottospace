@@ -2449,7 +2449,8 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskDone { id: g.task() },
     |g| {
         // Half the time for a time, near or past the model's clock.
-        let until = g.rng.coin().then(|| g.m.now.saturating_add(g.rng.below(3) as u64 * 1_000).saturating_sub(1_000));
+        let until =
+            g.rng.coin().then(|| g.m.now.saturating_add(g.rng.below(4) as u64 * 3_600_000).saturating_sub(1_000));
         Action::TaskAwait { id: g.task(), until }
     },
     |_| Action::DoneUndo,
@@ -3630,7 +3631,12 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(!m.rail().contains(&rail::RailItem::Task { id }), "task {id} put away is on the rail");
     }
     // A snoozed task's agent runs (put away, or opened since: a preview); once it has worked, only while it works.
-    for (id, worked) in m.finish.snoozed.iter().map(|snooze| (snooze.task, snooze.worked)) {
+    // One snoozed for a time sleeps through its agent's news and end, until its time.
+    for snooze in m.finish.snoozed.iter().filter(|snooze| snooze.until.is_some()) {
+        ensure!(snooze.until.is_some_and(|until| m.now < until), "task {}'s time snooze is over", snooze.task);
+    }
+    let untimed = m.finish.snoozed.iter().filter(|snooze| snooze.until.is_none());
+    for (id, worked) in untimed.map(|snooze| (snooze.task, snooze.worked)) {
         let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
         let alive = m.agent_runs(&Subject::Task(id));
         ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
@@ -7638,7 +7644,10 @@ impl Run {
                         (user
                             && matches!(
                                 action,
-                                Action::RepoRemove { .. } | Action::QuitConfirm | Action::TaskAwait { .. }
+                                Action::RepoRemove { .. }
+                                    | Action::QuitConfirm
+                                    | Action::TaskAwait { .. }
+                                    | Action::RowMenuChoose { .. }
                             ))
                             || answered
                             || cloned,

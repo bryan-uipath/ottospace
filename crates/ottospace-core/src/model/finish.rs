@@ -121,6 +121,26 @@ impl Model {
         self.finish.snoozed.iter().find(|snooze| snooze.task == id).and_then(|snooze| snooze.until)
     }
 
+    /// When a snoozed task is back: the later of its row's snooze and its header's, the one that hides it.
+    pub(crate) fn back_at(&self, task: &crate::tasks::Task) -> Option<u64> {
+        task.snoozed_until.max(self.snooze_until(task.id))
+    }
+
+    /// The header's snoozes for a time, kept across a restart: each task and its time.
+    pub(crate) fn timed_snoozes(&self) -> Vec<(TaskId, u64)> {
+        self.finish.snoozed.iter().filter_map(|snooze| Some((snooze.task, snooze.until?))).collect()
+    }
+
+    /// Those snoozes read back: put away until their time.
+    pub(crate) fn restore_snoozes(&mut self, snoozes: Vec<(TaskId, u64)>) {
+        for (task, until) in snoozes {
+            if !self.finish.away.contains(&task) {
+                self.finish.away.push(task);
+            }
+            self.finish.snoozed.push(Snooze { task, worked: false, mark: 0, until: Some(until) });
+        }
+    }
+
     /// A native turn runs, or a background task it started does: it goes on when that ends.
     fn native_turn(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| {
@@ -414,7 +434,7 @@ impl Model {
         let mut woke = Vec::new();
         snoozed.retain_mut(|snooze| {
             if let Some(until) = snooze.until {
-                let sleeps = self.now < until;
+                let sleeps = self.now < until && self.tasks.live(snooze.task).is_some();
                 if !sleeps {
                     woke.push(snooze.task);
                 }
@@ -832,6 +852,17 @@ mod tests {
         assert_eq!((m.put_away(1), m.needs_you()), (true, 0), "its news waits for its time");
         m.update(Action::Tick { now: 20_000 }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), m.rail(), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
+    }
+
+    /// A row's snooze and a header's both: the task is back at the later, and says so.
+    #[test]
+    fn a_rows_and_a_headers_snooze_say_the_later_time() {
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskAwait { id: 1, until: Some(10_000 + 3 * 3_600_000) });
+        m.update(Action::RowSnooze { id: 1, until: 10_000 + 3_600_000 });
+        let task = m.tasks.get(1).cloned().expect("task 1");
+        assert_eq!(m.back_at(&task), Some(10_000 + 3 * 3_600_000));
     }
 
     /// Snooze's menu: until it needs you, or for a time; only the user's.

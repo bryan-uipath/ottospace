@@ -192,8 +192,6 @@ impl Item {
     }
 }
 
-const HOUR: u64 = 3_600_000;
-
 /// How much of a pull request's title its menu row draws.
 const MENU_TITLE: usize = 48;
 
@@ -505,8 +503,8 @@ impl Model {
             (MenuOf::Snooze(id), Item::Snooze(how)) => {
                 let until = match how {
                     For::NeedsYou => None,
-                    For::Hour => Some(at.saturating_add(HOUR)),
-                    For::Hours3 => Some(at.saturating_add(3 * HOUR)),
+                    For::Hour => Some(at.saturating_add(crate::filed::HOUR_MS)),
+                    For::Hours3 => Some(at.saturating_add(3 * crate::filed::HOUR_MS)),
                     For::Tomorrow => Some(crate::later::Clock::Tomorrow.at(at, &self.zone)?),
                 };
                 return Some(Action::TaskAwait { id: *id, until });

@@ -11770,7 +11770,8 @@ impl Model {
     ) {
         use crate::routines::{Level, Verdict};
         let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
-        if self.tasks.live(id).filter(waits).is_none() || self.put_away(id) {
+        // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
+        if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
         }
         self.tasks.set_report(id, report);
@@ -12633,7 +12634,7 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
-        let when = |place: &TaskPlace| match place.task.snoozed_until.or(self.snooze_until(place.task.id)) {
+        let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if !later || place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
@@ -12787,13 +12788,13 @@ impl Model {
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
                 if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(task.snoozed_until.or(self.snooze_until(task.id)), now));
+                    row.fact = Some(tasks::back(self.back_at(task), now));
                 } else if heading == Heading::Later
                     && self.features.on(Feature::Later)
                     && (task.snoozed_until.is_some() || self.snoozed(task.id))
                 {
                     // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(task.snoozed_until.or(self.snooze_until(task.id)), now));
+                    row.fact = Some(tasks::when(self.back_at(task), now));
                 }
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
