@@ -775,7 +775,7 @@ mod cef_pages {
                 let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
                 // A bounded Range stops at its last byte.
                 let end = self.range.lock().ok().and_then(|range| *range).map_or(self.len, |(_, last)| last + 1);
-                let want = usize::try_from(bytes_to_read).unwrap_or(0).min(usize::try_from(self.len.saturating_sub(at)).unwrap_or(usize::MAX));
+                let want = usize::try_from(bytes_to_read).unwrap_or(0).min(usize::try_from(end.saturating_sub(at)).unwrap_or(usize::MAX));
                 // Safety: Chromium hands `bytes_to_read` bytes at `data_out`; `want` is no more.
                 let out = unsafe { std::slice::from_raw_parts_mut(data_out, want) };
                 // A read that fails (the file cut short under it) fails the request, not a short end.
