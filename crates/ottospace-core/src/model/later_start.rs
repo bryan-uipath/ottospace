@@ -223,11 +223,8 @@ mod tests {
         assert!(!starts(&tick(&mut m, 6_000), id), "once");
     }
 
-    /// `city_beside_task`: a task started at its time, unseen, has its city when the user first
-    /// opens its conversation; once, not again after the user closed it.
-    #[test]
-    fn a_task_started_unseen_has_its_city_at_its_first_open_once() {
-        use crate::model::{Axis, Kind};
+    /// `city_beside_task` on, a listed `/r/app` on show and worktrees allowed.
+    fn city_beside() -> Model {
         let mut m = Model::default();
         let all = crate::features::Features::all();
         m.update(Action::SetFeatures { features: all }.sent_by(Origin::System));
@@ -235,11 +232,24 @@ mod tests {
         m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
         let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
-        m.update(Action::RepoClick { path: "/r/app".into(), axis: Axis::Right });
+        let dirs = crate::repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/r/app".into(), axis: crate::model::Axis::Right });
         tick(&mut m, 1_000);
+        m
+    }
+
+    fn city(m: &Model) -> Option<crate::model::PaneId> {
+        m.panes.iter().find(|p| p.kind == crate::model::Kind::City).map(|p| p.id)
+    }
+
+    /// `city_beside_task`: a task started at its time, unseen, has its city when the user first
+    /// opens its conversation; once, not again after the user closed it.
+    #[test]
+    fn a_task_started_unseen_has_its_city_at_its_first_open_once() {
+        let mut m = city_beside();
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         assert!(starts(&tick(&mut m, 5_000), id));
-        let city = |m: &Model| m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
         assert_eq!(city(&m), None, "unseen: no city yet");
         m.update(Action::TaskTalk { id });
         let Some(pane) = city(&m) else { panic!("no city at its first open: {:?}", m.panes) };
@@ -248,6 +258,43 @@ mod tests {
         m.update(Action::TalkToggle);
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
         assert_eq!(city(&m), None, "once");
+    }
+
+    /// Its conversation seen before its start: that was its first pane, and no city comes later.
+    #[test]
+    fn a_task_seen_before_its_start_has_no_city_later() {
+        let mut m = city_beside();
+        let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
+        m.update(Action::TaskTalk { id });
+        assert!(starts(&tick(&mut m, 5_000), id));
+        m.update(Action::TalkToggle);
+        m.update(Action::TalkToggle);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(city(&m), None);
+    }
+
+    /// Its new worktree failed: it waits unstarted, so its first open has no city.
+    #[test]
+    fn a_task_whose_worktree_failed_has_no_city() {
+        let mut m = city_beside();
+        let id = filed(&mut m, "in a fresh tree", 5_000, false);
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+        task.later = Some(Later::start_at(5_000, Some(fresh)));
+        let task = task.clone();
+        m.later.arm(&task, 0);
+        let effects = tick(&mut m, 5_000);
+        let Some(asked) = effects.iter().find_map(|e| match e {
+            Effect::AddWorktree { path, .. } => Some(path.clone()),
+            _ => None,
+        }) else {
+            panic!("no worktree asked: {effects:?}")
+        };
+        let repos = m.repos.clone();
+        m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id });
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(city(&m), None);
     }
 
     #[test]

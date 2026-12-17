@@ -8231,6 +8231,10 @@ impl Model {
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
                 if !(fresh && taken && self.retry_worktree(&asked, effects)) {
+                    // Its task waits unstarted: no city is due it yet.
+                    let unstarted: Vec<TaskId> =
+                        self.making.iter().filter(|m| fresh && m.asked == asked).map(|m| m.task).collect();
+                    self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -8239,6 +8243,7 @@ impl Model {
                 self.tasks.restore(tasks, floor);
                 // Tasks read again are not the ones that waited: none starts by an answer for those.
                 self.making.clear();
+                self.city_due.clear();
                 self.settle_links();
                 // A tab of a task that is not among them is a tab of no task: `update` unlinks it.
             }
