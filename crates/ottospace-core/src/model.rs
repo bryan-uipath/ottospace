@@ -4965,6 +4965,11 @@ pub enum Effect {
     Reveal {
         path: String,
     },
+    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
+    /// own act (a page's title menu).
+    OpenFileInBrowser {
+        path: String,
+    },
     /// Host a window of this app: the one titled `title`, else as `marks::pick_window` says; an
     /// app that is not running is started. `into`: the empty pane it fills (`Action::Fill`),
     /// else a new pane (`Action::Open` along `axis`). `mark`: the pane mark to bind to that pane.
@@ -6530,6 +6535,13 @@ impl Model {
             // The flags too: a client turning one off would end what it holds (a transcript).
             Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                 Some("only ottospace reads settings.json")
+            }
+            // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Title(_), .. } => Some(crate::row_menu::TITLE_USERS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Title(_))) =>
+            {
+                Some(crate::row_menu::TITLE_USERS)
             }
             // A pane's ⋯ holds its slot's acts: the user's alone, as the dialog is.
             Action::RowMenu { row: crate::row_menu::MenuOf::Pane(_), .. } => Some(crate::slot::USERS_ALONE),

@@ -16217,6 +16217,55 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
     assert!(b[0][0] > b[1][0], "right of it: {b:?}");
 }
 
+/// A file pane's title is a button: the user's click opens its menu, Copy path copies the full
+/// path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
+/// also Open in browser, which a test run counts and never opens.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_file_panes_title_click_copies_its_full_path() {
+    let root = support::temp(&format!("ottospace-e2e-title-menu-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (md, html) = (root.join("made up notes.md"), root.join("brief.html"));
+    std::fs::write(&md, "# Made-up notes\n").unwrap();
+    std::fs::write(&html, "<!doctype html><h1>Made-up brief</h1>").unwrap();
+    let home = root.join("home");
+    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    let otto = match &bin {
+        Some(bin) => {
+            launch_web(bin, "title-menu", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
+        }
+        None => Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]),
+    };
+    let items = |menu: &Value| -> Vec<String> {
+        menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str().map(String::from)).collect()
+    };
+    // Opens pane `kind`'s title menu with the user's click; its pane's id and the menu.
+    let open = |kind: &Value| {
+        let id = otto.wait_for("the pane", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == *kind)?["id"].as_u64()
+        });
+        otto.user_click(at(otto.control(&format!("title:{id}")), 0.3, 0.5));
+        let menu = otto.drawn()["row_menu"].clone();
+        assert_eq!(menu["title"], id, "{menu}");
+        menu
+    };
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": md}));
+    let menu = open(&json!({"type": "file", "path": md}));
+    assert_eq!(items(&menu), ["copy_path", "reveal"]);
+    let copied = otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
+    assert_eq!(copied["copied"], md.to_str().unwrap(), "the full path");
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");
+    let Some(_) = bin else { return };
+    otto.call(json!({"cmd": "open_file", "path": html}));
+    let menu = open(&json!({"type": "page", "page": {"source": "file", "path": html}}));
+    assert_eq!(items(&menu), ["copy_path", "reveal", "open_in_browser"]);
+    let opened = otto.user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+    assert_eq!(opened["counts"]["browser_opens"], 1, "{}", opened["counts"]);
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);

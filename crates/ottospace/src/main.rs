@@ -1476,6 +1476,8 @@ struct Workspace {
     link_opens: u32,
     /// HTML reports the user's ask opened (`Effect::OpenReport`), in a test run, which opens none.
     report_opens: u32,
+    /// Pages the user's title menu opened in the browser (`Effect::OpenFileInBrowser`), in a test run, which opens none.
+    browser_opens: u32,
     /// Each page's file, checked once: a report is written once.
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
     /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
@@ -2272,6 +2274,7 @@ impl Workspace {
             pr_opens: 0,
             link_opens: 0,
             report_opens: 0,
+            browser_opens: 0,
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             folder_picks: 0,
@@ -2948,6 +2951,11 @@ impl Workspace {
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
                 Effect::Reveal { .. } => {}
+                Effect::OpenFileInBrowser { .. } if self.input != Origin::User => {}
+                Effect::OpenFileInBrowser { path } => match std::env::var_os("OTTOSPACE_E2E") {
+                    Some(_) => self.browser_opens += 1,
+                    None => drop(ottospace_mac::meeting::open_in_browser(path)),
+                },
                 Effect::PressApp { pane, path, role, at, .. } => self.press_app(*pane, path, role, *at, window, cx),
                 Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
                     self.ax_mode_check(*pid, *check, *attribute, *full_nodes, *count)
@@ -5398,6 +5406,8 @@ impl Workspace {
                 // Terminal links the user's ⌘-click opened (a test run opens none).
                 "link_opens": self.link_opens,
                 "report_opens": self.report_opens,
+                // Pages the user's title menu opened in the browser (a test run opens none).
+                "browser_opens": self.browser_opens,
                 // Frames a copy's or paste's pulse asked for: none once it is over.
                 "clip_frames": self.clip_frames,
                 // "File…" choices: the open panel a test run does not show.
@@ -9038,6 +9048,35 @@ impl Workspace {
         width > 1. && width < HEADER_NARROW
     }
 
+    /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
+    /// full path on hover (`~/Desktop/shot.png`), and a click opens its menu (`MenuOf::Title`).
+    fn header_title(&self, id: PaneId, title: String, cx: &mut Context<Self>) -> AnyElement {
+        let Some((path, _)) = self.model.title_path(id) else { return cut_text(title).into_any_element() };
+        let home = std::env::var("HOME").ok();
+        let tip: SharedString = ottospace_core::talk::tilde(path, home.as_deref()).into();
+        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Title(id));
+        let control = format!("title:{id}");
+        div()
+            .id(SharedString::from(control.clone()))
+            .min_w_0()
+            .cursor_pointer()
+            .when(open, |d| d.text_color(rgb(theme::TEXT)).underline())
+            .hover(|s| s.underline())
+            .child(cut_text(title))
+            .child(self.controls.mark(control))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+            // No press stopped: the header still drags from here; a press that moved is a drag, not a click.
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if let ClickEvent::Mouse(m) = e
+                    && (m.up.position - m.down.position).magnitude() > 2.
+                {
+                    return;
+                }
+                this.open_row_menu(MenuOf::Title(id), false, window, cx);
+            }))
+            .into_any_element()
+    }
+
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement {
         let id = pane.id;
         let cell = self.cells.get(&id).cloned().unwrap_or_default();
@@ -9159,7 +9198,7 @@ impl Workspace {
                             .into_any_element(),
                         (Some(strip), _) => strip,
                         (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
-                        (None, _) => cut_text(title).into_any_element(),
+                        (None, _) => self.header_title(id, title, cx),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
                     // A filled slot says so.

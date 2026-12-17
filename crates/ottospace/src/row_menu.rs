@@ -39,6 +39,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
+        MenuOf::Title(pane) => Some(format!("title:{pane}")),
         _ => None,
     }
 }
@@ -328,6 +329,10 @@ impl Workspace {
             MenuOf::Pane(id) => Some(id),
             _ => None,
         };
+        let title = match menu.row {
+            MenuOf::Title(id) => Some(id),
+            _ => None,
+        };
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
@@ -341,7 +346,7 @@ impl Workspace {
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
             "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
-            "open_tab": open_tab, "explorer": explorer, "rail_tools": rail_tools,
+            "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
             "selected": menu.selected, "items": items
         })
     }
