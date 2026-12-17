@@ -12,6 +12,8 @@ pub const RADIUS: f32 = 10.;
 
 /// The grow into a new task's pane (`pane_tabs`): quicker, as the pane is where the eye already is.
 pub const FILL_MS: f32 = 200.;
+/// How long the landed ghost waits at most for the pane's page to paint before fading (a page stuck).
+pub const FILL_WAIT_MS: f32 = 1000.;
 
 /// The ghost at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,15 +48,19 @@ pub fn frame(t: f32, grow: bool, calm: bool) -> Option<Frame> {
 }
 
 /// The ghost `t` ms after a new task's box left, growing into its conversation's pane (`pane_tabs`):
-/// it lands by 80%, fading into the pane drawn under it from 50%. None once over, and under Reduce Motion.
-pub fn fill(t: f32, calm: bool) -> Option<Frame> {
+/// it lands by 80%, fading into the pane drawn under it from 50%, or, once landed, from when the
+/// pane's page painted (`shown`, ms; None: not yet), `FILL_WAIT_MS` at most: never the native
+/// conversation, then the page snapping in. None once over, and under Reduce Motion.
+pub fn fill(t: f32, shown: Option<f32>, calm: bool) -> Option<Frame> {
     use crate::seal::part;
-    if calm || !(0. ..FILL_MS).contains(&t) {
+    let fade = shown.unwrap_or(f32::INFINITY).clamp(FILL_MS * 0.5, FILL_MS * 0.8 + FILL_WAIT_MS);
+    let end = fade + FILL_MS * 0.5;
+    if calm || !(0. ..end).contains(&t) {
         return None;
     }
     // A quart's ease out: it leaves fast and settles softly.
     let at = 1. - (1. - part(t, 0., FILL_MS * 0.8)).powi(4);
-    let alpha = 1. - part(t, FILL_MS * 0.5, FILL_MS);
+    let alpha = 1. - part(t, fade, end);
     let dim = 1. - part(t, 0., FILL_MS * 0.5);
     Some(Frame { at, alpha, dim, radius: RADIUS * (1. - at) })
 }
@@ -83,18 +89,34 @@ mod tests {
 
     #[test]
     fn the_fill_lands_on_the_pane_and_fades_into_it() {
-        let start = fill(0., false).expect("plays");
+        let shown = Some(0.);
+        let start = fill(0., shown, false).expect("plays");
         assert_eq!((start.at, start.alpha, start.dim, start.radius), (0., 1., 1., RADIUS));
-        let landed = fill(FILL_MS * 0.8, false).expect("plays");
+        let landed = fill(FILL_MS * 0.8, shown, false).expect("plays");
         assert_eq!((landed.at, landed.dim, landed.radius), (1., 0., 0.));
         assert!(landed.alpha > 0. && landed.alpha < 1.);
-        assert!(fill(FILL_MS * 0.2, false).is_some_and(|f| f.at > 0.6), "eased out");
-        assert_eq!((fill(FILL_MS, false), fill(-1., false)), (None, None));
+        assert!(fill(FILL_MS * 0.2, shown, false).is_some_and(|f| f.at > 0.6), "eased out");
+        assert_eq!((fill(FILL_MS, shown, false), fill(-1., shown, false)), (None, None));
+    }
+
+    #[test]
+    fn the_landed_fill_waits_for_the_page_then_fades_into_it() {
+        // Not painted yet: landed and whole, however long, up to the wait.
+        let waiting = fill(600., None, false).expect("waits");
+        assert_eq!((waiting.at, waiting.alpha, waiting.dim, waiting.radius), (1., 1., 0., 0.));
+        // Painted at 600 ms: it fades from there.
+        let fading = fill(650., Some(600.), false).expect("fades");
+        assert!(fading.alpha > 0. && fading.alpha < 1.);
+        assert_eq!(fill(600. + FILL_MS * 0.5, Some(600.), false), None);
+        // A page stuck: it fades after the wait all the same.
+        let last = FILL_MS * 0.8 + FILL_WAIT_MS + FILL_MS * 0.5;
+        assert!(fill(last - 1., None, false).is_some());
+        assert_eq!(fill(last, None, false), None);
     }
 
     #[test]
     fn reduce_motion_plays_nothing() {
-        assert_eq!((frame(0., true, true), frame(0., false, true), fill(0., true)), (None, None, None));
+        assert_eq!((frame(0., true, true), frame(0., false, true), fill(0., None, true)), (None, None, None));
         assert_eq!(frame(-1., true, false), None);
     }
 }
