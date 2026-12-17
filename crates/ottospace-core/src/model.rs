@@ -1339,6 +1339,18 @@ pub enum Action {
     Tick {
         now: u64,
     },
+    /// The ☕ menu's pick (the user's), or the settings' `awake` (the shell's, at launch).
+    Awake {
+        mode: crate::awake::Mode,
+    },
+    /// The ☕ menu's Keep screen unlocked, or the settings' `awake_unlocked`.
+    AwakeUnlocked {
+        on: bool,
+    },
+    /// The power source, at launch and on each change. The shell's alone.
+    SetPower {
+        power: crate::awake::Power,
+    },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
         text: String,
@@ -3705,7 +3717,10 @@ impl Action {
             | Action::RemoteSnooze { .. }
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
-            | Action::QuickPill { .. } => false,
+            | Action::QuickPill { .. }
+            | Action::Awake { .. }
+            | Action::AwakeUnlocked { .. }
+            | Action::SetPower { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
@@ -3964,7 +3979,10 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::SetZone { .. } => None,
+            // The settings' pick is kept while the flag is off; the hold is none then (`judge_awake`).
+            Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
+                None
+            }
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
@@ -4652,6 +4670,15 @@ pub enum Effect {
     /// The user picked how the Tasks section groups: write `tasks_view` in the settings file.
     SaveTasksView {
         view: TasksView,
+    },
+    /// Hold this power assertion from now on, in place of the last (`awake`).
+    KeepAwake {
+        hold: crate::awake::Hold,
+    },
+    /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
+    SaveAwake {
+        mode: crate::awake::Saved,
+        unlocked: bool,
     },
     /// The user's ⌥↵ in the box's agent list: write `default_agent` in the settings file.
     SaveDefaultAgent {
@@ -5830,7 +5857,7 @@ pub struct Model {
     ending: Vec<Subject>,
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
-    by_user: bool,
+    pub(crate) by_user: bool,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -5862,6 +5889,9 @@ pub struct Model {
     /// The system's time zone (`SetZone`).
     #[serde(skip)]
     pub zone: crate::later::Zone,
+    /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
+    #[serde(skip)]
+    pub awake: crate::awake::Awake,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6184,6 +6214,7 @@ impl Default for Model {
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
+            awake: crate::awake::Awake::default(),
             skills: crate::skills::Skills::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
@@ -6595,6 +6626,10 @@ impl Model {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
+            Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                Some(crate::awake::USERS_ALONE)
+            }
+            Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -8076,6 +8111,7 @@ impl Model {
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
+                self.judge_awake(effects);
                 let alerts = self.calendar.tick(now);
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
@@ -10086,6 +10122,21 @@ impl Model {
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
+            Action::Awake { mode } => {
+                self.awake.mode = mode;
+                self.save_awake(effects);
+                self.judge_awake(effects);
+            }
+            Action::AwakeUnlocked { on } => {
+                self.awake.unlocked = on;
+                self.save_awake(effects);
+                self.judge_awake(effects);
+            }
+            Action::SetPower { power } if !self.by_user => {
+                self.awake.power = power;
+                self.judge_awake(effects);
+            }
+            Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -10181,7 +10232,10 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features, effects),
+            Action::SetFeatures { features } => {
+                self.set_features(features, effects);
+                self.judge_awake(effects);
+            }
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -12263,6 +12317,7 @@ impl Model {
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
+            || self.awake_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -12286,6 +12341,7 @@ impl Model {
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         let later = self.later_next();
+        let awake = self.awake_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [
@@ -12301,6 +12357,7 @@ impl Model {
             routine,
             later,
             names,
+            awake,
         ]
         .into_iter()
         .flatten()
@@ -15290,6 +15347,9 @@ mod tests {
         Action::SetRoutineArms { .. },
         Action::SetLaterArms { .. },
         Action::SetZone { .. },
+        Action::Awake { .. },
+        Action::AwakeUnlocked { .. },
+        Action::SetPower { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15838,6 +15898,9 @@ mod tests {
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
             Action::SetZone { zone: crate::later::Zone::default() },
+            Action::Awake { mode: crate::awake::Mode::On { until: 60_000 } },
+            Action::AwakeUnlocked { on: false },
+            Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -16677,6 +16740,10 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                        Some(crate::awake::USERS_ALONE)
+                    }
+                    Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -26294,6 +26361,10 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
+                        Some(crate::awake::USERS_ALONE)
+                    }
+                    Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

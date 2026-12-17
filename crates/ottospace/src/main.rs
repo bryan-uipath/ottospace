@@ -2762,6 +2762,8 @@ impl Workspace {
                 // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
+                // Not carried out yet: the assertion and the settings come next (`docs/ai/awake.md`).
+                Effect::KeepAwake { .. } | Effect::SaveAwake { .. } => {}
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));

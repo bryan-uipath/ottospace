@@ -347,7 +347,8 @@ Readings come only from ottospace's own structured agents: a runner whose tasks 
 Settings `later.lead`, `later.ceiling`, `later.weekly_ceiling`, `later.fresh`, `later.idle`,
 `later.at_once` (per runner, default 1).
 
-**Awake** (the owner, 2026-12-11: on by default): overnight runs need the Mac awake and ottospace
+**Awake** (the owner, 2026-12-11: on by default; the status bar's control, screen lock and timed
+On: `awake.md`): overnight runs need the Mac awake and ottospace
 open. While something that may start by itself is due within `later.awake.within` (proposed 12 h),
 or one started by a When is at work, ottospace holds a power assertion that stops
 idle sleep (as `caffeinate -i`; the display may sleep), released as soon as none is. It replaces a

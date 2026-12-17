@@ -1661,6 +1661,13 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
     |g| {
+        let until = g.time();
+        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until }];
+        Action::Awake { mode: g.rng.pick(&modes) }
+    },
+    |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
+    |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
             if named.is_empty() || g.rng.one_in(4) { g.rng.coin().then(|| g.name(REPOS)) } else { g.rng.pick(&named) };
@@ -7755,6 +7762,23 @@ impl Run {
                 Effect::SaveTasksView { view } => {
                     ensure!(user && m.tasks_view == *view, "{origin:?} wrote tasks_view {view:?}")
                 }
+                Effect::SaveAwake { mode, unlocked } => {
+                    let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
+                    let picked = matches!(action, Action::Awake { .. } | Action::AwakeUnlocked { .. });
+                    ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
+                }
+                // A hold is the model's judgement, said once at its change.
+                Effect::KeepAwake { hold } => {
+                    let judged = matches!(
+                        action,
+                        Action::Tick { .. }
+                            | Action::SetPower { .. }
+                            | Action::SetFeatures { .. }
+                            | Action::Awake { .. }
+                            | Action::AwakeUnlocked { .. }
+                    );
+                    ensure!(judged && m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}")
+                }
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
                     ensure!(
@@ -8520,6 +8544,8 @@ fn code(sent: &Envelope) -> String {
         ("tool", "Tool"),
         ("content", "Content"),
         ("view", "TasksView"),
+        ("mode", "crate::awake::Mode"),
+        ("power", "crate::awake::Power"),
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
