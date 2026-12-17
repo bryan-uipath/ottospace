@@ -1204,7 +1204,7 @@ rows of what fills it, each its key as caps (as the keymap has it; a held ⌘ li
 click does what the key does: Open an app (⌘E), Terminal (⌘D), Browser (⌘B, a web page; ⌘⇧B too), File explorer (⌘O, only where the
 place has a checkout Repos lists), New task (⌘N; it starts in that workspace). A row shows only
 where its key fills that place: an empty pane beside others shows Open an app, and File explorer
-with a checkout (beside a pane ⌘D and ⌘B split, never fill, and ⌘N fills nothing); one alone in its tab
+with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing); one alone in its tab
 (⌘T's) is that tab's empty state: all its rows, and ⌘D or ⌘⇧D puts a terminal in it. A pane smaller than 240 × 160 points shows its row without the lattice. A
 click in an empty pane focuses it. What differs, on purpose: Home has its heading, its tasks and
 its legend; a pane a mark could not fill says why first (and Open *app*, for an app's pane); a

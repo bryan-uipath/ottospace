@@ -105,7 +105,7 @@ const NO_FOLDER: &[Hint] = &[Hint::OpenApp, Hint::Terminal, Hint::Web, Hint::New
 
 /// What `surface`, `size` points wide and tall, shows; `city`: it has a city (a folder:
 /// `Model::city_at`); `folder`: it has a checkout Repos lists (`Model::empty_folder`). A
-/// hint only where its action fills that place: beside a pane ⌘D and ⌘B split it and ⌘N fills
+/// hint only where its action fills that place: beside a pane ⌘D splits it and ⌘N fills
 /// nothing, so a pane among others shows ⌘E and ⌘O (the explorer opens in an empty pane), and
 /// one alone in its tab all, as the tab would. ⌘O only with a checkout. Home has no folder, so never a city nor an explorer.
 pub fn empty(surface: Surface, size: (f32, f32), city: bool, folder: bool) -> Empty {

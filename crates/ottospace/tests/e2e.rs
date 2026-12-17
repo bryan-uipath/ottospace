@@ -4730,11 +4730,12 @@ fn an_empty_tab_lists_what_fills_it_and_a_row_does_what_its_key_does() {
     assert_eq!(otto.user_click(at(app, 0.5, 0.5))["mode"], "pick");
 }
 
-/// An empty tab offers a browser: its Browser row and ⌘B fill it with a web page, ⌘⇧B too.
+/// An empty tab offers a browser: its Browser row and ⌘B fill it with a web page, ⌘⇧B too, past
+/// the new-task box open at its foot (`place_box`).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_empty_tab_offers_a_browser_and_cmd_b_or_cmd_shift_b_fills_it() {
-    let otto = Otto::launch("empty-tab-web");
+    let otto = Otto::launch_with("empty-tab-web", &[("OTTOSPACE_FEATURES", "place_box")]);
     // The tab holds one pane, a web page, its address to type.
     let web = |reply: &Value| {
         let state = &reply["state"];
@@ -4747,8 +4748,8 @@ fn an_empty_tab_offers_a_browser_and_cmd_b_or_cmd_shift_b_fills_it() {
     web(&otto.user_click(at(otto.control("home:web"), 0.5, 0.5)));
     for keys in ["cmd-b", "cmd-shift-b"] {
         otto.user_key("escape");
-        otto.call(json!({"cmd": "new_tab"}));
-        otto.control("home:web");
+        // The user's ⌘T: the box at the foot has the keyboard.
+        assert_eq!(otto.user_key("cmd-t")["mode"], "compose");
         web(&otto.user_key(keys));
     }
 }
@@ -4821,7 +4822,7 @@ fn every_empty_place_shows_the_one_empty_state() {
     assert_eq!((kind["type"].as_str(), pane_ids(&reply).len()), (Some("terminal"), ids_now.len()), "{reply}");
 }
 
-/// ⌘T's tab holds one empty pane: alone, it is the tab's empty state, its three hints, and ⌘D
+/// ⌘T's tab holds one empty pane: alone, it is the tab's empty state, its hints, and ⌘D
 /// fills it with a terminal instead of splitting beside it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -4843,7 +4844,7 @@ fn a_cmd_t_tabs_empty_pane_shows_every_hint_and_cmd_d_fills_it() {
 }
 
 /// The owner's design: Home's heading is its house and name; an empty workspace is the floor
-/// and three key caps, Open an app, Terminal, New task, whose ⌘N row starts a task there.
+/// and key caps, Open an app, Terminal, Browser, New task, whose ⌘N row starts a task there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_empty_workspace_shows_three_key_caps_and_its_new_task_row_starts_a_task_in_it() {
