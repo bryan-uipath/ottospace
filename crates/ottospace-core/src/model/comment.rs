@@ -181,7 +181,8 @@ impl Model {
         // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
         // repository, unless one is chosen already.
         let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
-        if !chosen {
+        // Only a box that shows its repository: a quick note's has none to see or clear.
+        if !chosen && self.compose_pickers().contains(&'>') {
             self.compose_picked.repo = guess;
         }
     }
@@ -189,9 +190,10 @@ impl Model {
     /// The listed repository `title` names as a whole word, the longest name of those it names:
     /// `flow-workbench` in `Fix … · UiPath/flow-workbench`, never in `flow-workbench-2`.
     fn repo_in_title(&self, title: &str) -> Option<String> {
+        // Each word as written (`.github`) and without the dots around it (`app.` ending a sentence).
         let words: Vec<&str> = title
             .split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.')))
-            .map(|word| word.trim_matches('.'))
+            .flat_map(|word| [word, word.trim_matches('.')])
             .collect();
         let named = self.repos.iter().filter(|repo| words.iter().any(|word| word.eq_ignore_ascii_case(&repo.name)));
         named.rev().max_by_key(|repo| repo.name.len()).map(|repo| repo.name.clone())
@@ -440,9 +442,11 @@ mod tests {
             ("Fix setup · Pull Request #7440 · UiPath/flow-workbench", Some("flow-workbench")),
             ("app-2 — README.md", Some("app-2")),
             ("#general", None),
+            ("UiPath/.github — GitHub", Some(".github")),
+            ("see app.", Some("app")),
         ] {
             let mut m = start();
-            let repos = vec![repo("app"), repo("app-2"), repo("flow-workbench")];
+            let repos = vec![repo("app"), repo("app-2"), repo("flow-workbench"), repo("github"), repo(".github")];
             m.update(Action::SetRepos { repos }.sent_by(Origin::System));
             let mut w = window(7, false);
             w.source = Source::App { name: "Chrome".into(), bundle: None, title: title.into() };
