@@ -922,15 +922,23 @@ paired channel it would weaken.
   `nosniff`, `no-store`. Links open `rel=noreferrer`, `https:` only.
 - **Text from the Mac is data.** Every word from a reply goes in by `textContent`: an agent's
   reply, a file's line or a terminal's screen never becomes markup.
-- **What it does**, all with routes that exist: Decisions (`cards`, answered with a tap and
-  Answer) over the inbox by group (`tasks`), the status counts (`status`); a task's Chat
+- **What it does**, all with routes that exist. A drawer (☰) switches sections: Tasks, Repos
+  (`prs`: each listed repository's pull requests, a task's opening its chat), Agents (`agents`:
+  each live session, what it does) and Routines (no route yet: shown as soon). Tasks: Decisions
+  (`cards`, answered with a tap and Answer) over the inbox by group (`tasks`), the status counts
+  (`status`); a task's Chat
   (`conversation`, a tools row's calls on a tap, its brief, a message, Stop, Send now, Snooze), its
   Changes (`changes`, a file's diff) and its Terminal (`workspace`, pushed screens; typing only with
   `control`); a new task with a repository (`POST tasks`). Controls a grant does not cover are not
   drawn.
 - **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
-  topics it shows. A socket that never upgrades (a browser refusing `ws:`) falls back to long
-  polls of `changes`. Back from sleep (`visibilitychange`), it reads its view again and reconnects.
+  topics it shows (a terminal's `terminal/<pane>` too, for long polls). A socket that never
+  upgrades (no hello in 5 s) falls back to long polls of `changes`; one that dropped after its
+  hello is tried again with backoff. Back from sleep (`visibilitychange`), it reads its view again
+  and reconnects. A response older than the newest applied for its topic is dropped; a new epoch
+  forgets card picks, pushed screens and open tool groups.
+- **Look.** The conversation page's (`assets/conversation/mockup.css`): zinc surfaces, cyan
+  brand, mono caps labels; the composer and the view's inputs stay mounted across repaints.
 
 **Not possible on plain `http://` from another device** (not a secure context): the microphone
 (`getUserMedia`, so no clip for `voice` or `say`: the phone keyboard's own dictation types into

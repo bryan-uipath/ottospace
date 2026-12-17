@@ -5,12 +5,11 @@
 
 const S = {
   grants: {}, seq: 0, epoch: null, live: false,
-  tasks: [], repos: [], cards: [], status: null,
+  tasks: [], repos: [], cards: [], status: null, prs: null, agents: null,
   conv: {}, brief: {}, changes: {}, diff: {}, work: {}, screens: {},
   open: {}, calls: {}, picks: {}, pane: {},
 };
 let route = parse();
-let socket = null;
 
 // ---- helpers
 
@@ -63,19 +62,86 @@ function ago(ms) {
 }
 
 // A plain https link, opened with no Referer (the page's URL holds the token).
-function link(url, label) {
+function link(url, props, ...kids) {
   if (!/^https:\/\//.test(url || '')) return null;
-  return h('a', { href: url, target: '_blank', rel: 'noreferrer noopener' }, label);
+  return h('a', { ...props, href: url, target: '_blank', rel: 'noreferrer noopener' }, kids);
 }
 
-// ---- routes: #/  #/new  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
+// Static icons, built as SVG nodes (the CSP allows no markup from strings). A string is a
+// path; `c` a circle (cx, cy, r); `r` a rect (x, y, w, h, rx). Tool and PR icons are the
+// conversation page's (assets/conversation/page.html).
+const ICONS = {
+  menu: ['M2.5 5.5h11M2.5 10.5h7'], back: ['M10 3L5 8l5 5'], chev: ['M6 3l5 5-5 5'], more: ['M3.5 8h0M8 8h0M12.5 8h0'],
+  up: ['M8 13V3M3.5 7.5L8 3l4.5 4.5'], stop: [{ r: [4.5, 4.5, 7, 7, 1] }], check: ['M3 8.5l3 3 7-7'],
+  enter: ['M6 6.5l-3 3 3 3M3 9.5h7a3 3 0 0 0 3-3V3'], ext: ['M6.5 3H3v10h10V9.5M9.5 3H13v3.5M13 3L7.5 8.5'],
+  tasks: ['M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h0M2.5 8h0M2.5 12h0'], pen: ['M10.5 2.5l3 3-8 8H2.5v-3z M9 4l3 3'],
+  shell: ['M2.5 4.5l3.5 3.5-3.5 3.5M8 12h5.5'], read: ['M4 1.5h5l3 3v10H4z M9 1.5v3h3'], edit: ['M10.5 2.5l3 3-8 8H2.5v-3z'],
+  search: [{ c: [7, 7, 4.5] }, 'M10.5 10.5l3.5 3.5'], web: [{ c: [8, 8, 6] }, 'M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12'],
+  agent: [{ r: [3, 5, 10, 8, 2] }, 'M8 2.5V5M6 9h0M10 9h0'], tool: [{ c: [8, 8, 2] }, 'M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14'],
+  mcp: ['M6 1.5v4M10 1.5v4M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v3'], ask: [{ c: [8, 8, 6] }, 'M6.2 6.3a1.9 1.9 0 0 1 3.7.5c0 1.3-1.9 1.6-1.9 2.7M8 11.6h0'],
+  pr: [{ c: [4, 3.5, 1.5] }, { c: [4, 12.5, 1.5] }, { c: [12, 12.5, 1.5] }, 'M4 5v6M12 11V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6'],
+  merged: [{ c: [4, 3.5, 1.6] }, { c: [4, 12.5, 1.6] }, { c: [12, 8, 1.6] }, 'M4 5.1v5.8M4 5.1c0 2 2 2.9 4 2.9h2.4'],
+  clock: [{ c: [8, 8, 6] }, 'M8 4.5V8l2.5 1.5'],
+};
+function icon(name, size = 20, cls) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const make = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  };
+  const svg = make('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: name === 'stop' ? 'currentColor' : 'none', stroke: 'currentColor',
+    'stroke-width': name === 'more' ? 2.2 : 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  if (cls) svg.setAttribute('class', cls);
+  for (const s of ICONS[name]) {
+    svg.append(typeof s === 'string' ? make('path', { d: s })
+      : s.c ? make('circle', { cx: s.c[0], cy: s.c[1], r: s.c[2] })
+        : make('rect', { x: s.r[0], y: s.r[1], width: s.r[2], height: s.r[3], rx: s.r[4] }));
+  }
+  return svg;
+}
+
+const TOOL_ICONS = new Map([['Bash', 'shell'], ['Read', 'read'], ['Edit', 'edit'], ['Write', 'edit'], ['MultiEdit', 'edit'], ['NotebookEdit', 'edit'],
+  ['Grep', 'search'], ['Glob', 'search'], ['WebFetch', 'web'], ['WebSearch', 'web'], ['Task', 'agent'], ['Agent', 'agent'], ['AskUserQuestion', 'ask']]);
+function toolIcon(tool) { return String(tool).startsWith('mcp__') ? 'mcp' : TOOL_ICONS.get(tool) || 'tool'; }
+
+// A tool's name as words: "AskUserQuestion" → "Asked a question", "WebFetch" → "Web fetch".
+function toolWords(tool) {
+  if (tool === 'AskUserQuestion') return 'Asked a question';
+  const words = String(tool).replace(/^mcp__/, '').replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// What an agent does now, for a row's muted line.
+function doingWords(doing) {
+  if (!doing) return null;
+  return doing === 'AskUserQuestion' ? 'Waiting for your answer' : /^\w+$/.test(doing) ? `${toolWords(doing)}…` : doing;
+}
+
+function plural(n, one) { return `${n} ${one}${n === 1 ? '' : 's'}`; }
+
+function task(id) { return S.tasks.find((t) => t.id === id); }
+
+// A task's terminals, and the one on show: what is drawn and what input goes to.
+function terminals(id) { return (S.work[id]?.panes || []).flatMap((p) => p.tabs).filter((t) => t.kind === 'terminal'); }
+function shownPane(id) {
+  const terms = terminals(id);
+  return (terms.find((t) => t.id === S.pane[id]) || terms[0])?.id ?? null;
+}
+
+// ---- routes: #/  #/repos  #/agents  #/new  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  if (parts[0] === 'new') return { view: 'new' };
+  if (['new', 'repos', 'agents'].includes(parts[0])) return { view: parts[0] };
   if (parts[0] === 't' && /^\d+$/.test(parts[1] || '')) {
     const task = Number(parts[1]);
-    if (parts[2] === 'diff') return { view: 'diff', task, path: decodeURIComponent(parts.slice(3).join('/')) };
+    if (parts[2] === 'diff') {
+      // A bad escape (`%`) or no path names no file: the task's Changes instead.
+      let path = '';
+      try { path = decodeURIComponent(parts.slice(3).join('/')); } catch { /* not a path */ }
+      return path ? { view: 'diff', task, path } : { view: 'changes', task };
+    }
     return { view: ['changes', 'term'].includes(parts[2]) ? parts[2] : 'chat', task };
   }
   return { view: 'home' };
@@ -83,52 +149,100 @@ function parse() {
 
 function go(hash) { location.hash = hash; }
 
-// The topics the view on show reads.
-function topics() {
+// ---- reading: what the view on show reads, each by a key
+
+// The keys: the transport's topics, and two of the page's own: `tools/<task>/<group>` (an open
+// group's calls) and `diff/<task>` (the file on show).
+function loads() {
   const t = route.task;
   switch (route.view) {
     case 'home': return ['tasks', 'cards', 'status'];
+    case 'repos': return ['prs', 'status'];
+    case 'agents': return ['agents', 'tasks', 'status'];
     case 'new': return ['tasks'];
-    case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`];
+    case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`, ...Object.keys(S.open).filter((k) => k.startsWith(`${t}/`)).map((k) => `tools/${k}`)];
     case 'changes': return ['tasks', `changes/${t}`];
-    case 'diff': return ['tasks', `changes/${t}`];
-    case 'term': return ['tasks', `workspace/${t}`];
+    case 'diff': return ['tasks', `changes/${t}`, `diff/${t}`];
+    case 'term': {
+      const pane = shownPane(t);
+      return ['tasks', `workspace/${t}`, ...(pane == null ? [] : [`terminal/${pane}`])];
+    }
   }
   return [];
 }
 
-async function load(topic) {
-  const [kind, id] = topic.split('/');
+// The topic whose change makes a key stale.
+function source(key) {
+  const [kind, id] = key.split('/');
+  return kind === 'tools' ? `conversation/${id}` : kind === 'diff' ? `changes/${id}` : key;
+}
+
+function read(key) {
+  const [kind, id, sub] = key.split('/');
   switch (kind) {
-    case 'tasks': { const j = await api('tasks'); S.tasks = j.tasks; S.repos = j.repos || []; break; }
-    case 'cards': S.cards = (await api('cards')).cards; break;
-    case 'status': S.status = await api('status'); break;
-    case 'conversation': S.conv[id] = await api(`tasks/${id}/conversation`); break;
-    case 'brief': S.brief[id] = await api(`tasks/${id}/brief`); break;
-    case 'changes':
-      S.changes[id] = await api(`tasks/${id}/changes`);
-      if (route.view === 'diff' && route.task == id) await loadDiff();
+    case 'conversation': case 'brief': case 'changes': case 'workspace': return api(`tasks/${id}/${kind}`);
+    case 'tools': return api(`tasks/${id}/conversation/tools/${sub}`);
+    case 'terminal': return api(`terminals/${id}`);
+    case 'diff': {
+      const path = route.path;
+      return api(`tasks/${id}/changes/file?path=${encodeURIComponent(path)}`).then((json) => ({ ...json, path }));
+    }
+  }
+  return api(kind);
+}
+
+function store(key, data) {
+  const [kind, id, sub] = key.split('/');
+  switch (kind) {
+    case 'tasks': S.tasks = data.tasks; S.repos = data.repos || []; break;
+    case 'cards': S.cards = data.cards; break;
+    case 'status': S.status = data; break;
+    case 'prs': S.prs = data.repos; break;
+    case 'agents': S.agents = data.agents; break;
+    case 'conversation': {
+      S.conv[id] = data;
+      // A group that is gone is no longer open.
+      const groups = new Set(data.entries.filter((e) => e.kind === 'tools').map((e) => `${id}/${e.group}`));
+      for (const k of Object.keys(S.open)) if (k.startsWith(`${id}/`) && !groups.has(k)) { delete S.open[k]; delete S.calls[k]; }
       break;
-    case 'workspace': S.work[id] = await api(`tasks/${id}/workspace`); break;
+    }
+    case 'workspace':
+      S.work[id] = data;
+      // Its tabs carry their screens: older pushed ones go.
+      for (const t of terminals(id)) delete S.screens[t.id];
+      break;
+    case 'terminal': S.screens[id] = data; break;
+    case 'tools': if (S.open[`${id}/${sub}`]) S.calls[`${id}/${sub}`] = data; break;
+    default: S[kind][id] = data;
   }
 }
 
-async function loadDiff() {
-  const { task, path } = route;
-  S.diff[task] = { path, ...(await api(`tasks/${task}/changes/file?path=${encodeURIComponent(path)}`)) };
+// Each key's requests are numbered: a response older than the newest applied is dropped.
+const asked = {};
+const applied = {};
+async function load(key) {
+  const n = asked[key] = (asked[key] || 0) + 1;
+  const data = await read(key);
+  if (n < (applied[key] || 0)) return;
+  applied[key] = n;
+  store(key, data);
 }
 
-// Reads `wanted` (the view's topics by default) and paints once.
-async function refresh(wanted) {
-  const mine = topics();
-  const list = (wanted || mine).filter((t) => mine.includes(t));
+// Reads the view's keys (those `changed` makes stale, when given) and paints once.
+async function refresh(changed) {
+  // A full read's workspace carries each terminal's screen.
+  const list = loads().filter((k) => (changed ? changed.includes(source(k)) : !k.startsWith('terminal/')));
   if (!list.length) return;
-  try {
-    await Promise.all(list.map(load));
-  } catch (err) {
-    toast(err.message, true);
-  }
+  const done = await Promise.allSettled(list.map(load));
+  // An open group whose calls cannot be read (it is gone) says nothing.
+  const bad = done.find((d, i) => d.status === 'rejected' && !list[i].startsWith('tools/'));
+  if (bad) toast(bad.reason.message, true);
   paint();
+}
+
+// What belongs to an epoch (tickets, groups, panes) goes with it.
+function forget() {
+  S.picks = {}; S.screens = {}; S.open = {}; S.calls = {}; S.pane = {};
 }
 
 // ---- live: the WebSocket, else long polls of `changes`
@@ -137,33 +251,51 @@ function changed(msg) {
   if (msg.resync || (S.epoch && msg.epoch !== S.epoch)) {
     S.epoch = msg.epoch;
     S.seq = msg.seq;
+    forget();
     return refresh();
   }
   S.seq = Math.max(S.seq, msg.seq);
   if (msg.changed?.length) refresh(msg.changed);
 }
 
+let socket = null;
+let everHello = false; // a socket has upgraded once: a drop is retried, never polled
+let pollOnly = false; // the socket never upgrades here (a proxy, a CSP refusing ws:)
+let tries = 0;
+let again;
+
+function listen() { if (pollOnly) poll(); else connect(); }
+
 function connect() {
-  if (socket) return;
+  if (socket || document.hidden) return;
   const url = new URL(`events?since=${S.seq}&epoch=${S.epoch || ''}`, location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  let ws;
+  try { ws = new WebSocket(url); } catch { pollOnly = true; return poll(); }
+  socket = ws;
   let hello = false;
-  try { socket = new WebSocket(url); } catch { socket = null; return poll(); }
-  // No hello in 5 s (a proxy holding the upgrade): give up on it, and poll.
-  const ws = socket;
-  setTimeout(() => { if (!hello) ws.close(); }, 5000);
-  socket.onmessage = (ev) => {
+  // No hello in 5 s (a proxy holding the upgrade): give up on this one.
+  const timer = setTimeout(() => { if (!hello) ws.close(); }, 5000);
+  ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === 'hello') { hello = true; setLive(true); }
+    if (msg.type === 'hello') { hello = everHello = true; tries = 0; setLive(true); }
     else if (msg.type === 'changes') changed(msg);
-    else if (msg.type === 'terminal') { S.screens[msg.pane] = msg.screen; if (route.view === 'term') paint(); }
+    else if (msg.type === 'terminal') {
+      // Newer than any read of it still on its way.
+      const key = `terminal/${msg.pane}`;
+      asked[key] = applied[key] = (asked[key] || 0) + 1;
+      S.screens[msg.pane] = msg.screen;
+      if (route.view === 'term') paint();
+    }
   };
-  socket.onclose = () => {
-    socket = null;
+  ws.onclose = () => {
+    clearTimeout(timer);
+    if (socket === ws) socket = null;
     setLive(false);
-    // Never upgraded (a CSP or proxy refusing ws:): poll instead. Else try again soon.
-    if (!hello) poll();
-    else if (!document.hidden) setTimeout(connect, 2000);
+    if (!everHello) { pollOnly = true; return poll(); }
+    // It worked before: try again, 1 s, 2 s, 4 s… 30 s at most.
+    clearTimeout(again);
+    if (!document.hidden) again = setTimeout(connect, Math.min(30000, 1000 * 2 ** tries++));
   };
 }
 
@@ -189,34 +321,74 @@ async function poll() {
 
 function dead() {
   polling = false;
+  ui = null;
   document.getElementById('app').replaceChildren(h('main', null, h('p', { class: 'empty' }, 'This link no longer works: run `ottospace remote` on the Mac for the new one.')));
 }
 
 function setLive(on) {
   S.live = on;
-  document.querySelector('.live')?.classList.toggle('on', on);
+  for (const el of document.querySelectorAll('.live')) el.classList.toggle('ok', on);
+  for (const el of document.querySelectorAll('.livetext')) el.textContent = on ? 'live' : 'offline';
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden || !ui) return;
   // Back from sleep: what changed meanwhile, then live again.
   refresh();
-  if (!socket && !polling) connect();
+  tries = 0;
+  clearTimeout(again);
+  if (!socket && !polling) listen();
 });
 
 // ---- painting
 
-function task(id) { return S.tasks.find((t) => t.id === id); }
+function live() { return h('i', { class: S.live ? 'led live ok' : 'led live', title: 'Live' }); }
 
-function header(title, back) {
+// A top bar: its left button, its title, its action; under it the task's views, when `under`.
+function bar(left, title, right, under) {
+  return [h('div', { class: 'bar' }, left, h('h1', null, live(), h('span', null, title)), right || h('span')), under];
+}
+
+function backButton(hash) { return h('button', { class: 'icon', onclick: () => go(hash), 'aria-label': 'Back' }, icon('back')); }
+
+// A section's bar: the menu, its name, a new task.
+function sectionBar(title) {
+  return bar(h('button', { class: 'icon', onclick: () => menu(true), 'aria-label': 'Menu' }, icon('menu')), title,
+    S.grants.start ? h('button', { class: 'icon', onclick: () => go('#/new'), 'aria-label': 'New task' }, icon('pen')) : null);
+}
+
+function counts() {
   const st = S.status;
-  return h('header', null,
-    back ? h('button', { class: 'quiet back', onclick: () => go(back), 'aria-label': 'Back' }, '‹') : null,
-    h('h1', null, title),
-    st && route.view === 'home' ? h('div', { class: 'counts' },
-      h('span', null, h('b', { class: st.needs_you ? 'n' : '' }, st.needs_you), ' needs you'),
-      h('span', null, h('b', null, st.working), ' working')) : null,
-    h('span', { class: S.live ? 'live on' : 'live', title: 'live' }));
+  return st ? [st.needs_you ? [h('b', null, `${st.needs_you} ${st.needs_you === 1 ? 'needs' : 'need'} you`), ' · '] : null, `${st.working} working`] : null;
+}
+
+// The drawer: the sections, the live status, a new task.
+function side() {
+  const st = S.status;
+  const item = (view, hash, name, label, count, hot) => h('button', {
+    class: 'item', 'aria-current': route.view === view ? 'page' : null, onclick: () => { menu(false); go(hash); },
+  }, icon(name), h('span', null, label), count ? h('small', { class: hot ? 'n' : null }, count) : null);
+  return [
+    h('div', { class: 'name' }, 'ottospace'),
+    h('div', { class: 'status' }, live(), h('span', { class: 'livetext' }, S.live ? 'live' : 'offline'), st ? h('span', null, '· ', counts()) : null),
+    S.grants.start ? h('button', { class: 'start', onclick: () => { menu(false); go('#/new'); } }, icon('pen', 18), 'New task') : null,
+    item('home', '#/', 'tasks', 'Tasks', st?.needs_you, true),
+    item('repos', '#/repos', 'pr', 'Repos'),
+    item('agents', '#/agents', 'agent', 'Agents', st?.working),
+    // No API for routines yet.
+    h('button', { class: 'item', disabled: true }, icon('clock'), h('span', null, 'Routines'), h('small', null, 'Soon')),
+  ];
+}
+
+function menu(on) {
+  if (!ui) return;
+  ui.nav.classList.toggle('open', on);
+  ui.side.inert = !on;
+}
+
+function tabs(id) {
+  const tab = (view, label) => h('button', { role: 'tab', 'aria-selected': String(route.view === view), onclick: () => go(`#/t/${id}/${view}`) }, label);
+  return h('div', { class: 'seg', role: 'tablist' }, tab('chat', 'Chat'), tab('changes', 'Changes'), tab('term', 'Terminal'));
 }
 
 function cardView(card, inTask) {
@@ -224,8 +396,10 @@ function cardView(card, inTask) {
   const picks = (S.picks[key] ||= card.questions.map(() => []));
   const ready = picks.every((p) => p.length);
   return h('div', { class: 'card' },
-    inTask ? null : h('div', { class: 'task', onclick: () => go(`#/t/${card.task}/chat`) }, `${card.title} · ${ago(card.since)} ›`),
+    inTask ? null : h('button', { class: 'task', onclick: () => go(`#/t/${card.task}/chat`) },
+      h('span', null, card.title), h('span', null, ago(card.since)), icon('chev', 14, 'chev')),
     card.questions.map((q, qi) => [
+      q.header && q.question ? h('div', { class: 'hd' }, q.header) : null,
       h('div', { class: 'q' }, q.question || q.header),
       h('div', { class: 'opts' }, q.options.map((o, oi) => h('button', {
         class: 'opt', 'aria-pressed': String(picks[qi].includes(oi)), disabled: !S.grants.answer,
@@ -233,42 +407,103 @@ function cardView(card, inTask) {
           picks[qi] = q.multi ? (picks[qi].includes(oi) ? picks[qi].filter((x) => x !== oi) : [...picks[qi], oi]) : [oi];
           paint();
         },
-      }, o.label, o.description ? h('small', null, o.description) : null))),
+      }, h('span', null, o.label, o.description ? h('small', null, o.description) : null),
+      h('span', { class: q.multi ? 'pick multi' : 'pick' }, icon('check', 13))))),
     ]),
     S.grants.answer ? h('button', {
-      class: 'primary send', disabled: !ready,
-      onclick: async () => {
+      class: 'pill', disabled: !ready,
+      onclick: async (ev) => {
+        const button = ev.currentTarget;
+        button.disabled = true;
         const ok = await act(`cards/${card.task}/answer`, { ticket: card.ticket, run: card.run, answers: picks }, 'Answered');
+        button.disabled = false;
         if (ok) { delete S.picks[key]; refresh(['cards', 'tasks', `conversation/${card.task}`]); }
       },
     }, 'Answer') : null);
 }
 
-const GROUPS = [['needs_you', 'Needs you'], ['running', 'Running'], ['captured', 'Captured'], ['on_hold', 'On hold'], ['done', 'Done']];
+const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
+
+function taskRow(t, led) {
+  const sub = [doingWords(t.doing), t.repo?.split('/').pop(), t.agent && `@${t.agent}`, t.needs && 'needs a reply'].filter(Boolean).join(' · ');
+  return h('button', { class: 'row', onclick: () => go(`#/t/${t.id}/chat`) },
+    h('i', { class: `led ${led}` }),
+    h('span', { class: 'body' }, h('span', { class: 'title' }, t.title), sub ? h('span', { class: 'sub' }, sub) : null),
+    // Only what stands out: P3 is every task's default.
+    t.priority && t.priority < 3 ? h('span', { class: 'pri' }, `P${t.priority}`) : null,
+    icon('chev', 14, 'chev'));
+}
 
 function home() {
   const carded = new Set(S.cards.map((c) => c.task));
-  const main = h('main', null,
-    S.cards.length ? [h('h2', null, 'Decisions'), S.cards.map((c) => cardView(c))] : null,
-    GROUPS.map(([g, title]) => {
-      const rows = S.tasks.filter((t) => t.group === g && !(g === 'needs_you' && carded.has(t.id)));
-      if (!rows.length) return null;
-      return [h('h2', null, title), rows.map((t) => h('div', { class: `row ${t.group}`, onclick: () => go(`#/t/${t.id}/chat`) },
-        h('span', { class: 'dot' }),
-        h('div', { class: 'body' },
-          h('div', { class: 'title' }, t.title),
-          h('div', { class: 'sub' }, [t.doing, t.repo?.split('/').pop(), t.agent && `@${t.agent}`, t.needs && 'needs a reply'].filter(Boolean).join(' · ') || t.state.replace('_', ' '))),
-        t.priority ? h('span', { class: 'tag' }, `P${t.priority}`) : null,
-        h('span', { class: 'chev' }, '›')))];
-    }),
-    !S.cards.length && !S.tasks.length ? h('p', { class: 'empty' }, 'No tasks.') : null);
-  return [header('ottospace'), main,
-    S.grants.start ? h('button', { class: 'primary fab', onclick: () => go('#/new'), 'aria-label': 'New task' }, '+') : null];
+  return {
+    head: sectionBar('Tasks'),
+    body: [
+      S.status ? h('p', { class: 'summary' }, counts()) : null,
+      GROUPS.map(([g, title, led]) => {
+        const rows = S.tasks.filter((t) => t.group === g && !(g === 'needs_you' && carded.has(t.id)));
+        const cards = g === 'needs_you' ? S.cards : [];
+        if (!rows.length && !cards.length) return null;
+        return [h('h2', null, title), cards.map((c) => cardView(c)), rows.map((t) => taskRow(t, led))];
+      }),
+      !S.cards.length && !S.tasks.length ? h('p', { class: 'empty' }, 'No tasks.') : null],
+  };
 }
 
-function tabs(id) {
-  const tab = (view, label) => h('button', { 'aria-selected': String(route.view === view || (view === 'changes' && route.view === 'diff')), onclick: () => go(`#/t/${id}/${view}`) }, label);
-  return h('div', { class: 'tabs', role: 'tablist' }, tab('chat', 'Chat'), tab('changes', 'Changes'), tab('term', 'Terminal'));
+// A pull request: its task's chat on a tap, GitHub by the arrow.
+function prRow(pr) {
+  const state = pr.state === 'open' && pr.draft ? 'draft' : pr.state;
+  const checks = new Map([['pending', ['Checks running', 't-warn']], ['success', ['Checks passed', 't-ok']], ['failure', ['Checks failed', 't-err']]]).get(pr.checks);
+  const said = new Map([['draft', 'Draft'], ['merged', 'Merged'], ['closed', 'Closed']]).get(state);
+  const inside = [
+    h('span', { class: `pr ${['open', 'draft', 'merged', 'closed'].includes(state) ? state : ''}` }, icon(state === 'merged' ? 'merged' : 'pr', 18)),
+    h('span', { class: 'body' },
+      h('span', { class: 'title' }, pr.title || pr.branch || `#${pr.number}`),
+      h('span', { class: 'sub' }, [`#${pr.number}`, said].filter(Boolean).join(' · '), checks ? [' · ', h('span', { class: checks[1] }, checks[0])] : null,
+        pr.branch && pr.title ? [' · ', h('code', null, pr.branch)] : null))];
+  if (pr.task == null) return link(pr.url, { class: 'row flat' }, inside, icon('ext', 16, 'chev')) || h('div', { class: 'row flat' }, inside);
+  return h('div', { class: 'row flat' },
+    h('button', { class: 'hit', onclick: () => go(`#/t/${pr.task}/chat`) }, inside),
+    link(pr.url, { class: 'ext', 'aria-label': 'Open on GitHub' }, icon('ext', 16)),
+    icon('chev', 14, 'chev'));
+}
+
+function repos() {
+  const list = S.prs;
+  return {
+    head: sectionBar('Repos'),
+    body: !list ? h('p', { class: 'empty' }, 'Loading…') : !list.length ? h('p', { class: 'empty' }, 'No repositories listed.')
+      : list.map((r) => [h('h2', null, r.name),
+        !r.read ? h('p', { class: 'quiet' }, 'Not read yet.') : !r.prs.length ? h('p', { class: 'quiet' }, 'No pull requests.') : r.prs.map(prRow)]),
+  };
+}
+
+const WAITS = new Map([['question', 'Waiting for your answer'], ['permission', 'Waiting for permission'], ['input', 'Waiting for input'], ['turn', 'Waiting for your message']]);
+
+// A live session: its task, what it does, how full its context is.
+function agentRow(a) {
+  const t = a.task == null ? null : task(a.task);
+  const waiting = a.state === 'waiting';
+  const subs = a.subagents?.count;
+  const inside = [
+    h('i', { class: `led ${a.state === 'working' ? 'run' : waiting ? 'warn' : ''}` }),
+    h('span', { class: 'body' },
+      h('span', { class: 'title' }, a.task == null ? 'No task' : t ? t.title : `Task ${a.task}`),
+      h('span', { class: 'sub' }, waiting ? WAITS.get(a.waits_for) || 'Waiting' : a.state === 'working' ? 'Working' : a.state,
+        a.file ? [' · ', h('code', null, a.file)] : null, subs ? ` · ${plural(subs, 'sub-agent')}` : null),
+      h('span', { class: 'sub mono' }, [a.runner, a.model].filter(Boolean).join(' · '))),
+    a.context == null ? null : h('span', { class: `ctx ${a.context_level === 'red' ? 't-err' : a.context_level === 'amber' ? 't-warn' : ''}`, title: 'Context used' }, `${Math.round(a.context * 100)}%`)];
+  return a.task == null ? h('div', { class: 'row' }, inside)
+    : h('button', { class: 'row', onclick: () => go(`#/t/${a.task}/chat`) }, inside, icon('chev', 14, 'chev'));
+}
+
+function agents() {
+  const list = S.agents;
+  return {
+    head: sectionBar('Agents'),
+    body: !list ? h('p', { class: 'empty' }, 'Loading…') : !list.length ? h('p', { class: 'empty' }, 'No agent is running.')
+      : [h('p', { class: 'summary' }, plural(list.length, 'live session')), h('div', { class: 'gap' }), list.map(agentRow)],
+  };
 }
 
 function briefView(id) {
@@ -277,14 +512,31 @@ function briefView(id) {
   const brief = b.summary?.brief;
   const needs = b.needs || brief?.needs_you;
   const lines = [needs && h('div', { class: 'needs' }, needs), brief?.status && h('div', null, brief.status), brief?.next && h('div', { class: 'sub' }, `Next: ${brief.next}`)].filter(Boolean);
-  const links = (brief?.artifacts || []).map((a) => link(a.url, a.label)).filter(Boolean);
+  const links = (brief?.artifacts || []).map((a) => link(a.url, null, a.label)).filter(Boolean);
   if (!lines.length && !links.length) return null;
   return h('div', { class: 'brief' }, lines, links.length ? h('div', { class: 'links' }, links) : null);
 }
 
-// An assistant's text: fenced blocks as code, `code` and **bold** inline, the rest as written.
+// An assistant's text: a fenced block as code (a fence is ``` at a line's start, closed by one
+// alone on a later line; any other ``` is text), `code` and **bold** inline, the rest as written.
 function prose(text) {
-  return text.split(/```[^\n]*\n?/).map((part, i) => (i % 2 ? h('pre', null, part.replace(/\n$/, '')) : inline(part.replace(/^\n+|\n+$/g, ''))));
+  const lines = text.split('\n');
+  const out = [];
+  let para = [];
+  const flush = () => {
+    const said = para.join('\n').replace(/^\n+|\n+$/g, '');
+    if (said) out.push(h('p', null, inline(said)));
+    para = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const end = lines[i].startsWith('```') ? lines.findIndex((l, j) => j > i && /^```\s*$/.test(l)) : -1;
+    if (end < 0) { para.push(lines[i]); continue; }
+    flush();
+    out.push(h('pre', null, lines.slice(i + 1, end).join('\n')));
+    i = end;
+  }
+  flush();
+  return out;
 }
 
 function inline(text) {
@@ -294,190 +546,290 @@ function inline(text) {
 }
 
 function notice(n) {
-  const what = { interrupted: 'Interrupted', compacted: 'Context compacted', failed: `Failed: ${n.kind}`, error: `Error: ${n.kind}${n.retrying ? ' (retrying)' : ''}`, allowed: `Allowed ${n.tool} ${n.label || ''}`, denied: `Denied ${n.tool} ${n.label || ''}` }[n.notice];
-  return h('div', { class: `msg notice ${['failed', 'error', 'denied'].includes(n.notice) ? 'bad' : ''}` }, what || n.notice.replace('_', ' '));
+  const what = new Map([['interrupted', 'Interrupted'], ['compacted', 'Context compacted'], ['failed', `Failed: ${n.kind}`], ['error', `Error: ${n.kind}${n.retrying ? ' (retrying)' : ''}`],
+    ['allowed', `Allowed ${n.tool} ${n.label || ''}`], ['denied', `Denied ${n.tool} ${n.label || ''}`]]).get(n.notice);
+  return h('div', { class: ['failed', 'error', 'denied'].includes(n.notice) ? 'note bad' : 'note' }, what || String(n.notice).replace('_', ' '));
 }
 
-function callsView(id, group) {
-  const calls = S.calls[`${id}:${group}`];
-  if (!calls) return h('div', { class: 'calls' }, h('div', { class: 'call' }, '…'));
+// One call as words: its tool, then what it was given.
+function callWords(c) {
+  return [toolWords(c.tool), c.label && c.label !== c.tool ? h('code', null, c.label) : null, c.state === 'failed' ? h('span', { class: 'failed' }, ' failed') : null];
+}
+
+function callsView(key) {
+  const calls = S.calls[key];
+  if (!calls) return h('div', { class: 'calls' }, h('div', { class: 'call' }, h('i', { class: 'spin' }), h('span', { class: 'desc' }, 'Loading…')));
   return h('div', { class: 'calls' }, calls.calls.map((c) => h('div', { class: c.sub ? 'call sub' : 'call' },
-    h('span', { class: 'name' }, c.tool), ' ', c.label, c.state === 'failed' ? h('span', { class: 'rem' }, ' ✕') : null,
-    c.output ? h('pre', null, c.output + (c.output_cut ? '\n…' : '')) : null)));
+    icon(toolIcon(c.tool), 16),
+    h('div', { class: 'desc' }, callWords(c), c.output ? h('pre', null, c.output + (c.output_cut ? '\n…' : '')) : null))));
+}
+
+// A run of calls as one bordered row: "Used 2 tools ›", its calls on a tap.
+function groupView(id, e) {
+  const key = `${id}/${e.group}`;
+  const open = !!S.open[key];
+  return h('div', { class: 'group' },
+    h('button', {
+      'aria-expanded': String(open), title: e.title, onclick: async () => {
+        if (S.open[key]) { delete S.open[key]; delete S.calls[key]; return paint(); }
+        S.open[key] = true;
+        paint();
+        try { await load(`tools/${key}`); } catch (err) { toast(err.message, true); }
+        paint();
+      },
+    }, e.running ? h('i', { class: 'spin' }) : icon('tool', 16),
+    h('span', { class: 'what' }, `${e.running ? 'Using' : 'Used'} ${plural(e.calls, 'tool')}`),
+    h('span', { class: 'meta' }, e.failed ? h('span', { class: 'failed' }, `${e.failed} failed`) : null, icon('chev', 14, 'chev'))),
+    open ? callsView(key) : null);
 }
 
 function chat(id) {
   const c = S.conv[id];
   const card = S.cards.find((k) => k.task === id);
-  const body = [briefView(id), tabs(id)];
-  if (!c) return body.concat(h('p', { class: 'empty' }, '…'));
-  if (!c.native) return body.concat(h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.'));
+  if (!c) return [briefView(id), h('p', { class: 'empty' }, 'Loading…')];
+  if (!c.native) return [briefView(id), h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.')];
+  const body = [];
+  if (!c.entries.length && !c.queued.length && !card) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
+  let shown = false; // what it does now is already a row
   for (const e of c.entries) {
-    if (e.kind === 'user') body.push(h('div', { class: 'msg user' }, e.text));
-    else if (e.kind === 'assistant') body.push(h('div', { class: 'msg assistant' }, prose(e.text)));
-    else if (e.kind === 'note') body.push(h('div', { class: 'msg note' }, e.text));
+    if (e.kind === 'user') body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'You'), e.text));
+    else if (e.kind === 'assistant') body.push(h('div', { class: 'say' }, prose(e.text)));
+    else if (e.kind === 'note') body.push(h('div', { class: 'note' }, e.text));
     else if (e.kind === 'notice') body.push(notice(e.notice));
-    else if (e.kind === 'tool') body.push(h('div', { class: 'tool' }, h('span', null, e.tool), h('span', { class: 'label' }, e.label === e.tool ? '' : e.label), h('span', { class: `st ${e.state}` }, e.state === 'running' ? '●' : e.state === 'failed' ? '✕' : '')));
-    else if (e.kind === 'tools') {
-      const key = `${id}:${e.group}`;
-      body.push(h('button', {
-        class: 'tool', onclick: async () => {
-          S.open[key] = !S.open[key];
-          paint();
-          if (S.open[key]) {
-            try { S.calls[key] = await api(`tasks/${id}/conversation/tools/${e.group}`); } catch (err) { toast(err.message, true); }
-            paint();
-          }
-        },
-      }, h('span', null, S.open[key] ? '▾' : '▸'), h('span', { class: 'label' }, e.title || `${e.calls} calls`),
-      h('span', { class: `st ${e.running ? 'running' : e.failed ? 'failed' : ''}` }, e.running ? '●' : e.failed ? `${e.failed} ✕` : e.calls)));
-      if (S.open[key]) body.push(callsView(id, e.group));
+    else if (e.kind === 'tools') body.push(groupView(id, e));
+    else if (e.kind === 'tool') {
+      const running = e.state === 'running';
+      if (running && e.tool === c.doing) shown = true;
+      // Its question is the card below.
+      if (running && card && e.tool === 'AskUserQuestion') continue;
+      body.push(h('div', { class: running ? 'tool now' : 'tool' }, running ? h('i', { class: 'spin' }) : icon(toolIcon(e.tool), 16),
+        h('span', { class: 'what' }, running && e.tool === 'AskUserQuestion' ? 'Waiting for your answer' : callWords(e))));
     }
   }
   // The card it waits on, where it was asked; else what it does now.
   if (card) body.push(cardView(card, true));
-  else if (c.doing) body.push(h('div', { class: 'working' }, `● ${c.doing}`));
-  if (c.queued.length) {
-    body.push(h('div', { class: 'queued' }, c.held ? 'Queued, waiting for you:' : 'Queued:',
-      c.queued.map((q) => h('div', { class: 'item' }, q.text)),
-      S.grants.answer ? h('button', { onclick: () => act(`tasks/${id}/queue/send`, {}, 'Sent') }, 'Send now') : null));
-  }
-  return body;
+  else if (c.doing && !shown) body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, doingWords(c.doing))));
+  c.queued.forEach((q, i) => body.push(h('div', { class: 'you queued' },
+    h('span', { class: 'lbl' }, c.held ? 'Queued · waiting for you' : 'Queued',
+      !i && S.grants.answer ? h('button', { onclick: () => act(`tasks/${id}/queue/send`, {}, 'Sent') }, 'Send now') : null), q.text)));
+  return [briefView(id), h('div', { class: 'stream' }, body)];
 }
 
 function changesView(id) {
   const c = S.changes[id];
-  const body = [tabs(id)];
-  if (!c) return body.concat(h('p', { class: 'empty' }, '…'));
-  if (!c.files.length) return body.concat(h('p', { class: 'empty' }, `No changes from ${c.base || 'its base'}.`));
-  body.push(h('h2', null, `${c.totals.files} files `, h('span', { class: 'add' }, `+${c.totals.added}`), ' ', h('span', { class: 'rem' }, `−${c.totals.removed}`), ` from ${c.base}`));
-  body.push(c.files.map((f) => h('div', { class: 'row file', onclick: () => go(`#/t/${id}/diff/${encodeURIComponent(f.path)}`) },
-    h('span', { class: 'path', title: f.path }, `\u200e${f.path}`),
-    f.binary ? h('span', { class: 'tag' }, 'binary') : [h('span', { class: 'add' }, `+${f.added}`), h('span', { class: 'rem' }, `−${f.removed}`)])));
+  if (!c) return [h('p', { class: 'empty' }, 'Loading…')];
+  if (!c.files.length) return [h('p', { class: 'empty' }, `No changes from ${c.base || 'its base'}.`)];
+  const body = [h('div', { class: 'meta-line' }, h('span', null, `${plural(c.totals.files, 'file')} changed from ${c.base}`),
+    h('span', { class: 'path' }), h('span', { class: 'add' }, `+${c.totals.added}`), h('span', { class: 'rem' }, `−${c.totals.removed}`))];
+  body.push(c.files.map((f) => {
+    const cut = f.path.lastIndexOf('/');
+    return h('button', { class: 'row flat', onclick: () => go(`#/t/${id}/diff/${encodeURIComponent(f.path)}`) },
+      h('span', { class: 'body' }, h('span', { class: 'title' }, f.path.slice(cut + 1)),
+        h('span', { class: 'sub mono' }, [cut > 0 ? f.path.slice(0, cut) : null, f.kind].filter(Boolean).join(' · '))),
+      f.binary ? h('span', { class: 'tag' }, 'binary') : h('span', { class: 'count' },
+        f.added || !f.removed ? h('span', { class: 'add' }, `+${f.added}`) : null, f.removed ? h('span', { class: 'rem' }, `−${f.removed}`) : null),
+      icon('chev', 14, 'chev'));
+  }));
   if (c.truncated) body.push(h('p', { class: 'empty' }, 'More files than listed.'));
   return body;
 }
 
 function diffView(id) {
   const d = S.diff[id];
-  const body = [tabs(id), h('h2', { class: 'path' }, route.path)];
-  if (!d || d.path !== route.path) return body.concat(h('p', { class: 'empty' }, '…'));
+  const f = S.changes[id]?.files.find((x) => x.path === route.path);
+  const body = [h('div', { class: 'meta-line' }, h('span', { class: 'path' }, route.path),
+    f && !f.binary ? [h('span', { class: 'add' }, `+${f.added}`), h('span', { class: 'rem' }, `−${f.removed}`)] : null)];
+  if (!d || d.path !== route.path) return body.concat(h('p', { class: 'empty' }, 'Loading…'));
   if (d.binary) return body.concat(h('p', { class: 'empty' }, 'A binary file.'));
-  body.push(h('div', { class: 'diff' }, d.hunks.map((hk) => [
-    h('div', { class: 'hunk' }, `@@ ${hk.old_start ?? ''} → ${hk.new_start ?? ''}${hk.skipped ? ` · ${hk.skipped} lines skipped` : ''}`),
-    hk.lines.map((l) => h('div', { class: `ln ${l.kind}` }, `${l.kind === 'add' ? '+' : l.kind === 'remove' ? '−' : ' '} ${l.text}`)),
-  ])));
+  body.push(h('div', { class: 'diff' }, h('div', null, d.hunks.map((hk, i) => [
+    i || hk.skipped ? h('div', { class: 'hunk' }, hk.skipped ? `⋯ ${plural(hk.skipped, 'line')} skipped` : '⋯') : null,
+    hk.lines.map((l) => h('div', { class: `ln ${l.kind}` }, h('i', null, l.new ?? ''), h('b', null, l.kind === 'add' ? '+' : l.kind === 'remove' ? '−' : ' '), l.text)),
+  ]))));
   if (d.truncated) body.push(h('p', { class: 'empty' }, `Cut at ${d.max_lines} lines.`));
   return body;
 }
 
 function screen(s) {
   if (!s) return h('div', { class: 'term' }, '…');
-  return h('div', { class: 'term' }, s.lines.map((row, i) => [
+  // Without the blank rows under the last line written.
+  let end = s.lines.length;
+  while (end > 1 && !s.lines[end - 1].some((run) => run.text.trim())) end--;
+  return h('div', { class: 'term' }, s.lines.slice(0, end).map((row, i) => [
     row.map((run) => h('span', { class: [run.fg, run.bold && 'b', run.inverse && 'inv'].filter(Boolean).join(' ') || null }, run.text)),
-    i < s.lines.length - 1 ? '\n' : null,
+    i < end - 1 ? '\n' : null,
   ]));
 }
 
 function termView(id) {
-  const w = S.work[id];
-  const body = [tabs(id)];
-  if (!w) return body.concat(h('p', { class: 'empty' }, '…'));
-  const terms = w.panes.flatMap((p) => p.tabs).filter((t) => t.kind === 'terminal');
-  if (!terms.length) return body.concat(h('p', { class: 'empty' }, 'No terminal in this task.'));
-  const pane = terms.some((t) => t.id === S.pane[id]) ? S.pane[id] : terms[0].id;
-  if (terms.length > 1) {
-    body.push(h('div', { class: 'tabs' }, terms.map((t) => h('button', { 'aria-selected': String(t.id === pane), onclick: () => { S.pane[id] = t.id; paint(); } }, t.title))));
-  }
-  const tab = terms.find((t) => t.id === pane);
-  body.push(screen(S.screens[pane] || tab.screen));
-  return body;
+  if (!S.work[id]) return [h('p', { class: 'empty' }, 'Loading…')];
+  const terms = terminals(id);
+  const pane = shownPane(id);
+  if (pane == null) return [h('p', { class: 'empty' }, 'No terminal in this task.')];
+  return [
+    terms.length > 1 ? h('div', { class: 'seg panes' }, terms.map((t) => h('button', { 'aria-selected': String(t.id === pane), onclick: () => { S.pane[id] = t.id; paint(); } }, t.title))) : null,
+    screen(S.screens[pane] || terms.find((t) => t.id === pane).screen)];
 }
 
+// The new-task form, built once per visit (a repaint keeps what's typed); `fill` lists the
+// repositories once they are read.
 function newTask() {
-  const text = h('textarea', { rows: 5, placeholder: 'What should the agent do?', 'aria-label': 'Task' });
-  const repo = h('select', { 'aria-label': 'Repository' }, h('option', { value: '' }, 'No repository'), S.repos.map((r) => h('option', { value: r }, r)));
+  const text = h('textarea', { rows: 4, placeholder: 'Describe the task', 'aria-label': 'Task' });
+  const name = h('span', null, 'No repository');
+  const repo = h('select', { 'aria-label': 'Repository' });
+  const chip = h('label', { class: 'chip', hidden: true }, name, icon('chev', 12), repo);
+  repo.addEventListener('change', () => { name.textContent = repo.selectedOptions[0].textContent; });
+  let busy = false;
+  const sync = () => { start.disabled = busy || !text.value.trim(); };
   const start = h('button', {
-    class: 'primary', onclick: async () => {
-      if (!text.value.trim()) return;
-      start.disabled = true;
+    class: 'round', disabled: true, 'aria-label': 'Start task', onclick: async () => {
+      if (busy || !text.value.trim()) return;
+      busy = true;
+      sync();
       const made = await act('tasks', { text: text.value, ...(repo.value ? { repo: repo.value } : {}) }, 'Task started');
-      start.disabled = false;
+      busy = false;
+      sync();
       if (made) go(`#/t/${made.task}/chat`);
     },
-  }, 'Start task');
+  }, icon('up', 18));
+  text.addEventListener('input', sync);
   setTimeout(() => text.focus());
-  return [header('New task', '#/'), h('main', null, h('div', { class: 'form' }, text, h('label', null, 'Repository'), repo, start))];
+  const fill = () => {
+    if (repo.options.length === S.repos.length + 1) return;
+    const was = repo.value;
+    repo.replaceChildren(h('option', { value: '' }, 'No repository'), ...S.repos.map((r) => h('option', { value: r }, r.split('/').pop())));
+    repo.value = S.repos.includes(was) ? was : '';
+    chip.hidden = !S.repos.length;
+  };
+  return { fill, body: [h('h2', null, 'What should the agent do?'), h('div', { class: 'compose' }, text, h('div', { class: 'foot' }, chip, h('span'), start))] };
 }
 
-// The composer under a task: to its agent, or typed into its terminal.
+// The composer under a task: to its agent, or typed into the terminal on show. It is built
+// once per view and stays mounted (a repaint never takes the keyboard away); `sync` sets its
+// button. A send clears the field only if it still holds what was sent, and waits for its POST.
 function dock(id) {
+  const field = (props) => {
+    const input = h('textarea', { rows: 1, ...props });
+    input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px`; });
+    return input;
+  };
+  const clear = (input, sent) => { if (input.value === sent) { input.value = ''; input.style.height = ''; } };
+  let busy = false;
   if (route.view === 'term') {
     if (!S.grants.control) return null;
-    const input = h('textarea', { rows: 1, placeholder: 'Type into the terminal', 'aria-label': 'Terminal input', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
-    const send = async () => {
-      const w = S.work[id];
-      const pane = S.pane[id] ?? w?.panes.flatMap((p) => p.tabs).find((t) => t.kind === 'terminal')?.id;
-      if (pane == null) return;
-      if (await act(`terminals/${pane}/input`, { text: `${input.value}\r` })) input.value = '';
-    };
-    return h('div', { class: 'dock' }, input, h('button', { class: 'primary', onclick: send }, '⏎'));
+    const input = field({ placeholder: 'Type a command', 'aria-label': 'Terminal input', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+    const sync = () => { button.disabled = busy || shownPane(id) == null; };
+    const button = h('button', {
+      class: 'round', 'aria-label': 'Enter', onclick: async () => {
+        const pane = shownPane(id);
+        if (busy || pane == null) return;
+        const sent = input.value;
+        busy = true;
+        sync();
+        if (await act(`terminals/${pane}/input`, { text: `${sent}\r` })) clear(input, sent);
+        busy = false;
+        sync();
+      },
+    }, icon('enter', 18));
+    return { el: h('div', { class: 'dock over' }, h('div', { class: 'field mono' }, input, button)), sync };
   }
   if (route.view !== 'chat' || !S.grants.answer) return null;
-  const input = h('textarea', { rows: 1, placeholder: 'Message the agent', 'aria-label': 'Message' });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px`; });
-  const send = h('button', {
-    class: 'primary', onclick: async () => {
-      if (!input.value.trim()) return;
-      send.disabled = true;
-      if (await act(`tasks/${id}/message`, { text: input.value })) { input.value = ''; input.style.height = ''; }
-      send.disabled = false;
+  const input = field({ placeholder: 'Message the agent', 'aria-label': 'Message' });
+  // Stop while the agent works and nothing is typed, else send.
+  let stops = null;
+  const sync = () => {
+    const typed = !!input.value.trim();
+    const stop = !typed && !!S.conv[id]?.doing;
+    button.disabled = busy || (!typed && !stop);
+    if (stop === stops) return;
+    stops = stop;
+    button.dataset.mode = stop ? 'stop' : 'send';
+    button.setAttribute('aria-label', stop ? 'Stop' : 'Send');
+    button.replaceChildren(icon(stop ? 'stop' : 'up', 18));
+  };
+  const button = h('button', {
+    class: 'round', onclick: async () => {
+      if (busy) return;
+      const stop = stops;
+      const sent = input.value;
+      busy = true;
+      sync();
+      if (stop) await act(`tasks/${id}/stop`, {}, 'Stopped');
+      else if (await act(`tasks/${id}/message`, { text: sent })) clear(input, sent);
+      busy = false;
+      sync();
     },
-  }, 'Send');
-  const stop = h('button', { class: 'stop', onclick: () => act(`tasks/${id}/stop`, {}, 'Stopped') }, 'Stop');
-  const more = h('button', { class: 'quiet', onclick: () => snooze(id), 'aria-label': 'Snooze' }, '⋯');
-  return h('div', { class: 'dock' }, more, input, stop, send);
+  });
+  input.addEventListener('input', sync);
+  sync();
+  return { el: h('div', { class: 'dock' }, h('div', { class: 'field' }, input, button)), sync };
 }
 
 function snooze(id) {
   const close = () => sheet.remove();
-  const pick = (minutes, label) => h('button', { onclick: async () => { close(); if (await act(`tasks/${id}/snooze`, { minutes }, `Snoozed ${label}`)) go('#/'); } }, `Snooze ${label}`);
+  const pick = (minutes, label) => h('button', { onclick: async () => { close(); if (await act(`tasks/${id}/snooze`, { minutes }, `Snoozed for ${label}`)) go('#/'); } }, label);
   const sheet = h('div', { class: 'sheet', onclick: (e) => e.target === sheet && close() },
-    h('div', null, pick(30, '30 min'), pick(120, '2 hours'), pick(480, '8 hours'), pick(1440, '1 day'), h('button', { class: 'quiet', onclick: close }, 'Cancel')));
+    h('div', null, h('div', { class: 'set' }, h('p', null, 'Snooze this task for'), pick(30, '30 minutes'), pick(120, '2 hours'), pick(480, '8 hours'), pick(1440, '1 day')),
+      h('button', { class: 'cancel', onclick: close }, 'Cancel')));
   document.body.append(sheet);
 }
 
-// The view on show, its dock kept while the route stays (what's typed survives a repaint).
-let shownDock = { key: null, el: null };
+// The page's frame, built once: the bar, the view, the composer, the drawer. A repaint fills
+// the bar and the view; the composer and the new-task form are replaced only with their view.
+let ui = null;
+function frame() {
+  ui = { head: h('header'), main: h('main'), dock: h('div'), nav: h('div', { class: 'nav' }), side: h('aside', { inert: true }), dockKey: null, docked: null, form: null };
+  ui.nav.append(h('button', { class: 'scrim', 'aria-label': 'Close menu', tabindex: '-1', onclick: () => menu(false) }), ui.side);
+  document.getElementById('app').replaceChildren(ui.head, ui.main, ui.dock, ui.nav);
+}
+
+function fill(el, kids) { el.replaceChildren(...[kids].flat(Infinity).filter((k) => k != null && k !== false)); }
+
 function paint() {
-  const app = document.getElementById('app');
+  if (!ui) return;
   const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
   const id = route.task;
-  let parts;
-  if (route.view === 'home') parts = home();
-  else if (route.view === 'new') parts = newTask();
-  else {
-    const t = task(id);
-    const content = { chat, changes: changesView, diff: diffView, term: termView }[route.view](id);
-    const key = `${route.view}:${id}`;
-    if (shownDock.key !== key) shownDock = { key, el: dock(id) };
-    const stop = shownDock.el?.querySelector('.stop');
-    if (stop) stop.hidden = !S.conv[id]?.doing;
-    parts = [header(t ? t.title : `Task ${id}`, route.view === 'diff' ? `#/t/${id}/changes` : '#/'), h('main', null, content), shownDock.el];
+  const key = ['chat', 'term'].includes(route.view) ? `${route.view}:${id}` : null;
+  if (key !== ui.dockKey) {
+    ui.dockKey = key;
+    ui.docked = key ? dock(id) : null;
+    fill(ui.dock, ui.docked?.el);
   }
-  if (route.view === 'new' && app.dataset.view === 'new') return;
-  app.dataset.view = route.view;
-  app.replaceChildren(...parts.flat(Infinity).filter(Boolean));
+  ui.docked?.sync();
+  if (route.view === 'new') {
+    fill(ui.head, bar(backButton('#/'), 'New task'));
+    if (!ui.form) {
+      ui.form = newTask();
+      ui.main.className = 'new';
+      fill(ui.main, ui.form.body);
+    }
+    return ui.form.fill();
+  }
+  ui.form = null;
+  const section = { home, repos, agents }[route.view];
+  if (section) {
+    const view = section();
+    fill(ui.head, view.head);
+    ui.main.className = '';
+    fill(ui.main, view.body);
+    return fill(ui.side, side());
+  }
+  const t = task(id);
+  const diff = route.view === 'diff';
+  const more = S.grants.answer && !diff ? h('button', { class: 'icon', onclick: () => snooze(id), 'aria-label': 'Snooze' }, icon('more')) : null;
+  fill(ui.head, bar(backButton(diff ? `#/t/${id}/changes` : '#/'), diff ? route.path.split('/').pop() : t ? t.title : `Task ${id}`, more, diff ? null : tabs(id)));
+  ui.main.className = [ui.docked && 'docked', route.view === 'term' && 'screen'].filter(Boolean).join(' ');
+  fill(ui.main, { chat, changes: changesView, diff: diffView, term: termView }[route.view](id));
   if (route.view === 'chat' && nearBottom) window.scrollTo(0, document.body.scrollHeight);
 }
 
+function bottom() { if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight); }
+
 window.addEventListener('hashchange', () => {
   route = parse();
-  shownDock = { key: null, el: null };
+  menu(false);
   window.scrollTo(0, 0);
   paint();
-  if (route.view === 'diff') loadDiff().then(paint, (err) => toast(err.message, true));
-  refresh().then(() => { if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight); });
+  refresh().then(bottom);
 });
 
 async function start() {
@@ -490,11 +842,11 @@ async function start() {
     document.getElementById('app').replaceChildren(h('main', null, h('p', { class: 'empty' }, `Cannot reach the Mac: ${err.message}`)));
     return;
   }
+  frame();
   paint();
-  if (route.view === 'diff') await loadDiff().catch(() => {});
   await refresh();
-  if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight);
-  connect();
+  bottom();
+  listen();
 }
 
 start();
