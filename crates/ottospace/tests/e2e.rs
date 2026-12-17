@@ -19482,7 +19482,6 @@ fn an_agent_that_ends_before_replying_says_why() {
     if otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"] == true {
         otto.user_key("cmd-shift-r");
     }
-    otto.wait_for("Resume session drawn", |o| o.control_opt("talk:talk-start"));
     otto.user_start();
     otto.wait_for("a second start", |_| (starts() == 2).then_some(()));
     let again = otto.wait_for("its end", |o| (chat(o)["transcript"]["live"] == false).then_some(chat(o)));
@@ -24252,7 +24251,6 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     // Opened, its drawer offers Start; the user's click asks git for its worktree first.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
-    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
     otto.user_start();
     let tag = &dir.file_name().unwrap().to_str().unwrap().split_once('-').unwrap().1[..4];
     let worktree = home.canonicalize().unwrap().join(format!("worktrees/ottospace/bug-tabs-flicker-{tag}"));
