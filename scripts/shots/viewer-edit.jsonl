@@ -1,5 +1,0 @@
-# A viewer's Edit (⌃G): on a text file, not on a picture. Before: on both.
-{"cmd":"open_file","path":"{ROOT}/notes.md"}
-{"cmd":"open_file","path":"{ROOT}/shot.png"}
-{"until":"state.viewers.2.read.status","is":"picture"}
-{"shot":"viewers"}

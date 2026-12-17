@@ -19,10 +19,10 @@ impl Model {
         self.viewers.get(&pane)
     }
 
-    /// True if viewer `pane`'s file opens in an editor: text, not a decoded picture.
+    /// True if viewer `pane`'s file opens in an editor: not a picture by its name, read or not.
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
-        let picture = |view: &Viewer| matches!(view.read, Read::Picture { .. } | Read::TooManyPixels { .. });
-        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. })) && !self.viewer(pane).is_some_and(picture)
+        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
+            && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
     }
 
     /// The focused viewer, while ottospace has the keyboard: its keys move it.
@@ -734,6 +734,8 @@ mod tests {
         open(&mut m, "/w/app/spin.gif", None, false);
         let id = m.focused.unwrap_or_default();
         let zoom = |m: &mut Model, step| m.update(Action::ViewerZoom { pane: None, step, fit: 0.5 });
+        // A picture opens in no editor, read yet or not: no Edit, ⌃G does nothing.
+        assert!(!m.viewer_editable(id));
         // Not read yet: nothing.
         zoom(&mut m, ZoomStep::In);
         assert_eq!(m.viewer(id).map(|v| v.zoom), Some(None));
@@ -741,8 +743,6 @@ mod tests {
         m.update(
             Action::ViewerRead { pane: id, path: "/w/app/spin.gif".into(), read: picture }.sent_by(Origin::System),
         );
-        // A picture opens in no editor: no Edit, ⌃G does nothing.
-        assert!(!m.viewer_editable(id));
         assert_eq!(m.update(Action::ViewerEdit { pane: Some(id) }), vec![]);
         // Fitted: a pan does nothing. Nearer: it moves. Fitted again: centred.
         m.update(Action::ViewerPan { pane: id, by: [10., 0.] });
