@@ -449,8 +449,9 @@ impl Builder<'_> {
             Tag::Strikethrough => self.style.strike = true,
             Tag::Link { dest_url, .. } => {
                 let raw = dest_url.to_string();
-                // An HTML file opens in a pane, also outside the repository.
-                let target = links::page(&raw, self.home.as_deref()).or_else(|| links::target(&raw, self.repo));
+                // An HTML file opens in a pane, also outside the repository: its destination decoded once.
+                let page = links::decode(&raw).and_then(|path| links::page(&path, self.home.as_deref()));
+                let target = page.or_else(|| links::target(&raw, self.repo));
                 let link = target.map(|target| Link { target, raw: clean(&raw) });
                 // `#tables`: a heading in this text.
                 let anchor =
@@ -1113,13 +1114,13 @@ mod tests {
 
     #[test]
     fn an_html_files_path_opens_as_a_page_in_code_or_a_link() {
-        let text = "Report: `/tmp/r/index.html`, [it](/tmp/r/b.html), [inside](/w/app/c.html), `src/main.rs`, \
-                    `/tmp/a.md`, [`/tmp/x.html`](https://example.com/x).";
+        let text = "Report: `/tmp/r/index.html`, [it](/tmp/r/b%20c.html), [inside](/w/app/c.html), `src/main.rs`, \
+                    `/tmp/a.md`, [`/tmp/x.html`](https://example.com/x), [far](//example.com/r.html).";
         let blocks = parse(text, REPO);
         let targets: Vec<&Target> = links_of(&blocks).into_iter().map(|link| &link.target).collect();
         let page = |path: &str| Target::Page(path.into());
         let web = Target::Web("https://example.com/x".into());
-        assert_eq!(targets, [&page("/tmp/r/index.html"), &page("/tmp/r/b.html"), &page("/w/app/c.html"), &web]);
+        assert_eq!(targets, [&page("/tmp/r/index.html"), &page("/tmp/r/b c.html"), &page("/w/app/c.html"), &web]);
         // Still drawn as code.
         let Block::Para(spans) = &blocks[0] else { panic!("{blocks:#?}") };
         assert!(spans.iter().any(|s| s.text == "/tmp/r/index.html" && s.style.code && s.link.is_some()));

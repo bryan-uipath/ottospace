@@ -52,18 +52,23 @@ pub fn target(raw: &str, repo: Option<&str>) -> Option<Target> {
 }
 
 /// A local HTML file a chat names, to open in a web pane: `/abs/r.html`, `file:///abs/r.html`, or
-/// `~/r.html` in `home` (absolute); `.` and `..` resolved. None: not plain, relative, or not `.html`/`.htm`.
+/// `~/r.html` in `home` (absolute); `.` and `..` resolved; spaces kept. Taken as written: a link's
+/// destination is decoded first, by its caller. None: a hidden or control character, relative,
+/// `//host/…`, or not `.html`/`.htm`.
 pub fn page(raw: &str, home: Option<&str>) -> Option<Target> {
-    if raw.len() > MAX_LINK || !plain(raw) {
+    let shown = raw.chars().all(|c| c == ' ' || (crate::capture::shows(c) && !c.is_whitespace()));
+    if raw.len() > MAX_LINK || !shown {
         return None;
     }
     let path = match raw.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("file:///")) {
-        Some(_) => decode(&raw[7..]).filter(|path| plain(path))?,
-        None => raw.to_string(),
+        Some(_) => &raw[7..],
+        None => raw,
     };
     let path = match path.strip_prefix("~/") {
         Some(rest) => format!("{}/{rest}", home.filter(|home| home.starts_with('/'))?.trim_end_matches('/')),
-        None => path,
+        // `//host/x` is another machine's, never a path here.
+        None if path.starts_with("//") => return None,
+        None => path.to_string(),
     };
     let path = normal(&path).filter(|path| !path.contains(['\\', '#', '?']))?;
     let ext = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
@@ -198,14 +203,16 @@ mod tests {
         let cases = [
             ("~/bug-bash/runs/r/index.html", opens("/Users/me/bug-bash/runs/r/index.html")),
             ("/tmp/a/../r.HTM", opens("/tmp/r.HTM")),
-            ("file:///tmp/a%20b.html", None),
             ("file:///tmp/ab.html", opens("/tmp/ab.html")),
+            ("/tmp/QA Report.html", opens("/tmp/QA Report.html")),
+            ("//example.com/r.html", None),
+            ("file:////example.com/r.html", None),
+            ("/tmp/a\tb.html", None),
             ("/tmp/r.html#x", None),
             ("/tmp/r.md", None),
             ("r.html", None),
             ("~bob/r.html", None),
             ("https://example.com/r.html", None),
-            ("/tmp/a b.html", None),
             ("/tmp/\u{202e}lmth.html", None),
         ];
         for (raw, want) in cases {
@@ -311,7 +318,8 @@ mod tests {
             }
             // A page: absolute, resolved, plain, an HTML file's.
             if let Some(Target::Page(path)) = page(&raw, Some("/Users/me")) {
-                assert!(path.starts_with('/') && plain(&path), "{raw:?} → {path:?}");
+                assert!(path.starts_with('/') && !path.starts_with("//"), "{raw:?} → {path:?}");
+                assert!(plain(&path.replace(' ', "")), "{raw:?} → {path:?}");
                 assert!(path.split('/').all(|part| part != ".." && part != "."), "{raw:?} → {path:?}");
                 assert!(path.to_ascii_lowercase().ends_with(".html") || path.to_ascii_lowercase().ends_with(".htm"));
             }

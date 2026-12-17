@@ -989,28 +989,18 @@ impl Workspace {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         match target {
             // The core decides, as for a terminal's link: a pane beside, or with ⌘ the browser.
-            Target::Web(url) => {
+            // A local HTML file too, as if typed in a web pane's address: never the browser.
+            Target::Web(_) | Target::Page(_) => {
                 self.drawer.opened.push("web");
                 let pane = match of {
                     Links::File { pane, .. } => Some(*pane),
                     Links::Chat(_) => None,
                 };
-                drop(self.dispatch(
-                    Action::LinkOpen { url: url.clone(), pane, browser: cmd },
-                    Origin::User,
-                    window,
-                    cx,
-                ));
-            }
-            // A local HTML file: a web pane on it, as if its path were typed in one's address.
-            Target::Page(path) => {
-                self.drawer.opened.push("web");
-                let pane = match of {
-                    Links::File { pane, .. } => Some(*pane),
-                    Links::Chat(_) => None,
+                let (url, browser) = match target {
+                    Target::Web(url) => (url.clone(), cmd),
+                    Target::Page(path) | Target::File(path) => (path.clone(), false),
                 };
-                let open = Action::LinkOpen { url: path.clone(), pane, browser: false };
-                drop(self.dispatch(open, Origin::User, window, cx));
+                drop(self.dispatch(Action::LinkOpen { url, pane, browser }, Origin::User, window, cx));
             }
             Target::File(path) => {
                 let real = std::fs::canonicalize(path).ok();
