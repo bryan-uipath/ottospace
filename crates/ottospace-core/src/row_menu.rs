@@ -20,6 +20,9 @@ use crate::workbook::WorkbookId;
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
 pub const MENU_OPEN: &str = "a row's menu is open";
 
+/// Why a client may not use a file pane's title menu: it copies, reveals and opens outside the sandbox.
+pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
+
 /// What a row's menu offers. In the state by its name (`Item::name`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -80,6 +83,8 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A page an agent opened (its title's menu): its file in the default browser.
+    OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
     Snooze(For),
 }
@@ -141,6 +146,7 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
             Item::Snooze(For::Hour) => "snooze_hour",
             Item::Snooze(For::Hours3) => "snooze_3_hours",
@@ -184,6 +190,7 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
             Item::Snooze(For::Hour) => "1 hour",
             Item::Snooze(For::Hours3) => "3 hours",
@@ -220,6 +227,8 @@ pub enum MenuOf {
     ChangesBase,
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
+    /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
+    Title(crate::model::PaneId),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
 }
@@ -326,6 +335,12 @@ impl Model {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
                 _ => &[],
             },
+            // Its file's path copied or shown in Finder; a page's also opened in the browser.
+            MenuOf::Title(id) => match self.title_path(*id) {
+                Some((_, true)) => &[Item::CopyPath, Item::Reveal, Item::OpenInBrowser],
+                Some((_, false)) => &[Item::CopyPath, Item::Reveal],
+                None => &[],
+            },
             // One decision with the palette's and the menu bar's (`listen_pause_action`).
             MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen.shown) {
                 Some(Action::ListenPause { .. }) => &[Item::Pause],
@@ -425,8 +440,8 @@ impl Model {
             }
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
-            // A row of an explorer on show.
-            MenuOf::Explorer(pane, _) => self.shown_panes().contains(pane),
+            // A row of an explorer on show; a file pane's title on show.
+            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
             // On the row of the space on show; never Home's own, nor Decisions'.
             MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
                 self.tabs
@@ -525,6 +540,8 @@ impl Model {
                 return Some(Action::LinkOpen { url: url.clone(), pane: *pane, browser: false });
             }
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
+            // A title's acts: done as the menu closes (`title_act`), none to wait for.
+            (MenuOf::Title(_), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -572,6 +589,12 @@ impl Model {
             }
             return;
         }
+        if let Some(RowMenu { row: MenuOf::Title(pane), selected, items, .. }) = &menu {
+            if let Some(item) = index.or(*selected).and_then(|at| items.get(at)) {
+                self.title_act(*pane, *item, effects);
+            }
+            return;
+        }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
@@ -615,6 +638,27 @@ impl Model {
             | Action::SlotGiveBack { .. }
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
+            _ => {}
+        }
+    }
+
+    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane.
+    pub fn title_path(&self, pane: crate::model::PaneId) -> Option<(&str, bool)> {
+        match &self.pane(pane)?.kind {
+            Kind::File { path } => Some((path, false)),
+            Kind::Page { page: crate::model::web::Page::File { path } } => Some((path, true)),
+            _ => None,
+        }
+    }
+
+    /// A title menu's item taken: the path copied, shown in Finder, or a page opened in the browser.
+    fn title_act(&mut self, pane: crate::model::PaneId, item: Item, effects: &mut Vec<crate::model::Effect>) {
+        use crate::model::Effect;
+        let Some((path, page)) = self.title_path(pane).map(|(path, page)| (path.to_string(), page)) else { return };
+        match item {
+            Item::CopyPath => effects.push(Effect::CopyText { text: path }),
+            Item::Reveal => effects.push(Effect::Reveal { path }),
+            Item::OpenInBrowser if page => effects.push(Effect::OpenFileInBrowser { path }),
             _ => {}
         }
     }
@@ -958,5 +1002,44 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath]));
         let effects = m.update(Action::RowMenuChoose { index: Some(0) });
         assert!(effects.contains(&crate::model::Effect::CopyText { text: "/code/app/a.rs".into() }));
+    }
+
+    #[test]
+    fn a_file_panes_title_copies_reveals_or_opens_its_page_and_only_the_users() {
+        use crate::model::Effect;
+        let mut m = Model::default();
+        let path = "/tmp/brief/index.html";
+        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None }.sent_by(Origin::Socket));
+        let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
+        let open =
+            |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
+        // A client opens none.
+        let socket = Action::RowMenu { row: MenuOf::Title(page), dots: DOTS, keys: false };
+        assert_eq!(m.refusal(&socket, Origin::Socket), Some(TITLE_USERS));
+        // A page an agent opened: copy, reveal, or the browser, each its full path.
+        open(&mut m, page);
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal, Item::OpenInBrowser]));
+        assert!(m.update(Action::RowMenuChoose { index: Some(0) }).contains(&Effect::CopyText { text: path.into() }));
+        assert!(m.row_menu.is_none());
+        open(&mut m, page);
+        assert!(m.update(Action::RowMenuChoose { index: Some(1) }).contains(&Effect::Reveal { path: path.into() }));
+        open(&mut m, page);
+        let browser = Effect::OpenFileInBrowser { path: path.into() };
+        assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
+        // A viewer: copy and reveal, no browser.
+        let shot = "/tmp/brief/shot.png";
+        let file =
+            Action::OpenFile { path: shot.into(), axis: Right, beside: None, reuse: false, at: None, owner: None };
+        m.update(file);
+        let viewer =
+            m.panes.iter().find(|p| p.kind == Kind::File { path: shot.into() }).map(|p| p.id).expect("a viewer");
+        open(&mut m, viewer);
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal]));
+        assert!(m.update(Action::RowMenuChoose { index: Some(0) }).contains(&Effect::CopyText { text: shot.into() }));
+        // A terminal's title has no menu.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let terminal = m.focused.expect("a terminal");
+        open(&mut m, terminal);
+        assert!(m.row_menu.is_none());
     }
 }

@@ -353,6 +353,7 @@ impl Gen<'_> {
             2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
+            5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
             3 => {
                 let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
@@ -4659,6 +4660,8 @@ fn check(m: &Model) -> Result<(), String> {
             // A tab of the row on show.
             MenuOf::Tab(id) => m.space_tabs(m.space()).iter().any(|at| m.tabs[*at].id == *id),
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
+            // A file pane's title, on show.
+            MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
             MenuOf::Transcript => m.listen.shown && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
@@ -7899,8 +7902,8 @@ impl Run {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);
                     ensure!(open, "{action:?} asked marks of {pane}");
                 }
-                // Finder shows a file only for the user's own menu.
-                Effect::Reveal { .. } => {
+                // Finder shows a file, and the browser a page, only for the user's own menu.
+                Effect::Reveal { .. } | Effect::OpenFileInBrowser { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} revealed")
                 }
                 Effect::ListFiles { folder } => {
