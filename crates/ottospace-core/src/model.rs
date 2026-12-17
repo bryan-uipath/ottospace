@@ -5559,6 +5559,10 @@ pub struct Model {
     /// workspace: its row marked until on show (`owner_place`).
     #[serde(skip)]
     pub(crate) opened_behind: Vec<(Owner, TaskId)>,
+    /// Task workspaces' tabs just made, still empty: the first conversation placed there opens its
+    /// city beside it (`settle_talk_pane`).
+    #[serde(skip)]
+    pub(crate) fresh_tabs: Vec<u32>,
     /// The accessibility inspector, while it is open.
     pub inspector: Option<Inspector>,
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
@@ -6005,6 +6009,7 @@ impl Default for Model {
             palette: None,
             recent_files: Vec::new(),
             opened_behind: Vec::new(),
+            fresh_tabs: Vec::new(),
             inspector: None,
             palette_over_talk: false,
             keys_over_talk: None,
@@ -19577,10 +19582,10 @@ mod tests {
         assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Conversation { .. })));
     }
 
-    /// Tabs in panes: a new task's conversation opens with its checkout's city in a pane to its
-    /// right, the conversation focused. Opened again (⌘⇧R), or a task not new, it comes alone.
+    /// Tabs in panes: a task's workspace, made with its conversation, opens its checkout's city in
+    /// a pane to its right, the conversation focused; started or not. Opened again (⌘⇧R): alone.
     #[test]
-    fn with_tabs_in_panes_a_new_task_opens_its_city_to_its_right() {
+    fn with_tabs_in_panes_a_tasks_new_workspace_opens_its_city_to_its_right() {
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         m.update(Action::SetRepos { repos: listed() });
@@ -19599,7 +19604,13 @@ mod tests {
         m.update(Action::Close { pane: city.first().copied() });
         m.update(Action::TalkToggle);
         assert_eq!(shown(&m), [talk(&m)]);
-        // A captured task's row: no agent starts, no city.
+        // A filed task's row: no agent starts; its workspace made, its city beside it.
+        let (line, known) = ("filed >app".to_string(), Default::default());
+        m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None });
+        let filed = m.tasks.list.iter().map(|task| task.id).max().unwrap_or_default();
+        assert!(!m.update(Action::TaskTalk { id: filed }).iter().any(|e| matches!(e, Effect::StartAgent { .. })));
+        assert_eq!(shown(&m), [talk(&m), Some(Kind::Empty)]);
+        // A task of no folder: alone.
         let a = add_task(&mut m, "a", State::Captured);
         m.update(Action::TaskTalk { id: a });
         assert_eq!(shown(&m), [talk(&m)]);

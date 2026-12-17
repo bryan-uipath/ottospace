@@ -73,6 +73,11 @@ impl Model {
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
     /// pane on show (the focused first), else it is a new tab of the focused pane.
     pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
+        // A fresh tab is no longer once gone or given content (a terminal there, say).
+        let (tabs, active) =
+            (self.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), self.tabs.get(self.active).map(|tab| tab.id));
+        let filled = self.layout.is_some();
+        self.fresh_tabs.retain(|t| tabs.contains(t) && !(filled && Some(*t) == active));
         if !self.features.on(Feature::PaneTabs) || *self.space() == Owner::Home {
             return;
         }
@@ -144,17 +149,14 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
-        // Its agent's first start, this step, or once its new worktree is made: a new task.
-        let started =
-            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
-        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
-        let new = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
-        // A new task, first in its workspace: its city (an empty pane of its folder) opens to its right.
+        // A task's workspace just made: its city (an empty pane of its folder) opens to its right.
         let tab = self.tabs.get(self.active).map(|tab| tab.id);
-        if new
+        let fresh = tab.is_some_and(|tab| self.fresh_tabs.contains(&tab));
+        self.fresh_tabs.retain(|t| Some(*t) != tab);
+        if fresh
             && card.is_none()
-            && matches!(self.space(), Owner::Task { .. })
-            && (shown.is_empty() || shown == empty.as_slice())
+            && matches!(talk.task, Subject::Task(_))
+            && shown.is_empty()
             && tab.is_some_and(|tab| self.empty_folder(super::city::At::Tab(tab)).is_some())
         {
             self.add(Kind::Empty, Some(id), Axis::Right);
@@ -176,8 +178,12 @@ impl Model {
         if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
             self.leave_visual(effects);
         }
-        // A new task: the shell grows it into its pane.
-        if new {
+        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
+        // shell grows into its pane.
+        let started =
+            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));

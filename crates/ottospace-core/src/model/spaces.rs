@@ -434,6 +434,9 @@ impl Model {
         let title = self.free_title();
         self.add_space(&of);
         let at = self.space_end(&of);
+        if matches!(of, Owner::Task { .. }) {
+            self.fresh_tabs.push(self.next_tab);
+        }
         let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
         self.tabs.insert(at, tab);
         if at <= self.active {
