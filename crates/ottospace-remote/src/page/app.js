@@ -730,6 +730,10 @@ function dock(id) {
         sync();
       },
     }, icon('enter', 18));
+    // Return runs the line, as in a terminal (the phone keyboard's return key).
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); button.click(); }
+    });
     return { el: h('div', { class: 'dock over' }, h('div', { class: 'field mono' }, input, button)), sync };
   }
   if (route.view !== 'chat' || !S.grants.answer) return null;
