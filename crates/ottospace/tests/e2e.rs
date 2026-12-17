@@ -17628,8 +17628,10 @@ fn echo_times(bin: &Path, web: bool, turn: String) -> Value {
 /// time. The page costs CEF's paint, drawn at once as native's echo is: p95 10 ms in release, 15 ms
 /// in a dev build, native's 1-14. Past 25 ms more than native at the 95th percentile (half a
 /// refresh over the dev gap), or 50 ms at all, its frames are late again (before: p95 31 ms).
-/// On a runner that says it cannot draw the page at 60 Hz (`slow_page`), the median is held to 25 ms
-/// of 60 Hz scaled to its page's rate: its p95 is a few of its stalls.
+/// On a runner that says it cannot draw the page at 60 Hz (`slow_page`), the median is held to three
+/// of its scroll frames over native's: there the echo does not follow the frame's pace (CI: 1.7-2.1
+/// frames at a 31-41 ms frame, about the same 55-65 ms at 50; `taskpolicy -b`: 1.35), so 25 ms of
+/// 60 Hz scaled (1.5 frames) failed a fast runner. Its p95 is a few of its stalls.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
@@ -17645,11 +17647,8 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
             assert!(at(&page, "p95") < 50., "page {page}");
         }
         Some(short) => {
-            let times = at(&short, "p50") / (1000. / 60.);
-            assert!(
-                at(&page, "p50") <= at(&native, "p50") + 25. * times,
-                "page {page} vs native {native}, {times:.1}x"
-            );
+            let limit = at(&native, "p50") + 3. * at(&short, "p50");
+            assert!(at(&page, "p50") <= limit, "page {page} vs native {native}, limit {limit:.1}");
         }
     }
 }
