@@ -152,9 +152,9 @@ impl Awake {
                     (Power::Adapter, 0) if let Some(at) = due => {
                         format!("next run in {} · on power", crate::calendar::span(at.saturating_sub(now)))
                     }
-                    // Auto's grace: still held a while after the last agent stopped.
+                    // Auto's grace: still held a while after the last work or run due went.
                     (Power::Adapter, 0) if self.mode == Mode::Auto && self.held != Hold::None => {
-                        "held 5 min after the last agent".to_string()
+                        "held 5 min more".to_string()
                     }
                     (Power::Adapter, 0) => "nothing at work or due".to_string(),
                     (Power::Adapter, n) => format!("{n} working · on power"),
@@ -232,8 +232,14 @@ impl Model {
     /// When a `Tick` is due for the hold (`Model::due`, `next_due`): its end, or a run coming
     /// within `WITHIN_MS`. None while the flag is off.
     pub(crate) fn awake_ends(&self) -> Option<u64> {
-        let near = self.awake_next().map(|at| at.saturating_sub(WITHIN_MS)).filter(|at| *at > self.now);
-        self.awake.ends().into_iter().chain(near).min().filter(|_| self.features.on(Feature::Awake))
+        if !self.features.on(Feature::Awake) {
+            return None;
+        }
+        // A run's coming counts only where it decides: a mode or power change judges again.
+        let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
+        let next = self.awake_next().filter(|_| counts);
+        let near = next.map(|at| at.saturating_sub(WITHIN_MS)).filter(|at| *at > self.now);
+        self.awake.ends().into_iter().chain(near).min()
     }
 
     /// The soonest run that may start by itself: an armed routine's, an armed Later task's.
@@ -402,7 +408,7 @@ mod tests {
         assert_eq!(a.label(Pick::Auto, 0, 0, None), "✓ Auto · nothing at work or due");
         assert_eq!(a.label(Pick::Auto, 0, 0, Some(3 * HOUR)), "✓ Auto · next run in 3h · on power");
         a.held = Hold::Unlocked;
-        assert_eq!(a.label(Pick::Auto, 0, 0, None), "✓ Auto · held 5 min after the last agent", "its grace");
+        assert_eq!(a.label(Pick::Auto, 0, 0, None), "✓ Auto · held 5 min more", "its grace");
         a.held = Hold::None;
         a.power = Power::Battery;
         assert_eq!(a.label(Pick::Auto, 0, 1, None), "✓ Auto · paused on battery");

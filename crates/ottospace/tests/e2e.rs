@@ -14004,6 +14004,39 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
     assert_eq!(otto.drawn()["status_bar"]["awake"], Value::Null, "no cup while its flag is off");
 }
 
+/// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
+/// menu says when the run is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("awake-routine", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Every 6 hours: always within 12, and no fire while the test runs but on the hour.
+    let file = "---\nname: made-up-check\nmodel: claude\ntrigger:\n  cron: \"0 */6 * * *\"\n---\n\nMade-up check.\n";
+    std::fs::write(dir.join("made-up-check.md"), file).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "awake,routines")];
+    let otto = Otto::launch_with("awake-routine", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let last = std::cell::Cell::new(None);
+    let arm = otto.wait_for("the arm control at rest", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    let holds = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone();
+    assert_eq!(holds(&otto), 0, "not armed: nothing held");
+    otto.user_click(arm);
+    otto.wait_for("the run's hold", |o| Some(holds(o)).filter(|n| *n == 1));
+    let cup = otto.wait_for("the cup lit", |o| {
+        Some(o.drawn()["status_bar"]["awake"].clone()).filter(|c| c["held"] == "unlocked")
+    });
+    otto.user_click(at(rect(&cup["rect"]), 0.5, 0.5));
+    let auto = otto.drawn()["row_menu"]["items"][1]["label"].clone();
+    assert!(auto.as_str().is_some_and(|l| l.starts_with("✓ Auto · next run in ")), "{auto}");
+}
+
 /// The status bar says the Mac's load (a made-up one: a test run samples none) left of the
 /// agents, and leaves it out first when the window is narrow.
 #[test]

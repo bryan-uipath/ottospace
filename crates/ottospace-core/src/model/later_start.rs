@@ -111,11 +111,12 @@ impl Model {
         now.or(ahead).filter(|_| self.features.on(Feature::Later) && self.later.read)
     }
 
-    /// The soonest time of a task armed to start by itself (its time passed too, if it waits).
+    /// The soonest time after `now` of a task armed to start by itself. One whose time passed
+    /// starts, waits for its runner (at work) or is missed: never a hold of its own.
     pub(crate) fn later_armed_next(&self) -> Option<u64> {
         let armed = |task: &&Task| waits(task, u64::MAX) && self.later.armed(task);
-        let at = self.tasks.list.iter().filter(armed).filter_map(|task| task.later.as_ref()?.at()).min();
-        at.filter(|_| self.features.on(Feature::Later) && self.later.read)
+        let ats = self.tasks.list.iter().filter(armed).filter_map(|task| task.later.as_ref()?.at());
+        ats.filter(|at| *at > self.now).min().filter(|_| self.features.on(Feature::Later) && self.later.read)
     }
 
     /// On ottospace's clock: each task whose time has come starts, armed as it is and its runner
@@ -227,6 +228,13 @@ mod tests {
         assert_eq!(m.awake.held, Hold::Unlocked);
         m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
         assert_eq!(m.awake.held, Hold::None, "never on battery");
+        // Its time passed with Later off: missed at the next step, never a hold of its own.
+        m.update(Action::SetPower { power: Power::Adapter }.sent_by(Origin::System));
+        let flags = |on: &str| Action::SetFeatures { features: crate::features::Features::parse_list(on).unwrap() };
+        m.update(flags("awake").sent_by(Origin::System));
+        tick(&mut m, 6_000 + crate::awake::GRACE_MS + 1);
+        m.update(flags("awake,later").sent_by(Origin::System));
+        assert_eq!(m.awake.held, Hold::None);
     }
 
     #[test]

@@ -670,14 +670,11 @@ impl Routines {
         self.listed.iter().filter_map(|routine| self.fresh(routine)).min()
     }
 
-    /// The soonest run an armed, unchanged cron routine has: one due and not fired yet, else its
-    /// next fire after `now`. None while paused.
+    /// The soonest next fire, after `now`, of an armed, unchanged routine. None while paused. One
+    /// due already fires, or is missed, at this step: never a hold of its own.
     pub fn next_armed(&self, now: u64) -> Option<u64> {
-        let next = |r: &Routine| {
-            let armed = self.armed(r) == Armed::On && !self.paused && matches!(r.trigger, Trigger::Cron { .. });
-            self.fresh(r).or(r.next_fire.filter(|at| armed && *at >= now))
-        };
-        self.listed.iter().filter_map(next).min()
+        let armed = |r: &&Routine| self.armed(r) == Armed::On && !self.paused;
+        self.listed.iter().filter(armed).filter_map(|r| r.next_fire).filter(|at| *at > now).min()
     }
 
     /// An armed, unchanged cron routine's last scheduled time, if not used yet: none while paused,
@@ -2040,12 +2037,17 @@ mod tests {
         use crate::model::{Action, Model, Origin};
         let mut m = Model::default();
         let at = WITHIN_MS + 3_600_000;
-        let set =
-            Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(at))], broken: Vec::new() };
+        // A run due at the start, not fired yet: fired or missed at its step, never held for.
+        let ci = Routine { last_due: Some(0), ..cron("ci", Some(at)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.awake.held, Hold::None, "not armed: no run of its own");
         m.update(Action::RoutineArm { name: "ci".into(), on: true });
-        assert_eq!(m.awake.held, Hold::None, "13 hours ahead: not yet");
+        assert_eq!(m.awake.held, Hold::None, "13 hours ahead, and the run due at the start: not yet");
+        // Read again with nothing due now.
+        let set =
+            Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(at))], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
         assert_eq!(m.next_due(), Some(3_600_000), "ticks as it comes within 12 hours");
         m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
         assert_eq!(m.awake.held, Hold::Unlocked);
