@@ -173,9 +173,10 @@ impl Model {
     }
 
     /// Decisions: a conversation pane of a card no longer on show is the shown card's while its
-    /// conversation is open (nothing moves), else it closes.
+    /// conversation is open (nothing moves), else it closes. The shown card's own stays, collapsed or not.
     fn settle_card_talk(&mut self, effects: &mut Vec<Effect>) {
         let talk = self.talk.clone().filter(|talk| talk.open);
+        let card = self.decision_card().map(|(task, _)| Subject::Task(task));
         let of = |m: &Model, id: &PaneId| match m.pane(*id).map(|p| &p.kind) {
             Some(Kind::Conversation { subject }) => Some(subject.clone()),
             _ => None,
@@ -183,6 +184,7 @@ impl Model {
         let stale: Vec<PaneId> = self
             .talk_panes_of(self.active)
             .into_iter()
+            .filter(|id| card.is_none() || of(self, id) != card)
             .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
             .collect();
         match talk {

@@ -9284,6 +9284,42 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Decisions came on show with its card's conversation collapsed: its pane beside the card
+/// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
+#[test]
+fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let question = vec![crate::ask::tests::question(2, false)];
+    let ask = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: question,
+    };
+    let running = |pane| Running { pane, program: None, background: false };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::SpaceSelect { index: 0 }.into(),
+        Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
+        Action::ZoomOut.into(),
+        Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// `pane_tabs` turned off while the transcript showed over the left rail: the step folded the
 /// drawer it moved into, the rail's selection gone (seed 1981). It stays shown there, as a
 /// conversation leaving its pane does.
