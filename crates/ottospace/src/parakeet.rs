@@ -14,6 +14,11 @@ use crate::whisper::{self, Segment};
 /// Its files, to download into `<home>/models/parakeet-tdt-0.6b-v3`.
 pub(crate) fn files() -> model_files::Model {
     let folder = model_files::folder().map(|folder| folder.join(PARAKEET_FOLDER));
+    // The default encoder an earlier build downloaded (445 MB), replaced by `Encoder_v2`: gone
+    // before the download, so a full disk has its room.
+    if let Some(folder) = &folder {
+        let _ = std::fs::remove_dir_all(folder.join("Encoder.mlmodelc"));
+    }
     let files = folder.map(|folder| {
         let file = |file: &ottospace_core::speech::File| model_files::File {
             url: file.url(),
@@ -76,7 +81,7 @@ mod tests {
     use super::*;
 
     /// Parakeet hears a sentence `say` speaks, through Whisper's worker. Run by hand: it downloads
-    /// its 483 MB into `OTTOSPACE_HOME/models`, never `~/.ottospace`.
+    /// its 632 MB into `OTTOSPACE_HOME/models`, never `~/.ottospace`.
     /// `OTTOSPACE_HOME=$TMPDIR/p cargo test -p ottospace --bin ottospace -- --ignored parakeet_hears`
     #[test]
     #[ignore]

@@ -57,7 +57,8 @@ public func ottospace_parakeet_load(
     let loaded: Result<AsrManager, Error> = blocking {
         do {
             // This folder exactly, its vocabulary checked; nothing fetched.
-            let models = try AsrModels.loadLocal(from: URL(fileURLWithPath: path, isDirectory: true), version: .v3)
+            let models = try AsrModels.loadLocal(
+                from: URL(fileURLWithPath: path, isDirectory: true), version: .v3, encoderPrecision: .int8V2)
             let manager = AsrManager()
             try await manager.loadModels(models)
             return .success(manager)

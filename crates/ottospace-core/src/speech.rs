@@ -134,8 +134,9 @@ impl File {
     }
 }
 
-/// What FluidAudio 0.18.6 loads for v3 (int8 encoder, `JointDecisionv3`), read from Hugging Face, 2026-12-17.
-pub const PARAKEET: [File; 21] = [
+/// What FluidAudio 0.18.6 loads for v3 (`.int8V2` encoder, `JointDecisionv3`), read from Hugging Face, 2026-12-17.
+/// `Encoder_v2`, not the default `Encoder`: the default corrupts tokens in some contexts (FluidAudio #760).
+pub const PARAKEET: [File; 20] = [
     File {
         path: "Decoder.mlmodelc/analytics/coremldata.bin",
         bytes: 243,
@@ -162,29 +163,24 @@ pub const PARAKEET: [File; 21] = [
         sha256: "48adf0f0d47c406c8253d4f7fef967436a39da14f5a65e66d5a4b407be355d41",
     },
     File {
-        path: "Encoder.mlmodelc/analytics/coremldata.bin",
+        path: "Encoder_v2.mlmodelc/analytics/coremldata.bin",
         bytes: 243,
-        sha256: "42e638870d73f26b332918a3496ce36793fbb413a81cbd3d16ba01328637a105",
+        sha256: "af98d71151609799efbbffc00112fcba4bd91adf0b01135a982c574e91822f9c",
     },
     File {
-        path: "Encoder.mlmodelc/coremldata.bin",
-        bytes: 485,
-        sha256: "d48034a167a82e88fc3df64f60af963ab3983538271175b8319e7d5720a0fb86",
+        path: "Encoder_v2.mlmodelc/coremldata.bin",
+        bytes: 478,
+        sha256: "70628bd4fd25fb554cc0cebc31356723930c885480132bf3ecd1b5dbe71dd0a2",
     },
     File {
-        path: "Encoder.mlmodelc/metadata.json",
-        bytes: 2_921,
-        sha256: "da24da9cca943fb29d7fa8e376d57fca7cb3aa08ca51b956b0b0e56813f087e9",
+        path: "Encoder_v2.mlmodelc/model.mil",
+        bytes: 1_002_653,
+        sha256: "abc621390840dd064e6833dc098101706621e47e17119ead904f8c383211dd1d",
     },
     File {
-        path: "Encoder.mlmodelc/model.mil",
-        bytes: 959_769,
-        sha256: "ed7b19156ca29fa7dfd6891deb9fda4b0e8893f68597c985d135736546a43808",
-    },
-    File {
-        path: "Encoder.mlmodelc/weights/weight.bin",
-        bytes: 445_187_200,
-        sha256: "e2020f323703477a5b21d7c2d282c403e371afb5962e79877e3033e73ba6f421",
+        path: "Encoder_v2.mlmodelc/weights/weight.bin",
+        bytes: 594_211_328,
+        sha256: "8d2c79e15a4545e08fe3a21fe741e42b8bf24329db81de8fdfacd92388ea5a66",
     },
     File {
         path: "JointDecisionv3.mlmodelc/analytics/coremldata.bin",
@@ -287,13 +283,13 @@ mod tests {
             assert!(file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
             assert!(!file.path.contains("..") && !file.path.starts_with('/'), "{}", file.path);
         }
-        for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+        for bundle in ["Preprocessor", "Encoder_v2", "Decoder", "JointDecisionv3"] {
             let weights = format!("{bundle}.mlmodelc/weights/weight.bin");
             assert!(PARAKEET.iter().any(|file| file.path == weights), "{bundle}");
         }
         assert!(PARAKEET.iter().any(|file| file.path == "parakeet_vocab.json"));
         let total: u64 = PARAKEET.iter().map(|file| file.bytes).sum();
-        assert_eq!(total / 1_000_000, 483);
+        assert_eq!(total / 1_000_000, 632);
         assert!(PARAKEET[0].url().starts_with("https://huggingface.co/FluidInference/"));
     }
 
