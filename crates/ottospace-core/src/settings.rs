@@ -160,6 +160,10 @@ pub struct Settings {
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
+    /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
+    /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
+    #[serde(default)]
+    pub desktop_arrange: Option<bool>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
@@ -905,6 +909,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
+        // Told to the core again on each good read.
+        desktop_arrange: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,
@@ -1685,7 +1691,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, awake"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));

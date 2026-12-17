@@ -1822,10 +1822,12 @@ pub enum Action {
     BugCancel,
     /// Send: the report becomes a task in a new worktree of the repository, with its brief.
     /// `build`, `os`: what the shell says of itself; `log`: the event log's last lines as written.
+    /// `later`: Save for Later, filed with its brief, its worktree and agent at the user's start.
     BugSend {
         build: String,
         os: String,
         log: Vec<String>,
+        later: bool,
     },
     /// What `developer.ottospace_repo` names, as the shell found it. `None`: it is not set.
     BugRepo {
@@ -2635,6 +2637,37 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
+    /// The desktop's windows as the shell read them (`desktop_tools`). Only the shell's (System).
+    DesktopWindows {
+        windows: Vec<desktop::Window>,
+    },
+    /// The user's level for every window of `app` (`desktop::Window::app`): what agents may do
+    /// there. Only the user's.
+    DesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
+    /// `window` to `region` of `display` (by its place in the displays; none: its own). An agent's
+    /// needs `desktop_arrange`, and never moves the window the user is in.
+    WindowPlace {
+        window: u32,
+        display: Option<usize>,
+        region: desktop::Region,
+    },
+    /// `windows` side by side across `display` (none: the first one's), in that order. As
+    /// `WindowPlace` for who may.
+    WindowTile {
+        windows: Vec<u32>,
+        display: Option<usize>,
+    },
+    /// Opens `app` (a bundle id or a name), its first new window to `region` if one is named. An
+    /// agent's needs `desktop_arrange`.
+    AppOpen {
+        app: String,
+        region: Option<desktop::Region>,
+    },
+    /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
+    LayoutUndo,
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3718,6 +3751,12 @@ impl Action {
             | Action::FillDisplay
             | Action::FillEnded
             | Action::SetDisplays { .. }
+            | Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -3944,6 +3983,12 @@ impl Action {
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
                 None
             }
+            Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4951,6 +4996,14 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
+    /// Move and size each desktop window (`desktop_tools`), never raising it.
+    MoveWindows {
+        moves: Vec<desktop::Move>,
+    },
+    /// Open `app` (a bundle id or a name) as it opens itself (`desktop_tools`).
+    OpenApp {
+        app: String,
+    },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
         pane: PaneId,
@@ -5244,6 +5297,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod decisions;
+pub mod desktop;
 pub mod displays;
 mod filed;
 pub mod focus;
@@ -5330,6 +5384,10 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
+    /// The desktop's windows, each app's grant and the arrange switch (`desktop_tools`). Not in
+    /// the state yet: titles are the user's.
+    #[serde(skip)]
+    pub(crate) desktop: desktop::Desktop,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -5978,6 +6036,7 @@ impl Default for Model {
             live: None,
             fill_display: false,
             displays: Vec::new(),
+            desktop: desktop::Desktop::default(),
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -6343,6 +6402,9 @@ impl Model {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
         if let Some(why) = remote::refusal(action, origin) {
+            return Some(why);
+        }
+        if let Some(why) = self.desktop_refusal(action, origin) {
             return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
@@ -7694,6 +7756,7 @@ impl Model {
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
+            _ if action.feature() == Some(Feature::DesktopTools) => self.desktop_act(action, origin, &mut effects),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -9590,7 +9653,7 @@ impl Model {
             Action::BugRemove { mark } => drop(self.bug.as_mut().map(|report| report.remove(mark))),
             Action::BugApps { on } => drop(self.bug.as_mut().map(|report| report.apps = on.unwrap_or(!report.apps))),
             Action::BugCancel => self.bug_drop(effects),
-            Action::BugSend { build, os, log } => self.bug_send(&build, &os, &log, effects),
+            Action::BugSend { build, os, log, later } => self.bug_send(&build, &os, &log, later, effects),
             // Gone: the report goes with it (`settle_bug`).
             Action::BugRepo { facts } => self.bug_repo = facts.as_ref().and_then(crate::bug::repo_of),
             Action::CaptureTaken { draft, material, picture, stale } => {
@@ -9998,6 +10061,13 @@ impl Model {
             Action::FillDisplay => self.fill_window(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
+            // Carried out in `update`, with its origin.
+            Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo => {}
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -10242,6 +10312,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::DesktopTools) {
+            self.desktop_off();
+        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
@@ -10728,6 +10801,11 @@ impl Model {
             }
             _ => start,
         };
+        // A bug report saved for later: its worktree first, its agent then (`bug_saved_start`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
+            _ => start,
+        };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
         let brief = match &subject {
@@ -10825,6 +10903,10 @@ impl Model {
         brief: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
+        // A bug report saved for later starts only in its own worktree, once made (`worktree_made`).
+        if subject.task().and_then(|id| self.tasks.get(id)).is_some_and(Self::bug_saved) {
+            return;
+        }
         let runner = match &start {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
@@ -13955,6 +14037,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -13972,6 +14055,7 @@ impl Model {
         self.opacity = settings.opacity();
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -15232,6 +15316,12 @@ mod tests {
         Action::FillDisplay,
         Action::FillEnded,
         Action::SetDisplays { .. },
+        Action::DesktopWindows { .. },
+        Action::DesktopGrant { .. },
+        Action::WindowPlace { .. },
+        Action::WindowTile { .. },
+        Action::AppOpen { .. },
+        Action::LayoutUndo,
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -15668,7 +15758,7 @@ mod tests {
             Action::BugRemove { mark: 1 },
             Action::BugApps { on: None },
             Action::BugCancel,
-            Action::BugSend { build: text(), os: text(), log: Vec::new() },
+            Action::BugSend { build: text(), os: text(), log: Vec::new(), later: false },
             Action::BugRepo { facts: None },
             Action::CaptureTaken { draft: text(), material: 1, picture: true, stale: false },
             Action::CaptureFacts { facts: Vec::new() },
@@ -15779,6 +15869,12 @@ mod tests {
             Action::FillDisplay,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
+            Action::DesktopWindows { windows: Vec::new() },
+            Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
+            Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::WindowTile { windows: vec![1, 2], display: None },
+            Action::AppOpen { app: "Notes".into(), region: None },
+            Action::LayoutUndo,
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -16587,6 +16683,10 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -26204,6 +26304,10 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    // The samples name windows the desktop does not have.
+                    Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),

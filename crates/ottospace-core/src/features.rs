@@ -46,11 +46,12 @@ pub enum Feature {
     Agents,
     Later,
     SayWarm,
+    DesktopTools,
     Awake,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 19] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -68,6 +69,7 @@ pub const ALL: [Feature; 18] = [
     Feature::Agents,
     Feature::Later,
     Feature::SayWarm,
+    Feature::DesktopTools,
     Feature::Awake,
 ];
 
@@ -125,6 +127,7 @@ impl Feature {
             Feature::Remote => "remote",
             Feature::Later => "later",
             Feature::SayWarm => "say_warm",
+            Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
         }
     }
@@ -137,6 +140,7 @@ impl Feature {
             | Feature::Agents
             | Feature::Later
             | Feature::SayWarm
+            | Feature::DesktopTools
             | Feature::Awake => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
@@ -177,6 +181,7 @@ impl Feature {
             Feature::Remote => "Remote devices (dev transport)",
             Feature::Later => "Later, with a When",
             Feature::SayWarm => "Say's router kept running",
+            Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
         }
     }
@@ -243,6 +248,9 @@ impl Feature {
             Feature::SayWarm => {
                 "With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
             }
+            Feature::DesktopTools => {
+                "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
+            }
         }
     }
 
@@ -270,6 +278,7 @@ impl Feature {
             Feature::Remote => "feature off: remote",
             Feature::Later => "feature off: later",
             Feature::SayWarm => "feature off: say_warm",
+            Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
         }
     }
@@ -392,6 +401,7 @@ mod tests {
             Feature::Agents,
             Feature::Later,
             Feature::SayWarm,
+            Feature::DesktopTools,
             Feature::Awake,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -442,6 +452,7 @@ mod tests {
                 Feature::Agents,
                 Feature::Later,
                 Feature::SayWarm,
+                Feature::DesktopTools,
                 Feature::Awake
             ])
         );
@@ -464,10 +475,11 @@ mod tests {
                 .with(Feature::Agents, true)
                 .with(Feature::Later, true)
                 .with(Feature::SayWarm, true)
+                .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true),
             Features::all()
         );
-        let list = " awake,say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " awake,desktop_tools,say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -522,6 +534,7 @@ mod tests {
                     ("agents", false),
                     ("later", false),
                     ("say_warm", false),
+                    ("desktop_tools", false),
                     ("awake", false)
                 ]
             );
@@ -547,7 +560,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, awake"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
