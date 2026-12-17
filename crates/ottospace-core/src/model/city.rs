@@ -300,11 +300,15 @@ impl Model {
     }
 
     /// The main window's tab whose city is drawn behind its panes (`city_behind`): one with
-    /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
+    /// panes, a folder, and a pane that lets the city show (`see_through` under 1). Not while an
+    /// empty pane there draws the city itself: never twice.
     pub fn behind_tab(&self) -> Option<u32> {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
+        if tree.leaves().into_iter().any(|id| self.is_empty_pane(id)) {
+            return None;
+        }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
 
@@ -1925,7 +1929,7 @@ src/main.rs:9:loop
     }
 
     /// A tab's city behind its panes (`city_behind`): only while a terminal or an explorer in it
-    /// lets it show; its tab's camera; the other panes, and every pane with none behind, opaque.
+    /// lets it show and no empty pane draws it already; its tab's camera; other panes opaque.
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
         let mut m = task_in_app();
@@ -1936,30 +1940,27 @@ src/main.rs:9:loop
         let explorer = m.focused.unwrap();
         m.update(Action::Split { axis: Axis::Down, kind: Kind::File { path: "/code/app/README.md".into() } });
         let viewer = m.focused.unwrap();
-        m.update(Action::Split { axis: Axis::Down, kind: Kind::Empty });
-        let empty = m.focused.unwrap();
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
-        let opacities = |m: &Model| [terminal, explorer, viewer, empty].map(|pane| m.pane_opacity(pane));
+        let opacities = |m: &Model| [terminal, explorer, viewer].map(|pane| m.pane_opacity(pane));
         // Opaque, as by default: nothing behind.
         assert!(m.city_behind().is_none());
-        assert_eq!(opacities(&m), [1., 1., 1., 1.]);
+        assert_eq!(opacities(&m), [1., 1., 1.]);
         settings(&mut m, r#"{"opacity": 0.85}"#);
         let (at, city) = m.city_behind().unwrap();
         assert_eq!((at, city.dir), (At::Tab(tab), "/code/app"));
         assert_eq!(city.view, m.city_view(At::Tab(tab)), "the tab's own camera");
-        assert_eq!(opacities(&m), [0.85, 0.85, 0.85, 1.], "an empty pane draws its own city");
+        assert_eq!(opacities(&m), [0.85, 0.85, 0.85]);
         assert_eq!(m.see_through_panes(), [(terminal, 0.85), (explorer, 0.85), (viewer, 0.85)]);
-        // The empty pane's city turns; the one behind stays where it was.
-        let behind = m.city_view(At::Tab(tab));
-        m.update(Action::CityCamera { at: At::Pane(empty), step: CameraStep::Orbit { yaw: 30., pitch: 0. } });
-        assert!(m.city_view(At::Pane(empty)) != behind);
-        assert_eq!(m.city_view(At::Tab(tab)), behind);
         // Kept in range.
         settings(&mut m, r#"{"opacity": 0.2}"#);
-        assert_eq!(opacities(&m), [0.6, 0.6, 0.6, 1.]);
+        assert_eq!(opacities(&m), [0.6, 0.6, 0.6]);
         assert!(m.city_behind().is_some());
+        // An empty pane draws the city: none behind, never two.
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Empty });
+        assert!(m.city_behind().is_none() && m.see_through_panes().is_empty());
+        assert_eq!(opacities(&m), [1., 1., 1.]);
     }
 
     /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
@@ -1971,6 +1972,9 @@ src/main.rs:9:loop
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
         let talk = talk.expect("the task's conversation in a pane");
+        // Its city pane beside it closed: the conversation alone.
+        let city = m.panes.iter().find(|pane| pane.kind == Kind::Empty).map(|pane| pane.id);
+        m.update(Action::Close { pane: city });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
@@ -1979,6 +1983,37 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         assert_eq!(m.pane_opacity(talk), 0.7);
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
+    }
+
+    /// Tabs in panes: a task's conversation, first in its workspace, has its city in a pane to its
+    /// right, the conversation focused. Closed, it stays closed; a task of no folder gets none.
+    #[test]
+    fn a_tasks_conversation_opens_with_its_city_to_its_right() {
+        let mut m = task_in_app();
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        let kinds = |m: &Model| -> Vec<Kind> {
+            let leaves = m.layout.as_ref().map(|l| l.leaves()).unwrap_or_default();
+            leaves.iter().filter_map(|id| m.pane(*id).map(|p| p.kind.clone())).collect()
+        };
+        let talk = Kind::Conversation { subject: Subject::Task(1) };
+        assert_eq!(kinds(&m), [talk.clone(), Kind::Empty]);
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.clone()), Some(talk.clone()));
+        assert_eq!(dir(&m), Some("/code/app"), "the empty pane is the checkout's city");
+        let city = m.panes.iter().find(|p| p.kind == Kind::Empty).map(|p| p.id);
+        m.update(Action::Close { pane: city });
+        m.update(Action::Focus { pane: m.focused.unwrap_or_default() });
+        assert_eq!(kinds(&m), [talk]);
+        // No folder: the conversation alone.
+        m.update(Action::TaskFromLine {
+            line: "no folder".into(),
+            known: Default::default(),
+            open: false,
+            body: None,
+            by: None,
+        });
+        let task = m.tasks.list.iter().map(|t| t.id).max().unwrap_or_default();
+        m.update(Action::TaskTalk { id: task });
+        assert_eq!(kinds(&m), [Kind::Conversation { subject: Subject::Task(task) }]);
     }
 
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.

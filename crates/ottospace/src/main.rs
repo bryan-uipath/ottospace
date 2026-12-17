@@ -8050,11 +8050,13 @@ impl Workspace {
         path
     }
 
-    /// A pane's header text: a terminal's directory and program, an app's window title, nothing
-    /// for an empty pane, `Slot · Zoom` for a slot that waits.
+    /// A pane's header text: a terminal's directory and program, an app's window title, `City · app`
+    /// for an empty pane that draws its folder's city (else nothing), `Slot · Zoom` for a slot that waits.
     fn pane_title(&self, pane: &Pane) -> String {
         match &pane.kind {
-            Kind::Empty => String::new(),
+            Kind::Empty => (self.model.empty_folder(ottospace_core::model::city::At::Pane(pane.id)))
+                .map(|dir| format!("City · {}", viewer::name_and_dir(dir).0))
+                .unwrap_or_default(),
             Kind::Slot { name, .. } => format!("Slot · {name}"),
             Kind::Terminal => self.titles.get(&pane.id).cloned().unwrap_or_default(),
             // A window with no title says whose it is.

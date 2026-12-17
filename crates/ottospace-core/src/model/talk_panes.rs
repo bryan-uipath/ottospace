@@ -144,6 +144,16 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
+        // A task's conversation, the first content of its workspace: its city (an empty pane of its
+        // folder) opens to its right.
+        let tab = self.tabs.get(self.active).map(|tab| tab.id);
+        if card.is_none()
+            && matches!(self.space(), Owner::Task { .. })
+            && (shown.is_empty() || shown == empty.as_slice())
+            && tab.is_some_and(|tab| self.empty_folder(super::city::At::Tab(tab)).is_some())
+        {
+            self.add(Kind::Empty, Some(id), Axis::Right);
+        }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
         // keeps it unless the conversation was asked for the keys.
         match (self.live, card) {

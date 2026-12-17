@@ -14933,7 +14933,7 @@ fn with_tabs_in_panes_decisions_talks_the_card_over_beside_it() {
     let kinds = |r: &Value| -> Vec<String> {
         let leaves = r["state"]["layout"].to_string();
         let panes = r["state"]["panes"].as_array().cloned().unwrap_or_default();
-        let shown = |p: &&Value| leaves.contains(&p["id"].to_string());
+        let shown = |p: &&Value| leaves.contains(&format!("\"leaf\":{}", p["id"]));
         panes.iter().filter(shown).map(|p| p["kind"]["type"].as_str().unwrap_or("").to_string()).collect()
     };
     let open = otto.drawn();
@@ -24015,6 +24015,10 @@ fn a_conversation_pane_lets_its_tabs_city_show() {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
         panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].as_u64()
     });
+    // Its city pane beside it closed: the city shows behind the conversation alone, never twice.
+    let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+    let empty = panes.iter().find(|p| p["kind"]["type"] == "empty").map(|p| p["id"].clone());
+    otto.call(json!({"cmd": "close", "pane": empty.expect("its city pane")}));
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let behind = otto.wait_for("the city behind the conversation", |o| {
         Some(city(o)).filter(|c| c["on"] == json!("tab") && c["behind"].as_array().is_some_and(|b| !b.is_empty()))

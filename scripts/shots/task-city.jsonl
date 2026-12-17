@@ -1,0 +1,12 @@
+# A task's workspace (`pane_tabs`): its conversation, and its code city in a pane to its right,
+# titled `City · app`; the conversation's background at `opacity` 0.85 draws no second city behind it.
+# The stand-in `claude` replays task-city/fixtures.
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"task_new","line":"record the task fill >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"sleep_ms":6500}
+{"shot":"task"}
