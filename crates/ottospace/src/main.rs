@@ -2472,7 +2472,9 @@ impl Workspace {
         // A checkout's menu, and its Delete worktree…: read again, a lock taken or let go since counts.
         let checkout =
             matches!(&action, Action::RowMenu { row: MenuOf::Row(ottospace_core::list::ListRow::Repo(_)), .. });
-        if checkout || matches!(action, Action::WorktreeDelete { .. } | Action::WorktreesDelete) {
+        // A Resume too: a worktree removed since is added back (`regain_worktree`).
+        let resume = matches!(action, Action::TalkStart);
+        if checkout || resume || matches!(action, Action::WorktreeDelete { .. } | Action::WorktreesDelete) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
         // A client's key, click or label at the user's draft, the drawer's ⌘⇧R or →, Done and Later, or a

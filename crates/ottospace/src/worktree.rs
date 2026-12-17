@@ -150,10 +150,6 @@ fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool) -> Resu
     if fresh && (exists || !remote_refs(repo, branch)?.is_empty()) {
         return Err(taken_said(branch));
     }
-    // Added back (Undo, Resume): a folder deleted by hand stays registered, and git refuses it.
-    if !fresh {
-        git(repo, &["worktree", "prune"])?;
-    }
     let (target, made) = target(path, root)?;
     // Fresh: never a remote's, even one fetched since the check; `-b` refuses a local one made since.
     let remote = if exists || fresh { None } else { remote_branch(repo, branch) };
@@ -334,20 +330,6 @@ mod tests {
         let err = add(&scratch.join("none"), "x", &root.join("none/x"), &root, false).unwrap_err();
         assert!(err.starts_with("git"), "{err}");
         assert!(!root.join("none").exists());
-    }
-
-    /// A worktree folder deleted by hand, still registered: added back on its branch, where it was.
-    #[test]
-    fn a_worktree_deleted_by_hand_is_added_back() {
-        let scratch = Scratch::dir(&format!("ottospace-worktree-readd-{}", std::process::id()));
-        let repo = scratch.join("app");
-        repository(&repo);
-        let root = scratch.join("worktrees");
-        let at = root.join("app/fix-zoom");
-        add(&repo, "fix-zoom", &at, &root, true).unwrap();
-        fs::remove_dir_all(&at).unwrap();
-        add(&repo, "fix-zoom", &at, &root, false).unwrap();
-        assert!(fs::read_to_string(at.join(".git")).is_ok());
     }
 
     /// A new task's worktree is always a new branch from HEAD: a name a local branch or any
