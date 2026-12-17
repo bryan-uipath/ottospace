@@ -341,7 +341,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
    next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
-   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
+   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). **Snooze ▾** opens
+   a menu of how long: Until it needs you (as above), 1 hour, 3 hours, or Tomorrow 09:00; a time
+   brings it back then alone, whatever it needs meanwhile (under Snoozed: `in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
@@ -1247,6 +1249,10 @@ it as a page right of the focused pane instead, as a routine's report is drawn: 
 `data:`, images in its folder or under it, and `https:` images, fonts, stylesheets and media from
 public hosts, nothing else. The keyboard stays where it was; opened again, it reads its file again.
 
+A file pane's title (a viewer's, or such a page's) shows its full path on hover; your click on it
+opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser** (the default
+browser, outside the sandbox: its videos and scripts run there).
+
 A task's agent's `open_file` opens in that task's workspace: beside its conversation while it is on
 show; else there, behind, the workspace on show untouched, and the task's row says `opened` until
 you go there.
@@ -1721,6 +1727,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `say_warm` | Experimental | off | Say's router kept running: With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token |
 | `desktop_tools` | Experimental | off | Desktop tools: agents arrange the desktop's windows: Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md) |
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
+| `cookie_import` | Experimental | off | Import sign-ins from Chrome: Unfinished, nothing to use yet: importing the sites you tick from a Chrome profile into a web pane's profile (docs/ai/web-sign-in-via-chrome.md) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and

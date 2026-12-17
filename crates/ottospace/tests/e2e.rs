@@ -3872,6 +3872,50 @@ fn a_remote_device_reads_the_status_and_its_topic_moves_with_the_counts() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A remote device reads the routines as the Routines section lists them: each one's schedule and
+/// whether it is armed, never its file or body. Made-up routine files.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_remote_device_reads_the_routines_never_their_files() {
+    use ottospace_remote::client::Client;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"restore_layout": false, "sessions": false, "repos": [],
+        "features": {"remote": true, "routines": true}, "remote": {"port": port}});
+    let home = user_folder("remote-routines", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cron = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 0 1 1 *\"\n---\nMade-up body.\n";
+    std::fs::write(dir.join("made-up-ci.md"), cron).unwrap();
+    let event = "---\npermission_mode: bypassPermissions\ntrigger:\n  event: made-up\n  check_every: 30m\n---\n";
+    std::fs::write(dir.join("watcher.md"), event).unwrap();
+    let otto = Otto::launch_with("remote-routines", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let token_file = home.join("remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+
+    let read = otto.wait_for("two routines", |_| {
+        let (status, body) = device.get("routines").unwrap();
+        (status == 200 && body["routines"].as_array().is_some_and(|r| r.len() == 2)).then_some(body)
+    });
+    assert_eq!((&read["on"], &read["paused"], &read["broken"]), (&json!(true), &json!(false), &json!(0)), "{read}");
+    let rows = read["routines"].as_array().unwrap();
+    let ci = rows.iter().find(|r| r["name"] == "made-up-ci").expect("made-up-ci");
+    assert_eq!(
+        (&ci["kind"], &ci["schedule"], &ci["armed"]),
+        (&json!("cron"), &json!("0 0 1 1 *"), &json!("off")),
+        "{ci}"
+    );
+    assert!(ci["next_fire"].as_u64().is_some(), "{ci}");
+    let watcher = rows.iter().find(|r| r["kind"] == "event").expect("the event one");
+    assert_eq!(watcher["bypass"], true, "{watcher}");
+    let text = read.to_string();
+    assert!(!text.contains("Made-up body") && !text.contains(".md"), "no body or file: {read}");
+    assert_eq!(device.post("routines", &json!({})).unwrap().0, 405);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Remote devices talk to tasks: a new task from text (its agent started out of sight), a message
 /// to its agent (sent while idle, queued while a turn runs, the queue in the conversation), and a
 /// spoken clip heard on the Mac (a fixture stands for the recogniser) that becomes a message, or
@@ -16432,6 +16476,60 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
     assert!(b[0][0] > b[1][0], "right of it: {b:?}");
 }
 
+/// A file pane's title is a button: the user's click opens its menu, a second click shuts it, Copy
+/// path copies the full path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
+/// also Open in browser, which a test run counts and never opens.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browser() {
+    let root = support::temp(&format!("ottospace-e2e-title-menu-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let (md, html) = (root.join("made up notes.md"), root.join("brief.html"));
+    std::fs::write(&md, "# Made-up notes\n").unwrap();
+    std::fs::write(&html, "<!doctype html><h1>Made-up brief</h1>").unwrap();
+    let home = root.join("home");
+    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    let otto = match &bin {
+        Some(bin) => {
+            launch_web(bin, "title-menu", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
+        }
+        None => Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]),
+    };
+    let items = |menu: &Value| -> Vec<String> {
+        menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str().map(String::from)).collect()
+    };
+    // Opens pane `kind`'s title menu with the user's click; its pane's id and the menu.
+    let open = |kind: &Value| {
+        let id = otto.wait_for("the pane", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == *kind)?["id"].as_u64()
+        });
+        otto.user_click(at(otto.control(&format!("title:{id}")), 0.3, 0.5));
+        let menu = otto.drawn()["row_menu"].clone();
+        assert_eq!(menu["title"], id, "{menu}");
+        menu
+    };
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": md}));
+    let menu = open(&json!({"type": "file", "path": md}));
+    assert_eq!(items(&menu), ["copy_path", "reveal"]);
+    // Clicked again: shut, not opened again.
+    let id = menu["title"].as_u64().unwrap();
+    otto.user_click(at(otto.control(&format!("title:{id}")), 0.3, 0.5));
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "toggled shut");
+    let menu = open(&json!({"type": "file", "path": md}));
+    let copied = otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
+    assert_eq!(copied["copied"], md.to_str().unwrap(), "the full path");
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");
+    let Some(_) = bin else { return };
+    otto.call(json!({"cmd": "open_file", "path": html}));
+    let menu = open(&json!({"type": "page", "page": {"source": "file", "path": html}}));
+    assert_eq!(items(&menu), ["copy_path", "reveal", "open_in_browser"]);
+    let opened = otto.user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+    assert_eq!(opened["counts"]["browser_opens"], 1, "{}", opened["counts"]);
+}
+
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
 fn web_bin() -> Option<PathBuf> {
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);
@@ -19044,12 +19142,31 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     let snooze = at(rect(&mid["rects"]["snooze"]), 0.5, 0.5);
     let reply = otto.click(snooze, 1);
     assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
+    // Its menu: how long; its first item, until it needs you.
     otto.user_click(snooze);
+    let menu = otto.drawn()["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels[..3], ["Until it needs you", "1 hour", "3 hours"], "{menu}");
+    assert!(labels[3].starts_with("Tomorrow "), "{menu}");
+    otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!((task_state(&otto), rail_of(&otto)), (json!("running"), vec![]));
     assert_eq!(state["drawer"]["native"]["chats"]["1"]["native"], true, "its agent runs on");
     otto.wait_for("back when the turn ends", |o| (rail_of(o) == vec![json!(1)]).then_some(()));
     assert_eq!(task_state(&otto), json!("needs_you"));
+    // For 1 hour: off the rail, under Snoozed saying when it is back, though it needs you.
+    if otto.control_opt("task:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    otto.user_click(at(otto.control("talk:talk-snooze"), 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    otto.user_click(at(rect(&menu["items"][1]["rect"]), 0.5, 0.5));
+    let reply = otto.call(json!({"cmd": "state"}));
+    assert_eq!(rail_of(&otto), Vec::<Value>::new());
+    let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
+    let snoozed = sections.iter().find(|s| s["heading"] == "snoozed").expect("a Snoozed heading");
+    assert_eq!(snoozed["rows"][0]["fact"], "in 1h", "{snoozed}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

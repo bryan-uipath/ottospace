@@ -5,7 +5,7 @@
 
 const S = {
   grants: {}, seq: 0, epoch: null, live: false,
-  tasks: [], repos: [], cards: [], status: null, prs: null, agents: null,
+  tasks: [], repos: [], cards: [], status: null, prs: null, agents: null, routines: null,
   conv: {}, brief: {}, changes: {}, diff: {}, work: {}, screens: {}, screenSeq: {},
   open: {}, calls: {}, picks: {}, pane: {},
 };
@@ -134,11 +134,11 @@ function shownPane(id) {
   return (terms.find((t) => t.id === S.pane[id]) || terms[0])?.id ?? null;
 }
 
-// ---- routes: #/  #/repos  #/agents  #/new  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
+// ---- routes: #/  #/repos  #/agents  #/routines  #/new  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  if (['new', 'repos', 'agents'].includes(parts[0])) return { view: parts[0] };
+  if (['new', 'repos', 'agents', 'routines'].includes(parts[0])) return { view: parts[0] };
   if (parts[0] === 't' && /^\d+$/.test(parts[1] || '')) {
     const task = Number(parts[1]);
     if (parts[2] === 'diff') {
@@ -164,6 +164,7 @@ function loads() {
     case 'home': return ['tasks', 'cards', 'status'];
     case 'repos': return ['prs', 'status'];
     case 'agents': return ['agents', 'tasks', 'status'];
+    case 'routines': return ['routines', 'status'];
     case 'new': return ['tasks'];
     case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`, ...Object.keys(S.open).filter((k) => k.startsWith(`${t}/`)).map((k) => `tools/${k}`)];
     case 'changes': return ['tasks', `changes/${t}`];
@@ -204,6 +205,7 @@ function store(key, data) {
     case 'status': S.status = data; break;
     case 'prs': S.prs = data.repos; break;
     case 'agents': S.agents = data.agents; break;
+    case 'routines': S.routines = data; break;
     case 'conversation': {
       S.conv[id] = data;
       // A group that is gone is no longer open.
@@ -389,8 +391,7 @@ function side() {
     item('home', '#/', 'tasks', 'Tasks', st?.needs_you, true),
     item('repos', '#/repos', 'pr', 'Repos'),
     item('agents', '#/agents', 'agent', 'Agents', st?.working),
-    // No API for routines yet.
-    h('button', { class: 'item', disabled: true }, icon('clock'), h('span', null, 'Routines'), h('small', null, 'Soon')),
+    item('routines', '#/routines', 'clock', 'Routines'),
   ];
 }
 
@@ -517,6 +518,40 @@ function agents() {
     head: sectionBar('Agents'),
     body: !list ? h('p', { class: 'empty' }, 'Loading…') : !list.length ? h('p', { class: 'empty' }, 'No agent is running.')
       : [h('p', { class: 'summary' }, plural(list.length, 'live session')), h('div', { class: 'gap' }), list.map(agentRow)],
+  };
+}
+
+// A routine: its schedule and next fire, whether it is armed, its latest run.
+const ARMED = new Map([['on', ['run', 'Armed']], ['changed', ['warn', 'Changed since armed']], ['off', ['', 'Off']]]);
+const RUN_LEVELS = new Map([['critical', 't-warn'], ['immediate', 't-err']]);
+function routineRow(r) {
+  const [led, armed] = ARMED.get(r.armed) || ['', r.armed];
+  const next = r.next_fire == null ? null : new Date(r.next_fire).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const run = r.run;
+  const inside = [
+    h('i', { class: `led ${led}` }),
+    h('span', { class: 'body' },
+      h('span', { class: 'title' }, r.name),
+      h('span', { class: 'sub' }, armed, r.missed ? h('span', { class: 't-warn' }, ' · missed a fire') : null,
+        r.armed === 'on' && next ? ` · next ${next}` : null, r.bypass ? h('span', { class: 't-warn' }, ' · bypasses permissions') : null),
+      h('span', { class: 'sub mono' }, r.schedule || r.kind,
+        run ? [' · last run ', h('span', { class: RUN_LEVELS.get(run.level) || null }, run.level || run.state.replace('_', ' '))] : null))];
+  return run ? h('button', { class: 'row', onclick: () => go(`#/t/${run.task}/chat`) }, inside, icon('chev', 14, 'chev'))
+    : h('div', { class: 'row' }, inside);
+}
+
+function routines() {
+  const d = S.routines;
+  // By the Mac's groups: two repositories of one name stay two.
+  const groups = new Map();
+  for (const r of d?.routines || []) groups.set(r.group, [...(groups.get(r.group) || []), r]);
+  return {
+    head: sectionBar('Routines'),
+    body: !d ? h('p', { class: 'empty' }, 'Loading…') : !d.on ? h('p', { class: 'empty' }, 'Routines are off on the Mac.')
+      : [d.paused ? h('p', { class: 'summary t-warn' }, 'Paused on the Mac: none fires.') : null,
+        d.broken ? h('p', { class: 'quiet' }, `${plural(d.broken, 'routine file')} could not be read.`) : null,
+        !d.routines.length ? h('p', { class: 'empty' }, 'No routines.')
+          : [...groups.values()].map((rows) => [h('h2', null, rows[0].repo ?? 'Global'), rows.map(routineRow)])],
   };
 }
 
@@ -833,7 +868,7 @@ function paint() {
     return ui.form.fill();
   }
   ui.form = null;
-  const section = { home, repos, agents }[route.view];
+  const section = { home, repos, agents, routines }[route.view];
   if (section) {
     const view = section();
     fill(ui.head, view.head);
@@ -851,6 +886,9 @@ function paint() {
 }
 
 function bottom() { if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight); }
+
+// A device's read keeps the Mac reading the routines folder for ten minutes: read again before.
+setInterval(() => { if (route.view === 'routines' && !document.hidden) load('routines').then(paint, () => {}); }, 5 * 60 * 1000);
 
 window.addEventListener('hashchange', () => {
   route = parse();

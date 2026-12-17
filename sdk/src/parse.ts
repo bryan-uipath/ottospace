@@ -2286,7 +2286,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "say_warm") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2577,6 +2577,8 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
+      "open_in_browser",
+      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2595,6 +2597,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    title: orNull(num)(o.title, `${at}.title`),
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),

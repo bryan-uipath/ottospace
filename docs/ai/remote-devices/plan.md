@@ -649,6 +649,10 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
 - Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
   line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
+- Routine names, cron patterns and next fires leave the Mac on `GET routines` (2026-12-16): each
+  routine's label, its repository's name, whether it is armed, its latest run's task, state and
+  level and report kind (`html`, `markdown`). Never its file, model, agent or body (the prompt). A device's read also has the Mac read
+  the routines folder while it follows (ten minutes from its last read), the section open or not.
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
   summarizer.
@@ -678,6 +682,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
 | `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
 | `GET agents` | Each live agent session, a task's or none's: what it does now, as the code city's icon |
+| `GET routines` | Each routine in Routines' order: its schedule, next fire, armed or not, its latest run. Never its file or body |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
@@ -729,6 +734,14 @@ GET agents
  {"task":null,"session":"a41d…","runner":"codex","model":"gpt-6","state":"waiting","waits_for":"turn",
   "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
   "context":null,"context_level":null}],"seq":4,"epoch":"..."}
+
+GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
+{"on":true,"paused":false,"broken":0,"routines":[
+  {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
+   "bypass":false,"armed":"off","missed":false,"run":null},
+  {"name":"ci","repo":"app","group":1,"schedule":"0 2 * * *","kind":"cron","next_fire":1765936800000,
+   "bypass":false,"armed":"on","missed":false,"run":{"task":4,"state":"done","level":"normal","report":"html"}}],
+ "seq":4,"epoch":"..."}
 
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
@@ -824,7 +837,7 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `routines`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
   `terminal/<pane>`, `changes/<task>`, `city/<task>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
@@ -924,7 +937,8 @@ paired channel it would weaken.
   reply, a file's line or a terminal's screen never becomes markup.
 - **What it does**, all with routes that exist. A drawer (☰) switches sections: Tasks, Repos
   (`prs`: each listed repository's pull requests, a task's opening its chat), Agents (`agents`:
-  each live session, what it does) and Routines (no route yet: shown as soon). Tasks: Decisions
+  each live session, what it does) and Routines (`routines`: by repository, each one's schedule, next fire, armed or not, its
+  latest run opening its task). Tasks: Decisions
   (`cards`, answered with a tap and Answer) over the inbox by group (`tasks`), the status counts
   (`status`); a task's Chat
   (`conversation`, a tools row's calls on a tap, its brief, a message, Stop, Send now, Snooze), its

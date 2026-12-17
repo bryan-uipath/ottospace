@@ -33,6 +33,7 @@ pub mod clone;
 pub mod commands;
 pub mod complete;
 pub mod compose;
+pub mod cookie_import;
 pub mod copy_ask;
 pub mod dictation;
 pub mod diff;

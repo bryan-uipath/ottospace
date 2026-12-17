@@ -30,6 +30,8 @@ pub enum Ask {
     /// Each listed repository's pull requests, as the model holds them.
     Prs,
     Agents,
+    /// The Routines section's rows.
+    Routines,
     Conversation(u32),
     /// One `tools` row's calls.
     ToolCalls {
@@ -449,6 +451,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Cards => read(Ask::Cards),
         Route::Prs => read(Ask::Prs),
         Route::Agents => read(Ask::Agents),
+        Route::Routines => read(Ask::Routines),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::ToolCalls { task, group } => read(Ask::ToolCalls { task, group }),
         Route::Workspace(task) => read(Ask::Workspace(task)),

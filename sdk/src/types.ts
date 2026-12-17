@@ -210,7 +210,8 @@ export type Feature =
   | "whisper"
   | "agents"
   | "later"
-  | "say_warm";
+  | "say_warm"
+  | "cookie_import";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1884,6 +1885,8 @@ export interface RowMenu {
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
+  /** A file pane's title (a viewer's, or a page an agent opened), by pane: Copy path, Reveal in Finder, Open in browser. */
+  title: PaneId | null;
   /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks, the transcript (tabs in panes). */
   rail_tools: boolean;
   /** The item the keys are on; null: none (a click opened it). */
@@ -1893,7 +1896,9 @@ export interface RowMenu {
     item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript";
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript"
+      | "open_in_browser"
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow";
     label: string;
     why: string | null;
     rect: Rect | null;

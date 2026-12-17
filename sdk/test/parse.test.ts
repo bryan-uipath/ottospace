@@ -422,6 +422,16 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
   assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
+test("Snooze's menu parses: how long, each its item", () => {
+  const items = ["snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow"].map((item) => ({ item, label: "1 hour", why: null, rect: null }));
+  const row_menu = {
+    workbook: null, space: false, transcript: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false,
+    selected: null, items,
+  };
+  const parsed = snapshot({ ...replyWith(null), row_menu });
+  assert.deepEqual(parsed.row_menu?.items.map((i) => i.item), items.map((i) => i.item));
+});
+
 test("the field of each owner parses", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,
