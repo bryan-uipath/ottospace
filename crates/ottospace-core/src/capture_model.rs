@@ -398,6 +398,8 @@ impl Model {
             }
             Action::OpenCompose { .. } => Action::CaptureTitle,
             Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: false },
+            // On the picture: Esc again discards; ↵ (to the title) keeps it, below.
+            Action::AnnotateLeave { title: false } if asked => Action::CaptureDiscard { yes: true },
             action => action,
         };
         // Anything else done to the draft is not an answer: the question goes.
@@ -410,6 +412,7 @@ impl Model {
                 | Action::CaptureRemove { .. }
                 | Action::CaptureTitle
                 | Action::AnnotatePress { .. }
+                | Action::AnnotateLeave { .. }
         );
         if about_draft {
             bar.asked = false;
@@ -753,6 +756,22 @@ mod tests {
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         start(&mut m, None);
         assert_eq!((m.picker.is_none(), m.mode()), (true, Mode::Annotate));
+    }
+
+    /// × while the picture has the keys: ↵ keeps the draft (to its title), Esc again discards it.
+    #[test]
+    fn on_the_picture_enter_keeps_and_escape_discards_an_asked_draft() {
+        let mut m = terminal_and_app();
+        start(&mut m, None);
+        m.update(Action::CaptureCancel);
+        assert!(bar(&m).asked);
+        assert_eq!(m.update(Action::AnnotateLeave { title: true }), []);
+        assert!(m.capture.as_ref().is_some_and(|bar| !bar.asked && bar.annotating.is_none()));
+        let mut m = terminal_and_app();
+        start(&mut m, None);
+        m.update(Action::CaptureCancel);
+        assert_eq!(m.update(Action::AnnotateLeave { title: false }), [dropped(None)]);
+        assert!(m.capture.is_none());
     }
 
     #[test]
