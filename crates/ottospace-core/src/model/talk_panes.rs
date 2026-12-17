@@ -73,11 +73,10 @@ impl Model {
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
     /// pane on show (the focused first), else it is a new tab of the focused pane.
     pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
-        // A fresh tab is no longer once gone or given content (a terminal there, say).
-        let (tabs, active) =
-            (self.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), self.tabs.get(self.active).map(|tab| tab.id));
-        let filled = self.layout.is_some();
-        self.fresh_tabs.retain(|t| tabs.contains(t) && !(filled && Some(*t) == active));
+        // A fresh tab is no longer once gone or given content, on show or behind (a terminal there, say).
+        let empty: Vec<u32> =
+            (0..self.tabs.len()).filter(|i| self.tree_at(*i).is_none()).map(|i| self.tabs[i].id).collect();
+        self.fresh_tabs.retain(|t| empty.contains(t));
         if !self.features.on(Feature::PaneTabs) || *self.space() == Owner::Home {
             return;
         }

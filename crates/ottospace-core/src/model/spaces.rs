@@ -434,7 +434,8 @@ impl Model {
         let title = self.free_title();
         self.add_space(&of);
         let at = self.space_end(&of);
-        if matches!(of, Owner::Task { .. }) {
+        // A task's workspace's first tab: fresh (`settle_talk_pane`).
+        if matches!(of, Owner::Task { .. }) && !self.tabs.iter().any(|tab| tab.space == of) {
             self.fresh_tabs.push(self.next_tab);
         }
         let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };

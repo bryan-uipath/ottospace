@@ -8056,7 +8056,7 @@ impl Workspace {
         match &pane.kind {
             Kind::Empty => (self.model.empty_folder(ottospace_core::model::city::At::Pane(pane.id)))
                 .filter(|_| !self.model.offer_waits(pane.id))
-                .map(|dir| format!("City · {}", viewer::name_and_dir(dir).0))
+                .map(|dir| format!("City · {}", ottospace_core::repos::name_of(dir)))
                 .unwrap_or_default(),
             Kind::Slot { name, .. } => format!("Slot · {name}"),
             Kind::Terminal => self.titles.get(&pane.id).cloned().unwrap_or_default(),

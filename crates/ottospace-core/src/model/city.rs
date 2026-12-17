@@ -306,10 +306,11 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
-        if tree.leaves().into_iter().any(|id| self.is_empty_pane(id) && !self.offer_waits(id)) {
+        let leaves = tree.leaves();
+        if leaves.iter().any(|id| self.is_empty_pane(*id) && !self.offer_waits(*id)) {
             return None;
         }
-        tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
+        leaves.into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
 
     /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's, a viewer's and a

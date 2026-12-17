@@ -19610,6 +19610,16 @@ mod tests {
         let filed = m.tasks.list.iter().map(|task| task.id).max().unwrap_or_default();
         assert!(!m.update(Action::TaskTalk { id: filed }).iter().any(|e| matches!(e, Effect::StartAgent { .. })));
         assert_eq!(shown(&m), [talk(&m), Some(Kind::Empty)]);
+        // A workspace made behind for its agent's file, the file closed: no longer fresh, no city.
+        let (line, known) = ("behind >app".to_string(), Default::default());
+        m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None });
+        let behind = m.tasks.list.iter().map(|task| task.id).max().unwrap_or_default();
+        m.update(file("/code/app/a.md", Some(behind)).sent_by(Origin::Socket));
+        let doc = m.panes.iter().find(|p| matches!(p.kind, Kind::File { .. })).map(|p| p.id);
+        assert!(doc.is_some() && !m.shown_panes().contains(&doc.unwrap_or_default()), "behind");
+        m.update(Action::Close { pane: doc }.sent_by(Origin::Socket));
+        m.update(Action::TaskTalk { id: behind });
+        assert_eq!(shown(&m), [talk(&m)]);
         // A task of no folder: alone.
         let a = add_task(&mut m, "a", State::Captured);
         m.update(Action::TaskTalk { id: a });
