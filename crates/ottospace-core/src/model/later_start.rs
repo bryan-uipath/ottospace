@@ -223,6 +223,33 @@ mod tests {
         assert!(!starts(&tick(&mut m, 6_000), id), "once");
     }
 
+    /// `city_beside_task`: a task started at its time, unseen, has its city when the user first
+    /// opens its conversation; once, not again after the user closed it.
+    #[test]
+    fn a_task_started_unseen_has_its_city_at_its_first_open_once() {
+        use crate::model::{Axis, Kind};
+        let mut m = Model::default();
+        let all = crate::features::Features::all();
+        m.update(Action::SetFeatures { features: all }.sent_by(Origin::System));
+        let setting = r#"{"city_beside_task": true}"#.into();
+        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
+        let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/r/app".into(), axis: Axis::Right });
+        tick(&mut m, 1_000);
+        let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
+        assert!(starts(&tick(&mut m, 5_000), id));
+        let city = |m: &Model| m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+        assert_eq!(city(&m), None, "unseen: no city yet");
+        m.update(Action::TaskTalk { id });
+        let Some(pane) = city(&m) else { panic!("no city at its first open: {:?}", m.panes) };
+        m.update(Action::Close { pane: Some(pane) });
+        m.update(Action::TalkToggle);
+        m.update(Action::TalkToggle);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(city(&m), None, "once");
+    }
+
     #[test]
     fn a_task_file_alone_or_changed_since_arming_starts_nothing_and_waits_for_the_person() {
         let mut m = Model::default();

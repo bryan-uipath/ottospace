@@ -5755,6 +5755,9 @@ pub struct Model {
     /// `city_beside_task`: a new task's conversation pane opens with a city pane beside it.
     #[serde(skip)]
     pub(crate) city_beside_task: bool,
+    /// `city_beside_task`: each task started this run, and whether its first conversation pane had its city.
+    #[serde(skip)]
+    pub(crate) city_due: Vec<(TaskId, bool)>,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -6239,6 +6242,7 @@ impl Default for Model {
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
             city_beside_task: false,
+            city_due: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -7533,6 +7537,7 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         let shown = self.layout.as_ref().map(Node::leaves);
+        self.note_city_due(&effects);
         self.settle_talk_pane(&mut effects);
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
