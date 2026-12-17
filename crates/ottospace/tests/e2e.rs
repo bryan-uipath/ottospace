@@ -4910,6 +4910,30 @@ fn an_empty_tab_lists_what_fills_it_and_a_row_does_what_its_key_does() {
     assert_eq!(otto.user_click(at(app, 0.5, 0.5))["mode"], "pick");
 }
 
+/// An empty tab offers a browser: its Browser row and ⌘B fill it with a web page, ⌘⇧B too, past
+/// the new-task box open at its foot (`place_box`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_tab_offers_a_browser_and_cmd_b_or_cmd_shift_b_fills_it() {
+    let otto = Otto::launch_with("empty-tab-web", &[("OTTOSPACE_FEATURES", "place_box")]);
+    // The tab holds one pane, a web page, its address to type.
+    let web = |reply: &Value| {
+        let state = &reply["state"];
+        let id = state["focused"].clone();
+        let kind = state["panes"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["kind"]["type"].clone();
+        let got = (&state["layout"], kind, &reply["field"]["of"]);
+        assert_eq!(got, (&json!({"leaf": id}), json!("web"), &json!("address")), "{reply}");
+    };
+    otto.call(json!({"cmd": "new_tab"}));
+    web(&otto.user_click(at(otto.control("home:web"), 0.5, 0.5)));
+    for keys in ["cmd-b", "cmd-shift-b"] {
+        otto.user_key("escape");
+        // The user's ⌘T: the box at the foot has the keyboard.
+        assert_eq!(otto.user_key("cmd-t")["mode"], "compose");
+        web(&otto.user_key(keys));
+    }
+}
+
 /// One empty state (`ottospace_core::empty`): Home, a workspace's empty tab, a task's and an empty
 /// pane show the same list, the same rows in the same order and size, just above their middle; a
 /// pane shows only the row whose key fills it, ⌘E, and its click picks what goes in that pane.
@@ -4917,7 +4941,7 @@ fn an_empty_tab_lists_what_fills_it_and_a_row_does_what_its_key_does() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn every_empty_place_shows_the_one_empty_state() {
     let otto = Otto::launch("empty-states");
-    let ids = ["open_app", "terminal", "new_task"];
+    let ids = ["open_app", "terminal", "web", "new_task"];
     // The rows of `prefix` drawn, each with its frame, top to bottom.
     let rows = |o: &Otto, prefix: &str| -> Vec<(&str, [f64; 4])> {
         let drawn = o.controls();
@@ -4978,7 +5002,7 @@ fn every_empty_place_shows_the_one_empty_state() {
     assert_eq!((kind["type"].as_str(), pane_ids(&reply).len()), (Some("terminal"), ids_now.len()), "{reply}");
 }
 
-/// ⌘T's tab holds one empty pane: alone, it is the tab's empty state, its three hints, and ⌘D
+/// ⌘T's tab holds one empty pane: alone, it is the tab's empty state, its hints, and ⌘D
 /// fills it with a terminal instead of splitting beside it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -5000,7 +5024,7 @@ fn a_cmd_t_tabs_empty_pane_shows_every_hint_and_cmd_d_fills_it() {
 }
 
 /// The owner's design: Home's heading is its house and name; an empty workspace is the floor
-/// and three key caps, Open an app, Terminal, New task, whose ⌘N row starts a task there.
+/// and key caps, Open an app, Terminal, Browser, New task, whose ⌘N row starts a task there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_empty_workspace_shows_three_key_caps_and_its_new_task_row_starts_a_task_in_it() {
