@@ -40,7 +40,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace/src/bin/                                                   -
 ^crates/ottospace/tests/e2e_apps\.rs$                                        -
 ^crates/ottospace-core/src/(.*/)?tests(\.rs|/)|^crates/ottospace-core/src/fixtures/   -
-^crates/ottospace-core/src/model/desktop\.rs$                                -
+^crates/ottospace-core/src/model/(desktop|ask_bar)\.rs$                      -
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 

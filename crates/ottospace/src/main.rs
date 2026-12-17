@@ -2788,8 +2788,8 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
-                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
-                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
+                // Not wired yet: no shell path sends the desktop's or Ask's actions (`desktop_tools`, `ask`: off).
+                Effect::MoveWindows { .. } | Effect::OpenApp { .. } | Effect::AskDispatch { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),

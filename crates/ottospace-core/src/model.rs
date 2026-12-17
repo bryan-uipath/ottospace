@@ -2731,6 +2731,15 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// ⌥Space: the Ask panel opens (`ask`). Only the user's.
+    AskBarOpen,
+    /// Esc or a click outside: it closes. Only the user's.
+    AskBarClose,
+    /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
+    /// Only the user's.
+    AskBarSubmit {
+        text: String,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3492,6 +3501,7 @@ impl Action {
     pub fn takes_keyboard(&self) -> bool {
         match self {
             Action::Enter { .. }
+            | Action::AskBarOpen
             | Action::OpenPicker { .. }
             | Action::PaletteOpen
             | Action::PaletteTasks
@@ -3831,6 +3841,8 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4064,6 +4076,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
+            Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5114,6 +5127,10 @@ pub enum Effect {
     OpenApp {
         app: String,
     },
+    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`).
+    AskDispatch {
+        text: String,
+    },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
         pane: PaneId,
@@ -5411,6 +5428,7 @@ pub enum TabAt {
 
 pub mod zones;
 
+pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
@@ -5505,6 +5523,9 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
+    /// The Ask panel while open (`ask`). Not in the state yet.
+    #[serde(skip)]
+    pub(crate) ask_bar: Option<ask_bar::AskBar>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6169,6 +6190,7 @@ impl Default for Model {
             fill_display: false,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            ask_bar: None,
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -6541,7 +6563,7 @@ impl Model {
         if let Some(why) = remote::refusal(action, origin) {
             return Some(why);
         }
-        if let Some(why) = self.desktop_refusal(action, origin) {
+        if let Some(why) = self.desktop_refusal(action, origin).or(self.ask_bar_refusal(action, origin)) {
             return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
@@ -10271,6 +10293,9 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => {}
+            action @ (Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. }) => {
+                self.ask_bar_act(action, effects)
+            }
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -10512,6 +10537,9 @@ impl Model {
         }
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);
+        }
+        if !self.features.on(Feature::Ask) {
+            self.ask_bar = None;
         }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -15549,6 +15577,9 @@ mod tests {
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
+        Action::AskBarOpen,
+        Action::AskBarClose,
+        Action::AskBarSubmit { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16113,6 +16144,9 @@ mod tests {
             Action::WindowTile { windows: vec![1, 2], display: None },
             Action::AppOpen { app: "Notes".into(), region: None },
             Action::LayoutUndo,
+            Action::AskBarOpen,
+            Action::AskBarClose,
+            Action::AskBarSubmit { text: "open notes".into() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -16926,6 +16960,9 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                        Some(ask_bar::USERS_ALONE)
+                    }
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -26560,6 +26597,9 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                        Some(ask_bar::USERS_ALONE)
+                    }
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),

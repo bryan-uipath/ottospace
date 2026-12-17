@@ -2632,6 +2632,11 @@ const MAKERS: &[Make] = &[
         region: g.rng.coin().then(|| g.region()),
     },
     |_| Action::LayoutUndo,
+    |_| Action::AskBarOpen,
+    |_| Action::AskBarClose,
+    |g| Action::AskBarSubmit {
+        text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
+    },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -7304,11 +7309,15 @@ impl Run {
                     let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
+                // Only the user's own words from Ask go to the dispatcher.
+                Effect::AskDispatch { .. } => {
+                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    ensure!(ask, "{origin:?}'s {action:?} dispatched")
+                }
                 Effect::OpenApp { app } => {
-                    ensure!(
-                        matches!(&action, Action::AppOpen { app: asked, .. } if asked == app),
-                        "{action:?} opened {app:?}"
-                    )
+                    let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
+                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    ensure!(asked || ask, "{action:?} opened {app:?}")
                 }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
