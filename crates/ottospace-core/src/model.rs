@@ -3921,8 +3921,10 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            Action::SetZone { .. } | Action::SetPower { .. } => None,
-            Action::Awake { .. } | Action::AwakeUnlocked { .. } => Some(Feature::Awake),
+            // The settings' pick is kept while the flag is off; the hold is none then (`judge_awake`).
+            Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
+                None
+            }
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -10026,10 +10028,11 @@ impl Model {
                 self.save_awake(effects);
                 self.judge_awake(effects);
             }
-            Action::SetPower { power } => {
+            Action::SetPower { power } if !self.by_user => {
                 self.awake.power = power;
                 self.judge_awake(effects);
             }
+            Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -10125,7 +10128,10 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => self.set_features(features, effects),
+            Action::SetFeatures { features } => {
+                self.set_features(features, effects);
+                self.judge_awake(effects);
+            }
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -12195,6 +12201,7 @@ impl Model {
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
+            || self.awake_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -12218,6 +12225,7 @@ impl Model {
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         let later = self.later_next();
+        let awake = self.awake_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         [
@@ -12233,6 +12241,7 @@ impl Model {
             routine,
             later,
             names,
+            awake,
         ]
         .into_iter()
         .flatten()

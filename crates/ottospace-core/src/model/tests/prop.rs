@@ -7660,6 +7660,7 @@ impl Run {
                         action,
                         Action::Tick { .. }
                             | Action::SetPower { .. }
+                            | Action::SetFeatures { .. }
                             | Action::Awake { .. }
                             | Action::AwakeUnlocked { .. }
                     );

@@ -86,16 +86,16 @@ impl Mode {
     }
 }
 
-impl From<Saved> for Mode {
-    fn from(saved: Saved) -> Self {
-        match saved {
-            Saved::Off => Mode::Off,
-            Saved::Auto => Mode::Auto,
+impl Awake {
+    /// When the hold may end with no other change: a timed On's time, or Auto's grace.
+    pub fn ends(&self) -> Option<u64> {
+        match self.mode {
+            Mode::On { until } => Some(until),
+            Mode::Auto if self.held != Hold::None => self.worked.map(|at| at.saturating_add(GRACE_MS)),
+            Mode::Auto | Mode::Off => None,
         }
     }
-}
 
-impl Awake {
     /// At `now`, with `working` agents: a timed On past its time turns to Auto, then the hold.
     /// e.g. Auto on the adapter, an agent stopped 2 minutes ago: held.
     pub fn judge(&mut self, now: u64, working: bool) -> Hold {
@@ -134,6 +134,11 @@ impl Model {
             self.awake.held = hold;
             effects.push(Effect::KeepAwake { hold });
         }
+    }
+
+    /// When a `Tick` is due for the hold (`Model::due`, `next_due`): none while the flag is off.
+    pub(crate) fn awake_ends(&self) -> Option<u64> {
+        self.awake.ends().filter(|_| self.features.on(Feature::Awake))
     }
 
     /// The user's pick, to the settings file; the shell's own (read from it) is not written back.
@@ -235,17 +240,46 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_off_releases_the_hold() {
+    fn the_flag_off_releases_the_hold_at_once_and_keeps_the_pick() {
         let mut m = Model::default();
         m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
         let off = crate::features::Features::all().with(Feature::Awake, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!(tick(&mut m, MIN), [Hold::None]);
+        let set = |features| Action::SetFeatures { features }.sent_by(Origin::System);
+        assert_eq!(holds(&m.update(set(off.clone()))), [Hold::None]);
+        assert_eq!(m.awake_ends(), None, "no tick due for it");
+        // The settings' pick, read while the flag is off, is kept for when it is on.
+        m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::System));
+        assert_eq!(m.awake.mode, Mode::Off);
+        assert_eq!(holds(&m.update(set(crate::features::Features::all()))), []);
+    }
+
+    #[test]
+    fn a_tick_is_due_when_the_hold_may_end_with_nothing_else_due() {
+        let mut m = Model::default();
+        m.update(Action::Awake { mode: Mode::On { until: 10 * MIN } }.sent_by(Origin::User));
+        assert_eq!(m.next_due(), Some(10 * MIN));
+        assert!(!m.due(10 * MIN - 1) && m.due(10 * MIN));
+        assert_eq!(tick(&mut m, 10 * MIN), [Hold::None], "its time: Auto, nothing at work, released");
+        // Auto's grace: due when it ends.
+        working(&mut m);
+        tick(&mut m, 21 * MIN);
+        m.tasks.list.clear();
+        tick(&mut m, 22 * MIN);
+        assert_eq!(m.next_due(), Some(21 * MIN + GRACE_MS), "from the last tick it worked at");
+        assert_eq!(tick(&mut m, 21 * MIN + GRACE_MS), [Hold::None]);
+        assert_eq!(m.next_due(), None);
+    }
+
+    #[test]
+    fn the_users_own_power_source_is_refused_too() {
+        let mut m = Model::default();
+        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::User));
+        assert_eq!(m.awake.power, Power::Adapter);
     }
 
     #[test]
     fn a_timed_on_is_saved_as_auto() {
         assert_eq!(Mode::On { until: 1 }.saved(), Saved::Auto);
-        assert_eq!(Mode::from(Mode::Off.saved()), Mode::Off);
+        assert_eq!(Mode::Off.saved(), Saved::Off);
     }
 }

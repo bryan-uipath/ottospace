@@ -32,12 +32,18 @@ It never wakes a sleeping Mac, never stops lid-close sleep, never runs `pmset`.
 
 ## In the core
 
-- `AwakeMode { Off, Auto, On { until } }` and `keep_unlocked`, in settings. `Action::SetAwake`
-  (user origin only: a client never keeps the Mac awake or unlocked) and `Action::SetPower`
-  (source, charge; at launch and on each change).
-- On each `Tick` the core judges the hold: `Effect::KeepAwake(Hold { None, System, Unlocked }, why)`,
-  sent only on a change. A timed On past `until` turns to Auto.
-- A timed On is not kept across a restart; the mode and the toggle are.
+`ottospace-core::awake`, behind the experimental flag `awake`:
+
+- `Mode { Off, Auto, On { until } }` and `unlocked`, kept in settings as `awake` (`off`, `auto`:
+  a timed On keeps Auto) and `awake_unlocked`. `Action::Awake` and `Action::AwakeUnlocked`: the
+  user's pick (written back, `Effect::SaveAwake`) or the settings' (the shell's, kept while the
+  flag is off); a client's is refused. `Action::SetPower { power }` (`Adapter`, `Battery`), the
+  shell's alone.
+- Judged on each `Tick`, pick, power change and flag change: `Effect::KeepAwake { hold }`
+  (`None`, `System`, `Unlocked`), sent only on a change. A timed On past `until` turns to Auto.
+  `due` and `next_due` include the time a hold may end (On's `until`, Auto's grace), so an idle
+  shell still ticks then.
+- The menu's footer reads why from the model (mode, `working`, power).
 
 ## Tests
 
