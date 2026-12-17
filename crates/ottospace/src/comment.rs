@@ -570,13 +570,20 @@ impl Workspace {
         // While its tree is refined, the window under the pointer is marked where the user looks:
         // a dashed frame and what it waits for, in place of an outline that would be wrong.
         let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
+        let chip = |words: String| {
+            div()
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .bg(rgb(theme::RAISED))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .text_color(rgb(theme::TEXT))
+                .child(words)
+        };
         let waiting = window.filter(|f| f.intersects(&cover)).map(|f| {
             let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
-            let label = match building {
-                true => format!("Refining {app}'s accessibility tree…"),
-                false => format!("Checking {app}'s accessibility tree…"),
-            };
-            div()
+            let frame = div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -585,37 +592,28 @@ impl Workspace {
                 .rounded(px(theme::RADIUS_SM))
                 .border_2()
                 .border_dashed()
-                .border_color(rgb(theme::PRIMARY))
+                .border_color(rgb(theme::PRIMARY));
+            // Centred in the part of the window on this display, so it is never off screen.
+            let (x0, y0) = (f.x.max(cover.x) - cover.x, f.y.max(cover.y) - cover.y);
+            let (x1, y1) = ((f.x + f.w).min(cover.x + cover.w) - cover.x, (f.y + f.h).min(cover.y + cover.h) - cover.y);
+            let label = match building {
+                true => format!("Refining {app}'s accessibility tree…"),
+                false => format!("Checking {app}'s accessibility tree…"),
+            };
+            let label = div()
+                .absolute()
+                .left(px(x0 as f32))
+                .top(px(y0 as f32))
+                .w(px((x1 - x0) as f32))
+                .h(px((y1 - y0) as f32))
                 .flex()
                 .justify_center()
                 .items_center()
-                .child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .bg(rgb(theme::RAISED))
-                        .border_1()
-                        .border_color(rgb(theme::BORDER))
-                        .text_sm()
-                        .text_color(rgb(theme::TEXT))
-                        .child(label),
-                )
+                .child(chip(label).text_sm());
+            [frame, label]
         });
-        let pill = (at == 0).then(|| {
-            div().absolute().top(px(12.)).w_full().flex().justify_center().child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(rgb(theme::RAISED))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER))
-                    .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .child(words),
-            )
-        });
+        let pill = (at == 0)
+            .then(|| div().absolute().top(px(12.)).w_full().flex().justify_center().child(chip(words).text_xs()));
         div()
             .id(("comment-panel", at))
             .size_full()
@@ -638,7 +636,7 @@ impl Workspace {
                 }
             }))
             .children(outline)
-            .children(waiting)
+            .children(waiting.into_iter().flatten())
             .children(pill)
             .into_any_element()
     }
