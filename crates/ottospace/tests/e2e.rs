@@ -24636,6 +24636,62 @@ fn a_conversation_pane_lets_its_tabs_city_show() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A new task's city pane glides in once its picture paints (`counts.city_glides`); none under
+/// Reduce Motion, none for a city pane the user opens.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
+    let root = support::temp(&format!("ottospace-e2e-city-glide-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    for i in 0..20 {
+        std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
+    }
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    for calm in [false, true] {
+        let name = if calm { "city-glide-calm" } else { "city-glide" };
+        let home = user_folder(name, &json!({"repos": [app], "restore_layout": false}).to_string());
+        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "pane_tabs")];
+        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+        let otto = Otto::launch_with(name, &env);
+        let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+        let glides = |o: &Otto| state(o)["counts"]["city_glides"].as_u64().unwrap();
+        otto.call(json!({"cmd": "task_new", "line": "Fix the login loop >app"}));
+        otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+        otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+        let pane = otto.wait_for("its city pane", |o| {
+            let panes = state(o)["state"]["panes"].as_array()?.clone();
+            panes.iter().find(|p| p["kind"]["type"] == "city")?["id"].as_u64()
+        });
+        // Painted in its pane: the glide starts then.
+        otto.wait_for("its city painted", |o| {
+            let city = state(o)["city"].clone();
+            (city["on"] == json!({"pane": pane})).then(|| city["first_ms"].as_u64()).flatten()
+        });
+        if calm {
+            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(glides(&otto), 0, "none under Reduce Motion");
+        } else {
+            otto.wait_for("its glide", |o| (glides(o) == 1).then_some(()));
+        }
+        // A city pane the user opens (Code City) does not glide.
+        otto.call(json!({"cmd": "close", "pane": pane}));
+        otto.user_key("cmd-shift-p c o d e space c i t y enter");
+        otto.wait_for("the user's city pane", |o| {
+            let panes = state(o)["state"]["panes"].as_array()?.clone();
+            panes.iter().find(|p| p["kind"]["type"] == "city").map(|_| ())
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(glides(&otto), u64::from(!calm), "the user's own city pane glides none");
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Home has no folder: no city.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

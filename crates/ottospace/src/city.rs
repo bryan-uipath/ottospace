@@ -62,6 +62,8 @@ const ZOOM_PER_LINE: f32 = 1.15;
 const ZOOM_PER_POINT: f32 = 1.006;
 /// A reset eases back over this long; at once under Reduce Motion.
 const EASE: Duration = Duration::from_millis(200);
+/// A new task's city glides into its pane over this long; at once under Reduce Motion.
+const GLIDE_IN: Duration = Duration::from_millis(450);
 
 /// How long `git ls-files` may take, how much it may say, and how many files a city has. Past
 /// any of them there is no city: half of one would put files where the whole one does not.
@@ -1887,6 +1889,7 @@ impl Workspace {
         // An empty pane over its tab's city paints as an image: GPUI's beams and icons of the city
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
+        self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
         let easing = self.city_ease.get().is_some_and(|(of, ..)| of == at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
@@ -2253,7 +2256,8 @@ impl Workspace {
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.city_ease.set(Some((at, this.model.city_view(at), std::time::Instant::now())));
+                        let now = std::time::Instant::now();
+                        this.city_ease.set(Some((at, this.model.city_view(at), now, EASE)));
                         this.city_step(at, CameraStep::Reset, window, cx);
                     }),
                 ),
@@ -2278,11 +2282,57 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// A new task's city pane, its first picture shown: its camera eases in from where the city
+    /// stood across the workspace, nearer and to the left (over the conversation), to its own.
+    /// Until a picture shows there is no camera: it waits. A pane gone, or no longer a city: none.
+    fn city_glide_start(&self, floor: Floor, at: At) {
+        let Some(pane) = self.city_glide.get() else { return };
+        if self.model.pane(pane).is_none_or(|p| p.kind != ottospace_core::Kind::City) {
+            return self.city_glide.set(None);
+        }
+        // Its own city: not the checkout's while its new worktree is made.
+        let task = self.model.tab_of(pane).and_then(|tab| self.model.tabs.iter().find(|t| t.id == tab));
+        let task = task.and_then(|tab| tab.space.task());
+        let own = task.and_then(|task| self.model.tasks.get(task)?.dir().cloned());
+        let shows = self.city_for(at).map(|city| city.dir.to_string());
+        let making = task.is_some_and(|task| self.model.worktree_making(task))
+            || own.is_some_and(|own| shows.as_ref().is_none_or(|shows| !std::path::Path::new(&own).starts_with(shows)));
+        // Its first picture of that folder painted: before it, the glide would play unseen.
+        let painted = (self.city_drawn.borrow().places.get(&floor))
+            .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
+        if at != At::Pane(pane) || making || !painted {
+            return;
+        }
+        let Some((_, b, _)) = self.city_camera(floor, at) else { return };
+        self.city_glide.set(None);
+        // The workspace's panes: the city stood across them all.
+        let tab = self.model.tab_of(pane);
+        let cells = (self.model.panes.iter())
+            .filter(|p| self.model.tab_of(p.id) == tab)
+            .filter_map(|p| self.cells.get(&p.id).map(|cell| cell.get()))
+            .filter(|cell| cell.size.width > px(1.));
+        let Some(all) = cells.reduce(|a, b| a.union(&b)) else { return };
+        let to = self.model.city_view(at);
+        // As near as the whole workspace was wider: the city filled it.
+        let near = (f32::from(b.size.width) / f32::from(all.size.width)).clamp(0.3, 1.);
+        let mid = |x: Pixels| point(x, b.center().y);
+        let (Some(here), Some(there)) =
+            (self.city_ground(floor, at, b.center()), self.city_ground(floor, at, mid(all.center().x)))
+        else {
+            return;
+        };
+        // Its middle drawn where the workspace's was: the ground moved by what lies between, nearer.
+        let pan = [to.pan[0] + (here[0] - there[0]) * near, to.pan[1] + (here[1] - there[1]) * near];
+        let from = View { zoom: to.zoom * near, pan, ..to }.clamped();
+        self.city_ease.set(Some((at, from, std::time::Instant::now(), GLIDE_IN)));
+        self.city_glides.set(self.city_glides.get() + 1);
+    }
+
     /// The view a place's picture is made from: the model's, or on the way back to it after a
-    /// reset (eased, frames asked and counted; none under Reduce Motion).
+    /// reset or a glide in (eased, frames asked and counted; none under Reduce Motion).
     fn eased_view(&self, at: At, to: View) -> View {
-        let Some((_, from, since)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
-        let t = since.elapsed().as_secs_f32() / EASE.as_secs_f32();
+        let Some((_, from, since, over)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
+        let t = since.elapsed().as_secs_f32() / over.as_secs_f32();
         if t >= 1. || crate::dial::calm() {
             self.city_ease.set(None);
             return to;

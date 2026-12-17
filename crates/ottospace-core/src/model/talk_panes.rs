@@ -193,7 +193,7 @@ impl Model {
             return;
         }
         let city = self.add(Kind::City, Some(id), Axis::Right);
-        effects.push(Effect::Opened(city));
+        effects.extend([Effect::Opened(city), Effect::CityGlide(city)]);
     }
 
     /// Decisions: a conversation pane of a card no longer on show is the shown card's while its

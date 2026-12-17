@@ -123,6 +123,11 @@ impl Model {
         crate::talk::where_of(dir, home, repo, worktree)
     }
 
+    /// Whether task `id`'s new worktree is still being made: its city is its checkout's till then.
+    pub fn worktree_making(&self, id: TaskId) -> bool {
+        self.making.iter().any(|making| making.task == id)
+    }
+
     /// The worktree a task's agent works in: the one it moved into, while listed (`task_moved`),
     /// else the listed checkout of its folder. `None`: none (the home folder, or a folder outside
     /// the list).
