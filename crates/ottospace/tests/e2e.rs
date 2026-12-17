@@ -323,6 +323,7 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     for _ in 0..3 {
         new_workspace_from_home(&otto);
     }
+    assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no + on a workspace");
     // Drawn: the selected workspace alone; the others are reached with ⌘P and Tasks.
     let drawn = |reply: &Value| -> Vec<usize> {
         let rects = reply["space_rects"].as_array().cloned().unwrap_or_default();
