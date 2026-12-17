@@ -860,8 +860,8 @@ def build(tree, dest, target=None, args=()):
     say(f"building {tree} ...")
     env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if target else {}))
     out = subprocess.run(
-        ["cargo", "build", "-p", "ottospace", "--bin", "ottospace", "--message-format=json-render-diagnostics",
-         *args],
+        ["cargo", "build", "--locked", "-p", "ottospace", "--bin", "ottospace",
+         "--message-format=json-render-diagnostics", *args],
         cwd=tree, stdout=subprocess.PIPE, text=True, env=env,
     )
     if out.returncode != 0:
