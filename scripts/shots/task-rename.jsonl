@@ -21,3 +21,8 @@
 {"cmd":"section","section":"tasks","as":"user"}
 {"settle":300}
 {"shot":"header"}
+{"cmd":"section","section":"tasks","as":"user"}
+{"settle":200}
+{"hover":"task:1","at":[0.3,0.3]}
+{"settle":900}
+{"shot":"hover"}

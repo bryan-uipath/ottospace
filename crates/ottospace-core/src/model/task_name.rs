@@ -97,6 +97,9 @@ mod tests {
         m.update(Action::MarkCancel);
         rename(&mut m, "  Agent presence PRs\n ");
         assert_eq!((shown(&m, false), m.mode()), ("Agent presence PRs".into(), Mode::List));
+        // Its hover card: the name over the prompt.
+        let card = m.card(1, 0).unwrap();
+        assert_eq!((card.name.as_deref(), card.title.as_str()), (Some("Agent presence PRs"), LONG));
         // Empty: the title again, and the summarizer never names it, a late answer neither.
         rename(&mut m, "  ");
         assert_eq!(shown(&m, true), LONG);

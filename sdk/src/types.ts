@@ -1508,6 +1508,8 @@ export interface ProjectGroup {
 export interface Card {
   id: TaskId;
   title: string;
+  /** Its name as its row says it, when not its title: drawn over the title. Absent: none. */
+  name?: string;
   /** 1 is most urgent. */
   priority: number;
   /** How long ago it was filed: `3h`. */

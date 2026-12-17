@@ -4516,6 +4516,9 @@ impl Today {
 pub struct Card {
     pub id: TaskId,
     pub title: String,
+    /// Its name as its row says it (`Task::shown_name`), when not its title: drawn over the title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 1 is most urgent.
     pub priority: u8,
     /// How long ago it was filed: `3h`.
@@ -12907,6 +12910,7 @@ impl Model {
         Some(Card {
             id,
             title: task.title.clone(),
+            name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
             // `later` on: snoozed, captured and on hold are all Later; a done one is Done.

@@ -465,6 +465,7 @@ function card(value: unknown, at: string): Card {
   return {
     id: num(o.id, `${at}.id`),
     title: str(o.title, `${at}.title`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     priority: num(o.priority, `${at}.priority`),
     filed: orNull(str)(o.filed, `${at}.filed`),
     state: str(o.state, `${at}.state`),
