@@ -257,7 +257,7 @@ impl Feature {
                 "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
             }
             Feature::CookieImport => {
-                "Unfinished, nothing to use yet: importing the sites you tick from a Chrome profile into a web pane's profile (docs/ai/web-sign-in-via-chrome.md)"
+                "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
             }
         }
     }

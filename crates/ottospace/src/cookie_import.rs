@@ -11,13 +11,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{Context, Window};
-use ottospace_core::cookie_import::{Browser, CHROME, Failure, Row, SameSite, SourceProfile, Stage};
-use ottospace_core::{Action, Kind, Origin};
+use gpui::{Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Window, div};
+use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px, rgb};
+use ottospace_core::cookie_import::{Browser, CHROME, Dialog, Failure, Row, SameSite, SourceProfile, Stage, Write};
+use ottospace_core::{Action, Kind, Origin, theme};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
-use crate::Workspace;
+use crate::web::CookieOut;
+use crate::{Workspace, ui};
 
 /// A copy's folder in the browser's (`<home>/web`): `cookie-import-<pid>-<id>`.
 const FOLDER: &str = "cookie-import-";
@@ -48,12 +50,17 @@ pub enum News {
         id: u64,
         failed: Failure,
     },
+    Written {
+        id: u64,
+        written: crate::web::Written,
+    },
 }
 
-/// The import's copy and the values read from it, until it ends.
+/// The import's copy and the rows read from it with their values, until it ends.
 struct Held {
     id: u64,
     copy: PathBuf,
+    rows: Vec<Row>,
     values: Vec<String>,
 }
 
@@ -360,6 +367,139 @@ impl Workspace {
         self.cookie_reader.list(id, source, pane_site);
     }
 
+    /// The core's writes into the pane's profile, each with its row's value; the reply comes as news.
+    pub(crate) fn cookie_write(&mut self, id: u64, profile: Option<&str>, writes: &[Write]) {
+        let Some(held) = self.cookie_reader.held.as_ref().filter(|held| held.id == id) else { return };
+        let mut sites = std::collections::BTreeSet::new();
+        let cookies: Vec<CookieOut> = writes
+            .iter()
+            .filter_map(|write| {
+                let (row, value) = (held.rows.get(write.row)?, held.values.get(write.row)?);
+                sites.extend(row.site.clone());
+                Some(CookieOut {
+                    url: write.url.clone(),
+                    name: row.name.clone(),
+                    value: value.clone(),
+                    domain: write.domain.clone(),
+                    path: row.path.clone(),
+                    secure: row.secure,
+                    http_only: row.http_only,
+                    same_site: write.same_site,
+                    expires: row.expires,
+                    kept_as: row.host.clone(),
+                })
+            })
+            .collect();
+        let news = self.cookie_reader.news_in.clone();
+        let done = Box::new(move |written| drop(news.send(News::Written { id, written })));
+        self.web.write_cookies(profile, sites, cookies, done);
+    }
+
+    /// A key while the dialog is open: Esc closes it, ↵ imports. The rest go nowhere.
+    pub(crate) fn cookie_import_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let action = match event.keystroke.key.as_str() {
+            "escape" => Action::CookieImportClose,
+            "enter" => Action::CookieImportGo,
+            _ => return,
+        };
+        self.dispatch(action, self.input, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// The dialog: Chrome's profiles, one chosen; the sites of its cookies, the ticked first;
+    /// Cancel and Import. While it reads or writes it says so, and only Cancel (or Esc) acts.
+    pub(crate) fn render_cookie_import(&self, dialog: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
+        let picking = dialog.stage == Stage::Picking;
+        let send = |action: Action| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                drop(this.dispatch(action.clone(), this.input, window, cx))
+            })
+        };
+        let state = |on: bool| if on { ui::State::Rest } else { ui::State::Disabled };
+        let label = |text: &'static str| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let sources = dialog.sources.iter().enumerate().map(|(i, source)| {
+            let id = format!("cookie:source:{i}");
+            ui::dialog::choice_row(
+                SharedString::from(id.clone()),
+                true,
+                i == dialog.source,
+                source.name.clone(),
+                None,
+                state(picking),
+            )
+            .child(self.controls.mark(id))
+            .when(picking, |d| d.on_click(send(Action::CookieImportSource { index: i })))
+            .into_any_element()
+        });
+        // The ticked first, each by its place in the list (its control's id).
+        let mut order: Vec<usize> = (0..dialog.sites.len()).collect();
+        order.sort_by_key(|i| !dialog.ticked.contains(&dialog.sites[*i]));
+        let sites = order.into_iter().map(|i| {
+            let site = dialog.sites[i].clone();
+            let id = format!("cookie:site:{i}");
+            let on = dialog.ticked.contains(&site);
+            ui::dialog::choice_row(SharedString::from(id.clone()), false, on, site.clone(), None, state(picking))
+                .child(self.controls.mark(id))
+                .when(picking, |d| d.on_click(send(Action::CookieImportTick { site: site.clone() })))
+                .into_any_element()
+        });
+        let list = div().id("cookie-sites").flex().flex_col().max_h(px(220.)).overflow_y_scroll().children(sites);
+        let body = div()
+            .when(!dialog.sources.is_empty(), |d| {
+                d.child(label("Chrome profile")).child(div().flex().flex_col().children(sources))
+            })
+            .when(!dialog.sites.is_empty(), |d| d.child(label("Sites")).child(list))
+            .children(dialog.said.clone().map(|said| div().text_xs().text_color(rgb(theme::ERROR)).child(said)));
+        let status = match dialog.stage {
+            Stage::Listing => "Reading Chrome's profile…".to_string(),
+            Stage::Reading => "Waiting for the Keychain…".to_string(),
+            Stage::Writing => "Importing…".to_string(),
+            Stage::Picking => match dialog.ticked.len() {
+                1 => "1 site".to_string(),
+                n => format!("{n} sites"),
+            },
+        };
+        let cancel =
+            ui::dialog::action("cookie:cancel", ui::Button::Secondary("Cancel".into()), &["esc"], ui::State::Rest)
+                .child(self.controls.mark("cookie:cancel".to_string()))
+                .on_click(send(Action::CookieImportClose));
+        let go = picking && !dialog.ticked.is_empty();
+        let import = ui::dialog::action("cookie:import", ui::Button::Primary("Import".into()), &["↵"], state(go))
+            .child(self.controls.mark("cookie:import".to_string()))
+            .when(go, |d| d.on_click(send(Action::CookieImportGo)));
+        let close = ui::dialog::close("cookie:close", ui::State::Rest)
+            .child(self.controls.mark("cookie:close".to_string()))
+            .on_click(send(Action::CookieImportClose));
+        let panel = ui::dialog::frame(
+            ui::dialog::FORM,
+            "Import sign-in from Chrome",
+            Some("The ticked sites' cookies, from a Chrome profile into this pane's profile.".into()),
+            close,
+            Some(body),
+            ui::dialog::actions(None, Some(status.into()), vec![cancel.into_any_element(), import.into_any_element()]),
+        );
+        crate::dialog::backdrop("cookie-backdrop", ui::dialog::DIM, Action::CookieImportClose, cx)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(panel)
+    }
+
+    /// The dialog in counts, for a test run's state: its sites are the user's data.
+    pub(crate) fn cookie_import_json(&self) -> serde_json::Value {
+        let Some(dialog) = &self.model.cookie_import else { return serde_json::Value::Null };
+        let stage = match dialog.stage {
+            Stage::Listing => "listing",
+            Stage::Picking => "picking",
+            Stage::Reading => "reading",
+            Stage::Writing => "writing",
+        };
+        serde_json::json!({
+            "stage": stage, "sources": dialog.sources.len(), "source": dialog.source,
+            "sites": dialog.sites.len(), "ticked": dialog.ticked.len(), "said": dialog.said,
+        })
+    }
+
     /// What the reads found, to the core as the shell's.
     pub(crate) fn take_cookie_news(&mut self, window: &Window, cx: &mut Context<Self>) {
         let news: Vec<News> = self.cookie_reader.news.try_iter().collect();
@@ -373,7 +513,7 @@ impl Workspace {
                     if let Some(copy) = copy {
                         if listing {
                             self.cookie_reader.end();
-                            self.cookie_reader.held = Some(Held { id, copy, values: Vec::new() });
+                            self.cookie_reader.held = Some(Held { id, copy, rows: Vec::new(), values: Vec::new() });
                         } else if let Some(folder) = copy.parent() {
                             let _ = fs::remove_dir_all(folder);
                         }
@@ -384,11 +524,14 @@ impl Workspace {
                 }
                 News::Rows { id, rows, values } => {
                     if let Some(held) = self.cookie_reader.held.as_mut().filter(|held| held.id == id) {
-                        held.values = values;
+                        (held.rows, held.values) = (rows.clone(), values);
                     }
                     [Some(Action::CookieImportRows { id, rows, now: now() }), None]
                 }
                 News::Failed { id, failed } => [Some(Action::CookieImportFailed { id, failed }), None],
+                News::Written { id, written: crate::web::Written { written, refused, fatal } } => {
+                    [Some(Action::CookieImportWritten { id, written, refused, fatal }), None]
+                }
             };
             for action in actions.into_iter().flatten() {
                 drop(self.dispatch(action, Origin::System, window, cx));

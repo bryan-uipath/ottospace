@@ -14,6 +14,7 @@ import type {
   ReviewRow,
   ReviewShape,
   CloneDrawn,
+  CookieImportDrawn,
   Display,
   BugMark,
   BugReport,
@@ -2544,6 +2545,22 @@ function workbook(value: unknown, at: string): Workbook {
   };
 }
 
+function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
+  const o = fields(value, at);
+  const stage = o.stage;
+  if (stage !== "listing" && stage !== "picking" && stage !== "reading" && stage !== "writing") {
+    throw wrong(`${at}.stage`, "a stage", stage);
+  }
+  return {
+    stage,
+    sources: num(o.sources, `${at}.sources`),
+    source: num(o.source, `${at}.source`),
+    sites: num(o.sites, `${at}.sites`),
+    ticked: num(o.ticked, `${at}.ticked`),
+    said: orNull(str)(o.said, `${at}.said`),
+  };
+}
+
 function cloneDrawn(value: unknown, at: string): CloneDrawn {
   const o = fields(value, at);
   const dialog = (value: unknown, at: string): CloneDrawn["dialog"] => {
@@ -2573,7 +2590,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "routine_file", "delete_routine", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
@@ -3395,6 +3412,7 @@ export function snapshot(value: unknown): Snapshot {
     palette_rows: orNull(list(paletteRow))(o.palette_rows, "palette_rows"),
     goto_rows: orNull(list(goToRow))(o.goto_rows, "goto_rows"),
     clone: orNull(cloneDrawn)(o.clone, "clone"),
+    cookie_import: orNull(cookieImportDrawn)(o.cookie_import, "cookie_import"),
     inspector: orNull(inspector)(o.inspector, "inspector"),
     field: orNull(field)(o.field, "field"),
     inbox: list(inboxRow)(o.inbox, "inbox"),

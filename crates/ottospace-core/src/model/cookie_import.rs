@@ -23,7 +23,7 @@ impl Model {
 
     /// Import Sign-in from Chrome…: the dialog, Chrome's profiles being listed. A web pane only;
     /// one import at a time.
-    pub(super) fn cookie_import_open(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+    pub(crate) fn cookie_import_open(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(profile) = self.web_profile_of(pane) else { return };
         if self.cookie_import.as_ref().is_some_and(|d| matches!(d.stage, Stage::Reading | Stage::Writing)) {
             effects.push(Effect::Notice { text: cookie_import::ONE_AT_A_TIME.into() });
@@ -225,6 +225,20 @@ mod tests {
         assert_eq!(m.update(Action::CookieImportOpen { pane }), [Effect::CookieSources { id: 1, source: None }]);
         m.update(listed_as(vec![source("Default"), source("Profile 1")], 1));
         (m, pane, 1)
+    }
+
+    #[test]
+    fn a_web_panes_dots_offer_the_import_while_its_flag_is_on() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::CookieImport]);
+        m.update(Action::RowMenu { row: MenuOf::Pane(pane), dots: None, keys: true });
+        let effects = m.update(Action::RowMenuChoose { index: None });
+        assert!(effects.contains(&Effect::CookieSources { id: 1, source: None }), "{effects:?}");
+        assert!(m.cookie_import.as_ref().is_some_and(|d| d.pane == pane));
+        m.update(Action::SetFeatures { features: Features::default() });
+        assert!(m.menu_items(&MenuOf::Pane(pane)).is_empty(), "flag off: no item");
     }
 
     /// `listed`, then Import and one row read.

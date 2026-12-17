@@ -2822,8 +2822,7 @@ impl Workspace {
                 Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
                 Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
                 Effect::CookieImportEnd => self.cookie_reader.end(),
-                // No shell sends `CookieImportOpen` yet (the dialog and the write come next), so none comes.
-                Effect::CookieWrite { .. } => {}
+                Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -5302,6 +5301,7 @@ impl Workspace {
             "goto_rows": self.goto_rows(),
             // Test runs only: the clone dialog (its rows, the destination line, what it says) and the clone on its way.
             "clone": std::env::var_os("OTTOSPACE_E2E").map(|_| self.clone_json()),
+            "cookie_import": std::env::var_os("OTTOSPACE_E2E").map(|_| self.cookie_import_json()),
             // The text field that has the keyboard (the new-task box's line or the picker's
             // filter), or null: its text, cursor and selection.
             "field": self.field_snapshot(),
@@ -6428,6 +6428,10 @@ impl Workspace {
         }
         if self.model.clone.is_some() {
             self.clone_key(event, window, cx);
+            return;
+        }
+        if self.model.cookie_import.is_some() {
+            self.cookie_import_key(event, window, cx);
             return;
         }
         if self.model.mode() == Mode::Inspect {
@@ -11785,6 +11789,7 @@ impl Render for Workspace {
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
+            .children(self.model.cookie_import.as_ref().map(|dialog| self.render_cookie_import(dialog, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
             .children(self.render_quick_look(window, cx))

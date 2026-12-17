@@ -7626,7 +7626,13 @@ impl Run {
                 // Chrome is read only on the user's open, profile choice or Import; a profile is
                 // written only with the rows the shell read, into a web pane.
                 Effect::CookieSources { .. } => {
-                    let asked = matches!(action, Action::CookieImportOpen { .. } | Action::CookieImportSource { .. });
+                    // Its ⋯ item too (`RowMenuChoose`).
+                    let asked = matches!(
+                        action,
+                        Action::CookieImportOpen { .. }
+                            | Action::CookieImportSource { .. }
+                            | Action::RowMenuChoose { .. }
+                    );
                     ensure!(user && asked, "{origin:?}'s {action:?} listed Chrome");
                 }
                 Effect::CookieRead { sites, .. } => {
