@@ -35,7 +35,8 @@ fn loaded() -> Result<Arc<Parakeet>, String> {
         return Ok(parakeet.clone());
     }
     let folder = model_files::folder().ok_or("the parakeet model has no folder: no OTTOSPACE_HOME")?;
-    let parakeet = Arc::new(Parakeet::load(&folder.join(PARAKEET_FOLDER))?);
+    // A file that does not load is ours to drop: each not its checksum goes, and the next start downloads it.
+    let parakeet = Arc::new(Parakeet::load(&folder.join(PARAKEET_FOLDER)).inspect_err(|_| files().drop_corrupt())?);
     *loaded = Some(parakeet.clone());
     Ok(parakeet)
 }
@@ -44,10 +45,12 @@ fn loaded() -> Result<Arc<Parakeet>, String> {
 pub(crate) fn recogniser(rate: f64, on: impl Fn(Heard) + Send + Sync + 'static) -> Result<whisper::Recogniser, String> {
     whisper::Recogniser::with(loaded, rate, on, |parakeet| {
         Ok(Box::new(move |sound: &[f32]| {
-            // One segment, the sound's whole: Parakeet gives its words, not Whisper's segments.
-            let text = parakeet.decode(sound)?.trim().to_string();
-            let end_ms = whisper::samples_ms(sound.len());
-            Ok((!text.is_empty()).then_some(Segment { text, start_ms: 0, end_ms }).into_iter().collect())
+            // A segment a sentence: a line cut mid-speech keeps its last for the rest of its words.
+            let said = parakeet.decode(sound)?;
+            Ok(said
+                .into_iter()
+                .map(|said| Segment { text: said.text, start_ms: said.start_ms, end_ms: said.end_ms })
+                .collect())
         }))
     })
 }

@@ -9342,7 +9342,7 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
     .unwrap();
 }
 
-/// A repository named over `MAX_TAG` (994 chars) completed after `>`: the check wanted it read
+/// A repository named over `MAX_TAG` (its name 994 chars) completed after `>`: the check wanted it read
 /// as the line's repository, but a name that long is no tag by rule (seed 70).
 #[test]
 fn a_repository_named_past_the_longest_tag_completes_as_title_text() {

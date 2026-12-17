@@ -309,7 +309,10 @@ From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, no
   (Apache-2.0, CoreML on the Neural Engine) in the Swift shim (`ottospace_mac::parakeet`), ASR only.
   It loads its folder alone (`AsrModels.loadLocal`): FluidAudio's downloader is never called. It
   is Whisper's worker with Parakeet's decoder (`parakeet.rs`): the same steps, pauses and cuts, a
-  line one segment. Under 300 ms is padded with silence.
+  segment a sentence (FluidAudio's word times), so a line cut at 20 s keeps its last sentence for
+  the rest of its words. Under 300 ms is padded with silence. A build before Swift 6.2 has a stub:
+  choosing Parakeet there says so before any download. A file that does not load is checked again,
+  and each not its SHA-256 removed for the next start to fetch.
 - **Model**: `speech::PARAKEET`, 21 files (483 MB) at one commit of
   `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
   (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept.

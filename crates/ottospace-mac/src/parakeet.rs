@@ -11,6 +11,32 @@ unsafe extern "C" {
     fn ottospace_parakeet_load(dir: *const c_char, done: Done, context: *mut c_void) -> *mut c_void;
     fn ottospace_parakeet_decode(handle: *mut c_void, samples: *const f32, n: isize, done: Done, context: *mut c_void);
     fn ottospace_parakeet_free(handle: *mut c_void);
+    fn ottospace_parakeet_available() -> bool;
+}
+
+/// This build has Parakeet (the shim was built with FluidAudio: Swift 6.2 or later).
+pub fn available() -> bool {
+    unsafe { ottospace_parakeet_available() }
+}
+
+/// A sentence heard; times in ms from the decoded sound's start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+/// The shim's lines, `start_ms\tend_ms\ttext`.
+fn sentences(lines: &str) -> Vec<Said> {
+    let said = |line: &str| {
+        let mut parts = line.splitn(3, '\t');
+        let (start, end, text) = (parts.next()?, parts.next()?, parts.next()?.trim());
+        let ms = |at: &str| at.parse::<u64>().ok();
+        let (start_ms, end_ms) = (ms(start)?, ms(end)?);
+        (!text.is_empty()).then(|| Said { text: text.to_string(), start_ms, end_ms })
+    };
+    lines.lines().filter_map(said).collect()
 }
 
 /// Parakeet's rate.
@@ -50,10 +76,10 @@ impl Parakeet {
         Ok(Parakeet { handle })
     }
 
-    /// What `sound` (16 kHz mono) says, decoded whole. Waits: off the main thread.
-    pub fn decode(&self, sound: &[f32]) -> Result<String, String> {
+    /// What `sound` (16 kHz mono) says, decoded whole, by sentence. Waits: off the main thread.
+    pub fn decode(&self, sound: &[f32]) -> Result<Vec<Said>, String> {
         if sound.is_empty() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         let mut padded;
         let sound = if sound.len() < SHORTEST {
@@ -73,7 +99,8 @@ impl Parakeet {
                 (&raw mut answer).cast(),
             )
         };
-        answer.unwrap_or_else(|| Err("no answer".into())).map_err(|why| format!("parakeet: {why}"))
+        let lines = answer.unwrap_or_else(|| Err("no answer".into())).map_err(|why| format!("parakeet: {why}"))?;
+        Ok(sentences(&lines))
     }
 }
 
@@ -86,6 +113,14 @@ impl Drop for Parakeet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shims_lines_are_sentences_and_a_bad_line_is_none() {
+        let lines = "0\t900\tThe quick brown fox.\n950\t2100\tThen it naps.\nx\t1\tbad\n5\t6\t \n";
+        let said = sentences(lines);
+        assert_eq!(said.len(), 2);
+        assert_eq!(said[1], Said { text: "Then it naps.".into(), start_ms: 950, end_ms: 2100 });
+    }
 
     /// Parakeet hears a sentence `say` speaks. Run by hand, with the models in
     /// `OTTOSPACE_PARAKEET_DIR`:
@@ -110,12 +145,16 @@ mod tests {
         let began = std::time::Instant::now();
         let parakeet = Parakeet::load(Path::new(&dir)).expect("the models");
         let loaded = began.elapsed();
-        let text = parakeet.decode(&sound).expect("a decode").to_lowercase();
+        let said = parakeet.decode(&sound).expect("a decode");
+        let text = said.iter().map(|said| said.text.as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
         eprintln!("loaded in {loaded:?}, decoded in {:?}: {text}", began.elapsed() - loaded);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
-        assert_eq!(parakeet.decode(&[0.; RATE]).map(|text| text.trim().is_empty()), Ok(true), "silence says nothing");
+        // Two sentences, in order, within the sound.
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].end_ms <= said[1].start_ms && said[1].end_ms <= (sound.len() * 1000 / RATE) as u64, "{said:?}");
+        assert_eq!(parakeet.decode(&[0.; RATE]), Ok(Vec::new()), "silence says nothing");
         // Shorter than FluidAudio takes: padded, never an error.
-        assert_eq!(parakeet.decode(&[0.; 100]).map(|text| text.trim().is_empty()), Ok(true));
-        assert_eq!(parakeet.decode(&[]), Ok(String::new()));
+        assert_eq!(parakeet.decode(&[0.; 100]), Ok(Vec::new()));
+        assert_eq!(parakeet.decode(&[]), Ok(Vec::new()));
     }
 }

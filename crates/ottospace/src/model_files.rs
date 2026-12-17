@@ -20,11 +20,35 @@ pub(crate) struct Model {
     pub(crate) files: Option<Vec<File>>,
 }
 
+impl File {
+    /// In, at its size (its checksum was checked when it came).
+    fn present(&self) -> bool {
+        self.path.metadata().is_ok_and(|meta| meta.len() == self.bytes)
+    }
+}
+
 impl Model {
-    /// Every file is in, at its size (its checksum was checked when it came).
     pub(crate) fn present(&self) -> bool {
-        let at_size = |file: &File| file.path.metadata().is_ok_and(|meta| meta.len() == file.bytes);
-        self.files.as_ref().is_some_and(|files| files.iter().all(at_size))
+        self.files.as_ref().is_some_and(|files| files.iter().all(File::present))
+    }
+
+    /// What a test run says of a model not in.
+    pub(crate) fn not_here(&self) -> String {
+        format!("the {} model is not here (a test run downloads none)", self.name.to_lowercase())
+    }
+
+    /// Removes each file whose SHA-256 is not its own: the next download fetches it again.
+    pub(crate) fn drop_corrupt(&self) {
+        for file in self.files.iter().flatten().filter(|file| file.present()) {
+            if checksum(&file.path).ok().as_deref() != Some(file.sha256) {
+                let _ = std::fs::remove_file(&file.path);
+            }
+        }
+    }
+
+    /// Which model it is, for the one download at a time: its first file's place.
+    fn key(&self) -> Option<PathBuf> {
+        self.files.as_ref()?.first().map(|file| file.path.clone())
     }
 
     fn megabytes(&self) -> u64 {
@@ -39,21 +63,28 @@ pub(crate) fn folder() -> Option<PathBuf> {
 
 /// One download at a time: a second start waits, then finds it in.
 static DOWNLOADING: Mutex<()> = Mutex::new(());
-/// Why the last download failed, for a start that did not wait for it (`fetch`).
-static FAILED: Mutex<Option<String>> = Mutex::new(None);
+/// The model downloading (`Model::key`), for a start of another that cannot wait.
+static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Which model's last download failed, and why, for a start that did not wait for it (`fetch`).
+static FAILED: Mutex<Option<(Option<PathBuf>, String)>> = Mutex::new(None);
 
-/// For a start that cannot wait (a dictation): what to tell the user. The last download's
-/// failure, once; else a download begun in the background, or the one under way.
+/// For a start that cannot wait (a dictation): what to tell the user. This model's last
+/// download's failure, once; else a download begun in the background, or the one under way.
 pub(crate) fn fetch(model: Model) -> String {
-    let name = model.name;
-    if let Some(why) = FAILED.lock().ok().and_then(|mut failed| failed.take()) {
+    let (name, key) = (model.name, model.key());
+    let failed = FAILED.lock().ok().and_then(|mut failed| failed.take_if(|(of, _)| *of == key)).map(|(_, why)| why);
+    if let Some(why) = failed {
         return format!("the {name} model did not download ({why}): try again to download it again");
     }
     let megabytes = model.megabytes();
+    let other = CURRENT.lock().ok().and_then(|current| current.clone()).is_some_and(|current| Some(current) != key);
+    if other {
+        return "another speech model is downloading: try again once it is in".into();
+    }
     if DOWNLOADING.try_lock().is_ok() {
         std::thread::spawn(move || {
             if let (Err(why), Ok(mut failed)) = (download(&model), FAILED.lock()) {
-                *failed = Some(why);
+                *failed = Some((model.key(), why));
             }
         });
     }
@@ -64,16 +95,18 @@ pub(crate) fn fetch(model: Model) -> String {
 pub(crate) fn download(model: &Model) -> Result<(), String> {
     let name = model.name.to_lowercase();
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        return Err(format!("the {name} model is not here (a test run downloads none)"));
+        return Err(model.not_here());
     }
     let _one = DOWNLOADING.lock().map_err(|_| format!("a {name} download failed"))?;
     let files = model.files.as_ref().ok_or(format!("the {name} model has no folder"))?;
-    for file in files {
-        if !file.path.metadata().is_ok_and(|meta| meta.len() == file.bytes) {
-            fetch_file(file, &name)?;
-        }
+    if let Ok(mut current) = CURRENT.lock() {
+        *current = model.key();
     }
-    Ok(())
+    let done = files.iter().filter(|file| !file.present()).try_for_each(|file| fetch_file(file, &name));
+    if let Ok(mut current) = CURRENT.lock() {
+        *current = None;
+    }
+    done
 }
 
 fn fetch_file(file: &File, name: &str) -> Result<(), String> {
@@ -124,4 +157,29 @@ fn checksum(path: &std::path::Path) -> Result<String, String> {
         sum.update(&buffer[..n]);
     }
     Ok(sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn a_model_is_in_when_every_file_is_and_a_corrupt_one_is_dropped() {
+        let dir = Scratch::dir(&format!("ottospace-model-files-{}", std::process::id()));
+        let file = |name: &str, bytes: u64, sha256| File { url: String::new(), path: dir.join(name), bytes, sha256 };
+        // SHA-256 of "ab" and of "cd".
+        let ab = "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603";
+        let cd = "21e721c35a5823fdb452fa2f9f0a612c74fb952e06927489c6b27a43b817bed4";
+        let model = Model { name: "Test", files: Some(vec![file("a", 2, ab), file("b", 2, cd)]) };
+        std::fs::write(dir.join("a"), "ab").unwrap();
+        assert!(!model.present(), "b is missing");
+        // The size of b, not its bytes: in, until a load fails and it is checked.
+        std::fs::write(dir.join("b"), "xy").unwrap();
+        assert!(model.present());
+        model.drop_corrupt();
+        assert!(dir.join("a").exists() && !dir.join("b").exists());
+        assert_eq!(model.not_here(), "the test model is not here (a test run downloads none)");
+        assert_eq!(Model { name: "Test", files: None }.key(), None);
+    }
 }

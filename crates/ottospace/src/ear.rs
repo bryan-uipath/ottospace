@@ -22,6 +22,10 @@ impl Ear {
         match speech::engine(settings.speech.as_ref(), features) {
             Engine::Apple => Ok(Ear::Apple),
             Engine::Whisper => speech::whisper_model(settings.speech.as_ref()).map(Ear::Whisper),
+            // Checked before its 483 MB download: a build before Swift 6.2 has a stub.
+            Engine::Parakeet if !ottospace_mac::parakeet::available() => {
+                Err("this build has no Parakeet: it needs Swift 6.2 (Xcode 26) to build".into())
+            }
             Engine::Parakeet => Ok(Ear::Parakeet),
         }
     }

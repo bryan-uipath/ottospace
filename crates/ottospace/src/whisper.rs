@@ -342,7 +342,7 @@ fn loud(sound: &[f32]) -> bool {
     sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= SILENCE)
 }
 
-pub(crate) fn samples_ms(samples: usize) -> u64 {
+fn samples_ms(samples: usize) -> u64 {
     (samples * 1_000 / RATE) as u64
 }
 
@@ -442,6 +442,8 @@ pub(crate) mod tests {
     fn whisper_hears_a_said_sentence() {
         let model = ottospace_core::speech::model("base.en").expect("base.en");
         hears_a_said_sentence(files(model), |rate, on| Recogniser::new(model, rate, on));
+        // Freed before exit, or ggml's Metal device aborts the process.
+        quit();
     }
 
     /// A recogniser `make` makes, once `model` is in `OTTOSPACE_HOME/models`, hears a sentence.
@@ -493,8 +495,6 @@ pub(crate) mod tests {
             }
         }
         let text = finals.join(" ").to_lowercase();
-        // Freed before exit, or ggml's Metal device aborts the process.
-        quit();
         let _ = std::fs::remove_file(&wav);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
         assert!(volatile > 0, "no volatile line came before the first final");

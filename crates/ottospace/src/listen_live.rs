@@ -100,7 +100,7 @@ pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
     if let Some(files) = ear.files() {
         let present = files.present();
         if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
-            return Err(format!("the {} model is not here (a test run downloads none)", files.name.to_lowercase()));
+            return Err(files.not_here());
         }
         return Ok(present);
     }
