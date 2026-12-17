@@ -5755,6 +5755,9 @@ pub struct Model {
     /// `city_beside_task`: a new task's conversation pane opens with a city pane beside it.
     #[serde(skip)]
     pub(crate) city_beside_task: bool,
+    /// `city_beside_task`: each task started this run, and whether its first conversation pane had its city.
+    #[serde(skip)]
+    pub(crate) city_due: Vec<(TaskId, bool)>,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -6239,6 +6242,7 @@ impl Default for Model {
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
             city_beside_task: false,
+            city_due: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -7533,6 +7537,7 @@ impl Model {
         self.follow_space(origin, drawer_keys);
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         let shown = self.layout.as_ref().map(Node::leaves);
+        self.note_city_due(&effects);
         self.settle_talk_pane(&mut effects);
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
@@ -8226,6 +8231,10 @@ impl Model {
                 self.follow_moves();
                 // A new task's waits in its checkout, unstarted: its Start is the user's.
                 if !(fresh && taken && self.retry_worktree(&asked, effects)) {
+                    // Its task waits unstarted: no city is due it yet.
+                    let unstarted: Vec<TaskId> =
+                        self.making.iter().filter(|m| fresh && m.asked == asked).map(|m| m.task).collect();
+                    self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -8234,6 +8243,7 @@ impl Model {
                 self.tasks.restore(tasks, floor);
                 // Tasks read again are not the ones that waited: none starts by an answer for those.
                 self.making.clear();
+                self.city_due.clear();
                 self.settle_links();
                 // A tab of a task that is not among them is a tab of no task: `update` unlinks it.
             }

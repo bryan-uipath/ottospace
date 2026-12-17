@@ -150,9 +150,15 @@ impl Model {
             |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
         let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
         let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
-        // `city_beside_task`: its checkout's city on the right, once per tab (the focus stays below).
-        if new_task && card.is_none() {
-            self.city_beside(id, effects);
+        // `city_beside_task`: its checkout's city on the right, at its first pane since it started.
+        // Beside a Decisions card that pane has none, and its chance is spent.
+        if let Subject::Task(task) = talk.task
+            && let Some(due) = self.city_due.iter_mut().find(|(id, given)| *id == task && !given)
+        {
+            due.1 = true;
+            if card.is_none() {
+                self.city_beside(id, effects);
+            }
         }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
         // keeps it unless the conversation was asked for the keys.
@@ -214,6 +220,26 @@ impl Model {
             }
         }
         self.close_talk_panes(stale, effects);
+    }
+
+    /// `city_beside_task`: a task this step started (its agent, or its worktree asked for) is due
+    /// its city once, at its conversation's first pane after: now, or when the user first opens it.
+    pub(crate) fn note_city_due(&mut self, effects: &[Effect]) {
+        if !self.city_beside_task {
+            return;
+        }
+        for effect in effects {
+            let task = match effect {
+                Effect::StartAgent { task: Subject::Task(id), start: Start::New(_), .. } => Some(*id),
+                Effect::AddWorktree { path, .. } => self.making.iter().find(|m| m.asked == *path).map(|m| m.task),
+                _ => None,
+            };
+            // Its conversation already has a pane: its first pane came before the start, no city.
+            if let Some(task) = task.filter(|task| !self.city_due.iter().any(|(id, _)| id == task)) {
+                let shown = self.talk_pane(&Subject::Task(task)).is_some();
+                self.city_due.push((task, shown));
+            }
+        }
     }
 
     /// The conversation panes of tab `at`, kept behind or not.

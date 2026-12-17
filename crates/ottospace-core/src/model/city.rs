@@ -2085,6 +2085,33 @@ src/main.rs:9:loop
         assert_eq!(kinds(&m), ["conversation"]);
     }
 
+    /// While a new task's worktree is made, its conversation collapsed and opened again brings no
+    /// city back the user closed: the city opens once, as the task starts.
+    #[test]
+    fn a_closed_city_stays_closed_while_the_tasks_worktree_is_made() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        let setting = r#"{"city_beside_task": true}"#.into();
+        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
+        let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let dirs =
+            crate::repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        m.update(Action::ComposeWorktree { new: Some(true) });
+        let effects = m.update(Action::ComposeEnter);
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let city = || m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+        let Some(id) = city() else { panic!("no city beside the new task") };
+        m.update(Action::Close { pane: Some(id) });
+        m.update(Action::TalkToggle);
+        m.update(Action::TalkToggle);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id), None);
+    }
+
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
     #[test]
     fn a_report_pane_lets_its_tabs_city_show() {
