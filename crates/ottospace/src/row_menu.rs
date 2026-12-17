@@ -31,6 +31,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
+        MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         // A right click's: the row itself.
@@ -333,7 +334,9 @@ impl Workspace {
             let why = self.model.row_menu_why(index);
             // A model's: its short name (a label, `haiku-5.5`), its check too.
             let label = match item {
-                ottospace_core::row_menu::Item::Model(_) => self.model.menu_label(*item),
+                ottospace_core::row_menu::Item::Model(_) | ottospace_core::row_menu::Item::Snooze(_) => {
+                    self.model.menu_label(*item)
+                }
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})

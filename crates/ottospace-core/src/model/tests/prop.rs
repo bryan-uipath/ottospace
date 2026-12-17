@@ -302,6 +302,7 @@ impl Gen<'_> {
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
             ),
+            9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 => MenuOf::Tab(self.tab_id()),
             2 if self.rng.coin() => MenuOf::RailTools,
@@ -2446,7 +2447,11 @@ const MAKERS: &[Make] = &[
     |g| Action::SessionMissing { task: g.task(), id: g.session_id() },
     |g| Action::TaskStop { id: g.subject() },
     |g| Action::TaskDone { id: g.task() },
-    |g| Action::TaskAwait { id: g.task() },
+    |g| {
+        // Half the time for a time, near or past the model's clock.
+        let until = g.rng.coin().then(|| g.m.now.saturating_add(g.rng.below(3) as u64 * 1_000).saturating_sub(1_000));
+        Action::TaskAwait { id: g.task(), until }
+    },
     |_| Action::DoneUndo,
     |_| Action::DoneNewTask,
     |g| {
@@ -4520,6 +4525,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
             }
+            // A task's Snooze: while its header offers it.
+            MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
             // A pane's ⋯: on show, an app pane or a slot.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
@@ -9548,7 +9555,7 @@ fn seed_1585_a_report_of_done_on_a_later_waits_for_its_agent() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::ComposeEnter.sent_by(Origin::User),
-        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
         Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -9592,7 +9599,7 @@ fn seed_34_done_ends_a_later() {
         Action::TaskTalk { id: 2 }.into(),
         Action::TalkStart.into(),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::TaskAwait { id: 2 }.into(),
+        Action::TaskAwait { id: 2, until: None }.into(),
         Action::TaskDone { id: 2 }.into(),
     ])
     .unwrap();
@@ -9685,7 +9692,7 @@ fn seed_140_a_held_task_is_not_snoozed() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskHold { id: 1 }.sent_by(Origin::User),
-        Action::TaskAwait { id: 1 }.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
     ])
     .unwrap();
 }
