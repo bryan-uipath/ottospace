@@ -1215,10 +1215,10 @@ pub enum Action {
     CookieImportOpen {
         pane: PaneId,
     },
-    /// What Chrome holds, for the dialog of `pane`: its profiles, the one listed (`source`), that
-    /// one's sites, and the pane's own site. The shell's alone.
+    /// What Chrome holds, for import `id`: its profiles, the one listed (`source`), that one's
+    /// sites, and the pane's own site. The shell's alone.
     CookieImportListed {
-        pane: PaneId,
+        id: u64,
         sources: Vec<crate::cookie_import::SourceProfile>,
         source: usize,
         sites: Vec<String>,
@@ -1236,19 +1236,21 @@ pub enum Action {
     CookieImportGo,
     /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
     CookieImportRows {
-        pane: PaneId,
+        id: u64,
         rows: Vec<crate::cookie_import::Row>,
         now: u64,
     },
-    /// The writes of `pane`'s import ended: `refused` of them refused, `fatal` its profile ended. The shell's alone.
+    /// The writes of import `id` ended: `written` landed, `refused` refused, `fatal` its profile
+    /// ended first. The shell's alone.
     CookieImportWritten {
-        pane: PaneId,
+        id: u64,
+        written: usize,
         refused: usize,
         fatal: bool,
     },
-    /// Nothing of Chrome's could be read for `pane`'s import. The shell's alone.
+    /// Nothing of Chrome's could be listed or read for import `id`. The shell's alone.
     CookieImportFailed {
-        pane: PaneId,
+        id: u64,
         failed: crate::cookie_import::Failure,
     },
     /// Esc or Cancel in the dialog. Only the user's.
@@ -4801,19 +4803,23 @@ pub enum Effect {
         id: u64,
     },
     /// List Chrome's profiles, copy `source`'s cookie file (none: the last used) and list its
-    /// sites; then `CookieImportListed`, or `CookieImportFailed`.
+    /// sites; then `CookieImportListed`. A copy that fails: `CookieImportListed` with no sites, then
+    /// `CookieImportFailed`, so another profile can be picked.
     CookieSources {
+        id: u64,
         source: Option<String>,
     },
     /// Ask the Keychain for Chrome's key and read the copy's rows of `sites`, keeping their values;
     /// then `CookieImportRows`, or `CookieImportFailed`.
     CookieRead {
+        id: u64,
         source: String,
         sites: Vec<String>,
     },
     /// Write `writes` (the kept rows' values) into web pane `pane`'s `profile`; then
     /// `CookieImportWritten`.
     CookieWrite {
+        id: u64,
         pane: PaneId,
         profile: Option<String>,
         writes: Vec<crate::cookie_import::Write>,
@@ -5813,6 +5819,8 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    #[serde(skip)]
+    cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
     #[serde(skip)]
     pub cloning: Option<crate::clone::Job>,
@@ -6233,6 +6241,7 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
             clone_last: None,
@@ -8096,17 +8105,17 @@ impl Model {
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
-            Action::CookieImportListed { pane, sources, source, sites, pane_site } => {
-                self.cookie_import_listed(pane, sources, source, sites, pane_site)
+            Action::CookieImportListed { id, sources, source, sites, pane_site } => {
+                self.cookie_import_listed(id, sources, source, sites, pane_site)
             }
             Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
             Action::CookieImportTick { site } => self.cookie_import_tick(site),
             Action::CookieImportGo => self.cookie_import_go(effects),
-            Action::CookieImportRows { pane, rows, now } => self.cookie_import_rows(pane, rows, now, effects),
-            Action::CookieImportWritten { pane, refused, fatal } => {
-                self.cookie_import_written(pane, refused, fatal, effects)
+            Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
+            Action::CookieImportWritten { id, written, refused, fatal } => {
+                self.cookie_import_written(id, written, refused, fatal, effects)
             }
-            Action::CookieImportFailed { pane, failed } => self.cookie_import_failed(pane, failed),
+            Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
             Action::WebPopOut { pane } => {
                 if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
@@ -10428,6 +10437,9 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::DesktopTools) {
             self.desktop_off();
+        }
+        if !self.features.on(Feature::CookieImport) {
+            self.cookie_import_off(effects);
         }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -15746,7 +15758,7 @@ mod tests {
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed {
-                pane: 1,
+                id: 1,
                 sources: Vec::new(),
                 source: 0,
                 sites: vec![text()],
@@ -15755,9 +15767,9 @@ mod tests {
             Action::CookieImportSource { index: 0 },
             Action::CookieImportTick { site: text() },
             Action::CookieImportGo,
-            Action::CookieImportRows { pane: 1, rows: Vec::new(), now: 0 },
-            Action::CookieImportWritten { pane: 1, refused: 0, fatal: false },
-            Action::CookieImportFailed { pane: 1, failed: crate::cookie_import::Failure::Unreadable },
+            Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
+            Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
+            Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
             Action::CookieImportClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },

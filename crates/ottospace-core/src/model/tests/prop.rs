@@ -110,6 +110,12 @@ impl Gen<'_> {
         self.one_of(&real, Self::stray)
     }
 
+    /// The open cookie import's id half the time, else one stale or never made.
+    fn cookie_import_id(&mut self) -> u64 {
+        let real: Vec<u64> = self.m.cookie_import.iter().map(|d| d.id).collect();
+        self.one_of(&real, |g| g.rng.below(3) as u64)
+    }
+
     /// An app pane agent mode knows, more often than not.
     fn app_pane(&mut self) -> PaneId {
         let real: Vec<PaneId> = self.m.agent.panes.keys().copied().collect();
@@ -1491,7 +1497,7 @@ const MAKERS: &[Make] = &[
             (0..g.rng.below(3)).map(|i| SourceProfile { dir: format!("Profile {i}"), name: g.text() }).collect();
         let sites = ["github.com", "example.com", "google.com"].map(String::from).to_vec();
         let pane_site = g.rng.pick(&[None, Some("github.com".to_string()), Some("other.org".to_string())]);
-        Action::CookieImportListed { pane: g.pane(), sources, source: g.index(3), sites, pane_site }
+        Action::CookieImportListed { id: g.cookie_import_id(), sources, source: g.index(3), sites, pane_site }
     },
     |g| Action::CookieImportSource { index: g.index(3) },
     |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
@@ -1511,13 +1517,18 @@ const MAKERS: &[Make] = &[
             site: g.rng.pick(&[Some("github.com".to_string()), Some("google.com".to_string()), None]),
         };
         let rows = (0..g.rng.below(4)).map(|_| row(g)).collect();
-        Action::CookieImportRows { pane: g.pane(), rows, now: 1_799_999_999 + g.rng.below(3) as u64 }
+        Action::CookieImportRows { id: g.cookie_import_id(), rows, now: 1_799_999_999 + g.rng.below(3) as u64 }
     },
-    |g| Action::CookieImportWritten { pane: g.pane(), refused: g.rng.below(3), fatal: g.rng.coin() },
+    |g| Action::CookieImportWritten {
+        id: g.cookie_import_id(),
+        written: g.rng.below(3),
+        refused: g.rng.below(3),
+        fatal: g.rng.coin(),
+    },
     |g| {
         use crate::cookie_import::Failure;
         let failure = g.rng.pick(&[Failure::NoChrome, Failure::Unreadable, Failure::KeyDenied, Failure::ProfileGone]);
-        Action::CookieImportFailed { pane: g.pane(), failed: failure }
+        Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
     },
     |_| Action::CookieImportClose,
     |g| Action::WebNew { axis: g.axis() },
@@ -7596,7 +7607,7 @@ impl Run {
                     ensure!(m.cookie_import.is_none(), "{action:?} dropped Chrome's copy with the dialog open");
                 }
                 Effect::CookieWrite { pane, .. } => {
-                    let rows = origin == Origin::System && matches!(action, Action::CookieImportRows { .. });
+                    let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
                     ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
                     let web = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
                     ensure!(web, "wrote cookies for pane {pane}, no web pane");

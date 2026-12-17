@@ -170,6 +170,8 @@ pub enum Failure {
     KeyDenied,
     /// The pane's profile ended while its cookies were written.
     ProfileGone,
+    /// The pane closed, or moved to another profile, before its cookies were written.
+    PaneChanged,
 }
 
 impl Failure {
@@ -179,6 +181,7 @@ impl Failure {
             Failure::Unreadable => "Could not read Chrome's cookies: nothing imported",
             Failure::KeyDenied => "The Keychain refused Chrome's key: nothing imported",
             Failure::ProfileGone => "The pane's profile closed during the import",
+            Failure::PaneChanged => "The pane closed or changed profile: nothing imported",
         }
     }
 }
@@ -196,6 +199,8 @@ pub enum Stage {
 /// The dialog, while open. Never in the state: its sites are the user's data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dialog {
+    /// This import's own: the shell's replies name it, so a cancelled one's go unheard.
+    pub id: u64,
     pub pane: PaneId,
     /// The pane's profile when opened: the writes go there.
     pub profile: Option<String>,
@@ -206,13 +211,14 @@ pub struct Dialog {
     pub stage: Stage,
     /// A failure or refusal, in the dialog.
     pub said: Option<String>,
-    /// While writing: sites ticked, rows planned, rows skipped.
-    pub planned: (usize, usize, usize),
+    /// While writing: sites ticked, rows skipped.
+    pub planned: (usize, usize),
 }
 
 impl Dialog {
-    pub fn new(pane: PaneId, profile: Option<String>) -> Dialog {
+    pub fn new(id: u64, pane: PaneId, profile: Option<String>) -> Dialog {
         Dialog {
+            id,
             pane,
             profile,
             sources: Vec::new(),
@@ -221,7 +227,7 @@ impl Dialog {
             ticked: BTreeSet::new(),
             stage: Stage::Listing,
             said: None,
-            planned: (0, 0, 0),
+            planned: (0, 0),
         }
     }
 }
